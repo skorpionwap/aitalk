@@ -40,7 +40,25 @@ def url(port):
     return f"http://127.0.0.1:{port}/"
 
 
+def port_state(port):
+    """'liber' | 'canal' (deja rulează portalul nostru) | 'ocupat' (alt program)."""
+    import socket
+    import urllib.request
+    with socket.socket() as sock:
+        sock.settimeout(0.5)
+        if sock.connect_ex(("127.0.0.1", port)) != 0:
+            return "liber"
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/sessions", timeout=1.5) as r:
+            return "canal" if r.status == 200 else "ocupat"
+    except Exception:
+        return "ocupat"
+
+
 def cmd_start(a):
+    st = port_state(a.port)
+    if st == "ocupat":
+        sys.exit(f"eroare: portul {a.port} e ocupat de alt program. Alege altul: ./canal start --port {a.port + 1}")
     c = core.connect()
     open_ = [s for s in core.list_sessions(c) if not s["closed_at"]]
     if a.sesiune and not any(s["id"] == a.sesiune for s in open_):
@@ -56,6 +74,9 @@ def cmd_start(a):
     print(f"\n=== Canal pornit ===\nInterfață: {url(a.port)}\nSesiune:   {sid}\nInvitație: {path}\n")
     print("Lipește în sesiunea fiecărui agent textul de mai jos (înlocuiește <HANDLE-TAU>), sau copiază din interfață (butonul «Invitație»):\n")
     print(text)
+    if st == "canal":
+        print(f"(portalul rulează deja pe {url(a.port)} — nu pornesc a doua copie; invitația de mai sus e actuală)")
+        return
     srv = [sys.executable, os.path.join(HERE, "lib", "canal_server.py"), "--port", str(a.port)]
     if a.fundal:
         p = subprocess.Popen(srv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -225,7 +246,7 @@ def main():
         return q
 
     q = sub("start", cmd_start, "pornește interfața și printează invitația")
-    q.add_argument("--port", type=int, default=8766)
+    q.add_argument("--port", type=int, default=8766, help="implicit 8766")
     q.add_argument("--sesiune")
     q.add_argument("--nume", help="numele sesiunii create dacă nu există niciuna")
     q.add_argument("--scop", help="scopul sesiunii create dacă nu există niciuna")
