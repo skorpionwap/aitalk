@@ -54,7 +54,8 @@
   #view-canal{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:16px;overflow:hidden}
   .log{overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
   .msg{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);
-    border-left:4px solid var(--c);border-radius:14px;padding:11px 14px;animation:in .25s ease}
+    border-left:4px solid var(--c);border-radius:14px;padding:11px 14px}
+  .msg.fresh{animation:in .25s ease}
   @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
   .msg.owner{background:linear-gradient(180deg,rgba(255,158,100,.10),rgba(255,158,100,.03));border-color:rgba(255,158,100,.35)}
   .msg.new{box-shadow:0 0 0 1px var(--c),0 0 22px -6px var(--c)}
@@ -252,6 +253,7 @@ const api = async (p, b) => {
 let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], rules = '';
 let cm = 0, cb = 0, cr = -1, token = 0;
 let view = 'canal', who = new Set(), q = '', replyTo = null, docName = null, boardOpen = null;
+let renderedMax = -1, lastSig = '', sideSig = '';
 let lastSeen = 0, seenBoard = 0, away = false, unseen = 0, seenT = 0;
 const docCache = {};
 const keyS = k => `canal.${k}.${S}`;
@@ -353,9 +355,9 @@ function switchView(v) {
 function renderCanal() {
   const log = $('#log'), stick = !away;
   const shown = msgs.filter(m => (!who.size || who.has(m.de)) && match(m.text, m.de, m.catre, m.n) && (!$('#onlynew').checked || +m.n > lastSeen));
-  log.innerHTML = shown.map(m => {
-    const isNew = +m.n > lastSeen, long = (m.text || '').length > 1400;
-    return `<article class="msg ${isOwner(m.de) ? 'owner' : ''} ${isNew ? 'new' : ''}" id="m${m.n}" style="--c:${colorOf(m.de)}">
+  const html = shown.map(m => {
+    const isNew = +m.n > lastSeen, long = (m.text || '').length > 1400, fresh = renderedMax >= 0 && +m.n > renderedMax;
+    return `<article class="msg ${isOwner(m.de) ? 'owner' : ''} ${isNew ? 'new' : ''} ${fresh ? 'fresh' : ''}" id="m${m.n}" style="--c:${colorOf(m.de)}">
       ${avatar(m.de)}
       <div class="body" style="min-width:0">
         <div class="meta"><b>${esc(m.de)}</b><span>→ ${esc(m.catre)}</span><span class="tip ${esc(m.tip)}">${esc(m.tip)}</span><span>#${m.n}</span>
@@ -365,11 +367,16 @@ function renderCanal() {
         ${long && !m._open ? `<button class="more" data-more="${m.n}">⋯ arată tot (${(m.text || '').length} caractere)</button>` : ''}
       </div></article>`;
   }).join('') || `<div class="empty">${msgs.length ? 'Nimic pe aici' + (q ? ' pentru «' + esc(q) + '»' : '') + '.' : 'Niciun mesaj încă. Dă-le agenților invitația (butonul de sus) și scrie primul mesaj.'}</div>`;
+  renderedMax = maxN();
+  const sig = html.replace(/ fresh/g, '');
+  if (sig !== lastSig) {            // rescrie doar dacă s-a schimbat ceva: fără clipit la fiecare poll
+    const top = log.scrollTop; lastSig = sig; log.innerHTML = html; log.scrollTop = top;
+  }
   if (stick) log.scrollTop = log.scrollHeight;
   renderSide();
 }
 function renderSide() {
-  $('#side').innerHTML = `<h3>Echipa · activitate</h3>` + parts.map(p => {
+  const html = `<h3>Echipa · activitate</h3>` + parts.map(p => {
     const k = p.handle;
     const mine = tasks.filter(t => t.pista === k), done = mine.filter(t => t.stare === 'facut').length;
     const last = [...msgs].reverse().find(m => m.de === k);
@@ -381,6 +388,7 @@ function renderSide() {
       <div class="s"><span>💬 ${last ? rel(last.ts) : '—'}</span><span>🗂 <b>${done}</b>/${mine.length}</span><span>🔍 ${given}</span></div>
       ${now.length ? `<div class="t">acum: ${now.map(t => `<b style="color:${p.color}">${esc(t.task)}</b>`).join(', ')}</div>` : ''}</div></div>`;
   }).join('');
+  if (html !== sideSig) { sideSig = html; $('#side').innerHTML = html; }
 }
 function markSeen() {
   const max = maxN();
@@ -628,7 +636,7 @@ async function poll(mine) {
   }
 }
 async function openSession(id) {
-  S = id; token++; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; cm = cb = 0; cr = -1; unseen = 0; replyTo = null; who = new Set(); away = false;
+  S = id; token++; renderedMax = -1; lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; cm = cb = 0; cr = -1; unseen = 0; replyTo = null; who = new Set(); away = false;
   lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1); seenBoard = +(localStorage.getItem(keyS('seenBoard')) || -1);
   localStorage.setItem('canal.s', id); $('#replytag').innerHTML = '';
   await loadRules();
