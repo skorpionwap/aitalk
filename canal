@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""canal — portal de comunicare pentru agenți (canal + tablou + rezervări), cu baza locală SQLite.
+
+Pornire:   ./canal start            # creează o sesiune dacă nu există, pornește interfața și printează invitația pentru agenți
+Agenți:    ./canal intra | citeste | post | asteapta | tablou … | rezerva | elibereaza | serial …
+Ajutor:    ./canal --help   sau   ./canal <comanda> --help      (documentație completă: README.md, reguli: REGULI.md)
+"""
+import argparse
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+sys.dont_write_bytecode = True
+import canal_core as core  # noqa: E402
+import canal_invitatie as inv  # noqa: E402
+
+PID = os.path.join(HERE, ".canal.pid")
+
+
+def sess(c, a):
+    return core.resolve_session(c, getattr(a, "sesiune", None))
+
+
+def read_text(a):
+    if getattr(a, "fisier", None):
+        with open(a.fisier, encoding="utf-8") as f:
+            return f.read()
+    if a.text == "-":
+        return sys.stdin.read()
+    if a.text is None:
+        raise core.CanalError("lipsește textul (--text \"…\", --text - pentru stdin sau --fisier cale)")
+    return a.text
+
+
+def url(port):
+    return f"http://127.0.0.1:{port}/"
+
+
+def cmd_start(a):
+    c = core.connect()
+    open_ = [s for s in core.list_sessions(c) if not s["closed_at"]]
+    if a.sesiune and not any(s["id"] == a.sesiune for s in open_):
+        core.get_session(c, a.sesiune)
+    sid = a.sesiune or (open_[0]["id"] if open_ else core.new_session(c, a.nume or "Prima sesiune", a.scop or ""))
+    if open_ and a.scop and not a.sesiune:
+        pass  # sesiunea existentă își păstrează scopul; `canal sesiune nou` creează alta
+    text = inv.build(c, sid, url=url(a.port))
+    os.makedirs(core.DATA, exist_ok=True)
+    path = os.path.join(core.DATA, f"INVITATIE-{sid}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"\n=== Canal pornit ===\nInterfață: {url(a.port)}\nSesiune:   {sid}\nInvitație: {path}\n")
+    print("Lipește în sesiunea fiecărui agent textul de mai jos (înlocuiește <HANDLE-TAU>), sau copiază din interfață (butonul «Invitație»):\n")
+    print(text)
+    srv = [sys.executable, os.path.join(HERE, "lib", "canal_server.py"), "--port", str(a.port)]
+    if a.fundal:
+        p = subprocess.Popen(srv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        with open(PID, "w") as f:
+            f.write(str(p.pid))
+        print(f"(server în fundal, pid {p.pid}; oprire: ./canal opreste)")
+        return
+    if not a.nu_deschide:
+        try:
+            subprocess.Popen(["xdg-open", url(a.port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    os.execv(sys.executable, srv)
+
+
+def cmd_opreste(a):
+    try:
+        pid = int(open(PID).read().strip())
+        os.kill(pid, signal.SIGTERM)
+        os.remove(PID)
+        print(f"oprit (pid {pid})")
+    except (OSError, ValueError):
+        print("nu rulează în fundal (pornește cu ./canal start --fundal)")
+
+
+def cmd_sesiune(a):
+    c = core.connect()
+    if a.act == "nou":
+        rules = open(a.fisier_reguli, encoding="utf-8").read() if a.fisier_reguli else None
+        sid = core.new_session(c, a.nume, a.scop or "", rules)
+        print(f"ok sesiune {sid}   (export CANAL_SESIUNE={sid})")
+    elif a.act == "lista":
+        for s in core.list_sessions(c):
+            print(f"{'[închisă]' if s['closed_at'] else '[activă] '} {s['id']:<24} {s['mesaje']:>4} mesaje  {s['name']} — {s['goal'] or ''}")
+    elif a.act in ("inchide", "redeschide"):
+        core.close_session(c, a.nume, reopen=a.act == "redeschide")
+        print("ok")
+    elif a.act == "reguli":
+        if a.fisier_reguli:
+            core.set_rules(c, a.nume, open(a.fisier_reguli, encoding="utf-8").read())
+            print("ok reguli actualizate")
+        else:
+            print(core.get_session(c, a.nume)["rules"])
+
+
+def cmd_intra(a):
+    c = core.connect()
+    sid = sess(c, a)
+    h = core.join(c, sid, a.de, role=a.rol or "")
+    print(f"ok: {h} în sesiunea {sid}")
+
+
+def cmd_post(a):
+    c = core.connect()
+    r = core.post(c, sess(c, a), a.de, read_text(a), a.catre, a.tip, a.raspuns_la)
+    print(f"ok #{r['n']}")
+
+
+def fmt(m):
+    rl = f" ↪#{m['raspuns_la']}" if m.get("raspuns_la") else ""
+    return f"#{m['n']} [{m['ts']}] {m['de']} → {m['catre']} ({m['tip']}){rl}\n{m['text']}\n"
+
+
+def cmd_citeste(a):
+    c = core.connect()
+    sid = sess(c, a)
+    for m in core.messages(c, sid, after=a.dupa, last=a.ultimele):
+        print(fmt(m))
+
+
+def cmd_asteapta(a):
+    c = core.connect()
+    sid = sess(c, a)
+    after = a.dupa if a.dupa is not None else core.counts(c, sid)["c"]
+    new = core.wait_new(c, sid, after, me=a.de, timeout=a.timeout)
+    if not new:
+        print(f"(niciun mesaj nou în {a.timeout:.0f}s; reia comanda)")
+        sys.exit(3)
+    for m in new:
+        print(fmt(m))
+    print(f"(ultimul: #{new[-1]['n']}; reia: canal asteapta --de {a.de or '…'} --dupa {new[-1]['n']})")
+
+
+def cmd_tablou(a):
+    c = core.connect()
+    sid = sess(c, a)
+    if a.act == "sarcina":
+        core.add_task(c, sid, a.de, a.task, a.titlu, a.pista, a.text)
+        print(f"ok sarcina {a.task}")
+    elif a.act == "stare":
+        core.set_state(c, sid, a.de, a.task, a.stare, a.text)
+        print(f"ok {a.task} → {a.stare}")
+    elif a.act == "recenzie":
+        core.add_review(c, sid, a.de, a.despre, a.verdict, a.text, a.task)
+        print("ok recenzie")
+    else:
+        tasks, reviews = core.derive(core.board_events(c, sid))
+        for t in tasks:
+            print(f"[{t['stare']:<9}] {t['task']:<14} {t['pista']:<16} {t['titlu']}" + (f"  (recenzii: {len(t['recenzii'])})" if t["recenzii"] else ""))
+        print(f"-- {len(tasks)} sarcini, {len(reviews)} recenzii")
+
+
+def cmd_rezerva(a):
+    c = core.connect()
+    print(f"ok {core.reserve(c, sess(c, a), a.de, a.cai, a.scop or '')} rezervate")
+
+
+def cmd_elibereaza(a):
+    c = core.connect()
+    print(f"ok {core.release(c, sess(c, a), a.de, a.cai or None)} eliberate")
+
+
+def cmd_rezervari(a):
+    c = core.connect()
+    rows = core.reservations(c, sess(c, a))
+    for r in rows:
+        print(f"{r['path']}  ←  {r['handle']}  ({r['scope'] or '—'}, {r['ts']})")
+    if not rows:
+        print("(nimic rezervat)")
+
+
+def cmd_participanti(a):
+    c = core.connect()
+    for p in core.participants(c, sess(c, a)):
+        print(f"{p['handle']:<20} {p['kind']:<6} {p['role'] or '—'}  (văzut {p['last_seen'] or '—'})")
+
+
+def cmd_invitatie(a):
+    c = core.connect()
+    print(inv.build(c, sess(c, a), a.de, a.rol, url(a.port)))
+
+
+def cmd_serial(a):
+    cmdline = [x for x in a.comanda if x != "--"]
+    if not cmdline:
+        sys.exit("lipsește comanda: canal serial NUME -- comanda …")
+    os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
+    lock = open(os.path.join(core.DATA, "locks", core.slug(a.nume) + ".lock"), "w")
+    print(f"[canal serial] aștept poarta «{a.nume}» …", file=sys.stderr)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    print("[canal serial] poarta obținută", file=sys.stderr)
+    sys.exit(subprocess.call(cmdline))
+
+
+def cmd_importa(a):
+    c = core.connect()
+    nm, nb = core.import_jsonl(c, sess(c, a), a.canal, a.tablou)
+    print(f"ok: {nm} mesaje, {nb} evenimente de tablou importate")
+
+
+def cmd_export(a):
+    c = core.connect()
+    sys.stdout.write(core.export_markdown(c, sess(c, a)))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="canal", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = p.add_subparsers(dest="cmd", required=True)
+
+    def sub(name, fn, help_):
+        q = s.add_parser(name, help=help_)
+        q.set_defaults(fn=fn)
+        return q
+
+    def with_sess(q):
+        q.add_argument("--sesiune", help="id sesiune (implicit $CANAL_SESIUNE sau singura sesiune deschisă)")
+        return q
+
+    q = sub("start", cmd_start, "pornește interfața și printează invitația")
+    q.add_argument("--port", type=int, default=8766)
+    q.add_argument("--sesiune")
+    q.add_argument("--nume", help="numele sesiunii create dacă nu există niciuna")
+    q.add_argument("--scop", help="scopul sesiunii create dacă nu există niciuna")
+    q.add_argument("--fundal", action="store_true", help="rulează serverul în fundal (oprire: ./canal opreste)")
+    q.add_argument("--nu-deschide", action="store_true", help="nu deschide browserul")
+    sub("opreste", cmd_opreste, "oprește serverul pornit cu --fundal")
+
+    q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | reguli")
+    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "reguli"])
+    q.add_argument("nume", nargs="?", help="numele (nou) sau id-ul sesiunii")
+    q.add_argument("--scop")
+    q.add_argument("--fisier-reguli", help="fișier cu regulile sesiunii (la «nou» sau «reguli»)")
+
+    q = with_sess(sub("intra", cmd_intra, "te înregistrezi în sesiune"))
+    q.add_argument("--de", required=True)
+    q.add_argument("--rol")
+
+    q = with_sess(sub("post", cmd_post, "scrie un mesaj în canal"))
+    q.add_argument("--de", required=True)
+    q.add_argument("--catre", default="toți")
+    q.add_argument("--tip", default="info", choices=core.TIPURI)
+    q.add_argument("--raspuns-la", type=int)
+    q.add_argument("--text", help="textul, sau «-» ca să-l citești de pe stdin (recomandat)")
+    q.add_argument("--fisier", help="citește textul dintr-un fișier")
+
+    q = with_sess(sub("citeste", cmd_citeste, "citește mesajele"))
+    q.add_argument("--ultimele", type=int, default=0)
+    q.add_argument("--dupa", type=int, default=0, help="doar mesajele cu numărul > N")
+
+    q = with_sess(sub("asteapta", cmd_asteapta, "TRIGGER: blochează până scrie altcineva, apoi printează mesajele noi"))
+    q.add_argument("--de", help="handle-ul tău (mesajele tale nu te trezesc)")
+    q.add_argument("--dupa", type=int, help="după acest număr (implicit: ultimul acum)")
+    q.add_argument("--timeout", type=float, default=300.0)
+
+    q = with_sess(sub("tablou", cmd_tablou, "sarcini și recenzii: sarcina | stare | recenzie | lista"))
+    q.add_argument("act", choices=["sarcina", "stare", "recenzie", "lista"])
+    q.add_argument("--de")
+    q.add_argument("--task")
+    q.add_argument("--titlu")
+    q.add_argument("--pista")
+    q.add_argument("--stare", choices=core.STARI)
+    q.add_argument("--despre")
+    q.add_argument("--verdict")
+    q.add_argument("--text")
+
+    q = with_sess(sub("rezerva", cmd_rezerva, "rezervă fișiere înainte să le editezi"))
+    q.add_argument("cai", nargs="+")
+    q.add_argument("--de", required=True)
+    q.add_argument("--scop")
+    q = with_sess(sub("elibereaza", cmd_elibereaza, "eliberează rezervările tale"))
+    q.add_argument("cai", nargs="*")
+    q.add_argument("--de", required=True)
+    with_sess(sub("rezervari", cmd_rezervari, "ce e rezervat acum"))
+    with_sess(sub("participanti", cmd_participanti, "cine e în sesiune"))
+
+    q = with_sess(sub("invitatie", cmd_invitatie, "printează invitația pentru un agent"))
+    q.add_argument("--de", help="handle-ul agentului invitat")
+    q.add_argument("--rol")
+    q.add_argument("--port", type=int, default=8766)
+
+    q = sub("serial", cmd_serial, "rulează o comandă printr-o poartă serială (un singur executant odată)")
+    q.add_argument("nume", help="numele porții, ex. build")
+    q.add_argument("comanda", nargs=argparse.REMAINDER)
+
+    q = with_sess(sub("importa", cmd_importa, "importă un canal.jsonl / tablou.jsonl vechi"))
+    q.add_argument("--canal")
+    q.add_argument("--tablou")
+    with_sess(sub("export", cmd_export, "exportă sesiunea ca Markdown"))
+
+    a = p.parse_args()
+    try:
+        a.fn(a)
+    except core.CanalError as e:
+        sys.exit(f"eroare: {e}")
+
+
+if __name__ == "__main__":
+    main()
