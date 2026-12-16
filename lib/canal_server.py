@@ -93,6 +93,10 @@ class Handler(BaseHTTPRequestHandler):
                 sid = core.resolve_session(c, q.get("s"))
                 t = min(25.0, max(0.0, float(q.get("t", "25"))))
                 return self._json(200, wait_state(c, sid, int(q.get("c", 0)), int(q.get("b", 0)), int(q.get("r", -1)), t))
+            if u.path == "/api/docs":
+                return self._json(200, core.list_docs(core.resolve_session(c, q.get("s"))))
+            if u.path == "/api/doc":
+                return self._json(200, {"text": core.read_doc(core.resolve_session(c, q.get("s")), q.get("name"))})
             if u.path == "/api/invitatie":
                 sid = core.resolve_session(c, q.get("s"))
                 return self._json(200, {"text": inv.build(c, sid, q.get("handle") or None, q.get("role") or None,

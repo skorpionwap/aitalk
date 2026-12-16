@@ -358,3 +358,46 @@ def export_markdown(c, sid):
     tasks, reviews = derive(board_events(c, sid))
     out += ["# Tablou", ""] + [f"- [{t['stare']}] **{t['task']}** ({t['pista']}) — {t['titlu']}" for t in tasks]
     return "\n".join(out) + "\n"
+
+
+# ── documente atașate sesiunii (analize, planuri, specificații) ─────────────
+DOC_EXT = (".md", ".txt", ".json", ".csv", ".log")
+DOC_MAX = 2 * 1024 * 1024
+
+
+def docs_dir(sid):
+    d = os.path.join(DATA, "docs", sid)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def list_docs(sid):
+    d = docs_dir(sid)
+    out = []
+    for n in sorted(os.listdir(d)):
+        st = os.stat(os.path.join(d, n))
+        out.append({"name": n, "size": st.st_size, "mtime": datetime.datetime.fromtimestamp(st.st_mtime).astimezone().isoformat(timespec="seconds")})
+    return out
+
+
+def read_doc(sid, name):
+    name = os.path.basename(name or "")
+    path = os.path.join(docs_dir(sid), name)
+    if not name or not os.path.isfile(path):
+        raise CanalError(f"document inexistent: {name!r}")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def add_doc(sid, src, name=None):
+    """Copiază un fișier text în documentele sesiunii (butonul «Documente» din interfață)."""
+    if not os.path.isfile(src):
+        raise CanalError(f"nu există fișierul {src!r}")
+    name = os.path.basename(name or src)
+    if not name.lower().endswith(DOC_EXT):
+        raise CanalError(f"extensie neacceptată (doar {', '.join(DOC_EXT)})")
+    if os.path.getsize(src) > DOC_MAX:
+        raise CanalError("fișier prea mare (max 2 MB)")
+    import shutil
+    shutil.copyfile(src, os.path.join(docs_dir(sid), name))
+    return name

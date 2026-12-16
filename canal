@@ -227,6 +227,17 @@ def cmd_importa(a):
     print(f"ok: {nm} mesaje, {nb} evenimente de tablou importate")
 
 
+def cmd_doc(a):
+    c = core.connect()
+    sid = sess(c, a)
+    if not a.cai:
+        for d in core.list_docs(sid):
+            print(f"{d['name']:40} {d['size']:>8} B  {d['mtime']}")
+        return
+    for f in a.cai:
+        print("ok:", core.add_doc(sid, f))
+
+
 def cmd_export(a):
     c = core.connect()
     sys.stdout.write(core.export_markdown(c, sess(c, a)))
@@ -291,6 +302,9 @@ def main():
     q.add_argument("--despre")
     q.add_argument("--verdict")
     q.add_argument("--text")
+
+    q = with_sess(sub("doc", cmd_doc, "documente ale sesiunii (se văd în fila «Documente»); fără argumente = listă"))
+    q.add_argument("cai", nargs="*", help="fișiere text de atașat (.md .txt .json .csv .log)")
 
     q = with_sess(sub("rezerva", cmd_rezerva, "rezervă fișiere înainte să le editezi"))
     q.add_argument("cai", nargs="+")

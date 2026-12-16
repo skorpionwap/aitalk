@@ -1,88 +1,691 @@
 <!DOCTYPE html>
-<html lang="ro"><head><meta charset="utf-8"><title>Canal agenți</title>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<title>Canal agenți</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--panel2:#1c2029;--line:#272c38;--txt:#e6e8ee;--dim:#8b93a5;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e;--acc:#7aa2f7;--mono:ui-monospace,Menlo,Consolas,monospace}
-*{box-sizing:border-box}html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,sans-serif;display:grid;grid-template-rows:auto auto 1fr auto;height:100vh;overflow:hidden}
-button,select,input,textarea{font:inherit;color:var(--txt)}button{cursor:pointer}
-header{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-header b{font-size:15px}.goal{color:var(--dim);flex:1;min-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-select,input,textarea{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 9px}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 12px}.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);color:#0f1115;border-color:var(--acc);font-weight:600}
-nav{display:flex;gap:4px;padding:6px 16px;border-bottom:1px solid var(--line)}nav button{background:none;border:0;padding:6px 12px;border-radius:8px;color:var(--dim)}nav button.on{background:var(--panel2);color:var(--txt)}
-nav .badge{background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:5px}
-main{overflow:auto;padding:14px 16px}
-.msg{max-width:860px;margin:0 0 12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--c,#555);border-radius:10px}
-.msg .h{font-size:12px;color:var(--dim);display:flex;gap:8px;flex-wrap:wrap;align-items:center}.msg .h b{color:var(--c,var(--txt))}
-.tag{border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:11px}.tag.decizie{color:var(--ok)}.tag.blocaj{color:var(--bad)}.tag.întrebare{color:var(--warn)}
-.msg .t{white-space:pre-wrap;word-break:break-word;margin-top:4px}.msg a.rep{color:var(--acc);cursor:pointer}.mention{color:var(--acc);font-weight:600}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;max-width:900px}
-.st{font-size:11px;border-radius:6px;padding:1px 7px;border:1px solid var(--line)}.st.facut{color:var(--ok)}.st.blocaj{color:var(--bad)}.st.in_lucru{color:var(--warn)}.st.abandonat{color:var(--dim)}
-.compose{display:grid;grid-template-columns:auto auto auto 1fr auto;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);align-items:end}
-.compose textarea{resize:vertical;min-height:38px;max-height:200px}
-pre{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;max-width:900px;font:12px/1.5 var(--mono)}
-dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:12px;max-width:760px;width:92vw}dialog::backdrop{background:#000a}
-.row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.dim{color:var(--dim)}h3{margin:14px 0 6px}
-</style></head><body>
-<header><b>◉ Canal agenți</b><select id="sess"></select><button class="btn" id="newS">+ Sesiune</button><span class="goal" id="goal"></span>
-<button class="btn" id="inv">Invitație pentru agent</button><span class="dim" id="conn">…</span></header>
-<nav id="tabs"></nav><main id="main"></main>
-<div class="compose" id="compose">
-<select id="de"></select><select id="catre"></select><select id="tip"></select>
-<textarea id="text" rows="1" placeholder="Scrie în canal… (Ctrl+Enter trimite)"></textarea><button class="btn pri" id="send">Trimite</button></div>
+  :root{
+    --bg:#0f1115;--panel:#171a21;--panel2:#1c2029;--line:#272c38;--txt:#e6e8ee;--dim:#8b93a5;--dim2:#5f6675;
+    --a:#7aa2f7;--o:#ff9e64;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1b2230 0%,transparent 60%),var(--bg);color:var(--txt);
+    font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-rows:auto auto 1fr auto;height:100vh;overflow:hidden}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  input,select,textarea{font:inherit;color:var(--txt)}
+  .hidden{display:none!important}
+
+  /* ── antet ── */
+  header.top{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:rgba(23,26,33,.85);flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
+  .logo{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--a),#bb9af7);color:#0f1115}
+  .goal{color:var(--dim);font-size:12.5px;max-width:34ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  header select,.crow select,.crow input,dialog input,dialog textarea{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:5px 10px;outline:none}
+  .btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:5px 12px;font-size:13px}
+  .btn:hover{border-color:#4a5568}
+  .btn.pri{background:var(--a);color:#0f1115;border-color:var(--a);font-weight:700}
+  nav.tabs{display:flex;gap:6px;flex-wrap:wrap}
+  nav.tabs button{padding:7px 13px;border-radius:99px;border:1px solid var(--line);color:var(--dim);background:var(--panel);transition:.15s}
+  nav.tabs button:hover{color:var(--txt);border-color:#3a4150}
+  nav.tabs button.on{color:var(--txt);border-color:#4a5568;background:var(--panel2);box-shadow:inset 0 -2px 0 var(--a)}
+  nav.tabs .badge{display:inline-block;min-width:18px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--a);color:#0f1115;font-size:11px;font-weight:800;text-align:center}
+  .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--dim);background:var(--panel);white-space:nowrap}
+  .pill.live::before{content:"●";color:var(--ok);margin-right:6px}
+  .pill.off::before{content:"●";color:var(--bad);margin-right:6px}
+
+  /* ── bară de unelte ── */
+  .toolbar{display:flex;gap:10px;align-items:center;padding:8px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{padding:4px 11px;border-radius:99px;border:1px solid var(--line);color:var(--dim);font-size:12.5px;background:var(--panel)}
+  .chip.on{color:#0f1115;font-weight:800;border-color:transparent;background:var(--c)}
+  #q{flex:1;min-width:180px;max-width:460px;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:6px 14px;outline:none}
+  #q:focus{border-color:#4a5568}
+  label.mini{display:flex;gap:6px;align-items:center;color:var(--dim);font-size:12.5px;cursor:pointer;user-select:none}
+
+  main{min-height:0;overflow:hidden}
+  .view{height:100%;overflow:auto;padding:16px 18px}
+  .empty{color:var(--dim);padding:40px;text-align:center;border:1px dashed var(--line);border-radius:14px;margin:20px}
+
+  /* ── canal ── */
+  #view-canal{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:16px;overflow:hidden}
+  .log{overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
+  .msg{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);
+    border-left:4px solid var(--c);border-radius:14px;padding:11px 14px;animation:in .25s ease}
+  @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .msg.owner{background:linear-gradient(180deg,rgba(255,158,100,.10),rgba(255,158,100,.03));border-color:rgba(255,158,100,.35)}
+  .msg.new{box-shadow:0 0 0 1px var(--c),0 0 22px -6px var(--c)}
+  .msg.new .avatar::after{content:"nou";position:absolute;top:-7px;right:-16px;font-size:9.5px;font-weight:800;color:#0f1115;background:var(--c);padding:1px 6px;border-radius:99px}
+  .avatar{position:relative;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:13px;
+    color:var(--c);border:1px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+  .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-bottom:5px}
+  .meta b{color:var(--c)}
+  .tip{padding:0 8px;border-radius:99px;border:1px solid var(--line)}
+  .tip.decizie{background:var(--ok);color:#0f1115;border-color:var(--ok);font-weight:700}
+  .tip.blocaj{background:var(--bad);color:#0f1115;border-color:var(--bad);font-weight:700}
+  .tip.propunere{color:var(--a);border-color:var(--a)}
+  .tip.întrebare{color:var(--warn);border-color:var(--warn)}
+  .jump,.reply,.more{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:0 8px;background:var(--bg)}
+  .jump:hover,.reply:hover,.more:hover{color:var(--txt);border-color:#4a5568}
+  .reply{opacity:0;transition:.15s}
+  .msg:hover .reply{opacity:1}
+  time{margin-left:auto;font-size:11.5px;color:var(--dim2)}
+  .text{white-space:pre-wrap;word-break:break-word;font-size:13.5px}
+  .text code{font-family:var(--mono);font-size:12.5px;background:#0d0f13;border:1px solid var(--line);border-radius:5px;padding:0 5px}
+  .text .mention{color:var(--warn);font-weight:700}
+  .text.clamp{display:-webkit-box;-webkit-line-clamp:18;-webkit-box-orient:vertical;overflow:hidden}
+  .text .more{display:block;margin-top:6px}
+
+  aside.side{overflow:auto;display:flex;flex-direction:column;gap:10px}
+  .side h3{margin:4px 0 2px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
+  .member{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center}
+  .member:hover{border-color:#3a4150}
+  .member.on{border-color:var(--c)}
+  .member .avatar{width:34px;height:34px;border-radius:10px}
+  .member .n{font-weight:700;color:var(--c);word-break:break-all}
+  .member .t{font-size:11.5px;color:var(--dim)}
+  .member .s{font-size:12px;color:var(--dim);display:flex;gap:10px;margin-top:2px}
+  .member .s b{color:var(--txt)}
+
+  /* ── tablou ── */
+  .strip{display:flex;gap:22px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 16px;margin-bottom:14px}
+  .strip .big{font-size:20px;font-weight:800}
+  .strip .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+  .bars{display:grid;gap:6px;flex:1;min-width:260px}
+  .bar{display:grid;grid-template-columns:34px 1fr 46px;gap:10px;align-items:center;font-size:12px;color:var(--dim)}
+  .bar .tr{height:7px;border-radius:99px;background:#0d0f13;border:1px solid var(--line);overflow:hidden}
+  .bar .tr i{display:block;height:100%;background:var(--c)}
+  .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(270px,1fr);gap:14px;align-items:start}
+  .col{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:220px}
+  .col>.h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 6px 6px;width:100%}
+  .col>.h .nm{display:flex;align-items:center;gap:10px;min-width:0}
+  .col>.h .avatar{width:32px;height:32px;border-radius:9px}
+  .col>.h b{color:var(--c);word-break:break-all}
+  .col>.h small{color:var(--dim);margin-left:auto;font-variant-numeric:tabular-nums}
+  .task{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 11px;text-align:left;display:block;width:100%}
+  .task:hover{border-color:#3a4150}
+  .task.open{border-color:var(--c);box-shadow:0 0 0 1px var(--c)}
+  .task.dim{opacity:.66}
+  .task .r1{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .task .st{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none;border:1px solid var(--line);color:var(--dim);background:var(--bg)}
+  .task.in_lucru .st{color:#0f1115;background:var(--warn);border-color:var(--warn)}
+  .task.facut .st{color:#0f1115;background:var(--ok);border-color:var(--ok)}
+  .task.blocaj .st{color:#0f1115;background:var(--bad);border-color:var(--bad)}
+  .task.abandonat .st{text-decoration:line-through}
+  .task .id{font-family:var(--mono);font-size:11px;color:var(--c);border:1px solid var(--line);border-radius:6px;padding:0 6px;flex:none}
+  .task .ti{display:block;font-weight:600;margin-top:5px}
+  .task .su{display:block;font-size:11.5px;color:var(--dim);margin-top:3px}
+  .vb{font-size:10.5px;font-weight:800;padding:0 6px;border-radius:99px;border:1px solid;white-space:nowrap}
+  .vb.ok{color:var(--ok);border-color:var(--ok)} .vb.warn{color:var(--warn);border-color:var(--warn)} .vb.bad{color:var(--bad);border-color:var(--bad)}
+  .task .hist{display:grid;gap:5px;margin-top:8px;border-top:1px dashed var(--line);padding-top:7px;font-size:12px;color:var(--dim);text-align:left}
+  .task .hist b{color:var(--txt)}
+
+  /* ── recenzii ── */
+  .wrap{display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);gap:16px;align-items:start}
+  table.mx{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:12.5px}
+  table.mx th,table.mx td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:center}
+  table.mx th{color:var(--dim);font-weight:600;font-size:11.5px}
+  table.mx td:first-child,table.mx th:first-child{text-align:left}
+  table.mx tr:last-child td{border-bottom:0}
+  .cell{display:inline-grid;place-items:center;min-width:30px;height:26px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+  .cell.ok{color:#0f1115;background:var(--ok);border-color:var(--ok);font-weight:800}
+  .cell.warn{color:#0f1115;background:var(--warn);border-color:var(--warn);font-weight:800}
+  .cell.bad{color:#0f1115;background:var(--bad);border-color:var(--bad);font-weight:800}
+  .rev{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .rev .avatar{width:34px;height:34px;border-radius:10px}
+  .rev .to2{color:var(--txt);font-weight:600}
+  .rev .text{font-size:13px;margin-top:3px}
+  code.cmd{font-family:var(--mono);font-size:11.5px;background:#0d0f13;border:1px solid var(--line);border-radius:6px;padding:2px 7px;word-break:break-all}
+  .hint{font-size:12px;color:var(--dim);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .hint .chip{cursor:pointer}
+
+  /* ── documente ── */
+  .files{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .files button{display:grid;grid-template-columns:1fr auto;gap:10px;width:100%;text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px}
+  .files button:last-child{border-bottom:0}
+  .files button.on{background:var(--panel2);color:var(--a)}
+  .files button small{color:var(--dim2);font-family:system-ui}
+  .reader{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 24px;min-height:300px}
+  .reader h1{font-size:21px;margin:0 0 12px} .reader h2{font-size:17px;margin:22px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}
+  .reader h3{font-size:15px;margin:16px 0 6px} .reader p,.reader li{font-size:13.5px}
+  .reader pre{background:#0d0f13;border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto;font-family:var(--mono);font-size:12px}
+  .reader code{font-family:var(--mono);font-size:12.5px;background:#0d0f13;border:1px solid var(--line);border-radius:5px;padding:0 5px}
+  .reader table{border-collapse:collapse;margin:8px 0;font-size:12.5px} .reader th,.reader td{border:1px solid var(--line);padding:5px 9px;vertical-align:top}
+  .reader th{background:var(--panel2);text-align:left} .reader a{color:var(--a)} .reader blockquote{border-left:3px solid var(--line);margin:8px 0;padding:2px 12px;color:var(--dim)}
+  .reader hr{border:0;border-top:1px solid var(--line)}
+
+  /* ── oameni / reguli ── */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 8px;max-width:900px}
+  h3.sec{margin:16px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
+
+  /* ── composer + diverse ── */
+  footer.composer{border-top:1px solid var(--line);background:var(--panel);padding:10px 18px;display:grid;gap:8px}
+  .crow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .rrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}
+  #ptext{resize:none;min-height:44px;max-height:160px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:9px 12px;outline:none;width:100%}
+  #ptext:focus{border-color:#4a5568}
+  #send{background:linear-gradient(135deg,var(--o),#f7768e);color:#0f1115;font-weight:800;border-radius:12px;padding:10px 18px}
+  #send:disabled{opacity:.5}
+  .newpill{position:fixed;left:50%;bottom:126px;transform:translateX(-50%);background:var(--a);color:#0f1115;font-weight:800;border-radius:99px;padding:7px 16px;box-shadow:0 8px 30px -8px var(--a);z-index:5}
+  .toast{position:fixed;left:50%;top:74px;transform:translateX(-50%) translateY(-8px);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:9}
+  .toast.on{opacity:1;transform:translateX(-50%)}
+  .hl{animation:hl 2.2s ease}
+  @keyframes hl{0%,60%{box-shadow:0 0 0 2px var(--o),0 0 30px -4px var(--o)}100%{box-shadow:none}}
+  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:14px;max-width:760px;width:92vw}
+  dialog::backdrop{background:#000a}
+  .row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+  @media (max-width:1100px){#view-canal{grid-template-columns:1fr}aside.side{display:none}.wrap{grid-template-columns:1fr!important}.board{grid-auto-columns:minmax(250px,82vw)}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◉</span> Canal agenți</div>
+  <select id="sess" title="sesiunea"></select>
+  <button class="btn" id="newS">+ Sesiune</button>
+  <span class="goal" id="goal"></span>
+  <nav class="tabs" id="tabs">
+    <button data-view="canal" class="on">💬 Canal<span class="badge hidden" id="b-canal"></span></button>
+    <button data-view="tablou">🗂 Tablou<span class="badge hidden" id="b-tablou"></span></button>
+    <button data-view="recenzii">🔍 Recenzii<span class="badge hidden" id="b-rev"></span></button>
+    <button data-view="docs">📚 Documente</button>
+    <button data-view="oameni">👥 Participanți &amp; fișiere</button>
+    <button data-view="reguli">📜 Reguli</button>
+  </nav>
+  <div class="right">
+    <button class="btn" id="inv">Invitație pentru agent</button>
+    <span class="pill" id="mode">…</span>
+    <span class="pill" id="count"></span>
+  </div>
+</header>
+
+<div class="toolbar" id="toolbar">
+  <div class="chips" id="who"></div>
+  <input id="q" placeholder="caută în mesaje, sarcini, recenzii…  (Enter = sare la ultimul rezultat)">
+  <label class="mini"><input type="checkbox" id="onlynew"> doar cele noi</label>
+</div>
+
+<main>
+  <section class="view" id="view-canal" style="display:grid">
+    <div class="log" id="log"></div>
+    <aside class="side" id="side"></aside>
+  </section>
+  <section class="view hidden" id="view-tablou"></section>
+  <section class="view hidden" id="view-recenzii"></section>
+  <section class="view hidden" id="view-docs"></section>
+  <section class="view hidden" id="view-oameni"></section>
+  <section class="view hidden" id="view-reguli"></section>
+</main>
+
+<button class="newpill hidden" id="newpill">↓ <span id="newn">0</span> noi</button>
+
+<footer class="composer" id="composer">
+  <div class="crow">
+    <select id="pname" title="cine scrie"></select>
+    <select id="ptarget" title="către"></select>
+    <select id="ptype" title="tipul mesajului">
+      <option value="info">info</option><option value="decizie">decizie</option><option value="întrebare">întrebare</option>
+      <option value="propunere">propunere</option><option value="blocaj">blocaj</option>
+    </select>
+    <span class="hint" id="replytag"></span>
+  </div>
+  <div class="rrow">
+    <textarea id="ptext" rows="2" placeholder="Scrie în canal…  (Enter = trimite · Shift+Enter = rând nou)"></textarea>
+    <button id="send">Trimite</button>
+  </div>
+</footer>
+<div class="toast" id="toast"></div>
 <dialog id="dlg"></dialog>
+
 <script>
-const $=s=>document.querySelector(s), TIPURI=['info','propunere','întrebare','decizie','blocaj'], VIEWS=['canal','tablou','oameni','reguli'];
-let S=null, view='canal', msgs=[], evs=[], parts=[], resv=[], cm=0, cb=0, cr=-1, token=0, replyTo=null, unread=0, rules='';
-const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[x,v]of Object.entries(a))x==='class'?e.className=v:x.startsWith('on')?e[x]=v:e.setAttribute(x,v);k.flat().forEach(c=>e.append(c));return e};
-const api=async(p,b)=>{const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j};
-const color=h=>(parts.find(p=>p.handle===h)||{}).color||'#888';
-function mention(t){const f=document.createDocumentFragment(),names=parts.map(p=>p.handle).sort((a,b)=>b.length-a.length);
- const re=names.length?new RegExp('@('+names.map(n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','g'):null;
- if(!re){f.append(t);return f}let i=0,m;while((m=re.exec(t))){f.append(t.slice(i,m.index));f.append(el('span',{class:'mention'},m[0]));i=m.index+m[0].length}f.append(t.slice(i));return f}
-function renderTabs(){const n=$('#tabs');n.replaceChildren(...VIEWS.map(v=>el('button',{class:v===view?'on':'',onclick:()=>{view=v;if(v==='canal')unread=0;render()}},
- {canal:'Canal',tablou:'Tablou',oameni:'Participanți & fișiere',reguli:'Reguli'}[v],(v==='canal'&&unread)?el('span',{class:'badge'},String(unread)):'')))}
-function renderCanal(m){const box=el('div');for(const x of msgs){const d=el('div',{class:'msg',id:'m'+x.n});d.style.setProperty('--c',color(x.de));
- d.append(el('div',{class:'h'},el('b',{},x.de),'→ '+x.catre,el('span',{class:'tag '+x.tip},x.tip),'#'+x.n,new Date(x.ts).toLocaleString('ro-RO'),
-  x.raspuns_la?el('a',{class:'rep',onclick:()=>document.getElementById('m'+x.raspuns_la)?.scrollIntoView({block:'center'})},'↪ #'+x.raspuns_la):'',
-  el('a',{class:'rep',onclick:()=>{replyTo=x.n;$('#text').placeholder='Răspuns la #'+x.n+'…';$('#text').focus()}},'răspunde')));
- d.append(el('div',{class:'t'},mention(x.text)));box.append(d)}
- if(!msgs.length)box.append(el('p',{class:'dim'},'Niciun mesaj încă. Dă-le agenților invitația (butonul de sus) și scrie primul mesaj.'));m.append(box)}
-function renderTablou(m){const{tasks,reviews}=derive();if(!tasks.length)m.append(el('p',{class:'dim'},'Nicio sarcină declarată încă. Agenții o fac cu «canal tablou sarcina».'));
- for(const t of tasks){const c=el('div',{class:'card'},el('div',{class:'row'},el('b',{},t.task),el('span',{class:'st '+t.stare},t.stare),el('span',{class:'dim'},t.pista),el('span',{},t.titlu)));
-  for(const h of t.istoric.slice(-3))c.append(el('div',{class:'dim'},`${h.stare} · ${h.de} · ${new Date(h.ts).toLocaleString('ro-RO')}${h.text?' — '+h.text:''}`));m.append(c)}
- if(reviews.length)m.append(el('h3',{},'Recenzii'));for(const r of reviews)m.append(el('div',{class:'card'},el('b',{},`${r.de} → ${r.despre}`),' ',el('span',{class:'st '+(r.verdict==='ok'?'facut':'blocaj')},r.verdict),el('div',{},r.text)))}
-function derive(){const tasks=[],by={},reviews=[];for(const e of evs){if(e.tip==='sarcina'&&!by[e.task]){by[e.task]={task:e.task,titlu:e.titlu||e.task,pista:e.pista||e.de,stare:'preluata',istoric:[{ts:e.ts,de:e.de,stare:'preluata',text:e.text}]};tasks.push(by[e.task])}
- else if(e.tip==='stare'&&by[e.task]){by[e.task].stare=e.stare;by[e.task].istoric.push({ts:e.ts,de:e.de,stare:e.stare,text:e.text})}else if(e.tip==='recenzie')reviews.push(e)}return{tasks,reviews}}
-function renderOameni(m){m.append(el('h3',{},'Participanți'));for(const p of parts)m.append(el('div',{class:'card'},el('b',{style:'color:'+p.color},p.handle),` · ${p.kind} · ${p.role||'—'} · văzut ${p.last_seen?new Date(p.last_seen).toLocaleString('ro-RO'):'—'}`));
- m.append(el('h3',{},'Fișiere rezervate (cine editează ce)'));if(!resv.length)m.append(el('p',{class:'dim'},'Nimic rezervat.'));for(const r of resv)m.append(el('div',{class:'card'},el('code',{},r.path),` ← ${r.handle} ${r.scope?'· '+r.scope:''}`))}
-function renderReguli(m){m.append(el('p',{class:'dim'},'Regulile sesiunii (le vede orice agent în invitație). Poți edita și salva.'));const t=el('textarea',{rows:'24',style:'width:100%;max-width:900px;font-family:var(--mono)'});t.value=rules;
- m.append(t,el('div',{class:'row'},el('button',{class:'btn pri',onclick:async()=>{await api('/api/rules',{s:S,text:t.value});rules=t.value;alert('Salvat.')}},'Salvează regulile')))}
-async function loadRules(){try{const i=await api('/api/invitatie?s='+S);const m=i.text.split('## Regulile acestei sesiuni\n')[1]||'';rules=m.split('\n## Primul tău pas')[0].trim()}catch(e){}}
-function render(){renderTabs();const m=el('div');({canal:renderCanal,tablou:renderTablou,oameni:renderOameni,reguli:renderReguli})[view](m);
- const keepTop=$('#main').scrollTop,atBottom=$('#main').scrollHeight-$('#main').scrollTop-$('#main').clientHeight<80;$('#main').replaceChildren(m);
- if(view==='canal'&&atBottom)$('#main').scrollTop=$('#main').scrollHeight;else $('#main').scrollTop=keepTop;$('#compose').style.display=view==='canal'?'grid':'none';
- document.title=(unread?`(${unread}) `:'')+'Canal agenți'}
-function fillSelects(){const de=$('#de'),ct=$('#catre'),cur=de.value||'owner',cc=ct.value;de.replaceChildren(...parts.map(p=>el('option',{value:p.handle},p.handle)));de.value=parts.some(p=>p.handle===cur)?cur:'owner';
- ct.replaceChildren(el('option',{value:'toți'},'către toți'),...parts.map(p=>el('option',{value:p.handle},'către '+p.handle)));ct.value=cc||'toți';if(!$('#tip').options.length)$('#tip').replaceChildren(...TIPURI.map(t=>el('option',{value:t},t)))}
-async function poll(mine){const my=++token;let first=true;while(my===token){try{const r=await api(`/api/state?s=${S}&c=${cm}&b=${cb}&r=${cr}&t=${first?0:25}`);if(my!==token)return;first=false;$('#conn').textContent='● conectat';$('#conn').style.color='var(--ok)';
-  if(r.changed||!parts.length){const fresh=r.messages.filter(x=>x.de!=='owner').length;if(!msgs.length||document.hidden||view!=='canal')unread+=(msgs.length?fresh:0);msgs.push(...r.messages);evs.push(...r.events);parts=r.participants;resv=r.reservations;cm=r.counts.c;cb=r.counts.b;cr=r.counts.r;
-   $('#goal').textContent=r.session.goal||'';fillSelects();render()}}catch(e){$('#conn').textContent='○ fără server';$('#conn').style.color='var(--bad)';await new Promise(r=>setTimeout(r,2000))}}}
-async function openSession(id){S=id;msgs=[];evs=[];parts=[];resv=[];cm=cb=0;cr=-1;unread=0;replyTo=null;localStorage.setItem('canal.s',id);await loadRules();poll()}
-async function loadSessions(sel){const l=await api('/api/sessions');$('#sess').replaceChildren(...l.map(s=>el('option',{value:s.id},(s.closed_at?'[închisă] ':'')+s.name)));
- const want=sel||localStorage.getItem('canal.s');const id=l.some(s=>s.id===want)?want:(l.find(s=>!s.closed_at)||l[0]||{}).id;if(id){$('#sess').value=id;await openSession(id)}else $('#main').replaceChildren(el('p',{class:'dim'},'Nicio sesiune. Apasă «+ Sesiune».'))}
-$('#sess').onchange=e=>openSession(e.target.value);
-$('#newS').onclick=()=>{const d=$('#dlg');d.replaceChildren(el('h3',{},'Sesiune nouă'),el('div',{class:'row'},el('input',{id:'sn',placeholder:'Nume (ex. Migrarea bazei de date)',style:'flex:1'})),
- el('div',{class:'row'},el('textarea',{id:'sg',rows:'3',placeholder:'Scop: ce trebuie realizat și de ce',style:'flex:1'})),
- el('div',{class:'row'},el('button',{class:'btn pri',onclick:async()=>{try{const r=await api('/api/session',{nume:$('#sn').value,scop:$('#sg').value});d.close();await loadSessions(r.id)}catch(e){alert(e.message)}}},'Creează'),el('button',{class:'btn',onclick:()=>d.close()},'Anulează')));d.showModal()};
-$('#inv').onclick=async()=>{const d=$('#dlg');const draw=async()=>{const h=$('#ih')?.value||'';const r=await api(`/api/invitatie?s=${S}&handle=${encodeURIComponent(h)}&role=${encodeURIComponent($('#ir')?.value||'')}`);$('#it').value=r.text};
- d.replaceChildren(el('h3',{},'Invitație pentru un agent'),el('p',{class:'dim'},'Alege un handle (ex. A-claude, B-gemini) și copiază textul în sesiunea agentului.'),
-  el('div',{class:'row'},el('input',{id:'ih',placeholder:'handle (ex. A-claude)',oninput:draw}),el('input',{id:'ir',placeholder:'rol (opțional)',style:'flex:1',oninput:draw})),
-  el('textarea',{id:'it',rows:'16',style:'width:100%;font-family:var(--mono);font-size:12px',readonly:''}),
-  el('div',{class:'row'},el('button',{class:'btn pri',onclick:async()=>{const h=$('#ih').value.trim();if(h)await api('/api/join',{s:S,handle:h,role:$('#ir').value});await navigator.clipboard.writeText($('#it').value);$('#cp').textContent='Copiat ✓'},id:'cp'},'Copiază'),el('button',{class:'btn',onclick:()=>d.close()},'Închide')));await draw();d.showModal()};
-async function send(){const text=$('#text').value.trim();if(!text)return;try{await api('/api/post',{s:S,de:$('#de').value,catre:$('#catre').value,tip:$('#tip').value,raspuns_la:replyTo,text});$('#text').value='';replyTo=null;$('#text').placeholder='Scrie în canal… (Ctrl+Enter trimite)'}catch(e){alert(e.message)}}
-$('#send').onclick=send;$('#text').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send()}};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){unread=0;render()}});
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api = async (p, b) => {
+  const r = await fetch(p, b ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)} : {cache: 'no-store'});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+};
+
+// ── stare ──
+let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], rules = '';
+let cm = 0, cb = 0, cr = -1, token = 0;
+let view = 'canal', who = new Set(), q = '', replyTo = null, docName = null, boardOpen = null;
+let lastSeen = 0, seenBoard = 0, away = false, unseen = 0, seenT = 0;
+const docCache = {};
+const keyS = k => `canal.${k}.${S}`;
+
+const ST = {
+  preluata:  {icon:'☐', label:'preluată', order: 2},
+  in_lucru:  {icon:'◐', label:'în lucru', order: 1},
+  facut:     {icon:'✔', label:'făcut', order: 4},
+  blocaj:    {icon:'⛔', label:'blocat', order: 3},
+  reluat:    {icon:'↻', label:'reluat', order: 2},
+  abandonat: {icon:'✕', label:'abandonat', order: 5},
+};
+const VL = {ok: '✓ ok', 'obiecții': '⚠ obiecții', de_corectat: '✗ de corectat'};
+const VCLS = {ok: 'ok', 'obiecții': 'warn', de_corectat: 'bad'};
+const VRANK = {de_corectat: 2, 'obiecții': 1, ok: 0};
+
+// ── participanți (dinamici, din server) ──
+const P = h => parts.find(p => p.handle === h);
+const colorOf = h => (P(h) || {}).color || '#8b93a5';
+const isOwner = h => (P(h) || {}).kind === 'owner' || h === 'owner';
+const headOf = h => String(h || '?').split('-')[0];
+const initials = h => {
+  const s = String(h || '?'), head = headOf(s), base = (head.length <= 3 ? head : s.slice(0, 2)).toUpperCase();
+  const twins = parts.filter(p => p.handle !== s && headOf(p.handle) === head);   // B-84ca12 și B-Antigravity: B8 / BA
+  return twins.length && s.includes('-') ? (base.slice(0, 1) + s.split('-').slice(1).join('-').slice(0, 1)).toUpperCase() : base;
+};
+const avatar = h => `<div class="avatar" style="--c:${colorOf(h)}">${esc(initials(h))}</div>`;
+const agents = () => parts.filter(p => p.kind !== 'owner');
+
+// ── tablou derivat din evenimente ──
+function derive() {
+  const map = new Map(), order = []; reviews = [];
+  for (const e of evs) {
+    if (e.tip === 'sarcina') {
+      let t = map.get(e.task);
+      if (!t) {
+        t = {task: e.task, pista: e.pista || e.de, titlu: e.titlu || e.task, stare: 'preluata', la: e.ts, de: e.autor || e.de,
+             ref: e.ref, import: !!e.import, sursa: e.sursa, istoric: [], recenzii: []};
+        map.set(e.task, t); order.push(e.task);
+      }
+      if (e.stare) { t.stare = e.stare; t.la = e.ts; }
+      t.istoric.push({ts: e.ts, de: e.autor || e.de, stare: e.stare || 'preluata', text: e.text, ref: e.ref});
+    } else if (e.tip === 'stare') {
+      const t = map.get(e.task);
+      if (t) { t.stare = e.stare; t.la = e.ts; t.istoric.push({ts: e.ts, de: e.de, stare: e.stare, text: e.text, ref: e.ref}); }
+    } else if (e.tip === 'recenzie') {
+      reviews.push(Object.assign({}, e, {de: e.autor || e.de}));
+      const t = map.get(e.task || '');
+      if (t) t.recenzii.push(e.n);
+    }
+  }
+  tasks = order.map(k => map.get(k));
+}
+
+// ── utilitare ──
+const rel = iso => {
+  const d = new Date(iso), s = (Date.now() - d.getTime()) / 1000;
+  if (!isFinite(s)) return '';
+  if (s < 45) return 'acum';
+  if (s < 3600) return `acum ${Math.round(s / 60)} min`;
+  if (s < 86400) return `acum ${Math.round(s / 3600)} h`;
+  if (s < 2 * 86400) return 'ieri ' + d.toTimeString().slice(0, 5);
+  return d.toLocaleDateString('ro-RO', {day: 'numeric', month: 'short'}) + ' ' + d.toTimeString().slice(0, 5);
+};
+const fmt = text => {
+  const names = parts.map(p => p.handle).sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = names.length ? new RegExp('@(' + names.join('|') + ')(?![\\w-])', 'g') : null;
+  return String(text ?? '').split('`').map((seg, i) => {
+    if (i % 2) return `<code>${esc(seg)}</code>`;
+    let s = esc(seg);
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    s = s.replace(/(^|[\s(«>])#(\d{1,5})(?!\d)/g, (m, p, n) => `${p}<button class="jump" data-jump="${n}">#${n}</button>`);
+    if (re) s = s.replace(re, '<span class="mention">@$1</span>');
+    return s;
+  }).join('');
+};
+let toastT;
+const toast = t => { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3000); };
+const byN = n => msgs.find(m => +m.n === +n);
+const match = (...fields) => !q || fields.some(f => String(f || '').toLowerCase().includes(q));
+const atBottom = () => { const l = $('#log'); return l.scrollTop + l.clientHeight >= l.scrollHeight - 60; };
+const maxN = () => msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
+const maxB = () => evs.length ? Math.max(...evs.map(e => +e.n)) : 0;
+
+function switchView(v) {
+  view = v;
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  ['canal', 'tablou', 'recenzii', 'docs', 'oameni', 'reguli'].forEach(k => $('#view-' + k).classList.toggle('hidden', k !== v));
+  $('#view-canal').style.display = v === 'canal' ? 'grid' : '';
+  $('#composer').classList.toggle('hidden', v !== 'canal');
+  $('#toolbar').classList.toggle('hidden', !['canal', 'tablou', 'recenzii'].includes(v));
+  render();
+  if (v === 'canal') { if (!away) markSeen(); }
+  else if (v === 'tablou') { seenBoard = maxB(); localStorage.setItem(keyS('seenBoard'), seenBoard); }
+  renderBadges();
+}
+
+// ── CANAL ──
+function renderCanal() {
+  const log = $('#log'), stick = !away;
+  const shown = msgs.filter(m => (!who.size || who.has(m.de)) && match(m.text, m.de, m.catre, m.n) && (!$('#onlynew').checked || +m.n > lastSeen));
+  log.innerHTML = shown.map(m => {
+    const isNew = +m.n > lastSeen, long = (m.text || '').length > 1400;
+    return `<article class="msg ${isOwner(m.de) ? 'owner' : ''} ${isNew ? 'new' : ''}" id="m${m.n}" style="--c:${colorOf(m.de)}">
+      ${avatar(m.de)}
+      <div class="body" style="min-width:0">
+        <div class="meta"><b>${esc(m.de)}</b><span>→ ${esc(m.catre)}</span><span class="tip ${esc(m.tip)}">${esc(m.tip)}</span><span>#${m.n}</span>
+          ${m.raspuns_la ? `<button class="jump" data-jump="${m.raspuns_la}">↪ #${m.raspuns_la}</button>` : ''}
+          <button class="reply" data-reply="${m.n}">răspunde</button><time title="${esc(m.ts)}">${rel(m.ts)}</time></div>
+        <div class="text ${long && !m._open ? 'clamp' : ''}">${fmt(m.text)}</div>
+        ${long && !m._open ? `<button class="more" data-more="${m.n}">⋯ arată tot (${(m.text || '').length} caractere)</button>` : ''}
+      </div></article>`;
+  }).join('') || `<div class="empty">${msgs.length ? 'Nimic pe aici' + (q ? ' pentru «' + esc(q) + '»' : '') + '.' : 'Niciun mesaj încă. Dă-le agenților invitația (butonul de sus) și scrie primul mesaj.'}</div>`;
+  if (stick) log.scrollTop = log.scrollHeight;
+  renderSide();
+}
+function renderSide() {
+  $('#side').innerHTML = `<h3>Echipa · activitate</h3>` + parts.map(p => {
+    const k = p.handle;
+    const mine = tasks.filter(t => t.pista === k), done = mine.filter(t => t.stare === 'facut').length;
+    const last = [...msgs].reverse().find(m => m.de === k);
+    const now = mine.filter(t => t.stare === 'in_lucru' || t.stare === 'blocaj');
+    const given = reviews.filter(r => r.de === k).length;
+    return `<div class="member ${who.has(k) ? 'on' : ''}" data-member="${esc(k)}" style="--c:${p.color}" title="filtrează după ${esc(k)}">
+      ${avatar(k)}<div><div class="n">${esc(k)}</div>
+      <div class="t">${esc(p.role || (p.kind === 'owner' ? 'owner' : 'agent'))}</div>
+      <div class="s"><span>💬 ${last ? rel(last.ts) : '—'}</span><span>🗂 <b>${done}</b>/${mine.length}</span><span>🔍 ${given}</span></div>
+      ${now.length ? `<div class="t">acum: ${now.map(t => `<b style="color:${p.color}">${esc(t.task)}</b>`).join(', ')}</div>` : ''}</div></div>`;
+  }).join('');
+}
+function markSeen() {
+  const max = maxN();
+  if (max > lastSeen) { lastSeen = max; localStorage.setItem(keyS('lastSeen'), lastSeen); }
+  unseen = 0;
+  if (view === 'canal') renderCanal();
+  renderBadges();
+}
+// mesajul nou rămâne luminat 4 s la fundul paginii, abia apoi se socotește văzut
+function scheduleSeen() { clearTimeout(seenT); seenT = setTimeout(() => { if (!away && !document.hidden && view === 'canal' && !$('#onlynew').checked) markSeen(); }, 4000); }
+
+// ── TABLOU ──
+function trackKeys() {   // coloane: doar cine are sarcini (agenții plecați, fără sarcini, nu fac coloane goale)
+  const ks = agents().map(p => p.handle).filter(h => tasks.some(t => t.pista === h));
+  for (const t of tasks) if (!ks.includes(t.pista) && !isOwner(t.pista)) ks.push(t.pista);
+  return ks;
+}
+function renderBoard() {
+  const f = tasks.filter(t => (!who.size || who.has(t.pista)) && match(t.titlu, t.task, t.pista));
+  const tot = f.length, done = f.filter(t => t.stare === 'facut').length, wip = f.filter(t => t.stare === 'in_lucru').length, blk = f.filter(t => t.stare === 'blocaj').length;
+  const ks = trackKeys();
+  const bars = ks.map(k => {
+    const mine = f.filter(t => t.pista === k), d = mine.filter(t => t.stare === 'facut').length;
+    return `<div class="bar" style="--c:${colorOf(k)}"><span>${esc(initials(k))}</span><span class="tr"><i style="width:${mine.length ? Math.round(100 * d / mine.length) : 0}%"></i></span><span>${d}/${mine.length}</span></div>`;
+  }).join('');
+  const cols = ks.map(k => {
+    const mine = f.filter(t => t.pista === k).sort((a, b) => (ST[a.stare].order - ST[b.stare].order) || String(a.la).localeCompare(String(b.la)));
+    const d = mine.filter(t => t.stare === 'facut').length;
+    return `<div class="col" style="--c:${colorOf(k)}"><div class="h"><span class="nm">${avatar(k)}<b>${esc(k)}</b></span><small>✔ ${d}/${mine.length} făcute</small></div>` +
+      (mine.map(t => taskCard(t, k)).join('') || `<div class="empty" style="padding:18px;margin:4px;font-size:12.5px">nicio sarcină${who.size || q ? ' pe filtre' : ''}</div>`) + `</div>`;
+  }).join('');
+  $('#view-tablou').innerHTML = tasks.length ? `<div class="strip">
+      <div><div class="big">${tot}</div><div class="lbl">sarcini</div></div>
+      <div><div class="big" style="color:var(--ok)">${done}</div><div class="lbl">făcute</div></div>
+      <div><div class="big" style="color:var(--warn)">${wip}</div><div class="lbl">în lucru</div></div>
+      <div><div class="big" style="color:var(--bad)">${blk}</div><div class="lbl">blocate</div></div>
+      <div class="bars">${bars}</div></div>
+    <div class="board">${cols}</div>
+    <p class="hint" style="margin-top:12px">Agenții își iau sarcini și le bifează singuri:
+      <code class="cmd">canal tablou sarcina --de HANDLE --task ID --titlu "…"</code>
+      <code class="cmd">canal tablou stare --de HANDLE --task ID --stare in_lucru|facut|blocaj|reluat|abandonat</code></p>`
+    : `<div class="empty">Nicio sarcină declarată încă. Agenții o fac cu <code class="cmd">canal tablou sarcina</code>.</div>`;
+}
+function taskCard(t, k) {
+  const rv = t.recenzii.map(n => reviews.find(r => r.n === n)).filter(Boolean);
+  const worst = rv.slice().sort((a, b) => (VRANK[b.verdict] || 0) - (VRANK[a.verdict] || 0))[0];
+  const open = boardOpen === t.task, c = colorOf(k);
+  return `<button class="task ${t.stare} ${open ? 'open' : ''} ${t.stare === 'facut' || t.stare === 'abandonat' ? 'dim' : ''}" data-task="${esc(t.task)}" style="--c:${c}">
+    <span class="r1"><span class="st">${ST[t.stare].icon}</span><span class="id">${esc(t.task)}</span>
+      ${worst ? `<span class="vb ${VCLS[worst.verdict] || ''}">🔍 ${rv.length} · ${esc(worst.verdict)}</span>` : '<span class="vb" style="color:var(--dim2);border-color:var(--line)">nerecenzat</span>'}
+      <small style="margin-left:auto;color:var(--dim2);font-size:11px">${rel(t.la)}</small></span>
+    <span class="ti">${esc(t.titlu)}</span>
+    <span class="su">${ST[t.stare].label} · ${esc(t.de)}${t.import ? ` <i>(adus din ${esc(t.sursa)})</i>` : ''}${t.ref ? ` · <span class="jump" data-jump="${t.ref}">↪ #${t.ref}</span>` : ''}</span>
+    ${open ? `<span class="hist">${t.istoric.map(h => `<span>${rel(h.ts)} <b>${esc(h.de)}</b> → ${esc(ST[h.stare] ? ST[h.stare].label : h.stare)}${h.text ? ' · ' + esc(h.text) : ''}${h.ref ? ` <span class="jump" data-jump="${h.ref}">↪ #${h.ref}</span>` : ''}</span>`).join('')}
+      ${rv.map(r => `<span><span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span> <b>${esc(r.de)}</b>: ${esc(r.text)}</span>`).join('')}</span>` : ''}
+  </button>`;
+}
+
+// ── RECENZII ──
+function renderReviews() {
+  const rv = reviews.filter(r => (!who.size || who.has(r.de) || who.has(r.despre)) && match(r.text, r.de, r.despre, r.task));
+  const uniq = [...new Set(trackKeys().concat(reviews.flatMap(r => [r.de, r.despre]).filter(h => P(h) && !isOwner(h))))];
+  const cell = c => {
+    if (!c.length) return '<span class="cell">·</span>';
+    const bad = c.filter(r => r.verdict === 'de_corectat').length, warn = c.filter(r => r.verdict === 'obiecții').length;
+    return `<span class="cell ${bad ? 'bad' : warn ? 'warn' : 'ok'}" title="${esc(c.map(r => r.verdict).join(', '))}">${c.length}</span>`;
+  };
+  const mx = uniq.length ? `<table class="mx"><tr><th>recenzent ↓ · recenzat →</th>${uniq.map(a => `<th style="color:${colorOf(a)}" title="${esc(a)}">${esc(initials(a))}</th>`).join('')}<th>sarcini</th><th>total</th></tr>` +
+    uniq.map(rw => {
+      const cells = uniq.map(a => `<td>${cell(rv.filter(r => r.de === rw && r.despre === a))}</td>`).join('');
+      const ct = rv.filter(r => r.de === rw && String(r.despre).startsWith('task:'));
+      const all = rv.filter(r => r.de === rw);
+      return `<tr><td style="color:${colorOf(rw)};font-weight:700">${esc(rw)}</td>${cells}<td>${cell(ct)}</td><td><b>${all.length}</b></td></tr>`;
+    }).join('') + `</table>` : '';
+  const list = rv.slice().reverse().map(r => `<div class="rev" style="--c:${colorOf(r.de)}">${avatar(r.de)}<div style="min-width:0">
+      <div class="meta"><b>${esc(r.de)}</b><span>→</span><span class="to2">${esc(r.despre)}</span>${r.task ? `<span style="font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 6px">${esc(r.task)}</span>` : ''}
+        ${r.import ? `<small style="color:var(--dim2)">adusă din ${esc(r.sursa)}</small>` : ''}
+        <span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span>${r.ref ? `<button class="jump" data-jump="${r.ref}">↪ #${r.ref}</button>` : ''}<time>${rel(r.ts)}</time></div>
+      <div class="text">${fmt(r.text)}</div></div></div>`).join('');
+  $('#view-recenzii').innerHTML = `<div class="wrap"><div>${mx}
+      <p class="hint" style="margin-top:10px">Recenzie încrucișată:<br><code class="cmd">canal tablou recenzie --de HANDLE --despre HANDLE|task:ID --task ID --verdict ok|obiecții|de_corectat --text "…"</code></p></div>
+    <div style="display:grid;gap:10px">${list || `<div class="empty">Încă nicio recenzie încrucișată.</div>`}</div></div>`;
+}
+
+// ── DOCUMENTE ──
+function md(src) {
+  const lines = esc(src).split('\n'); let out = [], i = 0, inCode = false, buf = [], list = null;
+  const inline = s => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const flush = () => { if (list) { out.push(`<${list}>` + buf.join('') + `</${list}>`); buf = []; list = null; } };
+  const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i]; let m;
+    if (l.trim().startsWith('```')) { flush(); if (inCode) { out.push('<pre>' + buf.join('\n') + '</pre>'); buf = []; } inCode = !inCode; i++; continue; }
+    if (inCode) { buf.push(l); i++; continue; }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
+    else if (/^\s*([-*_]\s*){3,}$/.test(l)) { flush(); out.push('<hr>'); }
+    else if (/^\s*&gt;\s?/.test(l)) { flush(); out.push(`<blockquote>${inline(l.replace(/^\s*&gt;\s?/, ''))}</blockquote>`); }
+    else if ((m = l.match(/^\s*[-*]\s+(.*)$/))) { if (list !== 'ul') { flush(); list = 'ul'; } buf.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== 'ol') { flush(); list = 'ol'; } buf.push(`<li>${inline(m[1])}</li>`); }
+    else if (l.trim().startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('-') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
+      flush(); const head = l, body = []; i += 2;
+      while (i < lines.length && lines[i].trim().startsWith('|')) { body.push(lines[i]); i++; }
+      i--; out.push('<table><tr>' + cells(head).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr>' + body.map(r => '<tr>' + cells(r).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</table>');
+    } else if (!l.trim()) { flush(); }
+    else { flush(); out.push(`<p>${inline(l)}</p>`); }
+    i++;
+  }
+  flush(); if (buf.length && inCode) out.push('<pre>' + buf.join('\n') + '</pre>');
+  return out.join('\n');
+}
+async function showDoc(name) {
+  docName = name;
+  document.querySelectorAll('.files button').forEach(b => b.classList.toggle('on', b.dataset.name === name));
+  const rd = $('#reader'); if (rd) rd.innerHTML = `<p style="color:var(--dim)">se încarcă…</p>`;
+  try {
+    const k = S + '/' + name;
+    let src = docCache[k];
+    if (src == null) src = docCache[k] = (await api(`/api/doc?s=${encodeURIComponent(S)}&name=${encodeURIComponent(name)}`)).text;
+    const el = $('#reader'); if (el) el.innerHTML = /\.md$/i.test(name) ? md(src) : `<pre>${esc(src)}</pre>`;
+  } catch (e) { const el = $('#reader'); if (el) el.innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
+}
+async function renderDocs() {
+  let files = [];
+  try { files = await api('/api/docs?s=' + encodeURIComponent(S)); } catch (e) { /* gol */ }
+  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  if (!files.length) {
+    $('#view-docs').innerHTML = `<div class="empty">Niciun document atașat sesiunii.<br><br>Atașează analize, planuri, specificații (text/markdown):<br><code class="cmd">canal doc cale/spre/fisier.md</code></div>`;
+    return;
+  }
+  $('#view-docs').innerHTML = `<div class="wrap" style="grid-template-columns:300px minmax(0,1fr)"><div class="files">${files.map(f => `<button data-name="${esc(f.name)}"><span>${esc(f.name)}</span><small>${kb(f.size)}${f.mtime ? ' · ' + esc(f.mtime.slice(5, 10)) : ''}</small></button>`).join('')}</div><div class="reader" id="reader"></div></div>`;
+  showDoc(files.some(f => f.name === docName) ? docName : files[0].name);
+}
+
+// ── PARTICIPANȚI & FIȘIERE / REGULI ──
+function renderOameni() {
+  $('#view-oameni').innerHTML = `<h3 class="sec">Participanți</h3>` + parts.map(p => `<div class="card" style="border-left:4px solid ${p.color}"><b style="color:${p.color}">${esc(p.handle)}</b> · ${esc(p.kind)} · ${esc(p.role || '—')} <span style="color:var(--dim2)">· văzut ${p.last_seen ? esc(rel(p.last_seen)) : '—'}</span></div>`).join('') +
+    `<h3 class="sec">Fișiere rezervate (cine editează ce)</h3>` +
+    (resv.length ? resv.map(r => `<div class="card"><code>${esc(r.path)}</code> ← <b style="color:${colorOf(r.handle)}">${esc(r.handle)}</b>${r.scope ? ' · ' + esc(r.scope) : ''}</div>`).join('') : `<p style="color:var(--dim)">Nimic rezervat.</p>`);
+}
+function renderReguli() {
+  $('#view-reguli').innerHTML = `<p style="color:var(--dim)">Regulile sesiunii (le vede orice agent în invitație). Poți edita și salva.</p>
+    <textarea id="rulesTa" rows="26" style="width:100%;max-width:900px;font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px"></textarea>
+    <div class="row"><button class="btn pri" id="saveRules">Salvează regulile</button></div>`;
+  $('#rulesTa').value = rules;
+  $('#saveRules').onclick = async () => { try { await api('/api/rules', {s: S, text: $('#rulesTa').value}); rules = $('#rulesTa').value; toast('Reguli salvate.'); } catch (e) { toast(e.message); } };
+}
+async function loadRules() {
+  try { const i = await api('/api/invitatie?s=' + encodeURIComponent(S)); rules = ((i.text.split('## Regulile acestei sesiuni\n')[1] || '').split('\n## Primul tău pas')[0]).trim(); } catch (e) { /* gol */ }
+}
+
+// ── badge-uri / titlu / selecturi ──
+function renderBadges() {
+  const un = msgs.filter(m => +m.n > lastSeen && !isOwner(m.de)).length, ub = evs.filter(e => +e.n > seenBoard).length;
+  const set = (id, n) => { const el = $(id); el.textContent = n; el.classList.toggle('hidden', !n); };
+  set('#b-canal', view !== 'canal' ? un : 0); set('#b-tablou', view !== 'tablou' ? ub : 0); set('#b-rev', view !== 'recenzii' ? reviews.length : 0);
+  document.title = (un ? `(${un}) ` : '') + 'Canal agenți' + (sessionInfo.name ? ' — ' + sessionInfo.name : '');
+  $('#count').textContent = `${msgs.length} mesaje · ${tasks.length} sarcini · ${reviews.length} recenzii`;
+  $('#newn').textContent = unseen;
+  $('#newpill').classList.toggle('hidden', !(unseen > 0 && away && view === 'canal'));
+}
+function renderChips() {
+  $('#who').innerHTML = `<button class="chip ${who.size ? '' : 'on'}" style="--c:var(--dim)" data-who="">toți</button>` +
+    parts.map(p => `<button class="chip ${who.has(p.handle) ? 'on' : ''}" style="--c:${p.color}" data-who="${esc(p.handle)}">${esc(p.handle)}</button>`).join('');
+}
+function fillSelects() {
+  const de = $('#pname'), ct = $('#ptarget'), cur = de.value || 'owner', cc = ct.value;
+  de.innerHTML = parts.map(p => `<option value="${esc(p.handle)}">${esc(p.handle)}</option>`).join('');
+  de.value = parts.some(p => p.handle === cur) ? cur : 'owner';
+  ct.innerHTML = `<option value="toți">către toți</option>` + parts.map(p => `<option value="${esc(p.handle)}">către ${esc(p.handle)}</option>`).join('');
+  ct.value = cc && [...ct.options].some(o => o.value === cc) ? cc : 'toți';
+}
+function render() {
+  renderBadges();
+  if (view === 'canal') renderCanal(); else if (view === 'tablou') renderBoard(); else if (view === 'recenzii') renderReviews();
+  else if (view === 'docs') renderDocs(); else if (view === 'oameni') renderOameni(); else renderReguli();
+}
+
+// ── evenimente ──
+document.addEventListener('click', e => {
+  const t = e.target.closest('button, .member, .chip'); if (!t) return;
+  if (t.id === 'newpill') { away = false; $('#log').scrollTop = $('#log').scrollHeight; unseen = 0; return markSeen(); }
+  if (t.dataset.view) return switchView(t.dataset.view);
+  if ('who' in t.dataset) { who = t.dataset.who ? new Set([t.dataset.who]) : new Set(); renderChips(); return render(); }
+  if (t.dataset.member) { who = who.has(t.dataset.member) ? new Set() : new Set([t.dataset.member]); renderChips(); return render(); }
+  if (t.dataset.jump) {
+    switchView('canal');
+    if (!byN(t.dataset.jump)) return toast('Mesajul #' + t.dataset.jump + ' nu e în jurnal');
+    who = new Set(); q = ''; $('#q').value = ''; $('#onlynew').checked = false; renderChips(); renderCanal();
+    const el = $('#m' + t.dataset.jump); el.scrollIntoView({block: 'center', behavior: 'smooth'}); el.classList.remove('hl'); void el.offsetWidth; el.classList.add('hl');
+    return;
+  }
+  if (t.dataset.reply) {
+    replyTo = +t.dataset.reply; const m = byN(replyTo);
+    $('#replytag').innerHTML = `<span class="chip" data-unreply style="--c:${colorOf(m ? m.de : '')}">↪ răspunde la #${replyTo}${m ? ' · ' + esc(m.de) : ''} ✕</span>`;
+    return $('#ptext').focus();
+  }
+  if ('unreply' in t.dataset) { replyTo = null; $('#replytag').innerHTML = ''; return; }
+  if (t.dataset.more) { const m = byN(t.dataset.more); if (m) m._open = true; return renderCanal(); }
+  if (t.dataset.task) { boardOpen = boardOpen === t.dataset.task ? null : t.dataset.task; return renderBoard(); }
+  if (t.dataset.name && t.closest('.files')) return showDoc(t.dataset.name);
+  if (t.id === 'send') return send();
+});
+$('#log').addEventListener('scroll', () => {
+  if (atBottom() && !document.hidden) { away = false; scheduleSeen(); } else away = true;
+  renderBadges();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'canal' && !away) scheduleSeen(); });
+$('#onlynew').addEventListener('change', () => render());
+$('#q').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); render(); });
+$('#q').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !q) return;
+  const hit = [...msgs].reverse().find(m => match(m.text, m.de, m.catre));
+  if (hit) { q = ''; e.target.value = ''; switchView('canal'); who = new Set(); renderChips(); $('#m' + hit.n)?.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+});
+$('#ptext').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+$('#ptext').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; });
+
+async function send() {
+  const ta = $('#ptext'), text = ta.value.trim(); if (!text) return;
+  $('#send').disabled = true;
+  try {
+    await api('/api/post', {s: S, de: $('#pname').value, catre: $('#ptarget').value, tip: $('#ptype').value, raspuns_la: replyTo, text});
+    ta.value = ''; ta.style.height = 'auto'; replyTo = null; $('#replytag').innerHTML = ''; away = false;
+  } catch (e) { toast('Nu s-a trimis: ' + e.message); }
+  $('#send').disabled = false;
+}
+
+// ── transport: long-poll pe sesiunea curentă ──
+function setMode(cls, text) { const m = $('#mode'); m.className = 'pill ' + cls; m.textContent = text; }
+async function poll(mine) {
+  while (mine === token) {
+    try {
+      const r = await api(`/api/state?s=${encodeURIComponent(S)}&c=${cm}&b=${cb}&r=${cr}&t=25`);
+      if (mine !== token) return;
+      setMode('live', 'live');
+      if (r.changed) {
+        sessionInfo = r.session; parts = r.participants; resv = r.reservations;
+        if (r.messages.length) { msgs.push(...r.messages); unseen += r.messages.length; if (!away && view === 'canal' && !document.hidden) scheduleSeen(); }
+        if (r.events.length) { evs.push(...r.events); derive(); }
+        cm = r.counts.c; cb = r.counts.b; cr = r.counts.r;
+        $('#goal').textContent = sessionInfo.goal || ''; $('#goal').title = sessionInfo.goal || '';
+        renderChips(); fillSelects(); render();
+      }
+    } catch (e) { setMode('off', 'deconectat — reîncerc'); await new Promise(r => setTimeout(r, 2500)); }
+  }
+}
+async function openSession(id) {
+  S = id; token++; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; cm = cb = 0; cr = -1; unseen = 0; replyTo = null; who = new Set(); away = false;
+  lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1); seenBoard = +(localStorage.getItem(keyS('seenBoard')) || -1);
+  localStorage.setItem('canal.s', id); $('#replytag').innerHTML = '';
+  await loadRules();
+  const mine = token;
+  try {   // prima încărcare: ce e deja în jurnal nu e «nou»
+    const r = await api(`/api/state?s=${encodeURIComponent(id)}&c=0&b=0&r=-1&t=0`);
+    sessionInfo = r.session; parts = r.participants; resv = r.reservations; msgs = r.messages; evs = r.events; derive();
+    cm = r.counts.c; cb = r.counts.b; cr = r.counts.r;
+    if (lastSeen < 0) { lastSeen = maxN(); localStorage.setItem(keyS('lastSeen'), lastSeen); }
+    if (seenBoard < 0) { seenBoard = maxB(); localStorage.setItem(keyS('seenBoard'), seenBoard); }
+    $('#goal').textContent = sessionInfo.goal || ''; $('#goal').title = sessionInfo.goal || '';
+    setMode('live', 'live'); renderChips(); fillSelects(); switchView(view);
+  } catch (e) { toast(e.message); }
+  poll(mine);
+}
+async function loadSessions(sel) {
+  const l = await api('/api/sessions');
+  $('#sess').innerHTML = l.map(s => `<option value="${esc(s.id)}">${s.closed_at ? '[închisă] ' : ''}${esc(s.name)}</option>`).join('');
+  const want = sel || localStorage.getItem('canal.s');
+  const id = l.some(s => s.id === want) ? want : (l.find(s => !s.closed_at) || l[0] || {}).id;
+  if (id) { $('#sess').value = id; await openSession(id); }
+  else $('#log').innerHTML = `<div class="empty">Nicio sesiune. Apasă «+ Sesiune» ca să creezi una.</div>`;
+}
+$('#sess').onchange = e => openSession(e.target.value);
+
+// ── dialoguri: sesiune nouă, invitație ──
+$('#newS').onclick = () => {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Sesiune nouă</h3>
+    <div class="row"><input id="sn" placeholder="Nume (ex. Migrarea bazei de date)" style="flex:1"></div>
+    <div class="row"><textarea id="sg" rows="3" placeholder="Scop: ce trebuie realizat și de ce" style="flex:1"></textarea></div>
+    <div class="row"><button class="btn pri" id="mk">Creează</button><button class="btn" id="cl">Anulează</button></div>`;
+  $('#cl').onclick = () => d.close();
+  $('#mk').onclick = async () => { try { const r = await api('/api/session', {nume: $('#sn').value, scop: $('#sg').value}); d.close(); await loadSessions(r.id); } catch (e) { toast(e.message); } };
+  d.showModal();
+};
+$('#inv').onclick = async () => {
+  const d = $('#dlg');
+  const draw = async () => {
+    const r = await api(`/api/invitatie?s=${encodeURIComponent(S)}&handle=${encodeURIComponent($('#ih').value)}&role=${encodeURIComponent($('#ir').value)}`);
+    $('#it').value = r.text;
+  };
+  d.innerHTML = `<h3 style="margin-top:0">Invitație pentru un agent</h3>
+    <p style="color:var(--dim)">Alege un handle (ex. A-claude, B-gemini) și copiază textul în sesiunea agentului.</p>
+    <div class="row"><input id="ih" placeholder="handle (ex. A-claude)"><input id="ir" placeholder="rol (opțional)" style="flex:1"></div>
+    <textarea id="it" rows="16" readonly style="width:100%;font-family:var(--mono);font-size:12px"></textarea>
+    <div class="row"><button class="btn pri" id="cp">Copiază</button><button class="btn" id="cl">Închide</button></div>`;
+  $('#ih').oninput = draw; $('#ir').oninput = draw; $('#cl').onclick = () => d.close();
+  $('#cp').onclick = async () => {
+    const h = $('#ih').value.trim();
+    if (h) await api('/api/join', {s: S, handle: h, role: $('#ir').value});
+    try { await navigator.clipboard.writeText($('#it').value); $('#cp').textContent = 'Copiat ✓'; } catch (e) { $('#it').select(); toast('Selectat — copiază cu Ctrl+C'); }
+  };
+  await draw(); d.showModal();
+};
+
 loadSessions();
-</script></body></html>
+</script>
+</body>
+</html>

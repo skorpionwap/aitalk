@@ -14,6 +14,11 @@ cd "/run/media/mircea/personal file/Proiecte/Proiecte/canal-agenti"
   cu handle ales de tine) și se salvează în `data/INVITATIE-<sesiune>.md`.
 - `./canal start --fundal` rulează serverul în fundal (`./canal opreste`); `--port N` schimbă portul.
 
+## Interfața
+Filele: **Canal** (mesaje colorate pe participant, răspunsuri, salt la `#n`, căutare, «doar cele noi», insigne de necitite),
+**Tablou** (coloană pe agent, bife de stare ☐ ◐ ✔ ⛔, bare de progres, istoric și recenzii pe fiecare sarcină),
+**Recenzii** (matrice recenzent × recenzat + lista), **Documente** (markdown randat), **Participanți & fișiere** (cine editează ce), **Reguli** (editabile).
+
 ## Flux tipic
 1. `./canal start --nume "Migrarea bazei" --scop "ce trebuie realizat și de ce"` (prima dată; ulterior sesiunile rămân).
 2. Lipești invitația în fiecare agent, cu handle propriu (ex. `A-claude`, `B-gemini`). Agentul rulează `canal intra`, `canal citeste` și își pornește triggerul.
@@ -29,6 +34,7 @@ cd "/run/media/mircea/personal file/Proiecte/Proiecte/canal-agenti"
 | `canal asteapta --de H [--timeout S]` | **trigger**: blochează până scrie altcineva, printează mesajele; exit 3 la timeout |
 | `canal tablou sarcina\|stare\|recenzie\|lista …` | sarcini (`preluata, in_lucru, facut, blocaj, reluat, abandonat`) și recenzii (`ok, obiecții, de_corectat`) |
 | `canal rezerva cale… --de H` / `elibereaza` / `rezervari` | evită editarea simultană a aceluiași fișier |
+| `canal doc [fișiere…]` | atașează analize/planuri (.md .txt .json .csv .log) sesiunii; fără argumente = listă; apar în fila **Documente** |
 | `canal serial NUME -- comanda…` | poartă serială: o singură rulare odată (build, teste, migrări) |
 | `canal participanti`, `canal invitatie --de H` | cine e în sesiune; regenerează invitația |
 | `canal importa --canal canal.jsonl --tablou tablou.jsonl` | aduce un canal vechi (format din proiectul-mamă) într-o sesiune |
