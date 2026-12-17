@@ -125,5 +125,5 @@ sesiune pierdută. Configurare: `docs/integrare-mcp-hooks.md` sau `./canal insta
 
 ## Consilier Web (când `consilier-web` apare în participanți)
 - Dacă în sesiune apare participantul `consilier-web` (conectat prin extensia Chrome), îl poți consulta în brainstorming,
-  decizii de arhitectură sau pentru o a doua opinie postând cu `--catre consilier-web` (sau menționând `@consilier-web`).
+  decizii de arhitectură sau pentru o a doua opinie menționând `@consilier-web` în mesaj.
 - **Important:** nu are acces la fișierele locale ale proiectului — include în mesaj rezumatul contextului și întrebarea concretă.

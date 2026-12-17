@@ -333,7 +333,7 @@ TEAM_PLAYBOOKS = {
         "label": "Brainstorming fără cod",
         "phase": "analiza",
         "desc": "Doar analiză, idei, provocări și propuneri. Fără modificări de fișiere de cod.",
-        "rule_hint": "## Mod sesiune: Brainstorming fără cod\n- Nu se rezervă și nu se editează fișiere de cod.\n- Fiecare agent aduce propuneri concrete și provoacă ipotezele celorlalți.\n- Dacă `consilier-web` este activ în sesiune, folosește-l pentru a doua opinie / provocarea ideilor (`--catre consilier-web` sau `@consilier-web`), incluzând contextul în mesaj (nu vede fișierele locale).",
+        "rule_hint": "## Mod sesiune: Brainstorming fără cod\n- Nu se rezervă și nu se editează fișiere de cod.\n- Fiecare agent aduce propuneri concrete și provoacă ipotezele celorlalți.\n- Dacă `consilier-web` este activ în sesiune, folosește-l pentru a doua opinie / provocarea ideilor menționând `@consilier-web`, incluzând contextul în mesaj (nu vede fișierele locale).",
     },
     "triage": {
         "label": "Audit & Triage bug",

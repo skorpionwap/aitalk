@@ -65,7 +65,7 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     cons_note = ""
     if cons:
         ch = cons[0]["handle"]
-        cons_note = f"\n> **Consilier Web disponibil (`{ch}`):** în brainstorming, arhitectură sau pentru o a doua opinie, îl poți consulta direct cu `--catre {ch}` sau menționând `@{ch}` (extensia Chrome îi trimite contextul și aduce răspunsul în canal). Nu are acces la fișiere locale, deci include în mesaj contextul și întrebarea concretă.\n"
+        cons_note = f"\n> **Consilier Web disponibil (`{ch}`):** în brainstorming, arhitectură sau pentru o a doua opinie, îl poți consulta menționând `@{ch}` în mesaj (extensia Chrome îi trimite contextul și aduce răspunsul în canal). Nu are acces la fișiere locale, deci include în mesaj contextul și întrebarea concretă.\n"
     cmd = f'"{CANAL_BIN}"'
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
     # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație
