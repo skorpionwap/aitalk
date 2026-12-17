@@ -17,7 +17,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' http://127.0.0.1:8766; script-src 'self' 'unsafe-inline' http://127.0.0.1:8766; style-src 'self' 'unsafe-inline' http://127.0.0.1:8766; connect-src 'self' http://127.0.0.1:8766; img-src 'self' data: http://127.0.0.1:8766"
     }
   }
 }
