@@ -2,10 +2,9 @@
   "manifest_version": 3,
   "name": "Canal Agenți — Consilier Web",
   "version": "1.0.0",
-  "description": "Conectează tab-ul tău de ChatGPT sau Gemini direct la portalul local canal-agenti (127.0.0.1:8766) ca consilier fără copy-paste.",
+  "description": "Conectează tab-ul tău de ChatGPT, Gemini sau Muse.ai direct la portalul local canal-agenti (127.0.0.1:8766) ca consilier fără copy-paste.",
   "permissions": [
     "storage",
-    "tabs",
     "alarms",
     "scripting"
   ],
@@ -13,7 +12,9 @@
     "http://127.0.0.1:8766/*",
     "http://localhost:8766/*",
     "https://chatgpt.com/*",
-    "https://gemini.google.com/*"
+    "https://gemini.google.com/*",
+    "https://muse.ai/*",
+    "https://*.muse.ai/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -26,7 +27,9 @@
     {
       "matches": [
         "https://chatgpt.com/*",
-        "https://gemini.google.com/*"
+        "https://gemini.google.com/*",
+        "https://muse.ai/*",
+        "https://*.muse.ai/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

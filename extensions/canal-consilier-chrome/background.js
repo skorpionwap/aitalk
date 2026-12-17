@@ -39,7 +39,7 @@ function isAddressedToMe(msg, handle) {
 }
 
 async function findAiTab() {
-  const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*']});
+  const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*', 'https://muse.ai/*', 'https://*.muse.ai/*']});
   if (!tabs.length) return null;
   tabs.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
   return tabs[0];
@@ -96,10 +96,11 @@ async function sendAskToTab(tabId, prompt) {
 
 async function askAndReply(cfg, state, targetMsg) {
   const tab = await findAiTab();
-  if (!tab) throw new Error('Nu există niciun tab deschis pe chatgpt.com sau gemini.google.com');
+  if (!tab) throw new Error('Nu există niciun tab deschis pe chatgpt.com, gemini.google.com sau muse.ai');
   await ensureJoined(cfg);
   const prompt = buildAdvisorPrompt(state, targetMsg, cfg.handle);
-  await chrome.storage.local.set({lastStatus: `Trimis către ${tab.url?.includes('chatgpt') ? 'ChatGPT' : 'Gemini'}, aștept răspunsul…`});
+  const aiLabel = tab.url?.includes('chatgpt') ? 'ChatGPT' : tab.url?.includes('muse.ai') ? 'Muse.ai' : 'Gemini';
+  await chrome.storage.local.set({lastStatus: `Trimis către ${aiLabel}, aștept răspunsul…`});
   const ka = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15000);
   let resp;
   try {
@@ -129,28 +130,36 @@ async function askAndReply(cfg, state, targetMsg) {
 
 async function pollOnce() {
   if (busy) return;
-  const cfg = await getCfg();
-  if (!cfg.sessionId || cfg.autoReply === false) return;
   busy = true;
   try {
-    const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {cache: 'no-store'});
+    const cfg = await getCfg();
+    if (!cfg.sessionId || cfg.autoReply === false) return;
+    const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+    });
     if (!r.ok) return;
     const state = await r.json();
     const msgs = state.messages || [];
     const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
     const bySess = cfg.lastMsgBySession || {};
-    const prevN = (cfg.sessionId in bySess) ? bySess[cfg.sessionId] : 0;
-    if (!prevN) {
+    if (!(cfg.sessionId in bySess)) {
       bySess[cfg.sessionId] = maxN;
       await chrome.storage.local.set({lastMsgBySession: bySess});
       return;
     }
+    const prevN = bySess[cfg.sessionId];
     const fresh = msgs.filter(m => +m.n > prevN && isAddressedToMe(m, cfg.handle));
     if (fresh.length) {
-      const target = fresh[fresh.length - 1];
-      bySess[cfg.sessionId] = maxN;
-      await chrome.storage.local.set({lastMsgBySession: bySess});
-      await askAndReply(cfg, state, target);
+      for (const target of fresh) {
+        await askAndReply(cfg, state, target);
+        bySess[cfg.sessionId] = Math.max(bySess[cfg.sessionId] || 0, +target.n);
+        await chrome.storage.local.set({lastMsgBySession: bySess});
+      }
+      if (maxN > bySess[cfg.sessionId]) {
+        bySess[cfg.sessionId] = maxN;
+        await chrome.storage.local.set({lastMsgBySession: bySess});
+      }
     } else if (maxN > prevN) {
       bySess[cfg.sessionId] = maxN;
       await chrome.storage.local.set({lastMsgBySession: bySess});
@@ -209,7 +218,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const target = [...msgs].reverse().find(m => isAddressedToMe(m, cfg.handle)) || null;
         const pj = await askAndReply(cfg, state, target);
         const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n), +pj.n) : +pj.n;
-        await chrome.storage.local.set({lastMsgN: maxN, lastStatus: `Postat în canal (#${pj.n}) ✓`});
+        const bySess = cfg.lastMsgBySession || {};
+        bySess[cfg.sessionId] = Math.max(bySess[cfg.sessionId] || 0, maxN);
+        await chrome.storage.local.set({lastMsgN: maxN, lastMsgBySession: bySess, lastStatus: `Postat în canal (#${pj.n}) ✓`});
         sendResponse({ok: true, n: pj.n});
       } finally {
         busy = false;

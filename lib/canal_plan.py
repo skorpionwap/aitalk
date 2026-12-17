@@ -163,14 +163,16 @@ def parse_plan_tasks(md_text):
 def is_planning_doc_path(path):
     """Spune daca o cale are voie sa fie editata cat timp sesiunea e in faza `planificare`."""
     norm = os.path.normpath((path or "").strip()).replace("\\", "/")
-    if not norm or norm == ".":
+    if not norm or norm == "." or norm.startswith("..") or os.path.isabs(norm):
         return False
     low = norm.lower()
-    if low.startswith("docs/") or "/docs/" in low or low.startswith("data/docs/"):
+    if low.endswith(CODE_EXT_HINTS):
+        return False
+    if (low.startswith("docs/") or low.startswith("data/docs/")) and low.endswith(PLANNING_DOC_EXT):
         return True
     if low.startswith(".agents/skills/") and low.endswith(".md"):
         return True
-    if low.endswith(PLANNING_DOC_EXT) and not low.endswith(CODE_EXT_HINTS):
+    if low.endswith(PLANNING_DOC_EXT):
         return True
     return False
 
@@ -278,7 +280,8 @@ def list_plans(c, sid):
 
 
 def _get_version_row(c, sid, doc_name, version=None):
-    ensure_schema(c)
+    if not c.in_transaction:
+        ensure_schema(c)
     doc = os.path.basename((doc_name or "").strip())
     if not doc:
         raise core.CanalError("numele documentului de plan lipsește (`doc`)")
@@ -482,25 +485,28 @@ def request_changes(c, sid, doc_name, author="owner", version=None, summary=None
     core.get_session(c, sid)
     ensure_schema(c)
     author = core._actor(c, sid, author)
-    row = _get_version_row(c, sid, doc_name, version)
-    if row["status"] == "aprobat":
-        raise core.CanalError("planul este deja aprobat (Proceed)")
-    open_cm = c.execute(
-        "SELECT * FROM plan_comments WHERE session=? AND doc_name=? AND version=? AND status='deschis' ORDER BY id ASC",
-        (sid, row["doc_name"], row["version"])
-    ).fetchall()
-    summary = (summary or "").strip()
-    if not open_cm and not summary:
-        raise core.CanalError("adaugă cel puțin un comentariu pe secțiuni sau o notă înainte să ceri modificări")
-
     ts = core.now()
+    summary = (summary or "").strip()
     c.execute("BEGIN IMMEDIATE")
     try:
-        c.execute("UPDATE plans SET status='modificari_cerute', updated_at=? WHERE id=?", (ts, row["id"]))
+        row = _get_version_row(c, sid, doc_name, version)
+        if row["status"] == "aprobat":
+            raise core.CanalError("planul este deja aprobat (Proceed)")
+        open_cm = c.execute(
+            "SELECT * FROM plan_comments WHERE session=? AND doc_name=? AND version=? AND status='deschis' ORDER BY id ASC",
+            (sid, row["doc_name"], row["version"])
+        ).fetchall()
+        if not open_cm and not summary:
+            raise core.CanalError("adaugă cel puțin un comentariu pe secțiuni sau o notă înainte să ceri modificări")
+        c.execute(
+            "UPDATE plans SET status='modificari_cerute', updated_at=? WHERE id=? AND status<>'aprobat'",
+            (ts, row["id"])
+        )
         core.bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")
         raise
 
     lines = [
@@ -538,16 +544,17 @@ def proceed_plan(c, sid, doc_name, author="owner", version=None, note=None,
     if next_phase not in PHASES:
         raise core.CanalError(f"fază invalidă ({' | '.join(PHASES)})")
 
-    row = _get_version_row(c, sid, doc_name, version)
-    if row["status"] == "aprobat":
-        raise core.CanalError(f"planul «{row['doc_name']}» v{row['version']} este deja aprobat (Proceed)")
-
     ts = core.now()
     note_clean = (note or "").strip() or None
     c.execute("BEGIN IMMEDIATE")
     try:
+        row = _get_version_row(c, sid, doc_name, version)
+        if row["status"] == "aprobat":
+            raise core.CanalError(f"planul «{row['doc_name']}» v{row['version']} este deja aprobat (Proceed)")
+        if row["status"] not in ("in_revizie", "modificari_cerute"):
+            raise core.CanalError(f"planul «{row['doc_name']}» v{row['version']} are starea «{row['status']}» și nu poate fi aprobat")
         c.execute(
-            "UPDATE plans SET status='aprobat', approved_at=?, approved_by=?, approved_note=?, updated_at=? WHERE id=?",
+            "UPDATE plans SET status='aprobat', approved_at=?, approved_by=?, approved_note=?, updated_at=? WHERE id=? AND status IN ('in_revizie','modificari_cerute')",
             (ts, author, note_clean, ts, row["id"])
         )
         # Celelalte versiuni anterioare ale aceluiasi plan raman inlocuite
@@ -559,7 +566,8 @@ def proceed_plan(c, sid, doc_name, author="owner", version=None, note=None,
         core.bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")
         raise
 
     created_tasks = []

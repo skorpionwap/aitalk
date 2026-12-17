@@ -18,11 +18,11 @@ async function init() {
   $('autoReply').checked = cfg.autoReply !== false;
   if (cfg.lastStatus) $('st').textContent = cfg.lastStatus;
 
-  const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*']});
+  const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*', 'https://muse.ai/*', 'https://*.muse.ai/*']});
   const active = tabs.find(t => t.active) || tabs[0];
   $('tabInfo').textContent = active
     ? `Tab pregătit: ${active.title || active.url}`
-    : 'Deschide chatgpt.com sau gemini.google.com într-un tab Chrome.';
+    : 'Deschide chatgpt.com, gemini.google.com sau muse.ai într-un tab Chrome.';
 
   try {
     const r = await fetch(`${cfg.serverUrl}/api/sessions`, {cache: 'no-store'});

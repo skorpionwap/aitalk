@@ -1,8 +1,13 @@
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -11,7 +16,9 @@ import canal_core as core  # noqa: E402
 import canal_digest as dgst  # noqa: E402
 import canal_mcp as mcp_mod  # noqa: E402
 import canal_next as next_mod  # noqa: E402
+import canal_plan as plan_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
+import canal_server as srv  # noqa: E402
 
 
 class TestHardeningBatch(unittest.TestCase):
@@ -161,3 +168,144 @@ class TestHardeningBatch(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertTrue(os.path.isfile(os.path.join(proj_dir, ".claude", "settings.json")))
             self.assertTrue(os.path.isfile(os.path.join(proj_dir, ".mcp.json")))
+
+    def test_instalare_global_claude_works_without_sessions_and_hook_runs(self):
+        with tempfile.TemporaryDirectory() as fake_home, tempfile.TemporaryDirectory() as empty_data:
+            env = dict(os.environ, HOME=fake_home, CANAL_DATA=empty_data)
+            p = subprocess.run(
+                [os.path.join(ROOT, "canal"), "instalare", "--client", "claude", "--global", "--scrie"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            settings_path = os.path.join(fake_home, ".claude", "settings.json")
+            mcp_path = os.path.join(fake_home, ".claude.json")
+            self.assertTrue(os.path.isfile(settings_path))
+            self.assertTrue(os.path.isfile(mcp_path))
+            with open(settings_path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            cmd_start = cfg["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+            self.assertNotIn("--sesiune", cmd_start)
+            self.assertIn("--format zcode", cmd_start)
+            with open(mcp_path, encoding="utf-8") as f:
+                mcp = json.load(f)
+            self.assertNotIn("env", mcp["mcpServers"]["canal"])
+
+            # Verify generated hook command executes without argparse error even without --sesiune
+            p_hook = subprocess.run(
+                [os.path.join(ROOT, "canal"), "hook", "--format", "zcode"],
+                cwd=ROOT, env=env, input="{}", capture_output=True, text=True,
+            )
+            self.assertEqual(p_hook.returncode, 0, p_hook.stderr)
+
+    def test_instalare_global_and_proiect_rejected(self):
+        with tempfile.TemporaryDirectory() as proj_dir:
+            env = dict(os.environ, CANAL_DATA=self.td.name)
+            p = subprocess.run(
+                [os.path.join(ROOT, "canal"), "instalare", "--client", "claude", "--global", "--proiect", proj_dir],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(p.returncode, 0)
+
+    def test_instalare_antigravity_merges_existing_hooks_and_uses_agy_format(self):
+        with tempfile.TemporaryDirectory() as fake_home:
+            hooks_dir = os.path.join(fake_home, ".gemini", "antigravity")
+            os.makedirs(hooks_dir, exist_ok=True)
+            hooks_path = os.path.join(hooks_dir, "hooks.json")
+            existing = {
+                "hooks": {
+                    "SessionStart": [{"matcher": ".*", "hooks": [{"type": "command", "command": "echo custom-start"}]}],
+                    "PostToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": "echo keep-me"}]}],
+                }
+            }
+            with open(hooks_path, "w", encoding="utf-8") as f:
+                json.dump(existing, f)
+
+            env = dict(os.environ, HOME=fake_home, CANAL_DATA=self.td.name)
+            p = subprocess.run(
+                [os.path.join(ROOT, "canal"), "instalare", "--client", "antigravity", "--global", "--scrie"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertTrue(os.path.isfile(hooks_path + ".bak"))
+
+            with open(hooks_path, encoding="utf-8") as f:
+                merged = json.load(f)
+            self.assertIn("PostToolUse", merged["hooks"])
+            self.assertEqual(merged["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "echo keep-me")
+            start_cmds = [h["command"] for g in merged["hooks"]["SessionStart"] for h in g["hooks"]]
+            self.assertIn("echo custom-start", start_cmds)
+            portal_start = [c for c in start_cmds if "hook" in c]
+            self.assertEqual(len(portal_start), 1)
+            self.assertIn("--format agy", portal_start[0])
+            self.assertNotIn("--format zcode", portal_start[0])
+            self.assertNotIn("--sesiune", portal_start[0])
+
+    def test_http_delete_session_requires_explicit_s(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            port = httpd.server_address[1]
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/session/delete",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 400)
+            ctx.exception.close()
+            # Original session still exists
+            self.assertEqual(core.get_session(self.c, self.sid)["id"], self.sid)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_planning_doc_path_blocks_code_inside_docs_and_traversal(self):
+        self.assertTrue(plan_mod.is_planning_doc_path("docs/plan.md"))
+        self.assertTrue(plan_mod.is_planning_doc_path("data/docs/ses-1/note.txt"))
+        self.assertFalse(plan_mod.is_planning_doc_path("docs/exploit.py"))
+        self.assertFalse(plan_mod.is_planning_doc_path("src/docs/handler.js"))
+        self.assertFalse(plan_mod.is_planning_doc_path("../docs/plan.md"))
+        self.assertFalse(plan_mod.is_planning_doc_path("/tmp/docs/plan.md"))
+
+    def test_proceed_plan_rejects_inlocuit_version(self):
+        core.join(self.c, self.sid, "owner", role="owner")
+        plan_mod.submit_plan(self.c, self.sid, "agent1", "plan.md", "Plan v1", "# Plan\n## Pas 1\n")
+        plan_mod.submit_plan(self.c, self.sid, "agent1", "plan.md", "Plan v2", "# Plan\n## Pas 2\n")
+        with self.assertRaises(core.CanalError):
+            plan_mod.proceed_plan(self.c, self.sid, "plan.md", author="owner", version=1)
+
+    def test_http_skill_works_without_sessions_and_post_without_content_length_returns_411(self):
+        import http.client
+        with tempfile.TemporaryDirectory() as empty_data, tempfile.TemporaryDirectory() as fake_root:
+            old_data, old_root = core.DATA, core.ROOT
+            core.DATA, core.ROOT = empty_data, fake_root
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                port = httpd.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/skill",
+                    data=json.dumps({"name": "test-skill", "text": "# Skill\n"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                self.assertTrue(os.path.isfile(os.path.join(fake_root, ".agents", "skills", "test-skill", "SKILL.md")))
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.putrequest("POST", "/api/skill", skip_accept_encoding=True)
+                conn.putheader("Content-Type", "application/json")
+                conn.endheaders()
+                r = conn.getresponse()
+                r.read()
+                conn.close()
+                self.assertEqual(r.status, 411)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                core.DATA, core.ROOT = old_data, old_root

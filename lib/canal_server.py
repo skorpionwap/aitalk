@@ -93,6 +93,7 @@ def wait_state(c, sid, cm, cb, cr, timeout, cv=None):
 class Handler(BaseHTTPRequestHandler):
     server_version = "CanalAgenti/1.0"
     port = 8766
+    timeout = 30
 
     def log_message(self, *a):
         pass
@@ -171,7 +172,6 @@ class Handler(BaseHTTPRequestHandler):
                     cv = int(q["v"]) if "v" in q and q["v"] != "" else None
                     dsig = _docs_sig(sid)
                     ping_at = time.time() + 15.0
-                    next_poll = 0.0
                     try:
                         while True:
                             now_t = time.time()
@@ -179,11 +179,9 @@ class Handler(BaseHTTPRequestHandler):
                             ver = core.version(c)
                             cur_dsig = _docs_sig(sid)
                             dirty = (cv is None or cnt["c"] != cm or cnt["b"] != cb
-                                     or cnt["r"] != cr or ver != cv or cur_dsig != dsig
-                                     or now_t >= next_poll)
+                                     or cnt["r"] != cr or ver != cv or cur_dsig != dsig)
                             if dirty:
                                 st_obj = state(c, sid, cm, cb, cr, cv, dsig)
-                                next_poll = now_t + 3.0
                                 if st_obj["changed"] or cv is None:
                                     payload = json.dumps(st_obj, ensure_ascii=False).encode("utf-8")
                                     self.wfile.write(b"event: state\ndata: " + payload + b"\n\n")
@@ -260,6 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError) as e:
             return self._json(400, {"error": str(e)})
+        except Exception as e:
+            return self._json(500, {"error": str(e)})
 
     def do_POST(self):
         if not self._trusted():
@@ -267,8 +267,13 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             return self._json(415, {"error": "application/json"})
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > MAX_BODY:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return self._json(411, {"error": "lipsește Content-Length"})
+            n = int(raw_len)
+            if n <= 0:
+                return self._json(400, {"error": "corp gol"})
+            if n > MAX_BODY:
                 return self._json(413, {"error": "corp prea mare"})
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
@@ -292,6 +297,10 @@ class Handler(BaseHTTPRequestHandler):
                     core.delete_session(c, del_sid)
                     ident.unbind_session(del_sid)
                     r = {"ok": True, "deleted": del_sid}
+                    _notify()
+                    return self._json(200, r)
+                if self.path == "/api/skill":
+                    r = next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
                     _notify()
                     return self._json(200, r)
                 sid = core.resolve_session(c, d.get("s"))
@@ -418,14 +427,14 @@ class Handler(BaseHTTPRequestHandler):
                         c, sid, d.get("id"), author=d.get("de") or "owner",
                         approve=bool(d.get("approve", True)), note=d.get("nota") or d.get("note") or ""
                     )
-                elif self.path == "/api/skill":
-                    r = next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
                 else:
                     return self._json(404, {"error": "necunoscut"})
             finally:
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as e:
             return self._json(400, {"error": str(e)})
+        except Exception as e:
+            return self._json(500, {"error": str(e)})
         _notify()
         self._json(200, r)
 

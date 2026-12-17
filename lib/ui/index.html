@@ -355,7 +355,12 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const api = async (p, b) => {
   const r = await fetch(p, b ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)} : {cache: 'no-store'});
-  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+  const raw = await r.text();
+  let j = null;
+  try { j = raw ? JSON.parse(raw) : {}; } catch { j = null; }
+  if (!r.ok) throw new Error((j && j.error) || r.statusText || ('HTTP ' + r.status));
+  if (j === null) throw new Error('Răspuns invalid de la server');
+  return j;
 };
 
 let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], acks = [], runs = [], activeRuns = [], subagents = [], docs = [], plans = [], approvals = [], memory = [], dod = null, settingsData = null, freeze = '', rules = '', dismissedAtt = new Set();
@@ -831,9 +836,7 @@ async function loadAndRenderDoc(name) {
   }
   const src = (planData && planData.plan && planData.plan.content) || cached.text;
   if (docEditing) {
-    const phaseNodes = p ? headings.filter(h => h.lvl === 2) : [];
-  const phaseGraphHtml = phaseNodes.length ? `<div class="phase-graph" title="Graf de faze al planului"><span style="font-size:11.5px;color:var(--dim);font-weight:700;text-transform:uppercase;margin-right:4px">Faze:</span>${phaseNodes.map((h, i) => `${i ? '<span class="phase-arr">→</span>' : ''}<a class="phase-node" href="#hd-${h.idx}"><b>${i + 1}.</b> ${esc(h.text)}</a>`).join('')}</div>` : '';
-  pane.dataset.doc = name;
+    pane.dataset.doc = name;
     pane.innerHTML = `<div class="docbar"><b>Editare: ${esc(name)}</b><span style="margin-left:auto;display:flex;gap:6px"><button class="btn sm pri" id="saveDocBtn">💾 Salvează</button><button class="btn sm" id="cancelDocBtn">Anulează</button></span></div>
       <textarea id="docTa" style="flex:1;width:100%;border:0;padding:14px;font-family:var(--mono);font-size:14px;line-height:1.55;background:var(--panel);outline:none;resize:none"></textarea>`;
     $('#docTa').value = cached.text;
@@ -1771,8 +1774,19 @@ function applyState(r, initial) {
   tasks = r.tasks || tasks; reviews = r.reviews || reviews; acks = r.acks || acks; runs = r.runs || runs;
   docs = r.docs || docs; plans = r.plans || plans; approvals = r.approvals || approvals; memory = r.memory || memory; dod = r.dod || dod; freeze = r.freeze || '';
   activeRuns = r.ruleaza_acum || []; subagents = r.subagents || [];
-  if (r.messages && r.messages.length) { msgs.push(...r.messages); if (!initial) { unseen += r.messages.length; if (!away && !document.hidden) scheduleSeen(); } }
-  if (r.events && r.events.length) evs.push(...r.events);
+  if (r.messages && r.messages.length) {
+    const seenM = new Set(msgs.map(m => m.n));
+    const added = r.messages.filter(m => !seenM.has(m.n));
+    if (added.length) {
+      msgs.push(...added);
+      if (!initial) { unseen += added.length; if (!away && !document.hidden) scheduleSeen(); }
+    }
+  }
+  if (r.events && r.events.length) {
+    const seenE = new Set(evs.map(e => e.n));
+    const addedE = r.events.filter(e => !seenE.has(e.n));
+    if (addedE.length) evs.push(...addedE);
+  }
   cm = r.counts.c; cb = r.counts.b; cr = r.counts.r; cv = r.version ?? cv;
   if (tab === 'tablou' || seenBoardB < 0) { seenBoardB = cb; localStorage.setItem(keyS('seenBoardB'), seenBoardB); }
   if (!initial && r.changed) Object.keys(planCache).forEach(x => delete planCache[x]);
@@ -1804,12 +1818,18 @@ function connectSSE(mine) {
     applyState(JSON.parse(ev.data), false);
   });
   es.onopen = () => { if (mine === token) { $('#mode').className = 'pill live'; $('#mode').textContent = 'live · SSE'; } };
-  es.onerror = () => { if (mine === token) { $('#mode').className = 'pill off'; $('#mode').textContent = 'reconectez…'; } };
+  es.onerror = () => {
+    if (mine !== token) { es.close(); return; }
+    es.close();
+    if (sse === es) sse = null;
+    $('#mode').className = 'pill off'; $('#mode').textContent = 'reconectez…';
+    setTimeout(() => { if (mine === token) connectSSE(mine); }, 2000);
+  };
 }
 
 async function openSession(id) {
   S = id; token++; if (sse) { sse.close(); sse = null; }
-  lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; acks = []; runs = []; activeRuns = []; subagents = []; docs = []; plans = []; approvals = []; memory = []; dod = null;
+  lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; acks = []; runs = []; activeRuns = []; subagents = []; docs = []; plans = []; approvals = []; memory = []; dod = null; settingsData = null; docEditing = false; boardOpen = null;
   Object.keys(planCache).forEach(x => delete planCache[x]);
   cm = cb = 0; cr = -1; cv = -1; unseen = 0; replyTo = null; who = new Set(); tipf = new Set(); away = false; docName = null; goalExpanded = false;
   lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1);
@@ -1822,11 +1842,12 @@ async function openSession(id) {
   const mine = token;
   try {
     const [st, rl] = await Promise.all([api(`/api/state?s=${encodeURIComponent(id)}&c=0&b=0&r=-1&t=0`), api(`/api/rules?s=${encodeURIComponent(id)}`)]);
+    if (mine !== token) return;
     rules = rl.rules || '';
     if (lastSeen < 0) { lastSeen = st.counts.c; localStorage.setItem(keyS('lastSeen'), lastSeen); }
     applyState(st, true);
     connectSSE(mine);
-  } catch (e) { toast(e.message); }
+  } catch (e) { if (mine === token) toast(e.message); }
 }
 
 async function loadSessions(sel) {
@@ -1837,7 +1858,7 @@ async function loadSessions(sel) {
   if (id) { $('#sess').value = id; await openSession(id); }
   else {
     S = ''; token++; if (sse) { sse.close(); sse = null; }
-    msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; docs = []; plans = []; approvals = []; memory = [];
+    msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; acks = []; runs = []; activeRuns = []; subagents = []; docs = []; plans = []; approvals = []; memory = []; dod = null; settingsData = null; freeze = ''; rules = ''; docEditing = false; boardOpen = null;
     sessionInfo = {}; renderChips(); fillSelects(); render();
   }
 }

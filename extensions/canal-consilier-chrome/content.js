@@ -13,6 +13,13 @@ const ADAPTERS = {
     stop: 'button[aria-label*="Stop"], button[aria-label*="Oprește"], button.stop-button, mat-icon[fonticon="stop"]',
     responses: 'model-response message-content, .model-response-text, response-container .markdown, .response-content .markdown',
   },
+  muse: {
+    match: h => h === 'muse.ai' || h.endsWith('.muse.ai'),
+    input: 'textarea, div[contenteditable="true"], [role="textbox"]',
+    send: 'button[type="submit"], button[aria-label*="Send"], button[aria-label*="Trimite"], button[data-testid="send-button"], form button',
+    stop: 'button[aria-label*="Stop"], button[aria-label*="Oprește"], button[data-testid="stop-button"], button[aria-label*="Cancel"]',
+    responses: '[data-message-author-role="assistant"], [data-role="assistant"], .assistant-message, .markdown, .prose',
+  },
 };
 
 function pickAdapter() {
@@ -30,7 +37,7 @@ function isVisible(el) {
 
 function queryAllDeep(selector, root = document, out = []) {
   for (const el of root.querySelectorAll(selector)) out.push(el);
-  if (location.hostname.includes('gemini')) {
+  if (location.hostname.includes('gemini') || location.hostname.includes('muse.ai')) {
     for (const host of root.querySelectorAll('*')) {
       if (host.shadowRoot) queryAllDeep(selector, host.shadowRoot, out);
     }
@@ -63,7 +70,9 @@ function setPromptText(el, text) {
 }
 
 function getLatestResponse(ad) {
-  let nodes = queryAllDeep(ad.responses);
+  let nodes = queryAllDeep(ad.responses).filter(
+    el => !el.closest('form, [data-message-author-role="user"], [data-turn="user"], [data-role="user"]')
+  );
   if (!nodes.length && location.hostname.includes('chatgpt.com')) {
     nodes = [...document.querySelectorAll('.markdown, .prose, [class*="entity-prose-inset"]')].filter(
       el => !el.closest('form, [data-message-author-role="user"], [data-turn="user"]')
@@ -136,7 +145,7 @@ async function askWebAi(prompt) {
       lastText = latest;
     }
   }
-  if (lastText) return lastText;
+  if (lastText && !lastGen) return lastText;
   throw new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
 }
 
