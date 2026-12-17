@@ -1648,11 +1648,21 @@ document.addEventListener('click', e => {
   if (t.dataset.pstatus) return api('/api/participant', {s: S, handle: t.dataset.pstatus, status: t.dataset.nextst}).then(() => toast('Status actualizat.')).catch(er => toast(er.message));
   if (t.dataset.pleave) {
     const h = t.dataset.pleave;
-    if (!confirm(`Elimini definitiv pe «${h}» din sesiune? Rezervările lui vor fi eliberate, iar mesajele vechi rămân în istoric.`)) return;
-    return api('/api/leave', {s: S, de: 'owner', handle: h}).then(res => {
-      const open = res.sarcini_deschise?.length ? ` · sarcini deschise: ${res.sarcini_deschise.join(', ')}` : '';
-      toast(`«${res.de}» eliminat (rezervări eliberate: ${res.rezervari_eliberate}${open}).`);
-    }).catch(er => toast(er.message));
+    const d = $('#dlg');
+    d.innerHTML = `<h3 style="margin-top:0">Elimini pe «${esc(h)}»?</h3>
+      <p style="font-size:13.5px;color:var(--dim)">Rezervările lui vor fi eliberate, iar mesajele vechi rămân în istoric.</p>
+      <div class="row"><button class="btn bad" id="okLeave">🗑 Elimină definitiv</button><button class="btn" id="noLeave">Anulează</button></div>`;
+    $('#noLeave').onclick = () => d.close();
+    $('#okLeave').onclick = async () => {
+      d.close();
+      try {
+        const res = await api('/api/leave', {s: S, de: 'owner', handle: h});
+        const open = res.sarcini_deschise?.length ? ` · sarcini deschise: ${res.sarcini_deschise.join(', ')}` : '';
+        toast(`«${res.de}» eliminat (rezervări eliberate: ${res.rezervari_eliberate}${open}).`);
+      } catch (er) { toast(er.message); }
+    };
+    d.showModal();
+    return;
   }
   if (t.dataset.pinmem) return api('/api/memory/promote', {s: S, de: 'owner', mesaj: +t.dataset.pinmem}).then(() => toast('Decizia a fost salvată în Memoria de proiect 📌')).catch(er => toast(er.message));
   if (t.dataset.delmem) return api('/api/memory/delete', {s: S, de: 'owner', id: +t.dataset.delmem}).then(() => toast('Intrare ștearsă.')).catch(er => toast(er.message));

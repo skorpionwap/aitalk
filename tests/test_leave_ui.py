@@ -63,6 +63,7 @@ class TestLeaveApiAndUi(unittest.TestCase):
             self.assertEqual(core.reservations(c, self.sid), [])
             msgs = [m["text"] for m in core.messages(c, self.sid)]
             self.assertIn("salut din agent1", msgs)
+            self.assertTrue(any("eliminat din sesiune" in m for m in msgs))
         finally:
             c.close()
 

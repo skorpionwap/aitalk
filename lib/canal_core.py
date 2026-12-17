@@ -275,9 +275,13 @@ def set_participant_status(c, sid, handle, status):
     if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone():
         raise CanalError(f"participant inexistent: {handle}")
     c.execute("UPDATE participants SET status=? WHERE session=? AND handle=?", (status, sid, handle))
+    eliberate = 0
     if status == "eliminat":
         c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle))
+        eliberate = c.execute("SELECT changes()").fetchone()[0]
     bump(c)
+    if status == "eliminat" and handle != "owner":
+        post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info")
 
 
 # ───────────────────────── mesaje ─────────────────────────
