@@ -376,7 +376,7 @@ def _hook(a, p, fmt, agy, ev):
             return
         # mesajele: în sesiunea din hook, altfel în cea legată sesiunii clientului, altfel cea aleasă de nucleu
         sid = sid or ident.session_of(ident.client_id(p)) or core.resolve_session(c)
-        if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, de)).fetchone():
+        if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=? AND status!='eliminat'", (sid, de)).fetchone():
             if fmt == "agy":
                 print("{}")
             return

@@ -571,12 +571,22 @@ function pendingAttention() {
   const keep = (k) => !dismissedAtt.has(k);
   const plansPending = (plans || []).filter(p => (p.status === 'in_revizie' || p.status === 'modificari_cerute') && keep(attKey('plan', p.doc_name + '@' + p.version)));
   const pendingApprovals = (approvals || []).filter(a => a.status === 'in_asteptare' && keep(attKey('ap', a.id)));
-  const questions = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'întrebare' && (m.catre === 'owner' || m.catre === 'toți' || /@owner\b/i.test(m.text || '')) && keep(attKey('msg', m.n))).slice(-8).reverse();
-  const blocks = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'blocaj' && keep(attKey('msg', m.n))).slice(-6).reverse();
-  const proposals = msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de)) && keep(attKey('msg', m.n))).slice(-6).reverse();
-  const durRev = unresolvedReviews().filter(r => (!r.task || !doneTasks.has(r.task)) && keep(attKey('rev', r.n))).slice(-6).reverse();
-  const blkTasks = tasks.filter(t => t.stare === 'blocaj' && keep(attKey('blk', t.task)));
-  return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
+  const allQ = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'întrebare' && (m.catre === 'owner' || m.catre === 'toți' || /@owner\b/i.test(m.text || '')) && keep(attKey('msg', m.n)));
+  const allB = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'blocaj' && keep(attKey('msg', m.n)));
+  const allP = msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de)) && keep(attKey('msg', m.n)));
+  const allR = unresolvedReviews().filter(r => (!r.task || !doneTasks.has(r.task)) && keep(attKey('rev', r.n)));
+  const blkTasks = tasks.filter(t => t.stare === 'blocaj' && keep(attKey('blk', t.task + '@' + t.la)));
+  const questions = allQ.slice(-8).reverse(), blocks = allB.slice(-6).reverse(), proposals = allP.slice(-6).reverse(), durRev = allR.slice(-6).reverse();
+  const _allKeys = [
+    ...plansPending.map(p => attKey('plan', p.doc_name + '@' + p.version)),
+    ...pendingApprovals.map(a => attKey('ap', a.id)),
+    ...allQ.map(m => attKey('msg', m.n)),
+    ...allB.map(m => attKey('msg', m.n)),
+    ...allP.map(m => attKey('msg', m.n)),
+    ...allR.map(r => attKey('rev', r.n)),
+    ...blkTasks.map(t => attKey('blk', t.task + '@' + t.la)),
+  ];
+  return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, _allKeys, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
 }
 
 function renderAcum(out) {
@@ -657,7 +667,7 @@ function renderAcum(out) {
         ${mdSnippet(r.text || '', 280)}
         <div class="itact"><button class="btn sm" data-tab="tablou">Vezi în Tablou</button><button class="btn sm" data-dismiss="${esc(attKey('rev', r.n))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
-      ${att.blkTasks.map(t => `<div class="item"><span class="vb bad">⛔ ${esc(t.task)}</span><div class="itmain"><div class="ittxt"><b>${esc(t.titlu)}</b> (${esc(t.pista)})</div></div><button class="btn sm" data-tab="tablou">Deschide</button><button class="btn sm" data-dismiss="${esc(attKey('blk', t.task))}" title="Ascunde">✕</button></div>`).join('')}
+      ${att.blkTasks.map(t => `<div class="item"><span class="vb bad">⛔ ${esc(t.task)}</span><div class="itmain"><div class="ittxt"><b>${esc(t.titlu)}</b> (${esc(t.pista)})</div></div><button class="btn sm" data-tab="tablou">Deschide</button><button class="btn sm" data-dismiss="${esc(attKey('blk', t.task + '@' + t.la))}" title="Ascunde">✕</button></div>`).join('')}
       ${!att.total ? '<div style="color:var(--dim);font-size:14px">Nicio întrebare, propunere neaprobată sau blocaj în așteptare.</div>' : ''}
     </div>
 
@@ -1634,14 +1644,7 @@ document.addEventListener('click', e => {
   if (t.dataset.invite) { showInviteDialog(); return; }
   if (t.dataset.dismiss) { dismissedAtt.add(t.dataset.dismiss); saveDismissedAtt(); renderWork(); return; }
   if (t.id === 'clearAttBtn') {
-    const a = pendingAttention();
-    a.plansPending.forEach(p => dismissedAtt.add(attKey('plan', p.doc_name + '@' + p.version)));
-    a.pendingApprovals.forEach(x => dismissedAtt.add(attKey('ap', x.id)));
-    a.questions.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
-    a.blocks.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
-    a.proposals.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
-    a.durRev.forEach(r => dismissedAtt.add(attKey('rev', r.n)));
-    a.blkTasks.forEach(x => dismissedAtt.add(attKey('blk', x.task)));
+    pendingAttention()._allKeys.forEach(k => dismissedAtt.add(k));
     saveDismissedAtt(); renderWork(); return;
   }
   if (t.id === 'restoreAttBtn') { dismissedAtt.clear(); saveDismissedAtt(); renderWork(); return; }

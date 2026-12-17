@@ -21,8 +21,8 @@
     async function waitUp() {
       tries++;
       try {
-        const r = await fetch(target + 'api/sessions', {cache: 'no-store'});
-        if (r.ok) { location.replace(target); return; }
+        await fetch(target + 'api/sessions', {cache: 'no-store', mode: 'no-cors'});
+        location.replace(target); return;
       } catch {}
       if (tries > 40) {
         document.getElementById('err').textContent = 'Serverul :8766 nu a răspuns la timp.';

@@ -77,6 +77,22 @@ class TestLeaveApiAndUi(unittest.TestCase):
             html = f.read()
         self.assertIn("data-pleave", html)
         self.assertIn("/api/leave", html)
+        self.assertIn("_allKeys", html)
+
+    def test_hook_ignores_removed_or_eliminat_participant(self):
+        import subprocess
+        c = core.connect()
+        try:
+            core.set_participant_status(c, self.sid, "agent2", "eliminat")
+        finally:
+            c.close()
+        env = {**os.environ, "CANAL_DATA": self.td.name}
+        for h in ("agent2", "inexistent"):
+            p = subprocess.run(
+                [os.path.join(ROOT, "canal"), "hook", "--sesiune", self.sid, "--de", h, "--format", "agy"],
+                input="{}", env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(p.stdout.strip(), "{}")
 
 
 if __name__ == "__main__":
