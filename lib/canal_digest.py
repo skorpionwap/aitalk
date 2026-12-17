@@ -71,6 +71,46 @@ def prinde(c, sid, de, limit=30):
     return "\n".join(out)
 
 
+def rezumat_intrare(c, sid, de, tail_msgs=8):
+    """Context incremental compact pentru un agent nou (fără a parcurge sute de mesaje vechi);
+    avansează cursorul lui [de] la ultimul mesaj curent din sesiune."""
+    s = core.get_session(c, sid)
+    de = core._actor(c, sid, de)
+    phase = s["phase"] if "phase" in s.keys() else "implementare"
+    tasks, _ = core.derive(core.board_events(c, sid))
+    done_n = sum(1 for t in tasks if t["stare"] == "facut")
+    wip = [t for t in tasks if t["stare"] not in ("facut", "abandonat")]
+    out = [f"── Rezumat incremental: {s['name']} (fază: {phase} · {done_n}/{len(tasks)} făcute) ──",
+           f"   scop: {_text(s['goal'] or '(nespecificat)', 300)}"]
+    mem = next_mod.list_memory(c, sid=sid)
+    if mem:
+        out.append(f"── memorie proiect ({len(mem)}) ──")
+        for m in mem[:10]:
+            tag = "⚠" if m["kind"] == "capcana" else "📌"
+            out.append(f"  #{m['id']} [{tag}] {m['title']}")
+    if wip:
+        out.append("── sarcini active / blocate ──")
+        for t in wip[:15]:
+            blk = f" [blocat de: {', '.join(t['blocat_de'])}]" if t.get("blocat_de") else ""
+            pr = f" [predat → {t['predare']['catre']}]" if t.get("predare") else ""
+            out.append(f"  [{t['stare']}] {t['task']} ({t['pista']}) — {t['titlu']}{blk}{pr}")
+    res = core.reservations(c, sid)
+    if res:
+        out.append("── rezervări active ──")
+        for r in res[:15]:
+            out.append(f"  {r['path']} ({r['handle']}: {r['scope'] or '—'})")
+    all_msgs = core.messages(c, sid)
+    if all_msgs:
+        last_n = all_msgs[-1]["n"]
+        c.execute("UPDATE participants SET last_read_n=?, last_seen=? WHERE session=? AND handle=?",
+                  (max(last_n, 0), core.now(), sid, de))
+        tail = all_msgs[-tail_msgs:]
+        out.append(f"── ultimele {len(tail)} mesaje (cursor avansat la #{last_n}) ──")
+        for m in tail:
+            out.append(f"  #{m['n']} [{m['tip']}] {m['de']} → {m['catre']}: {_text(m['text'])}")
+    return "\n".join(out)
+
+
 def verifica(c, sid, de, rez_min=60):
     """Datoriile de protocol ale lui [de] (REGULI §3–§6): lista de rânduri; goală = nimic de reparat.
     O rezervare devine datorie abia după [rez_min] minute fără vreo notă de-a lui pe tablou."""

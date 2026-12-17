@@ -122,3 +122,8 @@ unelte: `canal_prinde` (textul de început de tur), `canal_sync` (mesaje noi com
 `canal_read`, `canal_post`, `canal_board` (sarcina/stare/nota/predare/recenzie/ack/lista), `canal_reserve`, `canal_release`,
 `canal_docs` (lista/citeste/salveaza/adauga), `canal_cine`, `canal_doctor`. Preferă MCP-ul comenzilor shell când e activ — fără escaping, fără
 sesiune pierdută. Configurare: `docs/integrare-mcp-hooks.md` sau `./canal instalare --client zcode|claude|antigravity`.
+
+## Consilier Web (când `consilier-web` apare în participanți)
+- Dacă în sesiune apare participantul `consilier-web` (conectat prin extensia Chrome), îl poți consulta în brainstorming,
+  decizii de arhitectură sau pentru o a doua opinie postând cu `--catre consilier-web` (sau menționând `@consilier-web`).
+- **Important:** nu are acces la fișierele locale ale proiectului — include în mesaj rezumatul contextului și întrebarea concretă.

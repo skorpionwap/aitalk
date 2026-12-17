@@ -89,6 +89,8 @@ async function askWebAi(prompt) {
   if (!ad) throw new Error('Pagină nesuportată (' + location.hostname + ')');
   const inp = findInput(ad);
   if (!inp) throw new Error(`Nu găsesc căsuța de text pe ${location.hostname} (asigură-te că ești logat într-un chat).`);
+  const existing = (inp.value !== undefined ? inp.value : inp.textContent || '').trim();
+  if (existing) throw new Error('Există deja un draft nescris în căsuța AI — golește-l sau trimite-l întâi.');
 
   const prev = getLatestResponse(ad);
   const prevCount = prev.count;

@@ -116,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _trusted(self):
+        # Decizie explicită a owner-ului («fără parole»): server personal pe 127.0.0.1 fără token-uri/parole locale;
+        # protecția se bazează pe loopback + validare Host/Origin și Content-Type: application/json la POST.
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
         if host not in HOSTS:
             return False
@@ -169,23 +171,33 @@ class Handler(BaseHTTPRequestHandler):
                     cv = int(q["v"]) if "v" in q and q["v"] != "" else None
                     dsig = _docs_sig(sid)
                     ping_at = time.time() + 15.0
+                    next_poll = 0.0
                     try:
                         while True:
-                            st_obj = state(c, sid, cm, cb, cr, cv, dsig)
-                            if st_obj["changed"] or cv is None:
-                                payload = json.dumps(st_obj, ensure_ascii=False).encode("utf-8")
-                                self.wfile.write(b"event: state\ndata: " + payload + b"\n\n")
-                                self.wfile.flush()
-                                cm = st_obj["counts"]["c"]
-                                cb = st_obj["counts"]["b"]
-                                cr = st_obj["counts"]["r"]
-                                cv = st_obj["version"]
-                                dsig = st_obj["docs_sig"]
-                                ping_at = time.time() + 15.0
-                            elif time.time() >= ping_at:
+                            now_t = time.time()
+                            cnt = core.counts(c, sid)
+                            ver = core.version(c)
+                            cur_dsig = _docs_sig(sid)
+                            dirty = (cv is None or cnt["c"] != cm or cnt["b"] != cb
+                                     or cnt["r"] != cr or ver != cv or cur_dsig != dsig
+                                     or now_t >= next_poll)
+                            if dirty:
+                                st_obj = state(c, sid, cm, cb, cr, cv, dsig)
+                                next_poll = now_t + 3.0
+                                if st_obj["changed"] or cv is None:
+                                    payload = json.dumps(st_obj, ensure_ascii=False).encode("utf-8")
+                                    self.wfile.write(b"event: state\ndata: " + payload + b"\n\n")
+                                    self.wfile.flush()
+                                    cm = st_obj["counts"]["c"]
+                                    cb = st_obj["counts"]["b"]
+                                    cr = st_obj["counts"]["r"]
+                                    cv = st_obj["version"]
+                                    dsig = st_obj["docs_sig"]
+                                    ping_at = now_t + 15.0
+                            if now_t >= ping_at:
                                 self.wfile.write(b": ping\n\n")
                                 self.wfile.flush()
-                                ping_at = time.time() + 15.0
+                                ping_at = now_t + 15.0
                             with NOTIFY:
                                 NOTIFY.wait(0.35)
                     except (BrokenPipeError, ConnectionResetError, OSError):
@@ -254,10 +266,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "origin refuzat"})
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             return self._json(415, {"error": "application/json"})
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > MAX_BODY:
-            return self._json(413, {"error": "corp prea mare"})
         try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > MAX_BODY:
+                return self._json(413, {"error": "corp prea mare"})
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
@@ -286,6 +298,9 @@ class Handler(BaseHTTPRequestHandler):
                     if "closed" in d:
                         core.close_session(c, sid, reopen=not bool(d.get("closed")))
                     r = {"ok": True}
+                elif self.path == "/api/session/delete":
+                    core.delete_session(c, sid)
+                    r = {"ok": True, "deleted": sid}
                 elif self.path == "/api/participant":
                     core.set_participant_status(c, sid, d.get("handle"), d.get("status"))
                     r = {"ok": True}
@@ -403,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(404, {"error": "necunoscut"})
             finally:
                 c.close()  # fără conexiuni scăpate (T1)
-        except (core.CanalError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        except (core.CanalError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as e:
             return self._json(400, {"error": str(e)})
         _notify()
         self._json(200, r)

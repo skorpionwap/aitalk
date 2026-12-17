@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-test-")
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
+core.DATA = TMP
 import canal_invitatie as inv  # noqa: E402
 
 

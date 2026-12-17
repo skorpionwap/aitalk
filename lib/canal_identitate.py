@@ -14,6 +14,7 @@ Subagenții (ZCode): un subagent are sesiunea lui de client, «sess_subagent_» 
 proiect nu se declanșează pentru uneltele unui subagent (verificat la 17.12.2026), deci el nu poate fi oprit de la
 editare; la comenzile `canal` însă moștenește handle-ul părintelui, iar mesajele lui primesc o semnătură vizibilă.
 """
+import fcntl
 import json
 import os
 import re
@@ -135,27 +136,40 @@ def semneaza(cid, de, text, sid=None):
     return text
 
 
+def _locked_update(name, fn):
+    os.makedirs(core.DATA, exist_ok=True)
+    with open(_store(name + ".lock"), "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            m = _read(name)
+            res, dirty = fn(m)
+            if dirty:
+                _write(name, m)
+            return res
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
 def bind(handle, sid, cid):
     """Leagă (sau re-leagă) sesiunea de client la handle. True dacă mapă s-a schimbat."""
-    name = "conv_handles.json"
-    m = _read(name)
-    v = m.get(cid)
-    if isinstance(v, dict) and v.get("de") == handle and v.get("s") == sid:
-        return False
-    m[cid] = {"de": handle, "s": sid, "ts": core.now()}
-    _write(name, m)
-    return True
+    def _do(m):
+        v = m.get(cid)
+        if isinstance(v, dict) and v.get("de") == handle and v.get("s") == sid:
+            return False, False
+        m[cid] = {"de": handle, "s": sid, "ts": core.now()}
+        return True, True
+    return _locked_update("conv_handles.json", _do)
 
 
 def unbind(handle, sid):
     """Scoate legăturile handle-ului [handle] din sesiunea [sid] de canal: un participant ieșit (`canal iesi`)
     nu mai e găsit de hook-urile și comenzile din sesiunile lui de client. Întoarce câte legături au fost scoase."""
-    name = "conv_handles.json"
-    m = _read(name)
-    rest = {k: v for k, v in m.items() if not (isinstance(v, dict) and v.get("de") == handle and v.get("s") == sid)}
-    if rest != m:
-        _write(name, rest)
-    return len(m) - len(rest)
+    def _do(m):
+        rm = [k for k, v in m.items() if isinstance(v, dict) and v.get("de") == handle and v.get("s") == sid]
+        for k in rm:
+            del m[k]
+        return len(rm), bool(rm)
+    return _locked_update("conv_handles.json", _do)
 
 
 def resolve(handle, sid, payload=None, env=None):
@@ -168,10 +182,13 @@ def resolve(handle, sid, payload=None, env=None):
 def pending_add(cid):
     if not cid:
         return
-    name = "conv_pending.json"
-    m = _read(name)
-    m[cid] = time.time()
-    _write(name, {k: t for k, t in m.items() if time.time() - t <= PENDING_MAX_AGE})
+    def _do(m):
+        now = time.time()
+        m[cid] = now
+        for k in [k for k, t in m.items() if now - t > PENDING_MAX_AGE]:
+            del m[k]
+        return None, True
+    _locked_update("conv_pending.json", _do)
 
 
 def pending_one(sid, handle=""):
@@ -186,8 +203,9 @@ def pending_one(sid, handle=""):
 
 
 def pending_clear(cid):
-    name = "conv_pending.json"
-    m = _read(name)
-    if cid in m:
-        del m[cid]
-        _write(name, m)
+    def _do(m):
+        if cid in m:
+            del m[cid]
+            return None, True
+        return None, False
+    _locked_update("conv_pending.json", _do)

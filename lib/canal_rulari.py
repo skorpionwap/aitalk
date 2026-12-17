@@ -240,7 +240,7 @@ def acordat(c, sid, de):
     except core.CanalError:
         return False
     for r in rows:
-        if r.get("requester") == de and r.get("status") == "aprobat" and r.get("decided_at"):
+        if r.get("requester") == de and r.get("action_kind") == "extern" and r.get("status") == "aprobat" and r.get("decided_at"):
             if core._minute_de_la(r["decided_at"]) <= ACORD_VALABIL_MIN:
                 return True
     return False

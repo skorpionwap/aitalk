@@ -144,6 +144,11 @@ def cmd_sesiune(a):
     elif a.act in ("inchide", "redeschide"):
         core.close_session(c, a.nume, reopen=a.act == "redeschide")
         print("ok")
+    elif a.act == "sterge":
+        if not a.nume:
+            sys.exit("lipsește id-ul sesiunii: canal sesiune sterge ID")
+        core.delete_session(c, a.nume)
+        print(f"ok sesiune ștearsă: {a.nume}")
     elif a.act == "reguli":
         if a.fisier_reguli:
             core.set_rules(c, a.nume, open(a.fisier_reguli, encoding="utf-8").read())
@@ -361,8 +366,8 @@ def _hook(a, p, fmt, agy, ev):
             shown = os.path.relpath(raw, core.ROOT) if os.path.isabs(raw) else raw
             check_sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
             for csid in check_sids:
-                if plan_mod.get_phase(c, csid) == "planificare" and not plan_mod.is_planning_doc_path(shown):
-                    msg = (f"BLOCAT: sesiunea «{csid}» e în faza «planificare» (REGULI §4). "
+                if plan_mod.get_phase(c, csid) in ("planificare", "analiza") and not plan_mod.is_planning_doc_path(shown):
+                    msg = (f"BLOCAT: sesiunea «{csid}» e în faza «{plan_mod.get_phase(c, csid)}» (REGULI §4). "
                            f"Editarea de cod («{shown}») e blocată până când owner-ul aprobă 🚀 Proceed.")
                     if fmt == "agy":
                         print(json.dumps({"decision": "deny", "reason": msg}, ensure_ascii=False))
@@ -544,7 +549,7 @@ def cmd_invitatie(a):
 
 
 def cmd_serial(a):
-    cmdline = [x for x in a.comanda if x != "--"]
+    cmdline = list(a.comanda[1:]) if a.comanda and a.comanda[0] == "--" else list(a.comanda)
     if not cmdline:
         sys.exit("lipsește comanda: canal serial NUME -- comanda …")
     os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
@@ -762,7 +767,11 @@ def cmd_prinde(a):
     """Un singur text la început de tur: unde am rămas, ce e nou, ce așteaptă de la mine (vezi canal_digest.prinde)."""
     c = core.connect()
     sid = sess(c, a)
-    print(dgst.prinde(c, sid, cine(a, obligatoriu=True, c=c, sid=sid), limit=a.limit))
+    who = cine(a, obligatoriu=True, c=c, sid=sid)
+    if getattr(a, "rezumat", False):
+        print(dgst.rezumat_intrare(c, sid, who))
+        return
+    print(dgst.prinde(c, sid, who, limit=a.limit))
 
 
 def cmd_verifica(a):
@@ -914,8 +923,8 @@ def main():
     q.add_argument("--nu-deschide", action="store_true", help="nu deschide browserul")
     sub("opreste", cmd_opreste, "oprește serverul pornit cu --fundal")
 
-    q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | reguli")
-    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "reguli"])
+    q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli")
+    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli"])
     q.add_argument("nume", nargs="?", help="numele (nou) sau id-ul sesiunii")
     q.add_argument("--scop")
     q.add_argument("--proiect", help="folderul de proiect asociat sesiunii")
@@ -1033,6 +1042,7 @@ def main():
     q = with_sess(sub("prinde", cmd_prinde, "TRIGGER la început de tur: noutăți, întrebări, sarcini, recenzii, rezervări"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
     q.add_argument("--limit", type=int, default=30, help="câte mesaje noi aduce o apelare; restul vin la cea următoare")
+    q.add_argument("--rezumat", action="store_true", help="context incremental compact (decizii, sarcini active, ultimele mesaje) și salt al cursorului la zi")
     q = with_sess(sub("verifica", cmd_verifica, "datoriile tale de protocol (exit 1 dacă ai ceva de reparat)"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
     q.add_argument("--rezervare-min", type=float, default=60.0,

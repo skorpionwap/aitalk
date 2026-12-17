@@ -202,6 +202,10 @@ def _handle(c, a, sid):
     me = core.check_handle(ident.resolve(a.get("handle"), sid))
     if not me:
         raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
+    if me == "owner":
+        bound = ident.lookup(ident.client_id(), sid)
+        if bound and bound != "owner":
+            raise core.CanalError(f"identitatea legată sesiunii e «{bound}», nu poți semna ca «owner»")
     if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, me)).fetchone():
         raise core.CanalError(f"handle-ul «{me}» nu e în sesiune — mai întâi intra (canal intra --de {me})")
     return me

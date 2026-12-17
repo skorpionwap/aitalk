@@ -304,6 +304,7 @@ def definition_of_done(c, sid, root=None):
         {"key": "pending_approvals", "label": "0 acorduri în așteptare", "ok": len(pending_ap) == 0, "count": len(pending_ap)},
         {"key": "last_run", "label": "Ultima rulare teste OK", "ok": last_run_ok,
          "detail": (f"exit {last_run.get('exit')}" if last_run and last_run.get("ts_end") else ("rulează" if last_run else "fără rulări"))},
+        {"key": "unreserved_dirty", "label": "0 fișiere modificate fără rezervare", "ok": len(wd["unreserved_dirty"]) == 0, "count": len(wd["unreserved_dirty"])},
     ]
     ready = all(ch["ok"] for ch in checks)
     return {
@@ -332,7 +333,7 @@ TEAM_PLAYBOOKS = {
         "label": "Brainstorming fără cod",
         "phase": "analiza",
         "desc": "Doar analiză, idei, provocări și propuneri. Fără modificări de fișiere de cod.",
-        "rule_hint": "## Mod sesiune: Brainstorming fără cod\n- Nu se rezervă și nu se editează fișiere de cod.\n- Fiecare agent aduce propuneri concrete și provoacă ipotezele celorlalți.",
+        "rule_hint": "## Mod sesiune: Brainstorming fără cod\n- Nu se rezervă și nu se editează fișiere de cod.\n- Fiecare agent aduce propuneri concrete și provoacă ipotezele celorlalți.\n- Dacă `consilier-web` este activ în sesiune, folosește-l pentru a doua opinie / provocarea ideilor (`--catre consilier-web` sau `@consilier-web`), incluzând contextul în mesaj (nu vede fișierele locale).",
     },
     "triage": {
         "label": "Audit & Triage bug",
@@ -347,6 +348,7 @@ ROLE_PRESETS = {
     "Implementator": "Implementator — scrie cod și teste pe fișierele rezervate; nu declară «facut» fără probă",
     "Critic": "Critic / Devil's Advocate — caută bug-uri, edge-case-uri și asumpții false; pune obiecții / de_corectat",
     "Verifier": "Verifier / QA — rulează testele nefiltrate prin poarta serială și probează end-to-end",
+    "Integrator": "Integrator — verifică compatibilitatea backend ↔ frontend, contractele API/UI, predările și regresiile înainte de închiderea lotului; nu adaugă funcționalități noi",
 }
 
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,40}$")

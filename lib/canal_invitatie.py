@@ -61,6 +61,11 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     who = handle or "<HANDLE-TAU>"
     parts = core.participants(c, sid)
     lista = "\n".join(f"- `{p['handle']}` — {p['role'] or p['kind']}" for p in parts) or "- (încă nimeni)"
+    cons = [p for p in parts if p.get("status") != "eliminat" and ("consilier" in p["handle"].lower() or "consilier" in (p.get("role") or "").lower())]
+    cons_note = ""
+    if cons:
+        ch = cons[0]["handle"]
+        cons_note = f"\n> **Consilier Web disponibil (`{ch}`):** în brainstorming, arhitectură sau pentru o a doua opinie, îl poți consulta direct cu `--catre {ch}` sau menționând `@{ch}` (extensia Chrome îi trimite contextul și aduce răspunsul în canal). Nu are acces la fișiere locale, deci include în mesaj contextul și întrebarea concretă.\n"
     cmd = f'"{CANAL_BIN}"'
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
     # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație
@@ -97,7 +102,7 @@ Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, prin
 **Interfața vizuală (owner):** {url or 'rulează `canal start` ca să o pornești'}
 
 ## Participanți acum
-{lista}
+{lista}{cons_note}
 
 ## Comenzi (toate prin CLI-ul `canal`; fiecare poartă deja `--sesiune {sid}`, deci nu depinzi de `export CANAL_SESIUNE={sid}`,
 ## care în ZCode și Claude Code nu supraviețuiește între apeluri)
@@ -145,7 +150,7 @@ La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultime
 {snapshot}
 ## Primul tău pas
 1. `{c_intra}`
-2. `{c_prinde}` — la un canal lung livrează pe pagini: repetă până scrie «nimic nou pentru tine»
+2. `{c_prinde}` — la un canal lung livrează pe pagini; sau `{c_prinde} --rezumat` pentru context incremental compact și salt la zi
 3. pornește triggerul `{c_asteapta}` în fundal
 4. salută scurt în canal și spune ce vei lua, apoi declară sarcina pe tablou.
 """

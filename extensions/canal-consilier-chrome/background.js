@@ -2,8 +2,10 @@ const DEFAULTS = {
   serverUrl: 'http://127.0.0.1:8766',
   sessionId: '',
   handle: 'consilier-web',
+  // Decizie explicită a owner-ului: autoReply pornit implicit pentru răspuns rapid la @consilier-web.
   autoReply: true,
   lastMsgN: 0,
+  lastMsgBySession: {},
 };
 
 let busy = false;
@@ -116,7 +118,7 @@ async function askAndReply(cfg, state, targetMsg) {
       s: cfg.sessionId,
       de: cfg.handle,
       catre: targetMsg ? targetMsg.de : 'toți',
-      tip: 'propunere',
+      tip: targetMsg && targetMsg.tip === 'întrebare' ? 'info' : 'propunere',
       raspuns_la: targetMsg ? targetMsg.n : null,
       text: resp.reply,
     }),
@@ -137,17 +139,21 @@ async function pollOnce() {
     const state = await r.json();
     const msgs = state.messages || [];
     const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
-    if (!cfg.lastMsgN) {
-      await chrome.storage.local.set({lastMsgN: maxN});
+    const bySess = cfg.lastMsgBySession || {};
+    const prevN = bySess[cfg.sessionId] ?? cfg.lastMsgN ?? 0;
+    if (!prevN) {
+      bySess[cfg.sessionId] = maxN;
+      await chrome.storage.local.set({lastMsgBySession: bySess, lastMsgN: maxN});
       return;
     }
-    const fresh = msgs.filter(m => +m.n > cfg.lastMsgN && isAddressedToMe(m, cfg.handle));
-    if (maxN > cfg.lastMsgN) {
-      await chrome.storage.local.set({lastMsgN: maxN});
-    }
+    const fresh = msgs.filter(m => +m.n > prevN && isAddressedToMe(m, cfg.handle));
     if (fresh.length) {
       const target = fresh[fresh.length - 1];
       await askAndReply(cfg, state, target);
+    }
+    if (maxN > prevN) {
+      bySess[cfg.sessionId] = maxN;
+      await chrome.storage.local.set({lastMsgBySession: bySess, lastMsgN: maxN});
     }
   } catch (e) {
     console.warn('[canal-consilier]', e.message);

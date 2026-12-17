@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 
@@ -193,6 +194,30 @@ def close_session(c, sid, reopen=False):
     bump(c)
 
 
+def delete_session(c, sid):
+    """Șterge definitiv o sesiune și toate datele ei din bază + documentele atașate."""
+    get_session(c, sid)
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        for tbl in ("participants", "messages", "board", "reservations", "runs"):
+            c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
+        for tbl in ("approvals", "plans", "plan_comments", "project_memory"):
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
+                cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "session" in cols:
+                    c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
+        c.execute("DELETE FROM sessions WHERE id=?", (sid,))
+        bump(c)
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+    doc_dir = os.path.join(DATA, "docs", sid)
+    if os.path.isdir(doc_dir):
+        shutil.rmtree(doc_dir, ignore_errors=True)
+    return True
+
+
 def set_rules(c, sid, text):
     get_session(c, sid)
     c.execute("UPDATE sessions SET rules=? WHERE id=?", (text, sid))
@@ -258,8 +283,11 @@ def _actor(c, sid, de):
     ca la `post` (fără participanți-fantome, E6): un handle greșit nu mai creează participant tăcut,
     iar o rezervare semnată cu un nume greșit nu mai rămâne nesusținută."""
     de = check_handle(de)
-    if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, de)).fetchone():
+    row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, de)).fetchone()
+    if not row:
         raise CanalError(f"handle-ul «{de}» nu e în sesiune — mai întâi: canal intra --de {de}")
+    if row["status"] == "eliminat":
+        raise CanalError(f"handle-ul «{de}» a fost eliminat din sesiune")
     return de
 
 
@@ -294,9 +322,8 @@ def _next_n(c, table, sid):
 
 def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None):
     get_session(c, sid)
-    # fără participanți-fantome (E6): handle-ul trebuie să existe deja (`canal intra` l-a înregistrat)
-    if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, check_handle(de))).fetchone():
-        raise CanalError(f"handle-ul «{de}» nu e în sesiune — mai întâi: canal intra --de {de}")
+    # fără participanți-fantome (E6) și fără participanți eliminați
+    de = _actor(c, sid, de)
     text = (text or "").strip()
     if not text:
         raise CanalError("mesaj fără text")
@@ -519,7 +546,14 @@ def derive(events):
         elif e["tip"] == "predare" and e.get("task") in tasks:
             t = tasks[e["task"]]
             t["pista"] = e.get("catre") or t["pista"]
-            t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": f"→ {t['pista']}", "text": e.get("text")})
+            handoff = {
+                "ts": e["ts"], "de": e["de"], "catre": t["pista"], "text": e.get("text"),
+                "fisiere": e.get("fisiere"), "functii": e.get("functii"),
+                "stare_teste": e.get("stare_teste"), "buguri": e.get("buguri"),
+            }
+            t["predare"] = handoff
+            t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": f"→ {t['pista']}", "text": e.get("text"),
+                                 "fisiere": e.get("fisiere"), "stare_teste": e.get("stare_teste"), "buguri": e.get("buguri")})
         elif e["tip"] == "recenzie":
             reviews.append(e)
             if e.get("task") in tasks:
@@ -691,25 +725,35 @@ def reserve(c, sid, handle, paths, scope=""):
     if not paths:
         raise CanalError("nicio cale de rezervat")
     s = get_session(c, sid)
-    if "phase" in s.keys() and s["phase"] == "planificare":
+    if "phase" in s.keys() and s["phase"] in ("planificare", "analiza"):
         import canal_plan as plan_mod
         blocked = [p for p in paths if not plan_mod.is_planning_doc_path(p)]
         if blocked:
             raise CanalError(
-                "sesiunea e în faza «planificare»: nu poți rezerva cod ("
+                f"sesiunea e în faza «{s['phase']}»: nu poți rezerva cod ("
                 + ", ".join(blocked)
                 + ") până când owner-ul nu apasă 🚀 Proceed"
             )
-    conflicts = []
-    for p in paths:
-        r = c.execute("SELECT handle FROM reservations WHERE session=? AND path=?", (sid, p)).fetchone()
-        if r and r["handle"] != handle:
-            conflicts.append((p, r["handle"]))
-    if conflicts:
-        raise CanalError("rezervate deja de alții: " + ", ".join(f"{p} ({h})" for p, h in conflicts))
-    for p in paths:
-        c.execute("INSERT OR REPLACE INTO reservations(session,path,handle,scope,ts) VALUES(?,?,?,?,?)", (sid, p, handle, scope, now()))
-    bump(c)
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        conflicts = []
+        for p in paths:
+            r = c.execute("SELECT handle FROM reservations WHERE session=? AND path=?", (sid, p)).fetchone()
+            if r and r["handle"] != handle:
+                conflicts.append((p, r["handle"]))
+        if conflicts:
+            raise CanalError("rezervate deja de alții: " + ", ".join(f"{p} ({h})" for p, h in conflicts))
+        for p in paths:
+            r = c.execute("SELECT handle FROM reservations WHERE session=? AND path=?", (sid, p)).fetchone()
+            if r:
+                c.execute("UPDATE reservations SET scope=?, ts=? WHERE session=? AND path=?", (scope, now(), sid, p))
+            else:
+                c.execute("INSERT INTO reservations(session,path,handle,scope,ts) VALUES(?,?,?,?,?)", (sid, p, handle, scope, now()))
+        bump(c)
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
     return len(paths)
 
 

@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 async function getCfg() {
   return chrome.storage.local.get({
@@ -30,7 +31,7 @@ async function init() {
     $('srvDot').classList.add('ok');
     const open = sessions.filter(s => !s.closed_at);
     const list = open.length ? open : sessions;
-    $('sess').innerHTML = list.map(s => `<option value="${s.id}">${s.name} (${s.id})</option>`).join('');
+    $('sess').innerHTML = list.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.id)})</option>`).join('');
     const chosen = list.some(s => s.id === cfg.sessionId) ? cfg.sessionId : (list[0]?.id || '');
     if (chosen) {
       $('sess').value = chosen;
