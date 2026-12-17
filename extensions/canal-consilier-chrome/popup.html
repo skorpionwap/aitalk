@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<title>Consilier Web</title>
+<style>
+  body{margin:0;padding:12px;width:330px;font:13.5px/1.45 'Ubuntu',system-ui,sans-serif;background:#f6f5f4;color:#2e3436}
+  h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:7px}
+  .dot{width:8px;height:8px;border-radius:99px;background:#c82020;display:inline-block}
+  .dot.ok{background:#1a7a40}
+  label{display:block;font-size:12px;color:#4e5456;margin:8px 0 3px;font-weight:600}
+  input,select{width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid #c5c3c2;border-radius:7px;background:#fff;font:inherit}
+  .row{display:flex;gap:6px;align-items:center;margin-top:9px}
+  button{cursor:pointer;border:1px solid #c5c3c2;border-radius:7px;padding:7px 10px;background:#fff;font:inherit;font-weight:600}
+  button.pri{background:#e95420;color:#fff;border-color:#e95420;flex:1}
+  button.pri:hover{background:#c94619}
+  .box{background:#fff;border:1px solid #c5c3c2;border-radius:8px;padding:8px 10px;font-size:12px;color:#4e5456;margin-bottom:8px}
+  .st{margin-top:8px;font-size:12px;color:#4e5456;min-height:18px}
+</style>
+</head>
+<body>
+  <h3><span class="dot" id="srvDot"></span> Consilier Web — Canal</h3>
+  <div class="box" id="tabInfo">Caut tab ChatGPT / Gemini…</div>
+
+  <label for="sess">Sesiune canal</label>
+  <select id="sess"></select>
+
+  <label for="handle">Handle consilier</label>
+  <input id="handle" value="consilier-web" placeholder="ex. consilier-web">
+
+  <div class="row">
+    <label style="display:flex;gap:6px;align-items:center;margin:0;cursor:pointer">
+      <input type="checkbox" id="autoReply" style="width:auto" checked> Răspunde automat la @handle
+    </label>
+  </div>
+
+  <div class="row">
+    <button id="joinBtn" style="flex:1">+ Înregistrează în canal</button>
+  </div>
+  <div class="row">
+    <button class="pri" id="askNowBtn">🚀 Trimite contextul acum</button>
+  </div>
+  <div class="st" id="st"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

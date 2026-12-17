@@ -1,0 +1,151 @@
+const ADAPTERS = {
+  chatgpt: {
+    match: h => h.includes('chatgpt.com'),
+    input: '#prompt-textarea, div[contenteditable="true"][id="prompt-textarea"], div[contenteditable="true"].ProseMirror, textarea[name="prompt-textarea"], textarea[data-id]',
+    send: '#composer-submit-button, button[data-testid="send-button"], button[aria-label*="Send"], button[aria-label*="Trimite"], form button[type="submit"]',
+    stop: 'button[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label*="Stop generating"], button[aria-label*="Oprește generarea"]',
+    responses: '[data-message-author-role="assistant"], [data-turn="assistant"], .agent-turn, div.group.flex.min-w-0.flex-col:has([class*="entity-prose-inset"])',
+  },
+  gemini: {
+    match: h => h.includes('gemini.google.com'),
+    input: 'rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div[contenteditable="true"][role="textbox"], [role="textbox"][contenteditable="true"], textarea',
+    send: 'button.send-button, .send-button-container button, button[aria-label*="Send"], button[aria-label*="Trimite"], button[mattooltip*="Send"], button[mattooltip*="Trimite"]',
+    stop: 'button[aria-label*="Stop"], button[aria-label*="Oprește"], button.stop-button, mat-icon[fonticon="stop"]',
+    responses: 'model-response message-content, .model-response-text, response-container .markdown, .response-content .markdown',
+  },
+};
+
+function pickAdapter() {
+  const h = location.hostname;
+  return Object.values(ADAPTERS).find(a => a.match(h)) || null;
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function isVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 20 && r.height > 12;
+}
+
+function queryAllDeep(selector, root = document, out = []) {
+  for (const el of root.querySelectorAll(selector)) out.push(el);
+  if (location.hostname.includes('gemini')) {
+    for (const host of root.querySelectorAll('*')) {
+      if (host.shadowRoot) queryAllDeep(selector, host.shadowRoot, out);
+    }
+  }
+  return out;
+}
+
+function findInput(ad) {
+  const preferred = queryAllDeep(ad.input).filter(isVisible);
+  if (preferred.length) return preferred[preferred.length - 1];
+  const fallback = queryAllDeep('div[contenteditable="true"], [role="textbox"], textarea').filter(isVisible);
+  return fallback.length ? fallback[fallback.length - 1] : null;
+}
+
+function setPromptText(el, text) {
+  el.focus();
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+    el.value = text;
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    return;
+  }
+  try {
+    document.execCommand('selectAll', false, null);
+    if (document.execCommand('insertText', false, text) && (el.innerText || '').trim()) {
+      return;
+    }
+  } catch {}
+  el.textContent = text;
+  el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: text}));
+}
+
+function getLatestResponse(ad) {
+  let nodes = queryAllDeep(ad.responses);
+  if (!nodes.length && location.hostname.includes('chatgpt.com')) {
+    nodes = [...document.querySelectorAll('.markdown, .prose, [class*="entity-prose-inset"]')].filter(
+      el => !el.closest('form, [data-message-author-role="user"], [data-turn="user"]')
+    );
+    if (!nodes.length) {
+      nodes = [...document.querySelectorAll('article, [data-testid*="turn"]')].filter(
+        el => !el.querySelector('textarea, #prompt-textarea, [data-message-author-role="user"], [data-turn="user"]')
+      );
+    }
+  }
+  if (!nodes.length) return {count: 0, text: ''};
+  const last = nodes[nodes.length - 1];
+  const target = last.querySelector('.markdown, .prose') || last;
+  const clone = target.cloneNode(true);
+  for (const el of clone.querySelectorAll('button, svg, style, script')) el.remove();
+  const clean = (clone.textContent || '').trim();
+  const raw = (target.innerText || '').trim();
+  return {count: nodes.length, text: raw && raw.length >= clean.length * 0.5 ? raw.replace(/^(Copy code|Copy)\s*$/gm, '').trim() : clean};
+}
+
+async function askWebAi(prompt) {
+  const ad = pickAdapter();
+  if (!ad) throw new Error('Pagină nesuportată (' + location.hostname + ')');
+  const inp = findInput(ad);
+  if (!inp) throw new Error(`Nu găsesc căsuța de text pe ${location.hostname} (asigură-te că ești logat într-un chat).`);
+
+  const prev = getLatestResponse(ad);
+  const prevCount = prev.count;
+  const prevLastText = prev.text;
+
+  setPromptText(inp, prompt);
+
+  let sendBtn = null;
+  for (let i = 0; i < 10; i++) {
+    await sleep(120);
+    sendBtn = queryAllDeep(ad.send).find(b => isVisible(b) && !b.disabled);
+    if (sendBtn) break;
+  }
+  if (sendBtn) {
+    sendBtn.click();
+  } else {
+    inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true}));
+  }
+
+  const deadline = Date.now() + 120000;
+  let lastText = '';
+  let stableTicks = 0;
+  let lastCurCount = prevCount;
+  let lastGen = false;
+
+  while (Date.now() < deadline) {
+    await sleep(700);
+    const isGenerating = queryAllDeep(ad.stop).some(isVisible);
+    lastGen = isGenerating;
+    const cur = getLatestResponse(ad);
+    lastCurCount = cur.count;
+    if (!cur.count) continue;
+    const latest = cur.text;
+    const changedFromPrev = cur.count > prevCount || (latest && latest !== prevLastText);
+    if (!changedFromPrev) continue;
+
+    const neededTicks = latest.length < 40 ? 6 : 4;
+    if (!isGenerating && latest && latest === lastText) {
+      stableTicks++;
+      if (stableTicks >= neededTicks) return latest;
+    } else {
+      stableTicks = 0;
+      lastText = latest;
+    }
+  }
+  if (lastText) return lastText;
+  throw new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
+}
+
+if (!window.__canalConsilierLoaded) {
+  window.__canalConsilierLoaded = true;
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'ASK_WEB_AI') {
+      askWebAi(msg.prompt)
+        .then(reply => sendResponse({ok: true, reply}))
+        .catch(err => sendResponse({ok: false, error: err.message}));
+      return true;
+    }
+  });
+}

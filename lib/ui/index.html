@@ -1,243 +1,344 @@
 <!DOCTYPE html>
-<html lang="ro">
+<html lang="ro" data-theme="light">
 <head>
 <meta charset="utf-8">
-<title>Canal agenți</title>
+<title>Canal agenți — Command Center</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   :root{
-    --bg:#0f1115;--panel:#171a21;--panel2:#1c2029;--line:#272c38;--txt:#e6e8ee;--dim:#8b93a5;--dim2:#5f6675;
-    --a:#7aa2f7;--o:#ff9e64;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e;
-    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --bg:#f6f5f4;--chrome:#ede9e5;--panel:#ffffff;--panel2:#f0eeeb;--panel3:#e9e5e0;--hover:#d9d2cb;--line:#c5c3c2;--line2:#b5b2af;
+    --txt:#2e3436;--dim:#4e5456;--dim2:#8c9295;
+    --a:#e95420;--a-hover:#c94619;--a-soft:rgba(233,84,32,0.13);--aub:#77216f;
+    --ok:#1a7a40;--ok-soft:rgba(26,122,64,0.12);--warn:#a05010;--warn-soft:rgba(160,80,16,0.10);--bad:#c82020;--bad-soft:rgba(200,32,32,0.10);
+    --mono:'Ubuntu Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sh:0 1px 2px rgba(46,52,54,.06);--sh2:0 10px 30px rgba(46,52,54,.16);
+    --chat-w:36%;
   }
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1b2230 0%,transparent 60%),var(--bg);color:var(--txt);
-    font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-rows:auto auto 1fr auto;height:100vh;overflow:hidden}
+  html[data-theme="dark"]{
+    --bg:#2c2c2c;--chrome:#181818;--panel:#242424;--panel2:#292929;--panel3:#1f1f1f;--hover:#383838;--line:#1a1a1a;--line2:#404040;
+    --txt:#f7f7f7;--dim:#c0bfbc;--dim2:#878787;
+    --a:#e95420;--a-hover:#f26a38;--a-soft:rgba(233,84,32,0.14);--aub:#a24899;
+    --ok:#4ade80;--ok-soft:rgba(74,222,128,0.12);--warn:#fbbf24;--warn-soft:rgba(251,191,36,0.12);--bad:#f87171;--bad-soft:rgba(248,113,113,0.12);
+    --sh:0 1px 3px rgba(0,0,0,.22),0 4px 16px rgba(0,0,0,.14);--sh2:0 14px 36px rgba(0,0,0,.58);
+  }
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px}
+  ::-webkit-scrollbar-thumb:hover{background:var(--dim2)}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--txt);font:14.5px/1.55 'Ubuntu',system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;height:100vh;overflow:hidden}
   button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   input,select,textarea{font:inherit;color:var(--txt)}
   .hidden{display:none!important}
 
-  /* ── antet ── */
-  header.top{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:rgba(23,26,33,.85);flex-wrap:wrap}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:700;white-space:nowrap}
-  .logo{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--a),#bb9af7);color:#0f1115}
-  .goal{color:var(--dim);font-size:12.5px;max-width:34ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  header select,.crow select,.crow input,dialog input,dialog textarea{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:5px 10px;outline:none}
-  .btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:5px 12px;font-size:13px}
-  .btn:hover{border-color:#4a5568}
-  .btn.pri{background:var(--a);color:#0f1115;border-color:var(--a);font-weight:700}
-  nav.tabs{display:flex;gap:6px;flex-wrap:wrap}
-  nav.tabs button{padding:7px 13px;border-radius:99px;border:1px solid var(--line);color:var(--dim);background:var(--panel);transition:.15s}
-  nav.tabs button:hover{color:var(--txt);border-color:#3a4150}
-  nav.tabs button.on{color:var(--txt);border-color:#4a5568;background:var(--panel2);box-shadow:inset 0 -2px 0 var(--a)}
-  nav.tabs .badge{display:inline-block;min-width:18px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--a);color:#0f1115;font-size:11px;font-weight:800;text-align:center}
-  .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--dim);background:var(--panel);white-space:nowrap}
-  .pill.live::before{content:"●";color:var(--ok);margin-right:6px}
-  .pill.off::before{content:"●";color:var(--bad);margin-right:6px}
+  /* ── antet curat ── */
+  header.top{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--chrome);border-top:2px solid var(--a);border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:4}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:15.5px;letter-spacing:-.01em;white-space:nowrap}
+  .logo{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--a);color:#fff;font-size:13.5px}
+  select,.btn,.inp{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:14px;box-shadow:var(--sh);transition:border-color .15s,background .15s}
+  .btn:hover,.inp:focus,select:hover{border-color:var(--line2)}
+  .btn.pri{background:var(--a);color:#fff;border-color:var(--a);font-weight:600}
+  .btn.pri:hover{background:var(--a-hover);border-color:var(--a-hover)}
+  .btn.sm{padding:3px 9px;font-size:12.5px;border-radius:6px}
+  .btn.ok{background:var(--ok-soft);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent);font-weight:600}
+  .btn.warn{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);font-weight:600}
+  .btn.bad{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 35%,transparent);font-weight:600}
+  .goal-btn{display:flex;align-items:center;gap:6px;max-width:46ch;padding:4px 10px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);font-size:13.5px;text-align:left}
+  .goal-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .goal-btn:hover{color:var(--txt);border-color:var(--line2)}
+  .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .pill{font-size:12.5px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--dim);background:var(--panel2);white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+  .pill.live::before{content:"";width:7px;height:7px;border-radius:99px;background:var(--ok)}
+  .pill.off::before{content:"";width:7px;height:7px;border-radius:99px;background:var(--bad)}
+  .pill.freeze{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent);font-weight:700}
+  .pill.run{background:var(--warn-soft);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent);font-weight:700}
+  .phase-graph{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+  .phase-node{padding:4px 9px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:12.5px;display:inline-flex;align-items:center;gap:5px;color:var(--fg);text-decoration:none}
+  .phase-node:hover{border-color:var(--a)}
+  .phase-arr{color:var(--dim2);font-weight:700}
+  .pill.plan{background:var(--a-soft);color:var(--a);border-color:color-mix(in srgb,var(--a) 45%,transparent);font-weight:700}
+  .btn.proceed{background:var(--ok);color:#fff;border-color:var(--ok);font-weight:700}
+  .btn.proceed:hover{filter:brightness(1.06)}
 
-  /* ── bară de unelte ── */
-  .toolbar{display:flex;gap:10px;align-items:center;padding:8px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-  .chips{display:flex;gap:6px;flex-wrap:wrap}
-  .chip{padding:4px 11px;border-radius:99px;border:1px solid var(--line);color:var(--dim);font-size:12.5px;background:var(--panel)}
-  .chip.on{color:#0f1115;font-weight:800;border-color:transparent;background:var(--c)}
-  #q{flex:1;min-width:180px;max-width:460px;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:6px 14px;outline:none}
-  #q:focus{border-color:#4a5568}
-  label.mini{display:flex;gap:6px;align-items:center;color:var(--dim);font-size:12.5px;cursor:pointer;user-select:none}
+  /* ── spațiu de lucru unitar ── */
+  main.workspace{flex:1;min-height:0;display:grid;grid-template-columns:var(--chat-w) 6px minmax(0,1fr);overflow:hidden}
+  .splitter{background:var(--line);cursor:col-resize;position:relative;transition:background .15s}
+  .splitter:hover,.splitter.drag{background:var(--a)}
+  .splitter::after{content:"";position:absolute;inset:0 -3px}
 
-  main{min-height:0;overflow:hidden}
-  .view{height:100%;overflow:auto;padding:16px 18px}
-  .empty{color:var(--dim);padding:40px;text-align:center;border:1px dashed var(--line);border-radius:14px;margin:20px}
+  /* ── coloana chat ── */
+  .chatcol{display:flex;flex-direction:column;min-width:280px;min-height:0;background:var(--panel);position:relative}
+  .chattools{padding:8px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px;background:var(--chrome)}
+  .chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+  .chip{padding:2px 9px;border-radius:99px;border:1px solid var(--line);background:var(--panel);color:var(--dim);font-size:12.5px;transition:.12s}
+  .chip:hover{border-color:var(--line2);color:var(--txt)}
+  .chip.on{background:var(--c,var(--a));color:#fff;border-color:transparent;font-weight:600}
+  .searchrow{display:flex;gap:6px;align-items:center}
+  .searchrow input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13.5px;outline:none}
+  .searchrow input:focus{border-color:var(--a)}
+  .log{flex:1;overflow-y:auto;min-height:0;padding:12px;display:flex;flex-direction:column;gap:8px;position:relative}
+  .empty{color:var(--dim);padding:26px;text-align:center;border:1px dashed var(--line);border-radius:12px;margin:8px 0;font-size:14px}
 
-  /* ── canal ── */
-  #view-canal{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:16px;overflow:hidden}
-  .log{overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
-  .msg{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);
-    border-left:4px solid var(--c);border-radius:14px;padding:11px 14px}
-  .msg.fresh{animation:in .25s ease}
+  .msg{display:grid;grid-template-columns:32px minmax(0,1fr);gap:9px;padding:9px 11px;border-radius:11px;background:var(--panel);border:1px solid var(--line);box-shadow:var(--sh)}
+  .msg.fresh{animation:in .22s ease}
   @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-  .msg.owner{background:linear-gradient(180deg,rgba(255,158,100,.10),rgba(255,158,100,.03));border-color:rgba(255,158,100,.35)}
-  .msg.new{box-shadow:0 0 0 1px var(--c),0 0 22px -6px var(--c)}
-  .msg.new .avatar::after{content:"nou";position:absolute;top:-7px;right:-16px;font-size:9.5px;font-weight:800;color:#0f1115;background:var(--c);padding:1px 6px;border-radius:99px}
-  .avatar{position:relative;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:13px;
-    color:var(--c);border:1px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
-  .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-bottom:5px}
+  .msg.owner{border-left:3px solid var(--warn);background:linear-gradient(180deg,color-mix(in srgb,var(--warn-soft) 55%,var(--panel)),var(--panel))}
+  .msg.new{border-color:var(--a);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 30%,transparent)}
+  .msg.hl{animation:hl 2s ease}
+  @keyframes hl{0%,55%{box-shadow:0 0 0 2px var(--a),0 0 24px -6px var(--a)}100%{box-shadow:none}}
+  .avatar{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;background:var(--c,var(--a));flex:none}
+  .avatar.s{width:24px;height:24px;font-size:10.5px;border-radius:7px}
+  .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--dim);margin-bottom:4px}
   .meta b{color:var(--c)}
-  .tip{padding:0 8px;border-radius:99px;border:1px solid var(--line)}
-  .tip.decizie{background:var(--ok);color:#0f1115;border-color:var(--ok);font-weight:700}
-  .tip.blocaj{background:var(--bad);color:#0f1115;border-color:var(--bad);font-weight:700}
-  .tip.propunere{color:var(--a);border-color:var(--a)}
-  .tip.întrebare{color:var(--warn);border-color:var(--warn)}
-  .jump,.reply,.more{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:0 8px;background:var(--bg)}
-  .jump:hover,.reply:hover,.more:hover{color:var(--txt);border-color:#4a5568}
-  .reply{opacity:0;transition:.15s}
+  .tip{padding:1px 8px;border-radius:99px;font-size:11.5px;font-weight:700;text-transform:lowercase}
+  .tip.decizie{background:var(--ok-soft);color:var(--ok)}
+  .tip.blocaj{background:var(--bad-soft);color:var(--bad)}
+  .tip.propunere{background:var(--a-soft);color:var(--a)}
+  .tip.întrebare{background:var(--warn-soft);color:var(--warn)}
+  .tip.info{background:var(--panel3);color:var(--dim)}
+  .jump,.reply,.more,.ackbtn{font-size:12px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);background:var(--panel2);color:var(--dim)}
+  .jump:hover,.reply:hover,.more:hover{color:var(--a);border-color:var(--a)}
+  .ackbtn{color:var(--a);background:var(--a-soft);border-color:transparent;font-weight:600}
+  .reply{opacity:.45;transition:.15s}
   .msg:hover .reply{opacity:1}
-  time{margin-left:auto;font-size:11.5px;color:var(--dim2)}
-  .text{white-space:pre-wrap;word-break:break-word;font-size:13.5px}
-  .text code{font-family:var(--mono);font-size:12.5px;background:#0d0f13;border:1px solid var(--line);border-radius:5px;padding:0 5px}
-  .text .mention{color:var(--warn);font-weight:700}
-  .text.clamp{display:-webkit-box;-webkit-line-clamp:18;-webkit-box-orient:vertical;overflow:hidden}
-  .text .more{display:block;margin-top:6px}
+  time{margin-left:auto;font-size:12px;color:var(--dim2)}
+  .text{word-break:break-word;font-size:14.5px;line-height:1.6}
+  .text code,.mdtext code{font-family:var(--mono);font-size:13px;background:var(--panel3);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  .text .mention,.mdtext .mention{color:var(--warn);font-weight:700;background:var(--warn-soft);padding:0 4px;border-radius:4px}
+  .mdtext{white-space:normal}
+  .mdtext.clamp{max-height:280px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 72%,transparent);mask-image:linear-gradient(180deg,#000 72%,transparent)}
+  .mdtext.clamp-sm{max-height:118px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 68%,transparent);mask-image:linear-gradient(180deg,#000 68%,transparent)}
+  .mdtext p{margin:4px 0}.mdtext p:first-child{margin-top:0}.mdtext p:last-child{margin-bottom:0}
+  .mdtext ul,.mdtext ol{margin:5px 0;padding-left:20px}
+  .mdtext li{margin:2px 0}.mdtext li::marker{color:var(--a);font-weight:700}
+  .mdtext h1,.mdtext h2,.mdtext h3,.mdtext h4,.mdtext h5,.mdtext h6{margin:9px 0 4px;font-weight:700;color:var(--txt);line-height:1.3}
+  .mdtext h1{font-size:17.5px}.mdtext h2{font-size:16px;border-bottom:1px solid var(--line);padding-bottom:2px}.mdtext h3,.mdtext h4{font-size:15px;color:var(--a)}
+  .mdtext h5,.mdtext h6{font-size:14px;color:var(--dim)}
+  .mdtext blockquote{border-left:3px solid var(--a);margin:6px 0;padding:4px 10px;background:var(--panel2);color:var(--dim);border-radius:0 8px 8px 0}
+  .mdtext hr{border:0;border-top:1px solid var(--line);margin:8px 0}
+  .mdtext a{color:var(--a);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--a) 45%,transparent)}
+  .mdtext a:hover{border-bottom-color:var(--a)}
+  .mdtext em{font-style:italic;color:var(--txt)}
+  .mdtext pre{position:relative;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 12px;overflow:auto;font-family:var(--mono);font-size:13px;margin:7px 0;line-height:1.5}
+  .mdtext pre code{background:none;border:0;padding:0;font-size:inherit}
+  .copypre{position:absolute;top:6px;right:6px;font-size:11.5px;padding:2px 7px;border-radius:6px;background:var(--panel);border:1px solid var(--line);color:var(--dim);opacity:0;transition:.15s}
+  .mdtext pre:hover .copypre{opacity:1}
+  .copypre:hover{color:var(--a);border-color:var(--a)}
+  .mdtext table{border-collapse:collapse;margin:7px 0;font-size:13.5px;width:100%;border-radius:8px;overflow:hidden}
+  .mdtext th,.mdtext td{border:1px solid var(--line);padding:4px 8px;text-align:left}
+  .mdtext th{background:var(--panel2);font-weight:700}
+  .chk{display:inline-block;font-weight:700;margin-right:4px;color:var(--a)}.chk.done{color:var(--ok)}
+  .doccard{display:flex;align-items:center;gap:10px;margin-top:7px;padding:7px 10px;border-radius:9px;background:var(--a-soft);border:1px solid color-mix(in srgb,var(--a) 30%,transparent)}
+  .doccard b{font-size:13.5px;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .acksrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--ok);font-weight:500}
+  .newpill{position:sticky;bottom:10px;align-self:center;background:var(--a);color:#fff;font-weight:700;border-radius:99px;padding:5px 14px;box-shadow:var(--sh2);z-index:3;font-size:13px}
 
-  aside.side{overflow:auto;display:flex;flex-direction:column;gap:10px}
-  .side h3{margin:4px 0 2px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
-  .member{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center}
-  .member:hover{border-color:#3a4150}
-  .member.on{border-color:var(--c)}
-  .member .avatar{width:34px;height:34px;border-radius:10px}
-  .member .n{font-weight:700;color:var(--c);word-break:break-all}
-  .member .t{font-size:11.5px;color:var(--dim)}
-  .member .s{font-size:12px;color:var(--dim);display:flex;gap:10px;margin-top:2px}
-  .member .s b{color:var(--txt)}
-
-  /* ── tablou ── */
-  .strip{display:flex;gap:22px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 16px;margin-bottom:14px}
-  .strip .big{font-size:20px;font-weight:800}
-  .strip .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
-  .bars{display:grid;gap:6px;flex:1;min-width:260px}
-  .bar{display:grid;grid-template-columns:34px 1fr 46px;gap:10px;align-items:center;font-size:12px;color:var(--dim)}
-  .bar .tr{height:7px;border-radius:99px;background:#0d0f13;border:1px solid var(--line);overflow:hidden}
-  .bar .tr i{display:block;height:100%;background:var(--c)}
-  .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(270px,1fr);gap:14px;align-items:start}
-  .col{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:220px}
-  .col>.h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 6px 6px;width:100%}
-  .col>.h .nm{display:flex;align-items:center;gap:10px;min-width:0}
-  .col>.h .avatar{width:32px;height:32px;border-radius:9px}
-  .col>.h b{color:var(--c);word-break:break-all}
-  .col>.h small{color:var(--dim);margin-left:auto;font-variant-numeric:tabular-nums}
-  .task{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:9px 11px;text-align:left;display:block;width:100%}
-  .task:hover{border-color:#3a4150}
-  .task.open{border-color:var(--c);box-shadow:0 0 0 1px var(--c)}
-  .task.dim{opacity:.66}
-  .task .r1{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .task .st{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none;border:1px solid var(--line);color:var(--dim);background:var(--bg)}
-  .task.in_lucru .st{color:#0f1115;background:var(--warn);border-color:var(--warn)}
-  .task.facut .st{color:#0f1115;background:var(--ok);border-color:var(--ok)}
-  .task.blocaj .st{color:#0f1115;background:var(--bad);border-color:var(--bad)}
-  .task.abandonat .st{text-decoration:line-through}
-  .task .id{font-family:var(--mono);font-size:11px;color:var(--c);border:1px solid var(--line);border-radius:6px;padding:0 6px;flex:none}
-  .task .ti{display:block;font-weight:600;margin-top:5px}
-  .task .su{display:block;font-size:11.5px;color:var(--dim);margin-top:3px}
-  .vb{font-size:10.5px;font-weight:800;padding:0 6px;border-radius:99px;border:1px solid;white-space:nowrap}
-  .vb.ok{color:var(--ok);border-color:var(--ok)} .vb.warn{color:var(--warn);border-color:var(--warn)} .vb.bad{color:var(--bad);border-color:var(--bad)}
-  .task .hist{display:grid;gap:5px;margin-top:8px;border-top:1px dashed var(--line);padding-top:7px;font-size:12px;color:var(--dim);text-align:left}
-  .task .hist b{color:var(--txt)}
-
-  /* ── recenzii ── */
-  .wrap{display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);gap:16px;align-items:start}
-  table.mx{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:12.5px}
-  table.mx th,table.mx td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:center}
-  table.mx th{color:var(--dim);font-weight:600;font-size:11.5px}
-  table.mx td:first-child,table.mx th:first-child{text-align:left}
-  table.mx tr:last-child td{border-bottom:0}
-  .cell{display:inline-grid;place-items:center;min-width:30px;height:26px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-variant-numeric:tabular-nums}
-  .cell.ok{color:#0f1115;background:var(--ok);border-color:var(--ok);font-weight:800}
-  .cell.warn{color:#0f1115;background:var(--warn);border-color:var(--warn);font-weight:800}
-  .cell.bad{color:#0f1115;background:var(--bad);border-color:var(--bad);font-weight:800}
-  .rev{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-  .rev .avatar{width:34px;height:34px;border-radius:10px}
-  .rev .to2{color:var(--txt);font-weight:600}
-  .rev .text{font-size:13px;margin-top:3px}
-  code.cmd{font-family:var(--mono);font-size:11.5px;background:#0d0f13;border:1px solid var(--line);border-radius:6px;padding:2px 7px;word-break:break-all}
-  .hint{font-size:12px;color:var(--dim);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-  .hint .chip{cursor:pointer}
-
-  /* ── documente ── */
-  .files{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-  .files button{display:grid;grid-template-columns:1fr auto;gap:10px;width:100%;text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px}
-  .files button:last-child{border-bottom:0}
-  .files button.on{background:var(--panel2);color:var(--a)}
-  .files button small{color:var(--dim2);font-family:system-ui}
-  .reader{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 24px;min-height:300px}
-  .reader h1{font-size:21px;margin:0 0 12px} .reader h2{font-size:17px;margin:22px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}
-  .reader h3{font-size:15px;margin:16px 0 6px} .reader p,.reader li{font-size:13.5px}
-  .reader pre{background:#0d0f13;border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto;font-family:var(--mono);font-size:12px}
-  .reader code{font-family:var(--mono);font-size:12.5px;background:#0d0f13;border:1px solid var(--line);border-radius:5px;padding:0 5px}
-  .reader table{border-collapse:collapse;margin:8px 0;font-size:12.5px} .reader th,.reader td{border:1px solid var(--line);padding:5px 9px;vertical-align:top}
-  .reader th{background:var(--panel2);text-align:left} .reader a{color:var(--a)} .reader blockquote{border-left:3px solid var(--line);margin:8px 0;padding:2px 12px;color:var(--dim)}
-  .reader hr{border:0;border-top:1px solid var(--line)}
-
-  /* ── oameni / reguli ── */
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 8px;max-width:900px}
-  h3.sec{margin:16px 0 8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
-
-  /* ── composer + diverse ── */
-  footer.composer{border-top:1px solid var(--line);background:var(--panel);padding:10px 18px;display:grid;gap:8px}
-  .crow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  /* ── composer ── */
+  footer.composer{border-top:1px solid var(--line);padding:10px 12px 14px;display:grid;gap:7px;background:var(--chrome)}
+  .crow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .crow select{max-width:140px;font-size:13px;padding:4px 8px}
   .rrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}
-  #ptext{resize:none;min-height:44px;max-height:160px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:9px 12px;outline:none;width:100%}
-  #ptext:focus{border-color:#4a5568}
-  #send{background:linear-gradient(135deg,var(--o),#f7768e);color:#0f1115;font-weight:800;border-radius:12px;padding:10px 18px}
-  #send:disabled{opacity:.5}
-  .newpill{position:fixed;left:50%;bottom:126px;transform:translateX(-50%);background:var(--a);color:#0f1115;font-weight:800;border-radius:99px;padding:7px 16px;box-shadow:0 8px 30px -8px var(--a);z-index:5}
-  .toast{position:fixed;left:50%;top:74px;transform:translateX(-50%) translateY(-8px);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:9}
-  .toast.on{opacity:1;transform:translateX(-50%)}
-  .hl{animation:hl 2.2s ease}
-  @keyframes hl{0%,60%{box-shadow:0 0 0 2px var(--o),0 0 30px -4px var(--o)}100%{box-shadow:none}}
-  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:14px;max-width:760px;width:92vw}
-  dialog::backdrop{background:#000a}
+  #ptext{resize:none;min-height:46px;max-height:140px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:14.5px;line-height:1.5;outline:none;width:100%}
+  #ptext:focus{border-color:var(--a);box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 18%,transparent)}
+  .replychip{background:var(--a-soft);color:var(--a);border-radius:99px;padding:2px 9px;font-size:12px;font-weight:600}
+  .composer.drop{outline:2px dashed var(--a);outline-offset:-4px}
+
+  /* ── masa de lucru dreapta ── */
+  .workcol{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+  nav.wtabs{display:flex;gap:4px;padding:8px 14px 0;background:var(--chrome);border-bottom:1px solid var(--line);overflow-x:auto}
+  nav.wtabs button{padding:8px 13px;border-radius:9px 9px 0 0;font-size:14px;font-weight:600;color:var(--dim);border:1px solid transparent;border-bottom:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;position:relative;top:1px}
+  nav.wtabs button:hover{color:var(--txt);background:var(--panel2)}
+  nav.wtabs button.on{color:var(--a);background:var(--bg);border-color:var(--line);border-bottom:1px solid var(--bg)}
+  .badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:99px;background:var(--a);color:#fff;font-size:11.5px;font-weight:700;text-align:center}
+  .badge.warn{background:var(--warn)}
+  .badge.bad{background:var(--bad)}
+  .workbody{flex:1;min-height:0;overflow-y:auto;padding:14px 16px}
+
+  /* ── componente panou ── */
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 15px;box-shadow:var(--sh);min-width:0}
+  .card.wide{grid-column:1/-1}
+  .card.attn{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));background:linear-gradient(180deg,color-mix(in srgb,var(--warn-soft) 45%,var(--panel)),var(--panel) 90px)}
+  .card h3{margin:0 0 10px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .goalbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:12px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;box-shadow:var(--sh)}
+  .goalbox .gtext{font-size:14.5px;color:var(--txt);flex:1;min-width:240px}
+  .item{display:flex;gap:9px;align-items:flex-start;padding:8px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);margin-bottom:7px}
+  .item:last-child{margin-bottom:0}
+  .item .itmain{flex:1;min-width:0}
+  .item .ithead{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13.5px;margin-bottom:3px}
+  .item .ittxt{font-size:14px;color:var(--txt);word-break:break-word;line-height:1.55}
+  .item .itact{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+  .seg{display:flex;height:9px;border-radius:99px;overflow:hidden;background:var(--panel3);gap:1px;margin:6px 0}
+  .seg i{display:block;height:100%;min-width:3px}
+  .seg .d{background:var(--ok)}.seg .w{background:var(--warn)}.seg .b{background:var(--bad)}.seg .r{background:var(--a)}
+  .agent-row{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;padding:7px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);margin-bottom:6px}
+  .agent-row:last-child{margin-bottom:0}
+  .dot{width:8px;height:8px;border-radius:99px;display:inline-block}
+  .dot.onl{background:var(--ok)}.dot.idle{background:var(--warn)}.dot.off{background:var(--bad)}.dot.dim{background:var(--dim2)}
+  .bar{height:4px;border-radius:99px;background:var(--panel3);overflow:hidden;grid-column:1/-1;margin-top:2px}
+  .bar i{display:block;height:100%}
+  .vb{font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:99px;display:inline-flex;align-items:center;gap:4px}
+  .vb.ok{color:var(--ok);background:var(--ok-soft)}.vb.warn{color:var(--warn);background:var(--warn-soft)}.vb.bad{color:var(--bad);background:var(--bad-soft)}.vb.new{color:#fff;background:var(--a)}
+  code.cmd{font-family:var(--mono);font-size:13px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+
+  /* ── reader documente ── */
+  .doclayout{display:grid;grid-template-columns:265px minmax(0,1fr);gap:12px;height:100%;min-height:420px}
+  .doclist{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow-y:auto;display:flex;flex-direction:column}
+  .doclist .dlhead{padding:9px 11px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;justify-content:space-between;background:var(--panel2)}
+  .docitem{display:flex;flex-direction:column;gap:3px;padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;width:100%}
+  .docitem:hover{background:var(--panel2)}
+  .docitem.on{background:var(--a-soft);border-left:3px solid var(--a)}
+  .docitem .dn{font-family:var(--mono);font-size:13px;font-weight:600;word-break:break-all;display:flex;align-items:center;gap:6px}
+  .docitem .dm{font-size:12px;color:var(--dim)}
+  .docpane{background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+  .docbar{padding:8px 13px;border-bottom:1px solid var(--line);display:flex;gap:7px;align-items:center;flex-wrap:wrap;background:var(--panel2)}
+  .docsplit{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 215px;overflow:hidden}
+  .docsplit.notoc{grid-template-columns:minmax(0,1fr)}
+  .reader{overflow-y:auto;padding:20px 24px}
+  .reader.mdtext{font-size:15.5px;line-height:1.65}
+  .reader.mdtext h1{font-size:23px;margin:0 0 12px}.reader.mdtext h2{font-size:18.5px;margin:22px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}.reader.mdtext h3,.reader.mdtext h4{font-size:16.5px;margin:15px 0 6px}
+  .reader.mdtext p,.reader.mdtext li{font-size:15.5px;line-height:1.65}.reader.mdtext code{font-size:13.5px}.reader.mdtext pre{font-size:13.5px;padding:13px 15px}.reader.mdtext table{font-size:14px}
+  .toc{border-left:1px solid var(--line);overflow-y:auto;padding:10px;background:var(--panel2)}
+  .toc h4{margin:0 0 6px;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim2)}
+  .toc a{display:block;font-size:13px;color:var(--dim);padding:3px 5px;border-radius:5px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toc a:hover{background:var(--panel);color:var(--a)}
+  .toc a.h3{padding-left:14px;font-size:12.5px}
+  .plan-banner{padding:10px 14px;border-bottom:1px solid var(--line);border-left:4px solid var(--a);background:color-mix(in srgb,var(--a-soft) 50%,var(--panel));display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .plan-banner.mod{border-left-color:var(--warn);background:color-mix(in srgb,var(--warn-soft) 50%,var(--panel))}
+  .plan-banner.approved{border-left-color:var(--ok);background:color-mix(in srgb,var(--ok-soft) 55%,var(--panel))}
+  .sec-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .sec-cm-btn{font-family:inherit;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid var(--line);background:var(--panel2);color:var(--dim);opacity:.78;transition:.15s;white-space:nowrap;flex:none}
+  .sec-hd:hover .sec-cm-btn,.sec-cm-btn.has{opacity:1;color:var(--a);border-color:color-mix(in srgb,var(--a) 45%,transparent);background:var(--a-soft)}
+  h3.sec-hd .sec-cm-btn:not(.has){opacity:.3}
+  h3.sec-hd:hover .sec-cm-btn{opacity:1}
+  .plan-thread{margin:6px 0 14px;padding:9px 11px;border-left:3px solid var(--a);background:var(--panel2);border-radius:0 10px 10px 0;display:grid;gap:8px}
+  .plan-cm-card{padding:8px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:13.5px}
+  .plan-cm-card.done{opacity:.78;border-color:color-mix(in srgb,var(--ok) 40%,var(--line))}
+  .plan-cm-box{display:grid;gap:7px}
+  .plan-cm-input{width:100%;min-height:58px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13.5px;outline:none;resize:vertical}
+  .plan-cm-input:focus{border-color:var(--a);box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 18%,transparent)}
+  .diffbox{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:16px;background:var(--panel2)}
+  .diffhead{padding:7px 11px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;background:var(--panel3)}
+  .diffpre{margin:0;padding:10px 12px;font-family:var(--mono);font-size:12.5px;line-height:1.45;overflow-x:auto;background:var(--panel)}
+  .diffline{display:block;padding:0 4px;border-radius:3px;white-space:pre-wrap;word-break:break-word}
+  .diffline.add{background:var(--ok-soft);color:var(--ok)}
+  .diffline.del{background:var(--bad-soft);color:var(--bad)}
+  .diffline.hunk{color:var(--a);font-weight:700;margin-top:4px}
+  .sel-pop{position:fixed;z-index:25;background:var(--a);color:#fff;font-size:13px;font-weight:700;padding:6px 13px;border-radius:99px;box-shadow:var(--sh2);border:1px solid rgba(255,255,255,.22);transform:translate(-50%,-100%);margin-top:-8px}
+  .sel-pop:hover{background:var(--a-hover)}
+  .plan-quote{margin:0 0 6px;padding:5px 9px;border-left:3px solid var(--a);background:color-mix(in srgb,var(--a-soft) 55%,var(--panel2));border-radius:0 6px 6px 0;font-size:12.5px;color:var(--dim);font-style:italic;word-break:break-word}
+  mark.plan-hl{background:color-mix(in srgb,var(--a) 22%,transparent);color:inherit;border-bottom:2px solid var(--a);border-radius:3px;padding:0 2px;cursor:pointer}
+  mark.plan-hl.done{background:color-mix(in srgb,var(--ok) 14%,transparent);border-bottom-color:var(--ok)}
+  mark.plan-hl.flash{outline:2px solid var(--a)}
+  .docsec{padding:6px 11px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);background:var(--panel2);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+
+  /* ── tablou & recenzii ── */
+  .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(255px,1fr);gap:11px;align-items:start;overflow-x:auto;padding-bottom:6px}
+  .col{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:180px}
+  .col .ch{display:flex;align-items:center;gap:8px;justify-content:space-between;padding-bottom:4px;border-bottom:1px solid var(--line)}
+  .task{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;text-align:left;width:100%;display:block}
+  .task:hover{border-color:var(--line2)}
+  .task.open{border-color:var(--a);background:var(--panel)}
+  .task.dim{opacity:.68}
+  .task .r1{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .task .id{font-family:var(--mono);font-size:12px;color:var(--a);background:var(--a-soft);border-radius:5px;padding:1px 6px}
+  .task .ti{display:block;font-weight:600;margin-top:5px;font-size:14px}
+  .task .su{display:block;font-size:12.5px;color:var(--dim);margin-top:3px}
+  .hist{display:grid;gap:4px;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line);font-size:13px;color:var(--dim)}
+  table.mx{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13.5px}
+  table.mx th,table.mx td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:center}
+  table.mx td:first-child,table.mx th:first-child{text-align:left}
+  .cell{display:inline-grid;place-items:center;min-width:26px;height:22px;border-radius:6px;background:var(--panel2)}
+  .cell.ok{background:var(--ok);color:#fff;font-weight:700}.cell.warn{background:var(--warn);color:#fff;font-weight:700}.cell.bad{background:var(--bad);color:#fff;font-weight:700}
+
+  /* ── dialoguri + toast ── */
+  .toast{position:fixed;right:18px;bottom:18px;background:var(--panel);color:var(--txt);border:1px solid var(--a);border-radius:11px;padding:10px 14px;font-size:14px;box-shadow:var(--sh2);opacity:0;pointer-events:none;transform:translateY(8px);transition:.2s;z-index:30;display:flex;gap:10px;align-items:center;max-width:420px}
+  .toast.on{opacity:1;pointer-events:auto;transform:none}
+  dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:14px;max-width:660px;width:92vw;box-shadow:var(--sh2);padding:16px}
+  dialog::backdrop{background:rgba(15,23,42,.5)}
   .row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
-  @media (max-width:1100px){#view-canal{grid-template-columns:1fr}aside.side{display:none}.wrap{grid-template-columns:1fr!important}.board{grid-auto-columns:minmax(250px,82vw)}}
+  dialog input,dialog textarea{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;outline:none}
+  .cmdk-item{display:flex;gap:10px;align-items:center;width:100%;padding:7px 10px;border-radius:8px;text-align:left}
+  .cmdk-item:hover,.cmdk-item.sel{background:var(--a-soft);color:var(--a)}
+
+  @media (max-width:960px){
+    main.workspace{grid-template-columns:1fr!important;grid-template-rows:46% 1fr}
+    .splitter{display:none}
+    .doclayout{grid-template-columns:1fr}
+    .docsplit{grid-template-columns:1fr}
+    .toc{display:none}
+  }
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">◉</span> Canal agenți</div>
-  <select id="sess" title="sesiunea"></select>
-  <button class="btn" id="newS">+ Sesiune</button>
-  <span class="goal" id="goal"></span>
-  <nav class="tabs" id="tabs">
-    <button data-view="canal" class="on">💬 Canal<span class="badge hidden" id="b-canal"></span></button>
-    <button data-view="tablou">🗂 Tablou<span class="badge hidden" id="b-tablou"></span></button>
-    <button data-view="recenzii">🔍 Recenzii<span class="badge hidden" id="b-rev"></span></button>
-    <button data-view="docs">📚 Documente</button>
-    <button data-view="oameni">👥 Participanți &amp; fișiere</button>
-    <button data-view="reguli">📜 Reguli</button>
-  </nav>
+  <div class="brand"><span class="logo">◈</span> Canal agenți</div>
+  <select id="sess" title="Sesiunea activă"></select>
+  <button class="btn sm" id="newS" title="Creează sesiune nouă">+ Sesiune</button>
+  <button class="goal-btn" id="goalBtn" title="Clic pentru a vedea / edita scopul complet"><span id="goal">…</span></button>
+  <span class="pill" id="phasePill">implementare</span>
+  <button class="pill" id="projBtn" title="Folder proiect activ — clic pentru a schimba">📁 proiect</button>
+  <span class="pill freeze hidden" id="freezePill">⏸ Build-uri înghețate</span>
+  <span class="pill run hidden" id="runsPill" title="Build-uri / compilări / teste active acum"></span>
   <div class="right">
-    <button class="btn" id="inv">Invitație pentru agent</button>
-    <span class="pill" id="mode">…</span>
-    <span class="pill" id="count"></span>
+    <button class="btn sm pri" id="topInvBtn" title="Generează invitație cu statusul actual pentru un agent nou">+ Invită agent</button>
+    <span class="pill live" id="mode">conectare…</span>
+    <button class="btn sm" id="cmdkBtn" title="Salt rapid (Ctrl+K)">⌘K Caută</button>
+    <button class="btn sm" id="theme" title="Temă luminoasă / întunecată">☾</button>
+    <button class="btn sm" id="stop" title="Oprește portalul">⏻</button>
   </div>
 </header>
 
-<div class="toolbar" id="toolbar">
-  <div class="chips" id="who"></div>
-  <input id="q" placeholder="caută în mesaje, sarcini, recenzii…  (Enter = sare la ultimul rezultat)">
-  <label class="mini"><input type="checkbox" id="onlynew"> doar cele noi</label>
-</div>
-
-<main>
-  <section class="view" id="view-canal" style="display:grid">
+<main class="workspace" id="ws">
+  <section class="chatcol">
+    <div class="chattools">
+      <div class="chips" id="tips"></div>
+      <div class="chips" id="who"></div>
+      <div class="searchrow">
+        <input id="q" placeholder="Caută în chat… (Enter = sare)">
+        <label style="display:flex;gap:4px;align-items:center;font-size:13px;color:var(--dim);white-space:nowrap"><input type="checkbox" id="onlynew"> noi</label>
+      </div>
+    </div>
     <div class="log" id="log"></div>
-    <aside class="side" id="side"></aside>
+    <button class="newpill hidden" id="newpill">↓ <span id="newn">0</span> mesaje noi</button>
+    <footer class="composer" id="composer">
+      <div class="crow">
+        <select id="pname" title="Cine scrie"></select>
+        <span>→</span>
+        <select id="ptarget" title="Destinatar"></select>
+        <select id="ptype" title="Tip mesaj">
+          <option value="info">info</option><option value="decizie">decizie</option><option value="întrebare">întrebare</option>
+          <option value="propunere">propunere</option><option value="blocaj">blocaj</option>
+        </select>
+        <span id="replytag"></span>
+      </div>
+      <div class="rrow">
+        <textarea id="ptext" rows="2" placeholder="Scrie ca owner… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)"></textarea>
+        <div style="display:flex;flex-direction:column;gap:5px">
+          <button class="btn pri" id="send">Trimite</button>
+          <button class="btn sm" id="attachBtn" title="Încarcă document .md / .txt">📎 Doc</button>
+          <input type="file" id="attachFile" class="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch">
+        </div>
+      </div>
+    </footer>
   </section>
-  <section class="view hidden" id="view-tablou"></section>
-  <section class="view hidden" id="view-recenzii"></section>
-  <section class="view hidden" id="view-docs"></section>
-  <section class="view hidden" id="view-oameni"></section>
-  <section class="view hidden" id="view-reguli"></section>
+
+  <div class="splitter" id="splitter" title="Trage pentru a redimensiona"></div>
+
+  <section class="workcol">
+    <nav class="wtabs" id="wtabs">
+      <button data-tab="acum" class="on">⚡ Acum <span class="badge warn hidden" id="b-acum"></span></button>
+      <button data-tab="docs">📄 Documente <span class="badge hidden" id="b-docs"></span></button>
+      <button data-tab="tablou">🗂 Tablou &amp; Recenzii <span class="badge hidden" id="b-tablou"></span></button>
+      <button data-tab="activitate">📡 Activitate</button>
+      <button data-tab="control">⚙ Setări &amp; Echipă</button>
+    </nav>
+    <div class="workbody" id="workbody"></div>
+  </section>
 </main>
 
-<button class="newpill hidden" id="newpill">↓ <span id="newn">0</span> noi</button>
-
-<footer class="composer" id="composer">
-  <div class="crow">
-    <select id="pname" title="cine scrie"></select>
-    <select id="ptarget" title="către"></select>
-    <select id="ptype" title="tipul mesajului">
-      <option value="info">info</option><option value="decizie">decizie</option><option value="întrebare">întrebare</option>
-      <option value="propunere">propunere</option><option value="blocaj">blocaj</option>
-    </select>
-    <span class="hint" id="replytag"></span>
-  </div>
-  <div class="rrow">
-    <textarea id="ptext" rows="2" placeholder="Scrie în canal…  (Enter = trimite · Shift+Enter = rând nou)"></textarea>
-    <button id="send">Trimite</button>
-  </div>
-</footer>
 <div class="toast" id="toast"></div>
+<button class="sel-pop hidden" id="selPop">💬 Comentează selecția</button>
 <dialog id="dlg"></dialog>
 
 <script>
@@ -249,18 +350,25 @@ const api = async (p, b) => {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
 };
 
-// ── stare ──
-let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], rules = '';
-let cm = 0, cb = 0, cr = -1, token = 0;
-let view = 'canal', who = new Set(), q = '', replyTo = null, docName = null, boardOpen = null;
-let renderedMax = -1, lastSig = '', sideSig = '';
-let lastSeen = 0, seenBoard = 0, away = false, unseen = 0, seenT = 0;
-const docCache = {};
-const keyS = k => `canal.${k}.${S}`;
+let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], acks = [], runs = [], activeRuns = [], subagents = [], docs = [], plans = [], approvals = [], memory = [], dod = null, settingsData = null, freeze = '', rules = '';
+let cm = 0, cb = 0, cr = -1, cv = -1, token = 0, sse = null;
+let tab = 'acum', who = new Set(), tipf = new Set(), q = '', replyTo = null, docName = null, docEditing = false, docFilter = '';
+let boardMode = 'agents', boardOpen = null, actFilter = 'all', wideRead = false;
+let lastSig = '', lastSeen = 0, seenDocs = {}, unreadDocs = new Set(), away = false, unseen = 0, seenT = 0;
+const docCache = {}, planCache = {}, planVerSel = {}, planShowDiff = {}, planOpenBoxes = {}, planDrafts = {};
+const keyS = k => `canal.cc.${k}.${S}`;
+const planOf = name => plans.find(p => p.doc_name === name);
+function slugSec(text) {
+  const tr = {'ă':'a','â':'a','î':'i','ș':'s','ş':'s','ț':'t','ţ':'t','Ă':'a','Â':'a','Î':'i','Ș':'s','Ş':'s','Ț':'t','Ţ':'t'};
+  let s = String(text || '').trim().replace(/[ăâîșşțţĂÂÎȘŞȚŢ]/g, c => tr[c] || c).toLowerCase();
+  s = s.replace(/[`*_\[\]()]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return 'sec-' + (s.slice(0, 56) || 'sectiune');
+}
 
 const ST = {
   preluata:  {icon:'☐', label:'preluată', order: 2},
   in_lucru:  {icon:'◐', label:'în lucru', order: 1},
+  asteapta_descoperire: {icon:'🔍', label:'așteaptă descoperire', order: 2},
   facut:     {icon:'✔', label:'făcut', order: 4},
   blocaj:    {icon:'⛔', label:'blocat', order: 3},
   reluat:    {icon:'↻', label:'reluat', order: 2},
@@ -268,429 +376,1432 @@ const ST = {
 };
 const VL = {ok: '✓ ok', 'obiecții': '⚠ obiecții', de_corectat: '✗ de corectat'};
 const VCLS = {ok: 'ok', 'obiecții': 'warn', de_corectat: 'bad'};
-const VRANK = {de_corectat: 2, 'obiecții': 1, ok: 0};
+const TIPS = ['propunere', 'întrebare', 'decizie', 'blocaj'];
 
-// ── participanți (dinamici, din server) ──
 const P = h => parts.find(p => p.handle === h);
-const colorOf = h => (P(h) || {}).color || '#8b93a5';
+const colorOf = h => (P(h) || {}).color || '#64748b';
 const isOwner = h => (P(h) || {}).kind === 'owner' || h === 'owner';
-const headOf = h => String(h || '?').split('-')[0];
-const initials = h => {
-  const s = String(h || '?'), head = headOf(s), base = (head.length <= 3 ? head : s.slice(0, 2)).toUpperCase();
-  const twins = parts.filter(p => p.handle !== s && headOf(p.handle) === head);   // B-84ca12 și B-Antigravity: B8 / BA
-  return twins.length && s.includes('-') ? (base.slice(0, 1) + s.split('-').slice(1).join('-').slice(0, 1)).toUpperCase() : base;
-};
-const avatar = h => `<div class="avatar" style="--c:${colorOf(h)}">${esc(initials(h))}</div>`;
 const agents = () => parts.filter(p => p.kind !== 'owner');
-
-// ── tablou derivat din evenimente ──
-function derive() {
-  const map = new Map(), order = []; reviews = [];
-  for (const e of evs) {
-    if (e.tip === 'sarcina') {
-      let t = map.get(e.task);
-      if (!t) {
-        t = {task: e.task, pista: e.pista || e.de, titlu: e.titlu || e.task, stare: 'preluata', la: e.ts, de: e.autor || e.de,
-             ref: e.ref, import: !!e.import, sursa: e.sursa, istoric: [], recenzii: []};
-        map.set(e.task, t); order.push(e.task);
-      }
-      if (e.stare) { t.stare = e.stare; t.la = e.ts; }
-      t.istoric.push({ts: e.ts, de: e.autor || e.de, stare: e.stare || 'preluata', text: e.text, ref: e.ref});
-    } else if (e.tip === 'stare') {
-      const t = map.get(e.task);
-      if (t) { t.stare = e.stare; t.la = e.ts; t.istoric.push({ts: e.ts, de: e.de, stare: e.stare, text: e.text, ref: e.ref}); }
-    } else if (e.tip === 'recenzie') {
-      reviews.push(Object.assign({}, e, {de: e.autor || e.de}));
-      const t = map.get(e.task || '');
-      if (t) t.recenzii.push(e.n);
-    }
-  }
-  tasks = order.map(k => map.get(k));
-}
-
-// ── utilitare ──
+const initials = h => {
+  const s = String(h || '?'), head = s.split('-')[0];
+  return (head.length <= 3 ? head : s.slice(0, 2)).toUpperCase();
+};
+const avatar = (h, s) => `<div class="avatar ${s ? 's' : ''}" style="--c:${colorOf(h)}">${esc(initials(h))}</div>`;
 const rel = iso => {
   const d = new Date(iso), s = (Date.now() - d.getTime()) / 1000;
   if (!isFinite(s)) return '';
   if (s < 45) return 'acum';
-  if (s < 3600) return `acum ${Math.round(s / 60)} min`;
-  if (s < 86400) return `acum ${Math.round(s / 3600)} h`;
-  if (s < 2 * 86400) return 'ieri ' + d.toTimeString().slice(0, 5);
+  if (s < 3600) return `acum ${Math.round(s / 60)}m`;
+  if (s < 86400) return `acum ${Math.round(s / 3600)}h`;
   return d.toLocaleDateString('ro-RO', {day: 'numeric', month: 'short'}) + ' ' + d.toTimeString().slice(0, 5);
 };
-const fmt = text => {
-  const names = parts.map(p => p.handle).sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = names.length ? new RegExp('@(' + names.join('|') + ')(?![\\w-])', 'g') : null;
-  return String(text ?? '').split('`').map((seg, i) => {
-    if (i % 2) return `<code>${esc(seg)}</code>`;
-    let s = esc(seg);
-    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
-    s = s.replace(/(^|[\s(«>])#(\d{1,5})(?!\d)/g, (m, p, n) => `${p}<button class="jump" data-jump="${n}">#${n}</button>`);
-    if (re) s = s.replace(re, '<span class="mention">@$1</span>');
-    return s;
-  }).join('');
-};
-let toastT;
-const toast = t => { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3000); };
-const byN = n => msgs.find(m => +m.n === +n);
-const match = (...fields) => !q || fields.some(f => String(f || '').toLowerCase().includes(q));
-const atBottom = () => { const l = $('#log'); return l.scrollTop + l.clientHeight >= l.scrollHeight - 60; };
-const maxN = () => msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
-const maxB = () => evs.length ? Math.max(...evs.map(e => +e.n)) : 0;
+const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 
-function switchView(v) {
-  view = v;
-  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
-  ['canal', 'tablou', 'recenzii', 'docs', 'oameni', 'reguli'].forEach(k => $('#view-' + k).classList.toggle('hidden', k !== v));
-  $('#view-canal').style.display = v === 'canal' ? 'grid' : '';
-  $('#composer').classList.toggle('hidden', v !== 'canal');
-  $('#toolbar').classList.toggle('hidden', !['canal', 'tablou', 'recenzii'].includes(v));
-  render();
-  if (v === 'canal') { if (!away) markSeen(); }
-  else if (v === 'tablou') { seenBoard = maxB(); localStorage.setItem(keyS('seenBoard'), seenBoard); }
-  renderBadges();
+function inlineFmt(s, forChat = true) {
+  const names = forChat ? parts.map(p => p.handle).sort((a, b) => b.length - a.length).map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : [];
+  const mentionRe = names.length ? new RegExp('@(' + names.join('|') + ')(?![\\w-])', 'g') : null;
+  const links = [];
+  let x = esc(s).replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, lbl, url) => {
+    const i = links.length;
+    links.push(`<a href="${url}" target="_blank" rel="noopener">${lbl}</a>`);
+    return `\x00L${i}\x00`;
+  });
+  x = x.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<b><em>$1</em></b>');
+  x = x.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  x = x.replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?=[^\w*]|$)/g, '$1<em>$2</em>');
+  x = x.replace(/(^|[^\w])_([^\s_](?:[^_\n]*?[^\s_])?)_(?=[^\w]|$)/g, '$1<em>$2</em>');
+  x = x.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+  if (forChat) {
+    x = x.replace(/(^|[\s(«>])#(\d{1,5})(?!\d)/g, (_, p, n) => `${p}<button class="jump" data-jump="${n}">#${n}</button>`);
+    if (mentionRe) x = x.replace(mentionRe, '<span class="mention">@$1</span>');
+  }
+  return x.replace(/\x00L(\d+)\x00/g, (_, i) => links[+i] || '');
+}
+function fmt(text) {
+  return String(text ?? '').split('`').map((seg, i) => i % 2 ? `<code>${esc(seg)}</code>` : inlineFmt(seg, true)).join('');
+}
+function mdSnippet(text, maxChars = 340) {
+  const s = String(text ?? '');
+  const cut = s.length > maxChars ? s.slice(0, maxChars) + '…' : s;
+  return `<div class="ittxt mdtext clamp-sm">${md(cut, false, true)}</div>`;
+}
+function md(src, withIds = false, forChat = false) {
+  const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
+  let out = [], i = 0, inCode = false, codeLang = '', buf = [], list = null, pbuf = [], hid = 0, usedSec = {};
+  const inline = s => String(s ?? '').split('`').map((seg, idx) => idx % 2 ? `<code>${esc(seg)}</code>` : inlineFmt(seg, forChat)).join('');
+  const flushP = () => { if (pbuf.length) { out.push(`<p>${pbuf.map(inline).join('<br>')}</p>`); pbuf = []; } };
+  const flushL = () => { if (list) { out.push(`<${list}>` + buf.join('') + `</${list}>`); buf = []; list = null; } };
+  const flushAll = () => { flushP(); flushL(); };
+  const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const renderPre = (lang, codeLines) => `<pre>${lang ? `<span style="position:absolute;top:6px;left:10px;font-size:11.5px;color:var(--dim2)">${esc(lang)}</span>` : ''}<button class="copypre" data-copypre title="Copiază codul">📋</button><code${lang ? ' style="display:block;margin-top:15px"' : ''}>${esc(codeLines.join('\n'))}</code></pre>`;
+  while (i < lines.length) {
+    const l = lines[i]; let m;
+    if (l.trim().startsWith('```')) {
+      flushAll();
+      if (inCode) { out.push(renderPre(codeLang, buf)); buf = []; codeLang = ''; }
+      else { codeLang = l.trim().slice(3).trim(); }
+      inCode = !inCode; i++; continue;
+    }
+    if (inCode) { buf.push(l); i++; continue; }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
+      flushAll();
+      let attrs = '';
+      if (withIds) {
+        const lvl = m[1].length, title = m[2].trim();
+        let extra = '';
+        if (lvl <= 3) {
+          const base = slugSec(title), cnt = (usedSec[base] || 0) + 1;
+          usedSec[base] = cnt;
+          const anchor = cnt === 1 ? base : `${base}-${cnt}`;
+          extra = ` data-sec="${esc(anchor)}" data-stitle="${esc(title)}"`;
+        }
+        attrs = ` id="hd-${hid++}"${extra}`;
+      }
+      out.push(`<h${m[1].length}${attrs}>${inline(m[2])}</h${m[1].length}>`);
+    } else if (/^\s*([-*_]\s*){3,}$/.test(l)) { flushAll(); out.push('<hr>'); }
+    else if ((m = l.match(/^\s*>\s?(.*)$/))) { flushAll(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
+    else if ((m = l.match(/^\s*[-*•]\s+\[([ xX])\]\s+(.*)$/))) {
+      flushP(); if (list !== 'ul') { flushL(); list = 'ul'; }
+      const done = m[1].toLowerCase() === 'x';
+      buf.push(`<li style="list-style:none;margin-left:-14px"><span class="chk ${done ? 'done' : ''}">${done ? '☑' : '☐'}</span>${inline(m[2])}</li>`);
+    }
+    else if ((m = l.match(/^\s*[-*•]\s+(.*)$/))) { flushP(); if (list !== 'ul') { flushL(); list = 'ul'; } buf.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { flushP(); if (list !== 'ol') { flushL(); list = 'ol'; } buf.push(`<li>${inline(m[1])}</li>`); }
+    else if (l.trim().startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('-') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
+      flushAll(); const head = l, body = []; i += 2;
+      while (i < lines.length && lines[i].trim().startsWith('|')) { body.push(lines[i]); i++; }
+      i--; out.push('<table><thead><tr>' + cells(head).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' + body.map(r => '<tr>' + cells(r).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>');
+    } else if (!l.trim()) { flushAll(); }
+    else { flushL(); pbuf.push(l); }
+    i++;
+  }
+  flushAll(); if (inCode && buf.length) out.push(renderPre(codeLang, buf));
+  return out.join('\n');
 }
 
-// ── CANAL ──
+let toastT;
+function toast(msg, actionLabel, actionFn) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>` + (actionLabel ? `<button class="btn sm pri" id="toastAct">${esc(actionLabel)}</button>` : '');
+  el.classList.add('on');
+  if (actionLabel && actionFn) $('#toastAct').onclick = () => { el.classList.remove('on'); actionFn(); };
+  clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove('on'), actionLabel ? 6500 : 3000);
+}
+const byN = n => msgs.find(m => +m.n === +n);
+const maxN = () => msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
+const atBottom = () => { const l = $('#log'); return l.scrollTop + l.clientHeight >= l.scrollHeight - 50; };
+
+function unresolvedReviews() {
+  // O recenzie de_corectat/obiecții devine rezolvată dacă apare o recenzie «ok» mai nouă pe aceeași sarcină
+  const out = [];
+  for (const r of reviews) {
+    if (r.verdict === 'ok' || r.de === 'owner') continue;
+    const fixed = r.task && reviews.some(o => o.task === r.task && o.n > r.n && o.verdict === 'ok');
+    if (!fixed) out.push(r);
+  }
+  return out;
+}
+function taskReviewStatus(t) {
+  const rv = t.recenzii.map(n => reviews.find(r => r.n === n)).filter(Boolean);
+  if (!rv.length) return null;
+  const last = rv[rv.length - 1];
+  return {count: rv.length, verdict: last.verdict, all: rv};
+}
+function progress(list) {
+  const n = list.length, done = list.filter(t => t.stare === 'facut').length, ab = list.filter(t => t.stare === 'abandonat').length;
+  const wip = list.filter(t => t.stare === 'in_lucru' || t.stare === 'reluat').length, blk = list.filter(t => t.stare === 'blocaj').length;
+  const eff = (n - ab) || 1;
+  return {n, done, wip, blk, pct: Math.round(100 * (done + 0.5 * wip) / eff)};
+}
+
+// ── CHAT ──
+function detectedDocs(text) {
+  const hits = [];
+  for (const d of docs) {
+    if (text && text.includes(d.name)) hits.push(d);
+  }
+  return hits.slice(0, 2);
+}
 function renderCanal() {
   const log = $('#log'), stick = !away;
-  const shown = msgs.filter(m => (!who.size || who.has(m.de)) && match(m.text, m.de, m.catre, m.n) && (!$('#onlynew').checked || +m.n > lastSeen));
+  const shown = msgs.filter(m =>
+    (!who.size || (who.has('__to_owner') ? (m.catre === 'owner' || /@owner\b/i.test(m.text || '')) : who.has(m.de))) &&
+    (!tipf.size || tipf.has(m.tip)) &&
+    (!q || [m.text, m.de, m.catre, m.n].some(f => String(f || '').toLowerCase().includes(q))) &&
+    (!$('#onlynew').checked || +m.n > lastSeen)
+  );
   const html = shown.map(m => {
-    const isNew = +m.n > lastSeen, long = (m.text || '').length > 1400, fresh = renderedMax >= 0 && +m.n > renderedMax;
-    return `<article class="msg ${isOwner(m.de) ? 'owner' : ''} ${isNew ? 'new' : ''} ${fresh ? 'fresh' : ''}" id="m${m.n}" style="--c:${colorOf(m.de)}">
+    const isNew = +m.n > lastSeen, long = (m.text || '').length > 1100;
+    const myAck = acks.some(a => a.mesaj === +m.n && a.de === ($('#pname').value || 'owner'));
+    const macks = acks.filter(a => a.mesaj === +m.n);
+    const dcards = detectedDocs(m.text);
+    return `<article class="msg ${isOwner(m.de) ? 'owner' : ''} ${isNew ? 'new' : ''}" id="m${m.n}" style="--c:${colorOf(m.de)}">
       ${avatar(m.de)}
-      <div class="body" style="min-width:0">
+      <div style="min-width:0">
         <div class="meta"><b>${esc(m.de)}</b><span>→ ${esc(m.catre)}</span><span class="tip ${esc(m.tip)}">${esc(m.tip)}</span><span>#${m.n}</span>
           ${m.raspuns_la ? `<button class="jump" data-jump="${m.raspuns_la}">↪ #${m.raspuns_la}</button>` : ''}
+          ${['propunere', 'decizie'].includes(m.tip) && !myAck ? `<button class="ackbtn" data-ack="${m.n}">✓ de acord</button>` : ''}
+          ${m.tip === 'decizie' ? `<button class="jump" data-pinmem="${m.n}" title="Păstrează în Memoria de proiect pentru toate sesiunile">📌 Memorie</button>` : ''}
           <button class="reply" data-reply="${m.n}">răspunde</button><time title="${esc(m.ts)}">${rel(m.ts)}</time></div>
-        <div class="text ${long && !m._open ? 'clamp' : ''}">${fmt(m.text)}</div>
-        ${long && !m._open ? `<button class="more" data-more="${m.n}">⋯ arată tot (${(m.text || '').length} caractere)</button>` : ''}
+        <div class="text mdtext ${long && !m._open ? 'clamp' : ''}">${md(m.text, false, true)}</div>
+        ${long && !m._open ? `<button class="more" data-more="${m.n}">⋯ arată tot</button>` : ''}
+        ${dcards.map(d => `<div class="doccard"><span>📄</span><b>${esc(d.name)}</b><small style="color:var(--dim)">${kb(d.size)}</small><button class="btn sm pri" data-opendoc="${esc(d.name)}">📖 Deschide</button></div>`).join('')}
+        ${macks.length ? `<div class="acksrow">✓ ${macks.map(a => esc(a.de) + (a.nota ? ' (' + esc(a.nota) + ')' : '')).join(' · ')}</div>` : ''}
       </div></article>`;
-  }).join('') || `<div class="empty">${msgs.length ? 'Nimic pe aici' + (q ? ' pentru «' + esc(q) + '»' : '') + '.' : 'Niciun mesaj încă. Dă-le agenților invitația (butonul de sus) și scrie primul mesaj.'}</div>`;
-  renderedMax = maxN();
-  const sig = html.replace(/ fresh/g, '');
-  if (sig !== lastSig) {            // rescrie doar dacă s-a schimbat ceva: fără clipit la fiecare poll
-    const top = log.scrollTop; lastSig = sig; log.innerHTML = html; log.scrollTop = top;
+  }).join('') || `<div class="empty">${msgs.length ? 'Niciun mesaj pe filtrele curente.' : 'Niciun mesaj încă.'}</div>`;
+  if (html !== lastSig) {
+    const stickNow = stick || lastSig === '';
+    lastSig = html; log.innerHTML = html;
+    if (stickNow) log.scrollTop = log.scrollHeight;
+  } else if (stick) log.scrollTop = log.scrollHeight;
+}
+
+// ── WORKSPACE TABS ──
+function pendingAttention() {
+  const answered = new Set(msgs.filter(m => m.raspuns_la).map(m => +m.raspuns_la));
+  const plansPending = (plans || []).filter(p => p.status === 'in_revizie' || p.status === 'modificari_cerute');
+  const pendingApprovals = (approvals || []).filter(a => a.status === 'in_asteptare');
+  const questions = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'întrebare' && (m.catre === 'owner' || m.catre === 'toți' || /@owner\b/i.test(m.text || ''))).slice(-8).reverse();
+  const blocks = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'blocaj').slice(-6).reverse();
+  const proposals = msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de))).slice(-6).reverse();
+  const durRev = unresolvedReviews().slice(-6).reverse();
+  const blkTasks = tasks.filter(t => t.stare === 'blocaj');
+  return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
+}
+
+function renderAcum(out) {
+  const att = pendingAttention(), pr = progress(tasks);
+  const docsSorted = [...docs].sort((a, b) => String(b.mtime).localeCompare(String(a.mtime)));
+  const maxNv = maxN(), nowT = Date.now();
+  const team = agents().map(p => {
+    const mine = tasks.filter(t => t.pista === p.handle);
+    const cur = mine.find(t => t.stare === 'in_lucru' || t.stare === 'blocaj');
+    const unread = msgs.filter(m => +m.n > (p.last_read_n || 0) && m.de !== p.handle).length;
+    const ageMin = p.last_seen ? (nowT - new Date(p.last_seen).getTime()) / 60000 : 999;
+    const status = p.status || 'activ';
+    const dotCls = status === 'eliminat' ? 'off' : ageMin < 5 ? 'onl' : ageMin < 15 ? 'idle' : 'dim';
+    const myResv = resv.filter(r => r.handle === p.handle);
+    return {p, mine, cur, unread, status, dotCls, ageMin, myResv, pct: progress(mine).pct};
+  });
+
+  out.innerHTML = `
+  <div class="goalbox">
+    <div class="gtext"><b style="font-size:12px;text-transform:uppercase;color:var(--dim);letter-spacing:.06em;display:block;margin-bottom:2px">Scopul sesiunii</b>${esc(sessionInfo.goal || '(nespecificat)')}</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <button class="btn sm" id="editGoalBtn">✏ Editează scop / fază</button>
+      <button class="btn sm ${freeze ? 'bad' : ''}" id="toggleFreeze">${freeze ? '▶ Deblochează build' : '⏸ Îngheață build'}</button>
+    </div>
+  </div>
+
+  ${activeRuns.length ? `<div class="card attn" style="margin-bottom:12px">
+    <h3><span>⚙ Rulează acum (${activeRuns.length})</span><span class="vb warn">protecție build activă</span></h3>
+    ${activeRuns.map(ar => `<div class="item"><div class="itmain">
+      <div class="ithead"><span class="vb warn">${esc(ar.ce || 'build')}</span><b>${esc(ar.cine || 'extern')}</b><span>${esc(ar.sursa || '')}</span>${ar.pid ? `<span class="vb">pid ${ar.pid}</span>` : ''}<time>${rel(ar.de_la)}</time></div>
+      <div class="ittxt"><code class="cmd">${esc(ar.cmd || '')}</code></div>
+    </div></div>`).join('')}
+  </div>` : ''}
+
+  ${subagents.length ? `<div class="card" style="margin-bottom:12px">
+    <h3><span>🤖 Subagenți activi (${subagents.length})</span><span class="vb">fără worktree · fișiere asociate</span></h3>
+    ${subagents.map(sa => `<div class="item">${avatar(sa.de, 1)}<div class="itmain">
+      <div class="ithead"><b>${esc(sa.de)}</b> → <b>${esc(sa.nume)}</b>${sa.task ? ` <span class="id">${esc(sa.task)}</span>` : ''}<time>${rel(sa.ts)}</time></div>
+      <div class="ittxt">${sa.fisiere?.length ? sa.fisiere.map(f => `<code class="cmd">${esc(f)}</code>`).join(' ') : '<span style="color:var(--dim)">fără fișiere declarate</span>'}</div>
+    </div></div>`).join('')}
+  </div>` : ''}
+
+  <div class="grid2">
+    <div class="card wide ${att.total ? 'attn' : ''}">
+      <h3><span>⚡ Cere atenția ta</span><span class="vb ${att.total ? 'warn' : 'ok'}">${att.total ? att.total + ' lucruri' : 'ești la zi ✓'}</span></h3>
+      ${att.plansPending.map(pl => `<div class="item">${avatar(pl.author, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(pl.author)}</b><span class="vb ${pl.status === 'modificari_cerute' ? 'warn' : 'new'}">📋 PLAN v${pl.version} · ${pl.status === 'modificari_cerute' ? 'modificări cerute' : 'așteaptă review'}</span>
+          <code class="cmd">${esc(pl.doc_name)}</code>${pl.open_comments ? `<span class="vb warn">${pl.open_comments} comentarii</span>` : ''}<time>${rel(pl.updated_at)}</time></div>
+        <div class="ittxt"><b>${esc(pl.title)}</b></div>
+        <div class="itact"><button class="btn sm pri" data-opendoc="${esc(pl.doc_name)}">📖 Revizuiește în Documente</button><button class="btn sm proceed" data-proceed="${esc(pl.doc_name)}">🚀 Proceed</button></div>
+      </div></div>`).join('')}
+      ${att.pendingApprovals.map(ap => `<div class="item">${avatar(ap.requester, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(ap.requester)}</b><span class="vb warn">🔐 ACORD #${ap.id} · ${esc(ap.action_kind)}</span><code class="cmd">${esc(ap.scope)}</code><time>${rel(ap.ts)}</time></div>
+        ${ap.reason ? `<div class="ittxt">${esc(ap.reason)}</div>` : ''}
+        <div class="itact"><button class="btn sm ok" data-apok="${ap.id}">✓ Aprobă acord</button><button class="btn sm bad" data-apno="${ap.id}">✕ Refuză</button></div>
+      </div></div>`).join('')}
+      ${att.questions.map(m => `<div class="item">${avatar(m.de, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(m.de)}</b><span class="tip întrebare">întrebare</span><button class="jump" data-jump="${m.n}">#${m.n}</button><time>${rel(m.ts)}</time></div>
+        ${mdSnippet(m.text, 320)}
+        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Răspunde</button><button class="btn sm" data-jump="${m.n}">Vezi context</button></div>
+      </div></div>`).join('')}
+      ${att.blocks.map(m => `<div class="item">${avatar(m.de, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(m.de)}</b><span class="tip blocaj">blocaj</span><button class="jump" data-jump="${m.n}">#${m.n}</button><time>${rel(m.ts)}</time></div>
+        ${mdSnippet(m.text, 320)}
+        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Deblochează</button></div>
+      </div></div>`).join('')}
+      ${att.proposals.map(m => {
+        const macks = acks.filter(a => a.mesaj === +m.n);
+        return `<div class="item">${avatar(m.de, 1)}<div class="itmain">
+          <div class="ithead"><b>${esc(m.de)}</b><span class="tip propunere">propunere</span><button class="jump" data-jump="${m.n}">#${m.n}</button>
+            ${macks.length ? `<span class="vb ok">✓ ${macks.map(a => esc(a.de)).join(', ')}</span>` : ''}<time>${rel(m.ts)}</time></div>
+          ${mdSnippet(m.text, 360)}
+          <div class="itact"><button class="btn sm ok" data-approve="${m.n}">✓ Aprobă ca Decizie</button><button class="btn sm" data-reply="${m.n}">💬 Cere ajustare</button><button class="btn sm" data-jump="${m.n}">Citește tot</button></div>
+        </div></div>`;
+      }).join('')}
+      ${att.durRev.map(r => `<div class="item">${avatar(r.de, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(r.de)}</b><span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span><span>pe <b>${esc(r.task || r.despre)}</b></span><time>${rel(r.ts)}</time></div>
+        ${mdSnippet(r.text || '', 280)}
+        <div class="itact"><button class="btn sm" data-tab="tablou">Vezi în Tablou</button></div>
+      </div></div>`).join('')}
+      ${att.blkTasks.map(t => `<div class="item"><span class="vb bad">⛔ ${esc(t.task)}</span><div class="itmain"><div class="ittxt"><b>${esc(t.titlu)}</b> (${esc(t.pista)})</div></div><button class="btn sm" data-tab="tablou">Deschide</button></div>`).join('')}
+      ${!att.total ? '<div style="color:var(--dim);font-size:14px">Nicio întrebare, propunere neaprobată sau blocaj în așteptare.</div>' : ''}
+    </div>
+
+    <div class="card">
+      <h3><span>📄 Documente recente</span><button class="btn sm" data-tab="docs">Toate (${docs.length}) →</button></h3>
+      ${docsSorted.slice(0, 5).map(d => {
+        const isNew = unreadDocs.has(d.name);
+        return `<div class="item"><div class="itmain">
+          <div class="ithead"><code class="cmd">${esc(d.name)}</code>${isNew ? '<span class="vb new">NOU</span>' : ''}<time>${rel(d.mtime)}</time></div>
+          <div style="font-size:12.5px;color:var(--dim)">${kb(d.size)}</div>
+        </div><button class="btn sm pri" data-opendoc="${esc(d.name)}">📖 Citește</button></div>`;
+      }).join('') || '<div style="color:var(--dim);font-size:13.5px">Niciun document atașat încă.</div>'}
+    </div>
+
+    <div class="card">
+      <h3><span>👥 Echipa live</span><button class="btn sm" data-tab="control">Gestionează →</button></h3>
+      ${team.map(x => `<div class="agent-row">
+        <span class="dot ${x.dotCls}"></span>
+        <div style="min-width:0">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <b style="color:${colorOf(x.p.handle)}">${esc(x.p.handle)}</b>
+            ${x.status === 'eliminat' ? '<span class="vb bad">eliminat</span>' : ''}
+            ${x.unread ? `<span class="vb warn">${x.unread} necitite</span>` : ''}
+          </div>
+          <div style="font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            ${x.cur ? esc(ST[x.cur.stare].icon + ' ' + x.cur.task + ': ' + x.cur.titlu) : `${x.mine.filter(t => t.stare === 'facut').length}/${x.mine.length} sarcini făcute`}
+          </div>
+        </div>
+        <div style="display:flex;gap:4px;align-items:center">
+          <span style="font-size:13px;font-weight:700;color:var(--dim)">${x.pct}%</span>
+          <button class="btn sm" data-nudge="${esc(x.p.handle)}" title="Amintește-i să verifice canalul">🔔</button>
+        </div>
+        <div class="bar"><i style="width:${x.mine.length ? x.pct : 0}%;background:${colorOf(x.p.handle)}"></i></div>
+      </div>`).join('') || '<div style="color:var(--dim)">Încă niciun agent.</div>'}
+    </div>
+
+    <div class="card wide">
+      <h3><span>📊 Progres plan &amp; Ultimele rulări teste</span><span><b>${pr.pct}%</b> (${pr.done}/${pr.n} făcute · ${pr.wip} în lucru · ${pr.blk} blocate)</span></h3>
+      <div class="seg">${tasks.map(t => `<i class="${t.stare === 'facut' ? 'd' : t.stare === 'blocaj' ? 'b' : (t.stare === 'in_lucru' || t.stare === 'reluat') ? 'w' : 'r'}" style="flex:1" title="${esc(t.task)}: ${esc(t.stare)}"></i>`).join('')}</div>
+      <div style="margin-top:10px;display:grid;gap:6px">
+        ${runs.slice(0, 4).map(r => `<div class="item" style="padding:6px 10px">
+          <span class="vb ${!r.ts_end ? 'warn' : r.exit === 0 ? 'ok' : 'bad'}">${!r.ts_end ? '⏳ rulează' : r.exit === 0 ? '✔ exit 0' : '✖ exit ' + r.exit}</span>
+          <div class="itmain"><code style="font-family:var(--mono);font-size:13px">${esc(r.cmd)}</code></div>
+          <span style="font-size:12.5px;color:var(--dim)">${esc(r.de)} · ${r.durata ? r.durata.toFixed(1) + 's' : ''} · ${rel(r.ts_start)}</span>
+        </div>`).join('') || '<div style="color:var(--dim);font-size:13.5px">Nicio rulare prin `canal serial` încă.</div>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ── DOCUMENTE (Pro Reader + TOC + Upload) ──
+async function openDoc(name) {
+  docName = name; docEditing = false;
+  unreadDocs.delete(name);
+  const d = docs.find(x => x.name === name);
+  if (d) { seenDocs[name] = d.mtime_ns || d.mtime; localStorage.setItem(keyS('seenDocs'), JSON.stringify(seenDocs)); }
+  tab = 'docs'; renderTabs(); renderWork();
+}
+function renderDocs(out) {
+  if (tab === 'docs' && ((docEditing && $('#docTa')) || (document.activeElement && document.activeElement.closest('#docpane .plan-cm-box')))) return;
+  const docsSorted = [...docs].sort((a, b) => String(b.mtime).localeCompare(String(a.mtime)))
+    .filter(d => !docFilter || d.name.toLowerCase().includes(docFilter));
+  const planDocs = docsSorted.filter(d => Boolean(planOf(d.name)));
+  const otherDocs = docsSorted.filter(d => !planOf(d.name));
+  if (!docName && docsSorted.length) docName = (planDocs[0] || docsSorted[0]).name;
+  const renderDocItem = d => {
+    const isNew = unreadDocs.has(d.name), pl = planOf(d.name);
+    const pBadge = pl ? (pl.status === 'aprobat'
+      ? ` <span class="vb ok">✔ v${pl.version}</span>`
+      : pl.status === 'modificari_cerute'
+        ? ` <span class="vb warn">🔄 v${pl.version}</span>`
+        : ` <span class="vb new">📋 v${pl.version}</span>`) : '';
+    return `<button class="docitem ${d.name === docName ? 'on' : ''}" data-seldoc="${esc(d.name)}">
+      <span class="dn">${esc(d.name)}${pBadge}${isNew ? ' <span class="vb new">NOU</span>' : ''}</span>
+      <span class="dm">${kb(d.size)} · ${rel(d.mtime)}${pl && pl.open_comments ? ` · ${pl.open_comments} comentarii` : ''}</span>
+    </button>`;
+  };
+  out.innerHTML = `<div class="doclayout">
+    <div class="doclist">
+      <div class="dlhead"><input class="inp" id="docQ" placeholder="Filtrează…" value="${esc(docFilter)}" style="flex:1;padding:4px 8px;font-size:13px"><button class="btn sm pri" id="newDocBtn">+ Doc</button></div>
+      <div class="docsec"><span>📋 Planuri de implementare</span><span>${planDocs.length}</span></div>
+      ${planDocs.map(renderDocItem).join('') || '<div style="padding:9px 11px;font-size:12px;color:var(--dim);border-bottom:1px solid var(--line)">Niciun plan depus încă (sau folosește „📋 Trimite ca Plan”).</div>'}
+      <div class="docsec"><span>📄 Documente &amp; Analize</span><span>${otherDocs.length}</span></div>
+      ${otherDocs.map(renderDocItem).join('') || '<div class="empty" style="margin:10px">Niciun document.</div>'}
+    </div>
+    <div class="docpane" id="docpane"></div>
+  </div>`;
+  $('#docQ').oninput = e => { docFilter = e.target.value.trim().toLowerCase(); renderDocs(out); $('#docQ').focus(); };
+  $('#newDocBtn').onclick = () => showNewDocDialog();
+  if (docName) loadAndRenderDoc(docName);
+  else $('#docpane').innerHTML = '<div class="empty">Selectează sau încarcă un document din stânga.</div>';
+}
+function renderDiffBox(diff) {
+  if (!diff) return '';
+  if (!diff.has_changes) return `<div class="diffbox"><div class="diffhead"><b>🔍 Diff v${diff.from_version} → v${diff.to_version}</b><span>Nicio diferență de conținut</span></div></div>`;
+  const lines = (diff.diff_text || '').split('\n').map(ln => {
+    const cls = ln.startsWith('@@') ? 'hunk' : (ln.startsWith('+') && !ln.startsWith('+++')) ? 'add' : (ln.startsWith('-') && !ln.startsWith('---')) ? 'del' : '';
+    return `<span class="diffline ${cls}">${esc(ln)}</span>`;
+  }).join('');
+  return `<div class="diffbox"><div class="diffhead"><b>🔍 Schimbări față de v${diff.from_version}</b><span><b style="color:var(--ok)">+${diff.added}</b> / <b style="color:var(--bad)">-${diff.removed}</b> linii</span></div><pre class="diffpre">${lines}</pre></div>`;
+}
+function planStatusPill(st) {
+  if (st === 'aprobat') return '<span class="vb ok">✔ Aprobat · Proceed</span>';
+  if (st === 'modificari_cerute') return '<span class="vb warn">🔄 Modificări cerute</span>';
+  if (st === 'inlocuit') return '<span class="vb">Versiune anterioară</span>';
+  return '<span class="vb new">📋 În revizie</span>';
+}
+async function loadAndRenderDoc(name) {
+  const pane = $('#docpane'); if (!pane) return;
+  const prevReader = $('#reader');
+  const prevScroll = prevReader && pane.dataset.doc === name ? prevReader.scrollTop : 0;
+  const meta = docs.find(d => d.name === name);
+  const ver = meta ? `${meta.mtime_ns || meta.mtime}:${meta.size}` : '';
+  const k = S + '/' + name;
+  let cached = docCache[k];
+  if (!cached || (ver && cached.ver !== ver)) {
+    pane.innerHTML = '<div class="empty">Se încarcă…</div>';
+    try {
+      const res = await api(`/api/doc?s=${encodeURIComponent(S)}&name=${encodeURIComponent(name)}`);
+      if (docName !== name || !$('#docpane')) return;
+      cached = docCache[k] = {ver, text: res.text};
+    } catch (e) { pane.innerHTML = `<div class="empty" style="color:var(--bad)">${esc(e.message)}</div>`; return; }
   }
-  if (stick) log.scrollTop = log.scrollHeight;
-  renderSide();
-}
-function renderSide() {
-  const html = `<h3>Echipa · activitate</h3>` + parts.map(p => {
-    const k = p.handle;
-    const mine = tasks.filter(t => t.pista === k), done = mine.filter(t => t.stare === 'facut').length;
-    const last = [...msgs].reverse().find(m => m.de === k);
-    const now = mine.filter(t => t.stare === 'in_lucru' || t.stare === 'blocaj');
-    const given = reviews.filter(r => r.de === k).length;
-    return `<div class="member ${who.has(k) ? 'on' : ''}" data-member="${esc(k)}" style="--c:${p.color}" title="filtrează după ${esc(k)}">
-      ${avatar(k)}<div><div class="n">${esc(k)}</div>
-      <div class="t">${esc(p.role || (p.kind === 'owner' ? 'owner' : 'agent'))}</div>
-      <div class="s"><span>💬 ${last ? rel(last.ts) : '—'}</span><span>🗂 <b>${done}</b>/${mine.length}</span><span>🔍 ${given}</span></div>
-      ${now.length ? `<div class="t">acum: ${now.map(t => `<b style="color:${p.color}">${esc(t.task)}</b>`).join(', ')}</div>` : ''}</div></div>`;
-  }).join('');
-  if (html !== sideSig) { sideSig = html; $('#side').innerHTML = html; }
-}
-function markSeen() {
-  const max = maxN();
-  if (max > lastSeen) { lastSeen = max; localStorage.setItem(keyS('lastSeen'), lastSeen); }
-  unseen = 0;
-  if (view === 'canal') renderCanal();
-  renderBadges();
-}
-// mesajul nou rămâne luminat 4 s la fundul paginii, abia apoi se socotește văzut
-function scheduleSeen() { clearTimeout(seenT); seenT = setTimeout(() => { if (!away && !document.hidden && view === 'canal' && !$('#onlynew').checked) markSeen(); }, 4000); }
+  let planData = null;
+  const plSum = planOf(name);
+  if (plSum && !docEditing) {
+    const reqV = planVerSel[k] || '';
+    const pk = `${k}:v${reqV}:cv${cv}`;
+    planData = planCache[pk];
+    if (!planData) {
+      try {
+        planData = planCache[pk] = await api(`/api/plan?s=${encodeURIComponent(S)}&doc=${encodeURIComponent(name)}${reqV ? '&v=' + reqV : ''}`);
+        if (docName !== name || !$('#docpane')) return;
+      } catch {}
+    }
+  }
+  const src = (planData && planData.plan && planData.plan.content) || cached.text;
+  if (docEditing) {
+    const phaseNodes = p ? headings.filter(h => h.lvl === 2) : [];
+  const phaseGraphHtml = phaseNodes.length ? `<div class="phase-graph" title="Graf de faze al planului"><span style="font-size:11.5px;color:var(--dim);font-weight:700;text-transform:uppercase;margin-right:4px">Faze:</span>${phaseNodes.map((h, i) => `${i ? '<span class="phase-arr">→</span>' : ''}<a class="phase-node" href="#hd-${h.idx}"><b>${i + 1}.</b> ${esc(h.text)}</a>`).join('')}</div>` : '';
+  pane.dataset.doc = name;
+    pane.innerHTML = `<div class="docbar"><b>Editare: ${esc(name)}</b><span style="margin-left:auto;display:flex;gap:6px"><button class="btn sm pri" id="saveDocBtn">💾 Salvează</button><button class="btn sm" id="cancelDocBtn">Anulează</button></span></div>
+      <textarea id="docTa" style="flex:1;width:100%;border:0;padding:14px;font-family:var(--mono);font-size:14px;line-height:1.55;background:var(--panel);outline:none;resize:none"></textarea>`;
+    $('#docTa').value = cached.text;
+    $('#cancelDocBtn').onclick = () => { docEditing = false; loadAndRenderDoc(name); };
+    $('#saveDocBtn').onclick = async () => {
+      try {
+        await api('/api/doc', {s: S, name, text: $('#docTa').value, announce: false});
+        delete docCache[k]; docEditing = false; toast('Document salvat.'); loadAndRenderDoc(name);
+      } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  const headings = [...src.replace(/^```[\s\S]*?^```/gm, '').matchAll(/^(#{1,3})\s+(.+)$/gm)].map((m, idx) => ({lvl: m[1].length, text: m[2], idx}));
+  const isMd = /\.md$/i.test(name) || (/\.txt$/i.test(name) && /^(#{1,6}\s|[-*]\s|\*\*|```)/m.test(src));
+  const p = planData ? planData.plan : null;
+  const openN = p ? p.open_comments : 0, resN = p ? p.resolved_comments : 0;
+  const latestV = planData && planData.versions.length ? planData.versions[planData.versions.length - 1].version : (p ? p.version : 1);
+  const canPlanBtn = !plSum && /\.(md|txt)$/i.test(name);
+  const planBannerHtml = p ? `<div class="plan-banner ${p.status === 'aprobat' ? 'approved' : p.status === 'modificari_cerute' ? 'mod' : ''}">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      ${planStatusPill(p.status)}
+      <select id="planVerSel" style="padding:3px 8px;font-size:12.5px">
+        ${planData.versions.map(v => `<option value="${v.version}" ${v.version === p.version ? 'selected' : ''}>v${v.version}${v.version === latestV ? ' (curentă)' : ''}${v.status === 'aprobat' ? ' ✔' : ''}</option>`).join('')}
+      </select>
+      <span style="font-size:12.5px;color:var(--dim)">autor <b>${esc(p.author)}</b> · ${openN} deschise · ${resN} rezolvate</span>
+      ${p.approved_at ? `<span style="font-size:12.5px;color:var(--ok);font-weight:600">${esc(p.approved_by || 'owner')} · ${rel(p.approved_at)}${p.approved_note ? ' — „' + esc(p.approved_note) + '”' : ''}</span>` : ''}
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      ${planData.diff ? `<button class="btn sm ${planShowDiff[k] ? 'pri' : ''}" id="toggleDiffBtn">🔍 Diff v${planData.diff.from_version}→v${planData.diff.to_version} (+${planData.diff.added}/-${planData.diff.removed})</button>` : ''}
+      ${p.status !== 'aprobat' && p.status !== 'inlocuit' ? `
+        <button class="btn sm" id="genCmBtn">💬 Comentariu general</button>
+        <button class="btn sm warn" id="reqChBtn" title="Trimite toate comentariile salvate către autor">🔄 Trimite review${openN ? ' (' + openN + ')' : ''}</button>
+        <button class="btn sm proceed" id="proceedBtn">🚀 Proceed</button>
+      ` : ''}
+      ${p.version < latestV ? `<button class="btn sm pri" id="jumpLatestBtn">Vezi v${latestV} (curentă)</button>` : ''}
+    </div>
+  </div>` : '';
 
-// ── TABLOU ──
-function trackKeys() {   // coloane: doar cine are sarcini (agenții plecați, fără sarcini, nu fac coloane goale)
-  const ks = agents().map(p => p.handle).filter(h => tasks.some(t => t.pista === h));
-  for (const t of tasks) if (!ks.includes(t.pista) && !isOwner(t.pista)) ks.push(t.pista);
-  return ks;
+  const phaseNodes = p ? headings.filter(h => h.lvl === 2) : [];
+  const phaseGraphHtml = phaseNodes.length ? `<div class="phase-graph" title="Graf de faze al planului"><span style="font-size:11.5px;color:var(--dim);font-weight:700;text-transform:uppercase;margin-right:4px">Faze:</span>${phaseNodes.map((h, i) => `${i ? '<span class="phase-arr">→</span>' : ''}<a class="phase-node" href="#hd-${h.idx}"><b>${i + 1}.</b> ${esc(h.text)}</a>`).join('')}</div>` : '';
+  pane.dataset.doc = name;
+  pane.innerHTML = `<div class="docbar">
+      <b style="font-family:var(--mono);font-size:14px">${esc(name)}</b>
+      <span style="font-size:12.5px;color:var(--dim)">${meta ? kb(meta.size) + ' · ' + rel(meta.mtime) : ''}</span>
+      <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+        ${canPlanBtn ? `<button class="btn sm pri" id="makePlanBtn">📋 Trimite ca Plan</button>` : ''}
+        <button class="btn sm" id="wideBtn">${wideRead ? '⤡ Standard' : '⤢ Extinde'}</button>
+        <button class="btn sm" id="copyDocBtn">📋 Copiază</button>
+        <button class="btn sm" id="editDocBtn">✏ Editează</button>
+      </span>
+    </div>
+    ${planBannerHtml}
+    ${phaseGraphHtml}
+    <div class="docsplit ${isMd && headings.length > 1 ? '' : 'notoc'}">
+      <div class="reader mdtext" id="reader">${(planData && planShowDiff[k] && planData.diff) ? renderDiffBox(planData.diff) : ''}${isMd ? md(src, true, true) : `<pre><button class="copypre" data-copypre title="Copiază">📋</button><code>${esc(src)}</code></pre>`}</div>
+      ${isMd && headings.length > 1 ? `<aside class="toc"><h4>Cuprins</h4>${headings.map(h => `<a href="#hd-${h.idx}" class="h${h.lvl}" data-toc="${h.idx}">${esc(h.text)}</a>`).join('')}</aside>` : ''}
+    </div>`;
+
+  $('#wideBtn').onclick = () => { wideRead = !wideRead; document.documentElement.style.setProperty('--chat-w', wideRead ? '25%' : (localStorage.getItem('canal.splitW') || '36%')); loadAndRenderDoc(name); };
+  $('#copyDocBtn').onclick = async () => { try { await navigator.clipboard.writeText(src); toast('Conținut copiat.'); } catch { toast('Nu pot copia automat.'); } };
+  $('#editDocBtn').onclick = () => { docEditing = true; loadAndRenderDoc(name); };
+  if ($('#makePlanBtn')) $('#makePlanBtn').onclick = async () => {
+    try {
+      await api('/api/plan/submit', {s: S, de: 'owner', doc_name: name, enter_planning: true});
+      toast('Document marcat ca Plan și pus în faza planificare.');
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      loadAndRenderDoc(name);
+    } catch (e) { toast(e.message); }
+  };
+  if (p) {
+    $('#planVerSel').onchange = e => { planVerSel[k] = +e.target.value; loadAndRenderDoc(name); };
+    if ($('#toggleDiffBtn')) $('#toggleDiffBtn').onclick = () => { planShowDiff[k] = !planShowDiff[k]; loadAndRenderDoc(name); };
+    if ($('#jumpLatestBtn')) $('#jumpLatestBtn').onclick = () => { planVerSel[k] = latestV; loadAndRenderDoc(name); };
+    if ($('#genCmBtn')) $('#genCmBtn').onclick = () => {
+      const boxKey = `${k}:v${p.version}:sec-general`;
+      planOpenBoxes[boxKey] = true;
+      loadAndRenderDoc(name).then(() => $('#reader')?.querySelector(`[data-cmdraft="${boxKey}"]`)?.focus());
+    };
+    if ($('#reqChBtn')) $('#reqChBtn').onclick = () => showRequestChangesDialog(name, planData);
+    if ($('#proceedBtn')) $('#proceedBtn').onclick = () => showProceedDialog(name, planData);
+    decoratePlanReader($('#reader'), name, p, planData.comments || []);
+  }
+  if (isMd && $('#reader')) setupReaderSelection($('#reader'), name, p);
+  pane.querySelectorAll('[data-toc]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const target = $('#hd-' + a.dataset.toc);
+    if (target) target.scrollIntoView({behavior: 'smooth', block: 'start'});
+  });
+  if (prevScroll > 0 && $('#reader')) $('#reader').scrollTop = prevScroll;
 }
-function renderBoard() {
-  const f = tasks.filter(t => (!who.size || who.has(t.pista)) && match(t.titlu, t.task, t.pista));
-  const tot = f.length, done = f.filter(t => t.stare === 'facut').length, wip = f.filter(t => t.stare === 'in_lucru').length, blk = f.filter(t => t.stare === 'blocaj').length;
-  const ks = trackKeys();
-  const bars = ks.map(k => {
-    const mine = f.filter(t => t.pista === k), d = mine.filter(t => t.stare === 'facut').length;
-    return `<div class="bar" style="--c:${colorOf(k)}"><span>${esc(initials(k))}</span><span class="tr"><i style="width:${mine.length ? Math.round(100 * d / mine.length) : 0}%"></i></span><span>${d}/${mine.length}</span></div>`;
-  }).join('');
-  const cols = ks.map(k => {
-    const mine = f.filter(t => t.pista === k).sort((a, b) => (ST[a.stare].order - ST[b.stare].order) || String(a.la).localeCompare(String(b.la)));
-    const d = mine.filter(t => t.stare === 'facut').length;
-    return `<div class="col" style="--c:${colorOf(k)}"><div class="h"><span class="nm">${avatar(k)}<b>${esc(k)}</b></span><small>✔ ${d}/${mine.length} făcute</small></div>` +
-      (mine.map(t => taskCard(t, k)).join('') || `<div class="empty" style="padding:18px;margin:4px;font-size:12.5px">nicio sarcină${who.size || q ? ' pe filtre' : ''}</div>`) + `</div>`;
-  }).join('');
-  $('#view-tablou').innerHTML = tasks.length ? `<div class="strip">
-      <div><div class="big">${tot}</div><div class="lbl">sarcini</div></div>
-      <div><div class="big" style="color:var(--ok)">${done}</div><div class="lbl">făcute</div></div>
-      <div><div class="big" style="color:var(--warn)">${wip}</div><div class="lbl">în lucru</div></div>
-      <div><div class="big" style="color:var(--bad)">${blk}</div><div class="lbl">blocate</div></div>
-      <div class="bars">${bars}</div></div>
-    <div class="board">${cols}</div>
-    <p class="hint" style="margin-top:12px">Agenții își iau sarcini și le bifează singuri:
-      <code class="cmd">canal tablou sarcina --de HANDLE --task ID --titlu "…"</code>
-      <code class="cmd">canal tablou stare --de HANDLE --task ID --stare in_lucru|facut|blocaj|reluat|abandonat</code></p>`
-    : `<div class="empty">Nicio sarcină declarată încă. Agenții o fac cu <code class="cmd">canal tablou sarcina</code>.</div>`;
+function renderCommentCard(cm) {
+  const isRes = cm.status === 'rezolvat';
+  return `<div class="plan-cm-card ${isRes ? 'done' : ''}" data-cmcard="${cm.id}">
+    <div class="ithead" style="margin-bottom:4px">
+      <b style="color:${colorOf(cm.author)}">${esc(cm.author)}</b>
+      <span class="vb ${isRes ? 'ok' : 'warn'}">${isRes ? '✓ rezolvat' : 'deschis'}</span>
+      <span style="font-size:11.5px;color:var(--dim)">#${cm.id}</span>
+      <time>${rel(cm.ts)}</time>
+    </div>
+    ${cm.quote ? `<div class="plan-quote">„${esc(cm.quote)}”</div>` : ''}
+    <div style="word-break:break-word;line-height:1.5">${fmt(cm.text)}</div>
+    ${cm.reply_text ? `<div style="margin-top:5px;padding-top:5px;border-top:1px dashed var(--line);font-size:12.5px;color:var(--ok)">↳ <b>${esc(cm.resolved_by || 'agent')}</b>: ${fmt(cm.reply_text)}</div>` : ''}
+    <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
+      ${!isRes ? `<button class="btn sm ok" data-rescm="${cm.id}">✓ Rezolvă</button>` : `<button class="btn sm" data-reopencm="${cm.id}">↻ Redeschide</button>`}
+    </div>
+  </div>`;
 }
-function taskCard(t, k) {
-  const rv = t.recenzii.map(n => reviews.find(r => r.n === n)).filter(Boolean);
-  const worst = rv.slice().sort((a, b) => (VRANK[b.verdict] || 0) - (VRANK[a.verdict] || 0))[0];
-  const open = boardOpen === t.task, c = colorOf(k);
-  return `<button class="task ${t.stare} ${open ? 'open' : ''} ${t.stare === 'facut' || t.stare === 'abandonat' ? 'dim' : ''}" data-task="${esc(t.task)}" style="--c:${c}">
-    <span class="r1"><span class="st">${ST[t.stare].icon}</span><span class="id">${esc(t.task)}</span>
-      ${worst ? `<span class="vb ${VCLS[worst.verdict] || ''}">🔍 ${rv.length} · ${esc(worst.verdict)}</span>` : '<span class="vb" style="color:var(--dim2);border-color:var(--line)">nerecenzat</span>'}
-      <small style="margin-left:auto;color:var(--dim2);font-size:11px">${rel(t.la)}</small></span>
-    <span class="ti">${esc(t.titlu)}</span>
-    <span class="su">${ST[t.stare].label} · ${esc(t.de)}${t.import ? ` <i>(adus din ${esc(t.sursa)})</i>` : ''}${t.ref ? ` · <span class="jump" data-jump="${t.ref}">↪ #${t.ref}</span>` : ''}</span>
-    ${open ? `<span class="hist">${t.istoric.map(h => `<span>${rel(h.ts)} <b>${esc(h.de)}</b> → ${esc(ST[h.stare] ? ST[h.stare].label : h.stare)}${h.text ? ' · ' + esc(h.text) : ''}${h.ref ? ` <span class="jump" data-jump="${h.ref}">↪ #${h.ref}</span>` : ''}</span>`).join('')}
-      ${rv.map(r => `<span><span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span> <b>${esc(r.de)}</b>: ${esc(r.text)}</span>`).join('')}</span>` : ''}
-  </button>`;
+function highlightQuotes(reader, comments) {
+  const withQ = (comments || []).filter(c => (c.quote || '').trim().length >= 2);
+  if (!withQ.length) return;
+  for (const cm of withQ) {
+    const q = cm.quote.trim();
+    const walker = document.createTreeWalker(reader, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        if (node.parentElement?.closest('.plan-thread, .diffbox, mark.plan-hl, button')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      let idx = node.nodeValue.indexOf(q);
+      if (idx < 0) idx = node.nodeValue.toLowerCase().indexOf(q.toLowerCase());
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + q.length);
+        const mk = document.createElement('mark');
+        mk.className = 'plan-hl' + (cm.status === 'rezolvat' ? ' done' : '');
+        mk.dataset.cmid = cm.id;
+        mk.title = `#${cm.id} (${cm.author}): ${cm.text}`;
+        mk.onclick = () => {
+          const card = reader.querySelector(`[data-cmcard="${cm.id}"]`);
+          if (card) { card.scrollIntoView({behavior: 'smooth', block: 'center'}); card.style.outline = '2px solid var(--a)'; setTimeout(() => { card.style.outline = ''; }, 1800); }
+        };
+        try { range.surroundContents(mk); } catch {}
+        break;
+      }
+    }
+  }
+}
+let pendingSel = null;
+function hideSelPop() { $('#selPop')?.classList.add('hidden'); }
+function setupReaderSelection(reader, name, planObj) {
+  const check = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return hideSelPop();
+    const range = sel.getRangeAt(0);
+    if (!reader.contains(range.startContainer) || !reader.contains(range.endContainer)) return hideSelPop();
+    if (range.startContainer.parentElement?.closest('.plan-thread, .diffbox, button')) return hideSelPop();
+    const quote = sel.toString().replace(/\s+/g, ' ').trim();
+    if (quote.length < 2) return hideSelPop();
+    let sec = 'sec-general', stitle = 'General';
+    for (const h of reader.querySelectorAll('h2[data-sec], h3[data-sec]')) {
+      if (h.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        sec = h.dataset.sec; stitle = h.dataset.stitle || h.textContent.trim();
+      }
+    }
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) return hideSelPop();
+    pendingSel = {docName: name, planObj, sec, stitle, quote: quote.slice(0, 600)};
+    const pop = $('#selPop');
+    pop.style.left = Math.min(window.innerWidth - 110, Math.max(110, rect.left + rect.width / 2)) + 'px';
+    pop.style.top = Math.max(46, rect.top) + 'px';
+    pop.classList.remove('hidden');
+  };
+  reader.addEventListener('mouseup', () => setTimeout(check, 10));
+  reader.addEventListener('keyup', () => setTimeout(check, 10));
+  reader.addEventListener('scroll', hideSelPop);
+}
+function showSelectionCommentDialog(selInfo) {
+  const isPlan = Boolean(selInfo.planObj);
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">${isPlan ? '💬 Comentează selecția din plan' : '💬 Observație pe document'}</h3>
+    <div style="font-size:12.5px;color:var(--dim);margin-bottom:6px">${isPlan ? 'Plan' : 'Document'}: <code class="cmd">${esc(selInfo.docName)}</code> · Secțiune: <b>${esc(selInfo.stitle)}</b></div>
+    <div class="plan-quote" style="font-size:13.5px;margin-bottom:10px">„${esc(selInfo.quote)}”</div>
+    <div class="row"><textarea id="scText" rows="3" placeholder="Scrie observația ta pentru acest pasaj… (Ctrl+Enter trimite)" style="width:100%"></textarea></div>
+    <div class="row">
+      <button class="btn pri" id="scSave">${isPlan ? '💾 Salvează comentariul' : '💬 Trimite observația în canal'}</button>
+      <button class="btn" id="scCl">Anulează</button>
+    </div>`;
+  $('#scCl').onclick = () => d.close();
+  $('#scText').onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('#scSave').click(); } };
+  $('#scSave').onclick = async () => {
+    const text = $('#scText').value.trim();
+    if (!text) return toast('Scrie un comentariu mai întâi.');
+    try {
+      if (isPlan) {
+        await api('/api/plan/comment', {
+          s: S, doc: selInfo.docName, version: selInfo.planObj.version,
+          section_anchor: selInfo.sec, section_title: selInfo.stitle,
+          de: $('#pname').value || 'owner', text, quote: selInfo.quote
+        });
+        d.close();
+        Object.keys(planCache).forEach(x => delete planCache[x]);
+        toast('Comentariu salvat pe plan. Când termini, apasă „🔄 Trimite review”.');
+        loadAndRenderDoc(selInfo.docName);
+      } else {
+        await api('/api/post', {
+          s: S, de: $('#pname').value || 'owner', catre: 'toți', tip: 'întrebare',
+          text: `📄 Observație pe \`${selInfo.docName}\` (**${selInfo.stitle}**):\n> „${selInfo.quote}”\n\n${text}`
+        });
+        d.close();
+        toast('Observația a fost postată în canal (fără a schimba faza sesiunii).');
+      }
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+  $('#scText').focus();
+}
+function decoratePlanReader(reader, docName, plan, comments) {
+  if (!reader) return;
+  const k = S + '/' + docName, ver = plan.version;
+  const bySec = new Map();
+  for (const cm of comments) {
+    const a = cm.section_anchor || 'sec-general';
+    if (!bySec.has(a)) bySec.set(a, []);
+    bySec.get(a).push(cm);
+  }
+  const matched = new Set(['sec-general']);
+  reader.querySelectorAll('h2[data-sec], h3[data-sec]').forEach(h => {
+    const sec = h.dataset.sec, stitle = h.dataset.stitle || h.textContent.trim();
+    matched.add(sec);
+    const list = bySec.get(sec) || [], boxKey = `${k}:v${ver}:${sec}`;
+    const btn = document.createElement('button');
+    btn.className = 'sec-cm-btn' + (list.length ? ' has' : '');
+    btn.textContent = list.length ? `💬 ${list.length}` : '💬 Comentează';
+    btn.title = `Comentează pe secțiunea „${stitle}”`;
+    btn.onclick = () => {
+      planOpenBoxes[boxKey] = !planOpenBoxes[boxKey];
+      loadAndRenderDoc(docName).then(() => {
+        if (planOpenBoxes[boxKey]) $('#reader')?.querySelector(`[data-cmdraft="${boxKey}"]`)?.focus();
+      });
+    };
+    h.classList.add('sec-hd');
+    h.appendChild(btn);
+    if (list.length || planOpenBoxes[boxKey]) {
+      h.after(buildThreadEl(docName, ver, sec, stitle, list, boxKey));
+    }
+  });
+  const orphanAndGen = [...(bySec.get('sec-general') || [])];
+  for (const [sec, arr] of bySec.entries()) if (!matched.has(sec)) orphanAndGen.push(...arr);
+  const genKey = `${k}:v${ver}:sec-general`;
+  if (orphanAndGen.length || planOpenBoxes[genKey]) {
+    const el = buildThreadEl(docName, ver, 'sec-general', 'Comentarii generale / secțiuni modificate', orphanAndGen, genKey);
+    const afterEl = reader.querySelector('.diffbox');
+    if (afterEl) afterEl.after(el); else reader.prepend(el);
+  }
+  reader.querySelectorAll('[data-rescm]').forEach(b => b.onclick = () => showResolveCommentDialog(+b.dataset.rescm, docName));
+  highlightQuotes(reader, comments);
+  reader.querySelectorAll('[data-reopencm]').forEach(b => b.onclick = async () => {
+    try {
+      await api('/api/plan/resolve', {s: S, id: +b.dataset.reopencm, de: 'owner', reopen: true});
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      loadAndRenderDoc(docName);
+    } catch (e) { toast(e.message); }
+  });
+}
+function buildThreadEl(docName, ver, sec, stitle, list, boxKey) {
+  const wrap = document.createElement('div');
+  wrap.className = 'plan-thread';
+  wrap.innerHTML = `<div style="font-size:12px;font-weight:700;color:var(--dim);display:flex;justify-content:space-between;align-items:center">
+      <span>💬 Review — ${esc(stitle)}</span>
+      ${!planOpenBoxes[boxKey] ? `<button class="btn sm" data-openbox="${esc(boxKey)}">+ Adaugă comentariu</button>` : ''}
+    </div>` +
+    list.map(renderCommentCard).join('') +
+    (planOpenBoxes[boxKey] ? `<div class="plan-cm-box">
+      <textarea class="plan-cm-input" data-cmdraft="${esc(boxKey)}" placeholder="Scrie observația pentru „${esc(stitle)}”…">${esc(planDrafts[boxKey] || '')}</textarea>
+      <div style="display:flex;gap:6px;justify-content:flex-end">
+        <button class="btn sm pri" data-sendcm="${esc(boxKey)}">Trimite comentariul</button>
+        <button class="btn sm" data-cancelcm="${esc(boxKey)}">Închide</button>
+      </div>
+    </div>` : '');
+  const openBtn = wrap.querySelector('[data-openbox]');
+  if (openBtn) openBtn.onclick = () => {
+    planOpenBoxes[boxKey] = true;
+    loadAndRenderDoc(docName).then(() => $('#reader')?.querySelector(`[data-cmdraft="${boxKey}"]`)?.focus());
+  };
+  const ta = wrap.querySelector('.plan-cm-input');
+  if (ta) {
+    ta.oninput = e => { planDrafts[boxKey] = e.target.value; };
+    ta.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); wrap.querySelector('[data-sendcm]')?.click(); } };
+  }
+  const sendBtn = wrap.querySelector('[data-sendcm]');
+  if (sendBtn) sendBtn.onclick = async () => {
+    const text = (ta?.value || '').trim();
+    if (!text) return toast('Scrie un comentariu mai întâi.');
+    try {
+      await api('/api/plan/comment', {s: S, doc: docName, version: ver, section_anchor: sec, section_title: stitle, de: $('#pname').value || 'owner', text});
+      delete planDrafts[boxKey];
+      planOpenBoxes[boxKey] = false;
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      toast('Comentariu adăugat.');
+      loadAndRenderDoc(docName);
+    } catch (e) { toast(e.message); }
+  };
+  const cancelBtn = wrap.querySelector('[data-cancelcm]');
+  if (cancelBtn) cancelBtn.onclick = () => { planOpenBoxes[boxKey] = false; loadAndRenderDoc(docName); };
+  return wrap;
 }
 
-// ── RECENZII ──
-function renderReviews() {
-  const rv = reviews.filter(r => (!who.size || who.has(r.de) || who.has(r.despre)) && match(r.text, r.de, r.despre, r.task));
-  const uniq = [...new Set(trackKeys().concat(reviews.flatMap(r => [r.de, r.despre]).filter(h => P(h) && !isOwner(h))))];
+// ── TABLOU & RECENZII ──
+function renderTablou(out) {
+  const pr = progress(tasks);
+  const cols = boardMode === 'state'
+    ? ['preluata', 'in_lucru', 'asteapta_descoperire', 'blocaj', 'facut'].map(st => ({key: st, title: ST[st].icon + ' ' + ST[st].label, items: tasks.filter(t => t.stare === st)}))
+    : [...new Set(agents().map(p => p.handle).concat(tasks.map(t => t.pista)))].filter(h => tasks.some(t => t.pista === h))
+        .map(h => ({key: h, title: h, av: h, items: tasks.filter(t => t.pista === h)}));
+
+  const rvList = reviews.slice().reverse();
+  const agentsList = [...new Set(agents().map(p => p.handle).concat(reviews.flatMap(r => [r.de, r.despre]).filter(h => P(h) && !isOwner(h))))];
   const cell = c => {
     if (!c.length) return '<span class="cell">·</span>';
     const bad = c.filter(r => r.verdict === 'de_corectat').length, warn = c.filter(r => r.verdict === 'obiecții').length;
-    return `<span class="cell ${bad ? 'bad' : warn ? 'warn' : 'ok'}" title="${esc(c.map(r => r.verdict).join(', '))}">${c.length}</span>`;
+    return `<span class="cell ${bad ? 'bad' : warn ? 'warn' : 'ok'}">${c.length}</span>`;
   };
-  const mx = uniq.length ? `<table class="mx"><tr><th>recenzent ↓ · recenzat →</th>${uniq.map(a => `<th style="color:${colorOf(a)}" title="${esc(a)}">${esc(initials(a))}</th>`).join('')}<th>sarcini</th><th>total</th></tr>` +
-    uniq.map(rw => {
-      const cells = uniq.map(a => `<td>${cell(rv.filter(r => r.de === rw && r.despre === a))}</td>`).join('');
-      const ct = rv.filter(r => r.de === rw && String(r.despre).startsWith('task:'));
-      const all = rv.filter(r => r.de === rw);
-      return `<tr><td style="color:${colorOf(rw)};font-weight:700">${esc(rw)}</td>${cells}<td>${cell(ct)}</td><td><b>${all.length}</b></td></tr>`;
-    }).join('') + `</table>` : '';
-  const list = rv.slice().reverse().map(r => `<div class="rev" style="--c:${colorOf(r.de)}">${avatar(r.de)}<div style="min-width:0">
-      <div class="meta"><b>${esc(r.de)}</b><span>→</span><span class="to2">${esc(r.despre)}</span>${r.task ? `<span style="font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 6px">${esc(r.task)}</span>` : ''}
-        ${r.import ? `<small style="color:var(--dim2)">adusă din ${esc(r.sursa)}</small>` : ''}
-        <span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span>${r.ref ? `<button class="jump" data-jump="${r.ref}">↪ #${r.ref}</button>` : ''}<time>${rel(r.ts)}</time></div>
-      <div class="text">${fmt(r.text)}</div></div></div>`).join('');
-  $('#view-recenzii').innerHTML = `<div class="wrap"><div>${mx}
-      <p class="hint" style="margin-top:10px">Recenzie încrucișată:<br><code class="cmd">canal tablou recenzie --de HANDLE --despre HANDLE|task:ID --task ID --verdict ok|obiecții|de_corectat --text "…"</code></p></div>
-    <div style="display:grid;gap:10px">${list || `<div class="empty">Încă nicio recenzie încrucișată.</div>`}</div></div>`;
+  const mx = agentsList.length ? `<table class="mx"><tr><th>Recenzent ↓ / Recenzat →</th>${agentsList.map(a => `<th style="color:${colorOf(a)}">${esc(initials(a))}</th>`).join('')}<th>Total</th></tr>` +
+    agentsList.map(rw => `<tr><td style="color:${colorOf(rw)};font-weight:700">${esc(rw)}</td>${agentsList.map(a => `<td>${cell(reviews.filter(r => r.de === rw && r.despre === a))}</td>`).join('')}<td><b>${reviews.filter(r => r.de === rw).length}</b></td></tr>`).join('') + '</table>' : '';
+
+  out.innerHTML = `<div class="goalbox" style="align-items:center">
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <b style="font-size:20px">${pr.pct}%</b>
+        <span style="font-size:13.5px;color:var(--dim)">${pr.done} făcute · ${pr.wip} în lucru · ${pr.blk} blocate · ${pr.n} total</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn sm ${boardMode === 'agents' ? 'pri' : ''}" id="bmAgents">Pe agenți</button>
+        <button class="btn sm ${boardMode === 'state' ? 'pri' : ''}" id="bmState">Kanban pe stări</button>
+        <button class="btn sm pri" id="addTaskBtn">+ Sarcină nouă</button>
+      </div>
+    </div>
+    ${dod ? `<div class="goalbox" style="padding:9px 14px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="vb ${dod.ready ? 'ok' : 'warn'}">${dod.ready ? '🚦 Definition of Done: GATA' : '🚦 Definition of Done: în lucru'}</span>
+        ${dod.checks.map(ch => `<span class="vb ${ch.ok ? 'ok' : 'bad'}">${ch.ok ? '✓' : '✗'} ${esc(ch.label)}${ch.detail ? ' (' + esc(ch.detail) + ')' : ch.count ? ' (' + ch.count + ')' : ''}</span>`).join('')}
+        ${dod.unreserved_dirty?.length ? `<span class="vb bad">⚠ ${dod.unreserved_dirty.length} fișiere modificate fără rezervare</span>` : ''}
+      </div>
+    </div>` : ''}
+    <div class="board">${cols.map(c => `<div class="col">
+      <div class="ch"><span style="display:flex;align-items:center;gap:7px">${c.av ? avatar(c.av, 1) : ''}<b>${esc(c.title)}</b></span><small style="color:var(--dim)">${c.items.length}</small></div>
+      ${c.items.map(t => {
+        const rs = taskReviewStatus(t), open = boardOpen === t.task;
+        return `<button class="task ${t.stare === 'facut' || t.stare === 'abandonat' ? 'dim' : ''} ${open ? 'open' : ''}" data-task="${esc(t.task)}">
+          <div class="r1"><span>${(ST[t.stare] || ST.preluata).icon}</span><span class="id">${esc(t.task)}</span>
+            ${t.blocat_de?.length ? `<span class="vb bad">🔒 ${esc(t.blocat_de.join(', '))}</span>` : ''}
+            ${rs ? `<span class="vb ${VCLS[rs.verdict]}">${esc(VL[rs.verdict])} (${rs.count})</span>` : ''}
+            <small style="margin-left:auto;color:var(--dim2);font-size:12px">${rel(t.la)}</small></div>
+          <span class="ti">${esc(t.titlu)}</span>
+          <span class="su">${esc(t.pista)} · ${(ST[t.stare] || ST.preluata).label}</span>
+          ${open ? `<div class="hist">${t.istoric.map(h => `<span>${rel(h.ts)} <b>${esc(h.de)}</b> → <b>${esc(h.stare)}</b>${h.pas ? ` [${esc(h.pas)}]` : ''}${h.run ? ` <span class="vb ${h.run.exit === 0 ? 'ok' : 'bad'}">exit ${h.run.exit}</span>` : ''}${h.text ? ': ' + fmt(h.text) : ''}</span>`).join('')}
+            ${rs ? rs.all.map(r => `<span><span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span> <b>${esc(r.de)}</b>: ${fmt(r.text)}</span>`).join('') : ''}</div>` : ''}
+        </button>`;
+      }).join('') || '<div class="empty" style="padding:12px">Gol</div>'}
+    </div>`).join('')}</div>
+    <h3 style="margin:18px 0 8px;font-size:13px;text-transform:uppercase;color:var(--dim)">Matrice &amp; Recenzii încrucișate (${reviews.length})</h3>
+    ${subagents.length ? `<div class="card" style="margin-bottom:12px">
+    <h3><span>🤖 Subagenți activi (${subagents.length})</span><span class="vb">fără worktree · fișiere asociate</span></h3>
+    ${subagents.map(sa => `<div class="item">${avatar(sa.de, 1)}<div class="itmain">
+      <div class="ithead"><b>${esc(sa.de)}</b> → <b>${esc(sa.nume)}</b>${sa.task ? ` <span class="id">${esc(sa.task)}</span>` : ''}<time>${rel(sa.ts)}</time></div>
+      <div class="ittxt">${sa.fisiere?.length ? sa.fisiere.map(f => `<code class="cmd">${esc(f)}</code>`).join(' ') : '<span style="color:var(--dim)">fără fișiere declarate</span>'}</div>
+    </div></div>`).join('')}
+  </div>` : ''}
+
+  <div class="grid2"><div>${mx || '<div class="empty">Încă nicio recenzie.</div>'}</div>
+      <div>${rvList.slice(0, 12).map(r => `<div class="item">${avatar(r.de, 1)}<div class="itmain">
+        <div class="ithead"><b>${esc(r.de)}</b> → <b>${esc(r.despre)}</b> ${r.task ? `<span class="id">${esc(r.task)}</span>` : ''} <span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span><time>${rel(r.ts)}</time></div>
+        <div class="ittxt mdtext">${md(r.text, false, true)}</div></div></div>`).join('')}</div>
+    </div>`;
+  $('#bmAgents').onclick = () => { boardMode = 'agents'; renderTablou(out); };
+  $('#bmState').onclick = () => { boardMode = 'state'; renderTablou(out); };
+  $('#addTaskBtn').onclick = () => showNewTaskDialog();
 }
 
-// ── DOCUMENTE ──
-function md(src) {
-  const lines = esc(src).split('\n'); let out = [], i = 0, inCode = false, buf = [], list = null;
-  const inline = s => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  const flush = () => { if (list) { out.push(`<${list}>` + buf.join('') + `</${list}>`); buf = []; list = null; } };
-  const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-  while (i < lines.length) {
-    const l = lines[i]; let m;
-    if (l.trim().startsWith('```')) { flush(); if (inCode) { out.push('<pre>' + buf.join('\n') + '</pre>'); buf = []; } inCode = !inCode; i++; continue; }
-    if (inCode) { buf.push(l); i++; continue; }
-    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
-    else if (/^\s*([-*_]\s*){3,}$/.test(l)) { flush(); out.push('<hr>'); }
-    else if (/^\s*&gt;\s?/.test(l)) { flush(); out.push(`<blockquote>${inline(l.replace(/^\s*&gt;\s?/, ''))}</blockquote>`); }
-    else if ((m = l.match(/^\s*[-*]\s+(.*)$/))) { if (list !== 'ul') { flush(); list = 'ul'; } buf.push(`<li>${inline(m[1])}</li>`); }
-    else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== 'ol') { flush(); list = 'ol'; } buf.push(`<li>${inline(m[1])}</li>`); }
-    else if (l.trim().startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('-') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
-      flush(); const head = l, body = []; i += 2;
-      while (i < lines.length && lines[i].trim().startsWith('|')) { body.push(lines[i]); i++; }
-      i--; out.push('<table><tr>' + cells(head).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr>' + body.map(r => '<tr>' + cells(r).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</table>');
-    } else if (!l.trim()) { flush(); }
-    else { flush(); out.push(`<p>${inline(l)}</p>`); }
-    i++;
-  }
-  flush(); if (buf.length && inCode) out.push('<pre>' + buf.join('\n') + '</pre>');
-  return out.join('\n');
-}
-async function showDoc(name) {
-  docName = name;
-  document.querySelectorAll('.files button').forEach(b => b.classList.toggle('on', b.dataset.name === name));
-  const rd = $('#reader'); if (rd) rd.innerHTML = `<p style="color:var(--dim)">se încarcă…</p>`;
-  try {
-    const k = S + '/' + name;
-    let src = docCache[k];
-    if (src == null) src = docCache[k] = (await api(`/api/doc?s=${encodeURIComponent(S)}&name=${encodeURIComponent(name)}`)).text;
-    const el = $('#reader'); if (el) el.innerHTML = /\.md$/i.test(name) ? md(src) : `<pre>${esc(src)}</pre>`;
-  } catch (e) { const el = $('#reader'); if (el) el.innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
-}
-async function renderDocs() {
-  let files = [];
-  try { files = await api('/api/docs?s=' + encodeURIComponent(S)); } catch (e) { /* gol */ }
-  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-  if (!files.length) {
-    $('#view-docs').innerHTML = `<div class="empty">Niciun document atașat sesiunii.<br><br>Atașează analize, planuri, specificații (text/markdown):<br><code class="cmd">canal doc cale/spre/fisier.md</code></div>`;
-    return;
-  }
-  $('#view-docs').innerHTML = `<div class="wrap" style="grid-template-columns:300px minmax(0,1fr)"><div class="files">${files.map(f => `<button data-name="${esc(f.name)}"><span>${esc(f.name)}</span><small>${kb(f.size)}${f.mtime ? ' · ' + esc(f.mtime.slice(5, 10)) : ''}</small></button>`).join('')}</div><div class="reader" id="reader"></div></div>`;
-  showDoc(files.some(f => f.name === docName) ? docName : files[0].name);
+// ── ACTIVITATE ──
+function renderActivitate(out) {
+  const items = [];
+  for (const m of msgs) items.push({ts: m.ts, cat: m.tip === 'decizie' ? 'decizii' : 'mesaje', who: m.de, html: `<span class="tip ${esc(m.tip)}">${esc(m.tip)}</span> <button class="jump" data-jump="${m.n}">#${m.n}</button> → ${esc(m.catre)}: ${fmt(m.text.replace(/\s+/g, ' ').slice(0, 150))}`});
+  for (const e of evs) items.push({ts: e.ts, cat: 'tablou', who: e.de, html: `<b>${esc(e.tip)}</b> ${e.task ? `<code class="cmd">${esc(e.task)}</code>` : ''} ${e.stare ? '→ ' + esc(e.stare) : ''} ${e.verdict ? esc(VL[e.verdict] || e.verdict) : ''} ${fmt((e.text || e.titlu || '').replace(/\s+/g, ' ').slice(0, 130))}`});
+  for (const r of runs) items.push({ts: r.ts_start, cat: 'runs', who: r.de, html: `<span class="vb ${!r.ts_end ? 'warn' : r.exit === 0 ? 'ok' : 'bad'}">${!r.ts_end ? '⏳' : 'exit ' + r.exit}</span> <code class="cmd">${esc(r.cmd)}</code>`});
+  for (const d of docs) items.push({ts: d.mtime, cat: 'docs', who: 'doc', html: `📄 <button class="btn sm" data-opendoc="${esc(d.name)}">${esc(d.name)}</button> (${kb(d.size)})`});
+  const shown = items.filter(x => actFilter === 'all' || x.cat === actFilter).sort((a, b) => String(b.ts).localeCompare(String(a.ts))).slice(0, 80);
+  out.innerHTML = `<div class="chips" style="margin-bottom:10px">
+      ${[['all', 'Tot'], ['tablou', 'Tablou'], ['docs', 'Documente'], ['runs', 'Rulări teste'], ['decizii', 'Decizii']].map(([k, lbl]) => `<button class="chip ${actFilter === k ? 'on' : ''}" data-actf="${k}">${lbl}</button>`).join('')}
+    </div>
+    ${shown.map(x => `<div class="item" style="padding:7px 10px">${avatar(x.who, 1)}<div class="itmain"><div class="ithead"><b>${esc(x.who)}</b><time>${rel(x.ts)}</time></div><div class="ittxt">${x.html}</div></div></div>`).join('') || '<div class="empty">Nicio activitate.</div>'}`;
 }
 
-// ── PARTICIPANȚI & FIȘIERE / REGULI ──
-function renderOameni() {
-  $('#view-oameni').innerHTML = `<h3 class="sec">Participanți</h3>` + parts.map(p => `<div class="card" style="border-left:4px solid ${p.color}"><b style="color:${p.color}">${esc(p.handle)}</b> · ${esc(p.kind)} · ${esc(p.role || '—')} <span style="color:var(--dim2)">· văzut ${p.last_seen ? esc(rel(p.last_seen)) : '—'}</span></div>`).join('') +
-    `<h3 class="sec">Fișiere rezervate (cine editează ce)</h3>` +
-    (resv.length ? resv.map(r => `<div class="card"><code>${esc(r.path)}</code> ← <b style="color:${colorOf(r.handle)}">${esc(r.handle)}</b>${r.scope ? ' · ' + esc(r.scope) : ''}</div>`).join('') : `<p style="color:var(--dim)">Nimic rezervat.</p>`);
+// ── ECHIPĂ, REGULI & CONTROL ──
+async function ensureSettings(force = false) {
+  if (!force && settingsData) return settingsData;
+  try { settingsData = await api('/api/settings' + (S ? '?s=' + encodeURIComponent(S) : '')); } catch {}
+  return settingsData;
 }
-function renderReguli() {
-  $('#view-reguli').innerHTML = `<p style="color:var(--dim)">Regulile sesiunii (le vede orice agent în invitație). Poți edita și salva.</p>
-    <textarea id="rulesTa" rows="26" style="width:100%;max-width:900px;font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px"></textarea>
-    <div class="row"><button class="btn pri" id="saveRules">Salvează regulile</button></div>`;
+function renderControl(out) {
+  const ae = document.activeElement;
+  if (ae && (ae.id === 'rulesTa' || ae.id === 'ctrlGoal' || ae.id === 'ctrlProj')) return;
+  if (!settingsData) { ensureSettings().then(() => { if (tab === 'control') renderControl($('#workbody')); }); }
+  const projDir = sessionInfo.project_dir || '';
+  const projName = projDir ? projDir.split('/').filter(Boolean).pop() : 'implicit';
+  const pbs = settingsData?.playbooks || {};
+  const skills = settingsData?.skills || [];
+  const integs = settingsData?.integrations || [];
+  out.innerHTML = `<div class="grid2">
+    <div class="card">
+      <h3><span>⚙ Control sesiune &amp; Playbook</span></h3>
+      <div class="row"><label style="font-size:13.5px;color:var(--dim);min-width:60px">Fază:</label>
+        <select id="ctrlPhase">${['planificare', 'analiza', 'implementare', 'verificare'].map(ph => `<option value="${ph}" ${sessionInfo.phase === ph ? 'selected' : ''}>${ph}</option>`).join('')}</select>
+        <button class="btn sm ${freeze ? 'bad' : 'warn'}" id="ctrlFreeze">${freeze ? '▶ Deblochează build-urile' : '⏸ Îngheață build-urile'}</button>
+        <button class="btn sm" id="ctrlClose">${sessionInfo.closed ? '🔓 Redeschide sesiunea' : '🔒 Închide sesiunea'}</button>
+      </div>
+      ${Object.keys(pbs).length ? `<div class="row"><label style="font-size:13.5px;color:var(--dim);min-width:60px">Playbook:</label>
+        <select id="ctrlPb" style="flex:1">${Object.entries(pbs).map(([k, v]) => `<option value="${esc(k)}">${esc(v.label)}</option>`).join('')}</select>
+        <button class="btn sm pri" id="applyPbBtn">Aplică mod</button>
+      </div>` : ''}
+      <div class="row"><label style="font-size:13.5px;color:var(--dim);min-width:60px">Proiect:</label>
+        <input id="ctrlProj" value="${esc(projDir)}" placeholder="Cale folder proiect…" style="flex:1;min-width:160px">
+        <button class="btn sm" id="pickProjBtn">📁 Răsfoiește</button>
+        <button class="btn sm pri" id="saveProjBtn">Salvează</button>
+      </div>
+      <div class="row"><textarea id="ctrlGoal" rows="3" style="width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px">${esc(sessionInfo.goal || '')}</textarea></div>
+      <div class="row"><button class="btn sm pri" id="saveGoal">Salvează scopul</button><button class="btn sm" id="openInvBtn">✉ Generator invitație agent</button></div>
+    </div>
+
+    <div class="card">
+      <h3><span>🔒 Fișiere rezervate (${resv.length})</span>${resv.length ? `<button class="btn sm bad" id="relAllBtn">Eliberează tot</button>` : ''}</h3>
+      ${resv.map(r => `<div class="item"><div class="itmain"><code class="cmd">${esc(r.path)}</code> · <b style="color:${colorOf(r.handle)}">${esc(r.handle)}</b><div style="font-size:12.5px;color:var(--dim)">${esc(r.scope || '—')} · ${rel(r.ts)}</div></div><button class="btn sm bad" data-release="${esc(r.path)}">✕</button></div>`).join('') || '<div style="color:var(--dim);font-size:13.5px">Nimic rezervat.</div>'}
+      ${dod?.unreserved_dirty?.length ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)">
+        <div style="font-size:12px;font-weight:700;color:var(--bad);margin-bottom:5px">⚠ Watchdog git: modificate fără rezervare (${dod.unreserved_dirty.length})</div>
+        ${dod.unreserved_dirty.slice(0, 8).map(f => `<div style="font-size:12.5px;margin:2px 0"><code class="cmd">${esc(f.path)}</code> <span class="vb warn">${esc(f.git_status)}</span></div>`).join('')}
+      </div>` : ''}
+    </div>
+
+    <div class="card wide">
+      <h3><span>📌 Memorie proiect — ${esc(projName)} (${memory.length})</span><button class="btn sm pri" id="addMemBtn">+ Adaugă</button></h3>
+      ${memory.map(m => `<div class="item"><div class="itmain">
+        <div class="ithead"><span class="vb ${m.kind === 'capcana' ? 'warn' : 'ok'}">${m.kind === 'capcana' ? '⚠ capcană' : '📌 decizie'}</span><b>${esc(m.title)}</b><time>${rel(m.ts)}</time></div>
+        <div class="ittxt">${fmt(m.text)}</div>
+      </div><button class="btn sm bad" data-delmem="${m.id}">✕</button></div>`).join('') || '<div style="color:var(--dim);font-size:13.5px">Nicio decizie/capcană salvată încă. Poți promova orice mesaj de tip „decizie” din chat cu 📌 Memorie.</div>'}
+    </div>
+
+    <div class="card wide">
+      <h3><span>🧩 Setări — Skill-uri (.agents/skills/) &amp; Hook-uri / MCP</span><button class="btn sm" id="refSetBtn">↻ Reîmprospătează</button></h3>
+      <div class="grid2" style="gap:10px">
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--dim);margin-bottom:6px">SKILL-URI DISPONIBILE (${skills.length})</div>
+          ${skills.map(sk => `<div class="item"><div class="itmain">
+            <div class="ithead"><b>${esc(sk.name)}</b><code class="cmd">${esc(sk.path)}</code><span style="font-size:12px;color:var(--dim)">${sk.lines} linii</span></div>
+            <div style="font-size:13px;color:var(--dim)">${esc(sk.description || '—')}</div>
+          </div><button class="btn sm pri" data-viewskill="${esc(sk.id)}">📖 Citește</button><button class="btn sm" data-editskill="${esc(sk.id)}">✏</button></div>`).join('') || '<div style="color:var(--dim);font-size:13px">Se încarcă skill-urile…</div>'}
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--dim);margin-bottom:6px">INTEGRĂRI HOOK-URI &amp; MCP</div>
+          ${integs.map(ig => `<div class="item"><div class="itmain">
+            <div class="ithead"><b>${esc(ig.label)}</b><span class="vb ${ig.configured ? 'ok' : 'warn'}">${ig.configured ? '✔ configurat' : 'lipsă'}</span></div>
+            <div style="font-size:12.5px;color:var(--dim)"><code class="cmd">${esc(ig.path)}</code> · ${esc(ig.desc)}</div>
+          </div></div>`).join('') || '<div style="color:var(--dim);font-size:13px">Se încarcă integrările…</div>'}
+          ${settingsData?.extension_path ? `<div class="item" style="margin-top:8px;border-color:color-mix(in srgb,var(--a) 45%,var(--line))"><div class="itmain">
+            <div class="ithead"><b>🌐 Extensie Chrome — Consilier Web (ChatGPT &amp; Gemini)</b></div>
+            <div style="font-size:12.5px;color:var(--dim);margin-bottom:5px">1. Deschide <code class="cmd">chrome://extensions</code> → <b>Developer mode</b> → <b>Load unpacked</b> → alege:</div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><code class="cmd" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(settingsData.extension_path)}</code>
+              <button class="btn sm pri" id="copyExtPathBtn">📋 Copiază calea</button></div>
+          </div></div>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="card wide">
+      <h3><span>👥 Participanți (${parts.length})</span></h3>
+      ${parts.map(p => `<div class="item">${avatar(p.handle, 1)}<div class="itmain">
+        <div class="ithead"><b style="color:${colorOf(p.handle)}">${esc(p.handle)}</b><span>${esc(p.kind)}</span><span class="vb ${p.status === 'eliminat' ? 'bad' : 'ok'}">${esc(p.status || 'activ')}</span><time>văzut ${rel(p.last_seen)}</time></div>
+        <div style="font-size:13.5px;color:var(--dim)">${esc(p.role || '—')}</div>
+      </div>${p.kind !== 'owner' ? `<div style="display:flex;gap:6px;flex-shrink:0"><button class="btn sm ${p.status === 'eliminat' ? 'ok' : 'bad'}" data-pstatus="${esc(p.handle)}" data-nextst="${p.status === 'eliminat' ? 'activ' : 'eliminat'}">${p.status === 'eliminat' ? 'Reactivează' : 'Dezactivează'}</button><button class="btn sm bad" data-pleave="${esc(p.handle)}" title="Elimină definitiv participantul din sesiune (mesajele vechi rămân)">🗑 Elimină</button></div>` : ''}</div>`).join('')}
+    </div>
+
+    <div class="card wide">
+      <h3><span>📜 Regulile sesiunii</span><button class="btn sm pri" id="saveRulesBtn">Salvează regulile</button></h3>
+      <textarea id="rulesTa" rows="12" style="width:100%;font-family:var(--mono);font-size:13.5px;line-height:1.5;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px"></textarea>
+    </div>
+  </div>`;
   $('#rulesTa').value = rules;
-  $('#saveRules').onclick = async () => { try { await api('/api/rules', {s: S, text: $('#rulesTa').value}); rules = $('#rulesTa').value; toast('Reguli salvate.'); } catch (e) { toast(e.message); } };
+  $('#saveRulesBtn').onclick = async () => { try { await api('/api/rules', {s: S, text: $('#rulesTa').value}); rules = $('#rulesTa').value; toast('Reguli salvate.'); } catch (e) { toast(e.message); } };
+  $('#ctrlPhase').onchange = async e => { try { await api('/api/session/update', {s: S, phase: e.target.value}); toast('Fază actualizată.'); } catch (er) { toast(er.message); } };
+  if ($('#applyPbBtn')) $('#applyPbBtn').onclick = async () => { try { await api('/api/session/update', {s: S, playbook: $('#ctrlPb').value}); toast('Playbook aplicat.'); } catch (er) { toast(er.message); } };
+  if ($('#refSetBtn')) $('#refSetBtn').onclick = async () => { await ensureSettings(true); renderControl(out); toast('Setări reîmprospătate.'); };
+  if ($('#copyExtPathBtn')) $('#copyExtPathBtn').onclick = async () => {
+    try { await navigator.clipboard.writeText(settingsData.extension_path); toast('Calea extensiei copiată! Lipește-o în chrome://extensions → Load unpacked.'); }
+    catch { toast(settingsData.extension_path); }
+  };
+  out.querySelectorAll('[data-viewskill]').forEach(b => b.onclick = () => showSkillDialog(b.dataset.viewskill, false));
+  out.querySelectorAll('[data-editskill]').forEach(b => b.onclick = () => showSkillDialog(b.dataset.editskill, true));
+  $('#saveProjBtn').onclick = async () => { try { await api('/api/session/update', {s: S, project_dir: $('#ctrlProj').value}); toast('Folder proiect actualizat.'); } catch (er) { toast(er.message); } };
+  $('#pickProjBtn').onclick = () => showFolderPicker($('#ctrlProj').value || projDir, async p => {
+    $('#ctrlProj').value = p;
+    try { await api('/api/session/update', {s: S, project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
+  });
+  $('#saveGoal').onclick = async () => { try { await api('/api/session/update', {s: S, goal: $('#ctrlGoal').value}); toast('Scop salvat.'); } catch (er) { toast(er.message); } };
+  $('#ctrlClose').onclick = async () => { try { await api('/api/session/update', {s: S, closed: !sessionInfo.closed}); toast('Stare sesiune actualizată.'); } catch (er) { toast(er.message); } };
+  $('#ctrlFreeze').onclick = () => toggleFreeze();
+  $('#openInvBtn').onclick = () => showInviteDialog();
+  if ($('#relAllBtn')) $('#relAllBtn').onclick = () => api('/api/rezervare', {s: S, actiune: 'elibereaza', de: 'owner'}).then(() => toast('Toate rezervările eliberate.')).catch(e => toast(e.message));
+  if ($('#addMemBtn')) $('#addMemBtn').onclick = () => showAddMemoryDialog();
 }
-async function loadRules() {
-  try { const i = await api('/api/invitatie?s=' + encodeURIComponent(S)); rules = ((i.text.split('## Regulile acestei sesiuni\n')[1] || '').split('\n## Primul tău pas')[0]).trim(); } catch (e) { /* gol */ }
+async function showFolderPicker(startPath, onSelect) {
+  const d = $('#dlg');
+  let cur = startPath || '';
+  const load = async p => {
+    try {
+      const r = await api('/api/browse' + (p ? '?path=' + encodeURIComponent(p) : ''));
+      cur = r.path;
+      d.innerHTML = `<h3 style="margin-top:0">📁 Alege folderul de proiect</h3>
+        <div class="row"><button class="btn sm" id="fpUp">⬆ Sus</button><code class="cmd" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(cur)}</code></div>
+        <div style="max-height:280px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px;display:grid;gap:4px">
+          ${r.dirs.map(dir => `<button class="cmdk-item" data-fp="${esc(dir.path)}"><span>📁 ${esc(dir.name)}</span>${dir.is_git ? '<span class="vb ok" style="margin-left:auto">git</span>' : ''}</button>`).join('') || '<div class="empty" style="padding:12px">Niciun subdirector.</div>'}
+        </div>
+        <div class="row" style="margin-top:10px"><button class="btn pri" id="fpOk">✓ Selectează acest folder</button><button class="btn" id="fpCl">Anulează</button></div>`;
+      $('#fpUp').onclick = () => load(r.parent);
+      $('#fpCl').onclick = () => d.close();
+      $('#fpOk').onclick = () => { d.close(); onSelect(cur); };
+      d.querySelectorAll('[data-fp]').forEach(b => b.onclick = () => load(b.dataset.fp));
+    } catch (e) { toast(e.message); }
+  };
+  await load(cur);
+  d.showModal();
+}
+function showAddMemoryDialog() {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">📌 Adaugă în Memoria de proiect</h3>
+    <div class="row"><label style="font-size:13.5px;color:var(--dim)">Tip:</label><select id="mmKind"><option value="decizie">📌 Decizie</option><option value="capcana">⚠ Capcană</option></select>
+      <input id="mmTitle" placeholder="Titlu scurt" style="flex:1"></div>
+    <div class="row"><textarea id="mmText" rows="4" placeholder="Descriere concisă (vizibilă în toate sesiunile viitoare)…" style="width:100%"></textarea></div>
+    <div class="row"><button class="btn pri" id="mmSave">Salvează</button><button class="btn" id="mmCl">Anulează</button></div>`;
+  $('#mmCl').onclick = () => d.close();
+  $('#mmSave').onclick = async () => {
+    try { await api('/api/memory/add', {s: S, de: 'owner', kind: $('#mmKind').value, title: $('#mmTitle').value, text: $('#mmText').value}); d.close(); toast('Salvat în Memoria de proiect.'); }
+    catch (e) { toast(e.message); }
+  };
+  d.showModal();
 }
 
-// ── badge-uri / titlu / selecturi ──
-function renderBadges() {
-  const un = msgs.filter(m => +m.n > lastSeen && !isOwner(m.de)).length, ub = evs.filter(e => +e.n > seenBoard).length;
-  const set = (id, n) => { const el = $(id); el.textContent = n; el.classList.toggle('hidden', !n); };
-  set('#b-canal', view !== 'canal' ? un : 0); set('#b-tablou', view !== 'tablou' ? ub : 0); set('#b-rev', view !== 'recenzii' ? reviews.length : 0);
-  document.title = (un ? `(${un}) ` : '') + 'Canal agenți' + (sessionInfo.name ? ' — ' + sessionInfo.name : '');
-  $('#count').textContent = `${msgs.length} mesaje · ${tasks.length} sarcini · ${reviews.length} recenzii`;
-  $('#newn').textContent = unseen;
-  $('#newpill').classList.toggle('hidden', !(unseen > 0 && away && view === 'canal'));
+// ── DIALOGURI & ACȚIUNI ──
+async function toggleFreeze() {
+  if (freeze) {
+    await api('/api/freeze', {s: S, reason: ''});
+    toast('Build-urile au fost deblocate.');
+  } else {
+    const reason = prompt('Motiv înghețare build-uri:', 'Verificare owner în curs') || 'Înghețat de owner';
+    await api('/api/freeze', {s: S, reason});
+    toast('Build-urile au fost înghețate.');
+  }
+}
+function showEditGoalDialog() {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Scop &amp; Fază sesiune</h3>
+    <div class="row"><label style="font-size:13.5px;color:var(--dim)">Fază:</label>
+      <select id="dgPhase">${['planificare', 'analiza', 'implementare', 'verificare'].map(ph => `<option value="${ph}" ${sessionInfo.phase === ph ? 'selected' : ''}>${ph}</option>`).join('')}</select></div>
+    <div class="row"><textarea id="dgGoal" rows="4" style="width:100%">${esc(sessionInfo.goal || '')}</textarea></div>
+    <div class="row"><button class="btn pri" id="dgSave">Salvează</button><button class="btn" id="dgClose">Închide</button></div>`;
+  $('#dgClose').onclick = () => d.close();
+  $('#dgSave').onclick = async () => { try { await api('/api/session/update', {s: S, goal: $('#dgGoal').value, phase: $('#dgPhase').value}); d.close(); toast('Actualizat.'); } catch (e) { toast(e.message); } };
+  d.showModal();
+}
+function showNewTaskDialog() {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Sarcină nouă</h3>
+    <div class="row"><input id="ntId" placeholder="ID (ex. F3-export)" style="width:160px"><input id="ntTitlu" placeholder="Titlu scurt" style="flex:1"></div>
+    <div class="row"><label style="font-size:13.5px;color:var(--dim)">Atribuie:</label><select id="ntPista">${parts.map(p => `<option value="${esc(p.handle)}">${esc(p.handle)}</option>`).join('')}</select></div>
+    <div class="row"><textarea id="ntText" rows="2" placeholder="Detalii (opțional)" style="width:100%"></textarea></div>
+    <div class="row"><button class="btn pri" id="ntMk">Creează</button><button class="btn" id="ntCl">Anulează</button></div>`;
+  $('#ntCl').onclick = () => d.close();
+  $('#ntMk').onclick = async () => {
+    try { await api('/api/board', {s: S, tip: 'sarcina', de: 'owner', task: $('#ntId').value.trim(), titlu: $('#ntTitlu').value.trim(), pista: $('#ntPista').value, text: $('#ntText').value.trim()}); d.close(); toast('Sarcină adăugată.'); }
+    catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}
+function showNewDocDialog(presetName = '', presetText = '') {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Încarcă / Scrie document</h3>
+    <div class="row"><input id="ndName" placeholder="nume-fisier.md" value="${esc(presetName)}" style="flex:1"><input type="file" id="ndFile" accept=".md,.txt,.json,.csv,.log,.diff,.patch"></div>
+    <div class="row"><textarea id="ndText" rows="10" placeholder="Conținut Markdown / text…" style="width:100%;font-family:var(--mono);font-size:13.5px;line-height:1.5">${esc(presetText)}</textarea></div>
+    <div class="row"><label style="font-size:13.5px;color:var(--dim)"><input type="checkbox" id="ndAnn" checked> Anunță și în chat</label>
+      <button class="btn pri" id="ndSave" style="margin-left:auto">Salvează document</button><button class="btn" id="ndCl">Anulează</button></div>`;
+  $('#ndCl').onclick = () => d.close();
+  $('#ndFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!$('#ndName').value) $('#ndName').value = f.name;
+    $('#ndText').value = await f.text();
+  };
+  $('#ndSave').onclick = async () => {
+    try {
+      const r = await api('/api/doc', {s: S, name: $('#ndName').value.trim(), text: $('#ndText').value, announce: $('#ndAnn').checked, de: $('#pname').value || 'owner'});
+      d.close(); openDoc(r.name); toast('Document salvat: ' + r.name);
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}
+function showSkillDialog(skillId, editMode = false) {
+  const sk = (settingsData?.skills || []).find(x => x.id === skillId);
+  if (!sk) return toast('Skill negăsit.');
+  const d = $('#dlg');
+  if (editMode) {
+    d.innerHTML = `<h3 style="margin-top:0">✏ Editare skill: <code class="cmd">${esc(sk.path)}</code></h3>
+      <div class="row"><textarea id="skTa" rows="16" style="width:100%;font-family:var(--mono);font-size:13px;line-height:1.5"></textarea></div>
+      <div class="row"><button class="btn pri" id="skSave">💾 Salvează skill</button><button class="btn" id="skView">📖 Previzualizează</button><button class="btn" id="skCl">Închide</button></div>`;
+    $('#skTa').value = sk.content;
+    $('#skCl').onclick = () => d.close();
+    $('#skView').onclick = () => showSkillDialog(skillId, false);
+    $('#skSave').onclick = async () => {
+      try {
+        await api('/api/skill', {s: S, name: sk.id, text: $('#skTa').value});
+        await ensureSettings(true);
+        d.close();
+        if (tab === 'control') renderControl($('#workbody'));
+        toast('Skill salvat: ' + sk.id);
+      } catch (e) { toast(e.message); }
+    };
+  } else {
+    d.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <h3 style="margin:0">🧩 ${esc(sk.name)} <code class="cmd">${esc(sk.path)}</code></h3>
+        <div style="display:flex;gap:6px"><button class="btn sm" id="skEd">✏ Editează</button><button class="btn sm" id="skCl">✕</button></div>
+      </div>
+      <div class="mdtext" style="max-height:68vh;overflow-y:auto;padding-right:4px">${md(sk.content, false, false)}</div>`;
+    $('#skCl').onclick = () => d.close();
+    $('#skEd').onclick = () => showSkillDialog(skillId, true);
+  }
+  d.showModal();
+}
+async function showInviteDialog() {
+  await ensureSettings();
+  const presets = settingsData?.role_presets || {};
+  const others = parts.filter(p => p.kind !== 'owner');
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Invitație pentru un agent nou (cu status actual)</h3>
+    <p style="font-size:13.5px;color:var(--dim);margin-top:0">Copierea nu creează participanți fantomă — agentul intră singur cu <code class="cmd">canal intra</code> și primește automat starea curentă.</p>
+    <div class="row"><input id="ih" placeholder="handle nou (ex. claude-free)">
+      <select id="ipreset"><option value="">Rol personalizat…</option>${Object.entries(presets).map(([k, v]) => `<option value="${esc(v)}">${esc(k)}</option>`).join('')}</select>
+      <input id="ir" placeholder="rol (opțional)" style="flex:1"></div>
+    <div class="row" style="align-items:center">
+      <select id="ipreia" title="Include sarcinile și cache-ul cald de la un agent care a rămas fără cotă"><option value="">Nu preia de la alt agent</option>${others.map(p => `<option value="${esc(p.handle)}">Preia de la: ${esc(p.handle)}</option>`).join('')}</select>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" id="icustare" checked> Include statusul actual &amp; contextul</label>
+    </div>
+    <textarea id="it" rows="16" readonly style="width:100%;font-family:var(--mono);font-size:13px;line-height:1.45"></textarea>
+    <div class="row"><button class="btn pri" id="cp">Copiază</button><button class="btn" id="cl">Închide</button></div>`;
+  const draw = async () => { try { const r = await api(`/api/invitatie?s=${encodeURIComponent(S)}&handle=${encodeURIComponent($('#ih').value)}&role=${encodeURIComponent($('#ir').value)}&cu_stare=${$('#icustare').checked ? '1' : '0'}&preia_de=${encodeURIComponent($('#ipreia').value)}`); $('#it').value = r.text; } catch {} };
+  $('#ipreset').onchange = e => { if (e.target.value) $('#ir').value = e.target.value; draw(); };
+  $('#ipreia').onchange = draw; $('#icustare').onchange = draw;
+  $('#ih').oninput = draw; $('#ir').oninput = draw; $('#cl').onclick = () => d.close();
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText($('#it').value); $('#cp').textContent = 'Copiat ✓'; } catch { $('#it').select(); } };
+  await draw(); d.showModal();
+}
+function showCmdK() {
+  const d = $('#dlg');
+  d.innerHTML = `<input id="cmdkIn" placeholder="Caută document, sarcină, mesaj #n sau tab…" style="width:100%;font-size:15.5px;padding:9px 12px">
+    <div id="cmdkRes" style="max-height:320px;overflow-y:auto;margin-top:8px"></div>`;
+  const draw = () => {
+    const k = $('#cmdkIn').value.trim().toLowerCase(), list = [];
+    for (const doc of docs) if (!k || doc.name.toLowerCase().includes(k)) list.push({lbl: '📄 ' + doc.name, sub: kb(doc.size), fn: () => openDoc(doc.name)});
+    for (const t of tasks) if (!k || (t.task + ' ' + t.titlu).toLowerCase().includes(k)) list.push({lbl: '🗂 ' + t.task + ' — ' + t.titlu, sub: t.pista + ' · ' + t.stare, fn: () => { tab = 'tablou'; boardOpen = t.task; renderTabs(); renderWork(); }});
+    for (const m of msgs.slice().reverse()) if (!k || (m.text + ' ' + m.de + ' #' + m.n).toLowerCase().includes(k)) {
+      list.push({lbl: `💬 #${m.n} ${m.de}`, sub: m.text.slice(0, 70), fn: () => jumpMsg(m.n)});
+      if (list.length > 18) break;
+    }
+    $('#cmdkRes').innerHTML = list.slice(0, 15).map((x, idx) => `<button class="cmdk-item" data-ci="${idx}"><b>${esc(x.lbl)}</b><span style="margin-left:auto;font-size:12.5px;color:var(--dim)">${esc(x.sub)}</span></button>`).join('') || '<div class="empty">Nimic găsit.</div>';
+    $('#cmdkRes').querySelectorAll('[data-ci]').forEach(b => b.onclick = () => { d.close(); list[+b.dataset.ci].fn(); });
+  };
+  $('#cmdkIn').oninput = draw;
+  d.showModal(); draw(); $('#cmdkIn').focus();
+}
+
+function showResolveCommentDialog(commentId, docName) {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Marchează comentariul #${commentId} rezolvat</h3>
+    <div class="row"><textarea id="rcNote" rows="3" placeholder="Notă explicativă (opțional)" style="width:100%"></textarea></div>
+    <div class="row"><button class="btn ok" id="rcOk">✓ Confirmă rezolvarea</button><button class="btn" id="rcCl">Anulează</button></div>`;
+  $('#rcCl').onclick = () => d.close();
+  $('#rcOk').onclick = async () => {
+    try {
+      await api('/api/plan/resolve', {s: S, id: commentId, de: $('#pname').value || 'owner', nota: $('#rcNote').value});
+      d.close();
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      toast('Comentariu marcat rezolvat ✓');
+      loadAndRenderDoc(docName);
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}
+function showRequestChangesDialog(docName, planData) {
+  const p = planData.plan, openCm = (planData.comments || []).filter(c => c.status === 'deschis');
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">🔄 Cere modificări pe ${esc(docName)} (v${p.version})</h3>
+    <p style="font-size:13.5px;color:var(--dim);margin-top:0">Se trimite un mesaj structurat către <b>${esc(p.author)}</b> cu <b>${openCm.length}</b> comentarii deschise și planul trece în <i>modificări cerute</i>.</p>
+    ${openCm.length ? `<div style="max-height:170px;overflow-y:auto;display:grid;gap:6px;margin-bottom:8px">${openCm.map(c => `<div style="padding:6px 9px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;font-size:13px"><b>#${c.id} [${esc(c.section_title)}]</b>${c.quote ? ` <i>„${esc(c.quote.slice(0, 80))}${c.quote.length > 80 ? '…' : ''}”</i>` : ''}: ${esc(c.text)}</div>`).join('')}</div>` : ''}
+    <div class="row"><textarea id="rqSum" rows="3" placeholder="Rezumat / indicație generală (opțional dacă ai deja comentarii)…" style="width:100%"></textarea></div>
+    <div class="row"><button class="btn warn" id="rqGo">🔄 Trimite cererea (${openCm.length})</button><button class="btn" id="rqCl">Anulează</button></div>`;
+  $('#rqCl').onclick = () => d.close();
+  $('#rqGo').onclick = async () => {
+    try {
+      await api('/api/plan/request_changes', {s: S, doc: docName, version: p.version, de: 'owner', summary: $('#rqSum').value});
+      d.close();
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      toast('Cerere de modificări trimisă în canal.');
+      loadAndRenderDoc(docName);
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}
+async function showProceedDialog(targetDoc, planData = null) {
+  if (!planData) {
+    try { planData = await api(`/api/plan?s=${encodeURIComponent(S)}&doc=${encodeURIComponent(targetDoc)}`); }
+    catch (e) { return toast(e.message); }
+  }
+  const p = planData.plan, pts = planData.parsed_tasks || [];
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">🚀 Proceed — Aprobă planul și începe implementarea</h3>
+    <p style="font-size:13.5px;color:var(--dim);margin-top:0">Plan: <code class="cmd">${esc(targetDoc)}</code> <b>v${p.version}</b> (${esc(p.title)}). Va posta decizia în canal și va trece faza sesiunii în <b>implementare</b>.</p>
+    ${pts.length ? `<div class="row"><label style="font-size:13.5px;display:flex;gap:7px;align-items:center"><input type="checkbox" id="prTasks" checked> Creează automat <b>${pts.length}</b> sarcini pe Tablou (${pts.slice(0, 5).map(t => `<code class="cmd">${esc(t.task)}</code>`).join(', ')}${pts.length > 5 ? '…' : ''})</label></div>` : ''}
+    <div class="row"><label style="font-size:13.5px;color:var(--dim)">Fază țintă:</label><select id="prPhase"><option value="implementare" selected>implementare</option><option value="verificare">verificare</option></select></div>
+    <div class="row"><textarea id="prNote" rows="2" placeholder="Notă finală de aprobare (opțional)…" style="width:100%"></textarea></div>
+    <div class="row"><button class="btn proceed" id="prGo">🚀 Confirmă Proceed</button><button class="btn" id="prCl">Anulează</button></div>`;
+  $('#prCl').onclick = () => d.close();
+  $('#prGo').onclick = async () => {
+    try {
+      const res = await api('/api/plan/proceed', {
+        s: S, doc: targetDoc, version: p.version, de: 'owner',
+        note: $('#prNote').value, create_tasks: Boolean($('#prTasks')?.checked), next_phase: $('#prPhase').value
+      });
+      d.close();
+      Object.keys(planCache).forEach(x => delete planCache[x]);
+      toast(`Proceed aprobat (${res.doc_name} v${res.version}) → ${res.phase}`);
+      if (tab === 'docs' && docName === targetDoc) loadAndRenderDoc(targetDoc);
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}
+
+// ── RENDER & EVENIMENTE ──
+function renderTabs() {
+  document.querySelectorAll('#wtabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const att = pendingAttention().total;
+  const ba = $('#b-acum'); ba.textContent = att; ba.classList.toggle('hidden', !att);
+  const bd = $('#b-docs'); bd.textContent = unreadDocs.size ? unreadDocs.size + ' noi' : ''; bd.classList.toggle('hidden', !unreadDocs.size);
+  const bt = $('#b-tablou'); bt.textContent = tasks.length; bt.classList.toggle('hidden', !tasks.length);
+  document.title = (att ? `(${att}) ` : '') + 'Canal agenți — ' + (sessionInfo.name || '');
 }
 function renderChips() {
-  $('#who').innerHTML = `<button class="chip ${who.size ? '' : 'on'}" style="--c:var(--dim)" data-who="">toți</button>` +
-    parts.map(p => `<button class="chip ${who.has(p.handle) ? 'on' : ''}" style="--c:${p.color}" data-who="${esc(p.handle)}">${esc(p.handle)}</button>`).join('');
+  $('#tips').innerHTML = TIPS.map(t => `<button class="chip ${tipf.has(t) ? 'on' : ''}" data-tipf="${t}">${t}</button>`).join('');
+  $('#who').innerHTML = `<button class="chip ${who.size ? '' : 'on'}" data-who="">toți</button>` +
+    `<button class="chip ${who.has('__to_owner') ? 'on' : ''}" style="--c:var(--warn)" data-who="__to_owner">către mine</button>` +
+    parts.filter(p => p.status !== 'eliminat').map(p => `<button class="chip ${who.has(p.handle) ? 'on' : ''}" style="--c:${colorOf(p.handle)}" data-who="${esc(p.handle)}">${esc(p.handle)}</button>`).join('');
 }
 function fillSelects() {
   const de = $('#pname'), ct = $('#ptarget'), cur = de.value || 'owner', cc = ct.value;
   de.innerHTML = parts.map(p => `<option value="${esc(p.handle)}">${esc(p.handle)}</option>`).join('');
   de.value = parts.some(p => p.handle === cur) ? cur : 'owner';
-  ct.innerHTML = `<option value="toți">către toți</option>` + parts.map(p => `<option value="${esc(p.handle)}">către ${esc(p.handle)}</option>`).join('');
+  ct.innerHTML = `<option value="toți">toți</option>` + parts.map(p => `<option value="${esc(p.handle)}">${esc(p.handle)}</option>`).join('');
   ct.value = cc && [...ct.options].some(o => o.value === cc) ? cc : 'toți';
 }
-function render() {
-  renderBadges();
-  if (view === 'canal') renderCanal(); else if (view === 'tablou') renderBoard(); else if (view === 'recenzii') renderReviews();
-  else if (view === 'docs') renderDocs(); else if (view === 'oameni') renderOameni(); else renderReguli();
+function renderWork() {
+  const out = $('#workbody');
+  if (tab === 'acum') renderAcum(out);
+  else if (tab === 'docs') renderDocs(out);
+  else if (tab === 'tablou') renderTablou(out);
+  else if (tab === 'activitate') renderActivitate(out);
+  else renderControl(out);
 }
-
-// ── evenimente ──
-document.addEventListener('click', e => {
-  const t = e.target.closest('button, .member, .chip'); if (!t) return;
-  if (t.id === 'newpill') { away = false; $('#log').scrollTop = $('#log').scrollHeight; unseen = 0; return markSeen(); }
-  if (t.dataset.view) return switchView(t.dataset.view);
-  if ('who' in t.dataset) { who = t.dataset.who ? new Set([t.dataset.who]) : new Set(); renderChips(); return render(); }
-  if (t.dataset.member) { who = who.has(t.dataset.member) ? new Set() : new Set([t.dataset.member]); renderChips(); return render(); }
-  if (t.dataset.jump) {
-    switchView('canal');
-    if (!byN(t.dataset.jump)) return toast('Mesajul #' + t.dataset.jump + ' nu e în jurnal');
-    who = new Set(); q = ''; $('#q').value = ''; $('#onlynew').checked = false; renderChips(); renderCanal();
-    const el = $('#m' + t.dataset.jump); el.scrollIntoView({block: 'center', behavior: 'smooth'}); el.classList.remove('hl'); void el.offsetWidth; el.classList.add('hl');
-    return;
+function render() {
+  $('#goal').textContent = sessionInfo.goal || '(fără scop — clic ca să adaugi)';
+  const ph = sessionInfo.phase || 'implementare';
+  $('#phasePill').textContent = 'fază: ' + ph;
+  $('#phasePill').className = 'pill' + (ph === 'planificare' ? ' plan' : '');
+  const pd = sessionInfo.project_dir || '';
+  $('#projBtn').textContent = '📁 ' + (pd ? pd.split('/').filter(Boolean).pop() : 'proiect');
+  $('#projBtn').title = pd ? 'Proiect: ' + pd + ' (clic pentru a schimba)' : 'Alege folderul de proiect';
+  $('#freezePill').classList.toggle('hidden', !freeze);
+  if (freeze) $('#freezePill').title = freeze;
+  const rp = $('#runsPill');
+  rp.classList.toggle('hidden', !activeRuns.length);
+  if (activeRuns.length) {
+    rp.textContent = `⚙ ${activeRuns.length} în curs: ${activeRuns.map(x => `${x.ce}${x.cine ? ' (' + x.cine + ')' : ''}`).join(', ')}`;
+    rp.title = activeRuns.map(x => `${x.sursa}: ${x.ce} — ${x.cmd}`).join('\n');
   }
+  $('#newn').textContent = unseen;
+  $('#newpill').classList.toggle('hidden', !(unseen > 0 && away));
+  renderTabs();
+  renderCanal();
+  renderWork();
+}
+function jumpMsg(n) {
+  if (!byN(n)) return toast('Mesajul #' + n + ' nu e încărcat.');
+  who = new Set(); tipf = new Set(); q = ''; $('#q').value = ''; $('#onlynew').checked = false;
+  renderChips(); renderCanal();
+  const el = $('#m' + n); if (el) { el.scrollIntoView({block: 'center', behavior: 'smooth'}); el.classList.remove('hl'); void el.offsetWidth; el.classList.add('hl'); }
+}
+function markSeen() { const mx = maxN(); if (mx > lastSeen) { lastSeen = mx; localStorage.setItem(keyS('lastSeen'), lastSeen); } unseen = 0; renderCanal(); }
+function scheduleSeen() { clearTimeout(seenT); seenT = setTimeout(() => { if (!away && !document.hidden) markSeen(); }, 3500); }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'selPop') { hideSelPop(); if (pendingSel) showSelectionCommentDialog(pendingSel); return; }
+  if (t.id === 'newpill') { away = false; $('#log').scrollTop = $('#log').scrollHeight; return markSeen(); }
+  if (t.id === 'editGoalBtn' || t.id === 'goalBtn') return showEditGoalDialog();
+  if (t.id === 'projBtn') return showFolderPicker(sessionInfo.project_dir || '', async p => {
+    try { await api('/api/session/update', {s: S, project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
+  });
+  if (t.id === 'toggleFreeze') return toggleFreeze().catch(er => toast(er.message));
+  if (t.id === 'cmdkBtn') return showCmdK();
+  if (t.id === 'theme') {
+    const nxt = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = nxt; localStorage.setItem('canal.theme', nxt); $('#theme').textContent = nxt === 'dark' ? '☀' : '☾'; return;
+  }
+  if (t.dataset.tab) { tab = t.dataset.tab; renderTabs(); return renderWork(); }
+  if (t.dataset.opendoc) return openDoc(t.dataset.opendoc);
+  if (t.dataset.proceed) return showProceedDialog(t.dataset.proceed);
+  if (t.dataset.seldoc) return openDoc(t.dataset.seldoc);
+  if ('who' in t.dataset) { who = t.dataset.who ? new Set([t.dataset.who]) : new Set(); renderChips(); return renderCanal(); }
+  if ('tipf' in t.dataset) { const v = t.dataset.tipf; tipf.has(v) ? tipf.delete(v) : tipf.add(v); renderChips(); return renderCanal(); }
+  if (t.dataset.actf) { actFilter = t.dataset.actf; return renderWork(); }
+  if ('copypre' in t.dataset) {
+    const code = t.closest('pre')?.querySelector('code')?.textContent || '';
+    return navigator.clipboard.writeText(code).then(() => toast('Cod copiat.')).catch(() => toast('Nu pot copia automat.'));
+  }
+  if (t.dataset.jump) return jumpMsg(t.dataset.jump);
+  if (t.dataset.more) { const m = byN(t.dataset.more); if (m) m._open = true; return renderCanal(); }
+  if (t.dataset.task) { boardOpen = boardOpen === t.dataset.task ? null : t.dataset.task; return renderWork(); }
   if (t.dataset.reply) {
     replyTo = +t.dataset.reply; const m = byN(replyTo);
-    $('#replytag').innerHTML = `<span class="chip" data-unreply style="--c:${colorOf(m ? m.de : '')}">↪ răspunde la #${replyTo}${m ? ' · ' + esc(m.de) : ''} ✕</span>`;
+    $('#replytag').innerHTML = `<span class="replychip" data-unreply>↪ #${replyTo}${m ? ' · ' + esc(m.de) : ''} ✕</span>`;
     return $('#ptext').focus();
   }
   if ('unreply' in t.dataset) { replyTo = null; $('#replytag').innerHTML = ''; return; }
-  if (t.dataset.more) { const m = byN(t.dataset.more); if (m) m._open = true; return renderCanal(); }
-  if (t.dataset.task) { boardOpen = boardOpen === t.dataset.task ? null : t.dataset.task; return renderBoard(); }
-  if (t.dataset.name && t.closest('.files')) return showDoc(t.dataset.name);
+  if (t.dataset.ack) return api('/api/board', {s: S, tip: 'ack', de: $('#pname').value || 'owner', mesaj: +t.dataset.ack}).then(() => toast('Confirmat ✓')).catch(er => toast(er.message));
+  if (t.dataset.approve) {
+    const n = +t.dataset.approve, m = byN(n);
+    return api('/api/post', {s: S, de: 'owner', catre: m ? m.de : 'toți', tip: 'decizie', raspuns_la: n, text: 'Aprobat de owner.'})
+      .then(() => toast(`Propunerea #${n} aprobată ca Decizie ✓`)).catch(er => toast(er.message));
+  }
+  if (t.dataset.nudge) return api('/api/post', {s: S, de: 'owner', catre: t.dataset.nudge, tip: 'întrebare', text: `@${t.dataset.nudge}, verifică canalul`}).then(() => toast('Notificat.')).catch(er => toast(er.message));
+  if (t.dataset.release) return api('/api/rezervare', {s: S, actiune: 'elibereaza', de: 'owner', cai: [t.dataset.release]}).then(() => toast('Rezervare eliberată.')).catch(er => toast(er.message));
+  if (t.dataset.pstatus) return api('/api/participant', {s: S, handle: t.dataset.pstatus, status: t.dataset.nextst}).then(() => toast('Status actualizat.')).catch(er => toast(er.message));
+  if (t.dataset.pleave) {
+    const h = t.dataset.pleave;
+    if (!confirm(`Elimini definitiv pe «${h}» din sesiune? Rezervările lui vor fi eliberate, iar mesajele vechi rămân în istoric.`)) return;
+    return api('/api/leave', {s: S, de: 'owner', handle: h}).then(res => {
+      const open = res.sarcini_deschise?.length ? ` · sarcini deschise: ${res.sarcini_deschise.join(', ')}` : '';
+      toast(`«${res.de}» eliminat (rezervări eliberate: ${res.rezervari_eliberate}${open}).`);
+    }).catch(er => toast(er.message));
+  }
+  if (t.dataset.pinmem) return api('/api/memory/promote', {s: S, de: 'owner', mesaj: +t.dataset.pinmem}).then(() => toast('Decizia a fost salvată în Memoria de proiect 📌')).catch(er => toast(er.message));
+  if (t.dataset.delmem) return api('/api/memory/delete', {s: S, de: 'owner', id: +t.dataset.delmem}).then(() => toast('Intrare ștearsă.')).catch(er => toast(er.message));
+  if (t.dataset.apok) return api('/api/approval/decide', {s: S, de: 'owner', id: +t.dataset.apok, approve: true}).then(() => toast('Acord aprobat ✓')).catch(er => toast(er.message));
+  if (t.dataset.apno) return api('/api/approval/decide', {s: S, de: 'owner', id: +t.dataset.apno, approve: false}).then(() => toast('Acord refuzat.')).catch(er => toast(er.message));
   if (t.id === 'send') return send();
 });
+
 $('#log').addEventListener('scroll', () => {
   if (atBottom() && !document.hidden) { away = false; scheduleSeen(); } else away = true;
-  renderBadges();
+  $('#newn').textContent = unseen;
+  $('#newpill').classList.toggle('hidden', !(unseen > 0 && away));
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'canal' && !away) scheduleSeen(); });
-$('#onlynew').addEventListener('change', () => render());
-$('#q').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); render(); });
-$('#q').addEventListener('keydown', e => {
-  if (e.key !== 'Enter' || !q) return;
-  const hit = [...msgs].reverse().find(m => match(m.text, m.de, m.catre));
-  if (hit) { q = ''; e.target.value = ''; switchView('canal'); who = new Set(); renderChips(); $('#m' + hit.n)?.scrollIntoView({block: 'center', behavior: 'smooth'}); }
-});
-$('#ptext').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-$('#ptext').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !away) scheduleSeen(); });
+$('#onlynew').onchange = () => renderCanal();
+$('#q').oninput = e => { q = e.target.value.trim().toLowerCase(); renderCanal(); };
+$('#q').onkeydown = e => { if (e.key === 'Enter' && q) { const h = [...msgs].reverse().find(m => m.text.toLowerCase().includes(q)); if (h) jumpMsg(h.n); } };
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); showCmdK(); } });
 
+// composer + drag&drop doc + draft
+$('#attachBtn').onclick = () => $('#attachFile').click();
+$('#attachFile').onchange = async e => { const f = e.target.files[0]; if (f) showNewDocDialog(f.name, await f.text()); e.target.value = ''; };
+const comp = $('#composer');
+comp.ondragover = e => { e.preventDefault(); comp.classList.add('drop'); };
+comp.ondragleave = () => comp.classList.remove('drop');
+comp.ondrop = async e => { e.preventDefault(); comp.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (f) showNewDocDialog(f.name, await f.text()); };
+$('#ptext').oninput = e => {
+  e.target.style.height = 'auto'; e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px';
+  if (S) localStorage.setItem(keyS('draft'), e.target.value);
+};
+$('#ptext').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
 async function send() {
   const ta = $('#ptext'), text = ta.value.trim(); if (!text) return;
   $('#send').disabled = true;
   try {
-    await api('/api/post', {s: S, de: $('#pname').value, catre: $('#ptarget').value, tip: $('#ptype').value, raspuns_la: replyTo, text});
-    ta.value = ''; ta.style.height = 'auto'; replyTo = null; $('#replytag').innerHTML = ''; away = false;
-  } catch (e) { toast('Nu s-a trimis: ' + e.message); }
+    await api('/api/post', {s: S, de: $('#pname').value || 'owner', catre: $('#ptarget').value, tip: $('#ptype').value, raspuns_la: replyTo, text});
+    window.postMessage({type: 'CANAL_POLL_NOW'}, '*');
+    ta.value = ''; ta.style.height = 'auto'; localStorage.removeItem(keyS('draft'));
+    replyTo = null; $('#replytag').innerHTML = ''; away = false;
+  } catch (e) { toast('Eroare: ' + e.message); }
   $('#send').disabled = false;
 }
 
-// ── transport: long-poll pe sesiunea curentă ──
-function setMode(cls, text) { const m = $('#mode'); m.className = 'pill ' + cls; m.textContent = text; }
-async function poll(mine) {
-  while (mine === token) {
-    try {
-      const r = await api(`/api/state?s=${encodeURIComponent(S)}&c=${cm}&b=${cb}&r=${cr}&t=25`);
-      if (mine !== token) return;
-      setMode('live', 'live');
-      if (r.changed) {
-        sessionInfo = r.session; parts = r.participants; resv = r.reservations;
-        if (r.messages.length) { msgs.push(...r.messages); unseen += r.messages.length; if (!away && view === 'canal' && !document.hidden) scheduleSeen(); }
-        if (r.events.length) { evs.push(...r.events); derive(); }
-        cm = r.counts.c; cb = r.counts.b; cr = r.counts.r;
-        $('#goal').textContent = sessionInfo.goal || ''; $('#goal').title = sessionInfo.goal || '';
-        renderChips(); fillSelects(); render();
+// splitter
+(function initSplit() {
+  const saved = localStorage.getItem('canal.splitW');
+  if (saved) document.documentElement.style.setProperty('--chat-w', saved);
+  const sp = $('#splitter'); let drag = false;
+  sp.onmousedown = () => { drag = true; sp.classList.add('drag'); document.body.style.userSelect = 'none'; };
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    const pct = Math.min(60, Math.max(24, (e.clientX / window.innerWidth) * 100)).toFixed(1) + '%';
+    document.documentElement.style.setProperty('--chat-w', pct);
+    localStorage.setItem('canal.splitW', pct);
+  });
+  window.addEventListener('mouseup', () => { if (drag) { drag = false; sp.classList.remove('drag'); document.body.style.userSelect = ''; } });
+})();
+
+// ── SSE push + fallback ──
+function applyState(r, initial) {
+  const prevDocs = new Map(docs.map(d => [d.name, d.mtime_ns || d.mtime]));
+  sessionInfo = r.session; parts = r.participants; resv = r.reservations;
+  tasks = r.tasks || tasks; reviews = r.reviews || reviews; acks = r.acks || acks; runs = r.runs || runs;
+  docs = r.docs || docs; plans = r.plans || plans; approvals = r.approvals || approvals; memory = r.memory || memory; dod = r.dod || dod; freeze = r.freeze || '';
+  activeRuns = r.ruleaza_acum || []; subagents = r.subagents || [];
+  if (r.messages && r.messages.length) { msgs.push(...r.messages); if (!initial) { unseen += r.messages.length; if (!away && !document.hidden) scheduleSeen(); } }
+  if (r.events && r.events.length) evs.push(...r.events);
+  cm = r.counts.c; cb = r.counts.b; cr = r.counts.r; cv = r.version ?? cv;
+  if (!initial && r.changed) Object.keys(planCache).forEach(x => delete planCache[x]);
+  for (const d of docs) {
+    const v = d.mtime_ns || d.mtime;
+    if (seenDocs[d.name] !== v) {
+      if (!initial && prevDocs.get(d.name) !== v) {
+        unreadDocs.add(d.name);
+        delete docCache[S + '/' + d.name];
+        toast('📄 Document nou/actualizat: ' + d.name, 'Deschide', () => openDoc(d.name));
+      } else if (initial && !(d.name in seenDocs)) {
+        seenDocs[d.name] = v;
+      } else if (d.name in seenDocs && seenDocs[d.name] !== v) {
+        unreadDocs.add(d.name);
       }
-    } catch (e) { setMode('off', 'deconectat — reîncerc'); await new Promise(r => setTimeout(r, 2500)); }
+    }
   }
+  if (initial) localStorage.setItem(keyS('seenDocs'), JSON.stringify(seenDocs));
+  renderChips(); fillSelects(); render();
 }
+
+function connectSSE(mine) {
+  if (sse) { sse.close(); sse = null; }
+  const es = new EventSource(`/api/events?s=${encodeURIComponent(S)}&c=${cm}&b=${cb}&r=${cr}&v=${cv}`);
+  sse = es;
+  es.addEventListener('state', ev => {
+    if (mine !== token) { es.close(); return; }
+    $('#mode').className = 'pill live'; $('#mode').textContent = 'live · SSE';
+    applyState(JSON.parse(ev.data), false);
+  });
+  es.onopen = () => { if (mine === token) { $('#mode').className = 'pill live'; $('#mode').textContent = 'live · SSE'; } };
+  es.onerror = () => { if (mine === token) { $('#mode').className = 'pill off'; $('#mode').textContent = 'reconectez…'; } };
+}
+
 async function openSession(id) {
-  S = id; token++; renderedMax = -1; lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; cm = cb = 0; cr = -1; unseen = 0; replyTo = null; who = new Set(); away = false;
-  lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1); seenBoard = +(localStorage.getItem(keyS('seenBoard')) || -1);
-  localStorage.setItem('canal.s', id); $('#replytag').innerHTML = '';
-  await loadRules();
+  S = id; token++; if (sse) { sse.close(); sse = null; }
+  lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; acks = []; runs = []; activeRuns = []; subagents = []; docs = []; plans = []; approvals = []; memory = []; dod = null;
+  Object.keys(planCache).forEach(x => delete planCache[x]);
+  cm = cb = 0; cr = -1; cv = -1; unseen = 0; replyTo = null; who = new Set(); tipf = new Set(); away = false; docName = null;
+  lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1);
+  try { seenDocs = JSON.parse(localStorage.getItem(keyS('seenDocs')) || '{}'); } catch { seenDocs = {}; }
+  unreadDocs = new Set();
+  localStorage.setItem('canal.s', id);
+  $('#ptext').value = localStorage.getItem(keyS('draft')) || '';
   const mine = token;
-  try {   // prima încărcare: ce e deja în jurnal nu e «nou»
-    const r = await api(`/api/state?s=${encodeURIComponent(id)}&c=0&b=0&r=-1&t=0`);
-    sessionInfo = r.session; parts = r.participants; resv = r.reservations; msgs = r.messages; evs = r.events; derive();
-    cm = r.counts.c; cb = r.counts.b; cr = r.counts.r;
-    if (lastSeen < 0) { lastSeen = maxN(); localStorage.setItem(keyS('lastSeen'), lastSeen); }
-    if (seenBoard < 0) { seenBoard = maxB(); localStorage.setItem(keyS('seenBoard'), seenBoard); }
-    $('#goal').textContent = sessionInfo.goal || ''; $('#goal').title = sessionInfo.goal || '';
-    setMode('live', 'live'); renderChips(); fillSelects(); switchView(view);
+  try {
+    const [st, rl] = await Promise.all([api(`/api/state?s=${encodeURIComponent(id)}&c=0&b=0&r=-1&t=0`), api(`/api/rules?s=${encodeURIComponent(id)}`)]);
+    rules = rl.rules || '';
+    if (lastSeen < 0) { lastSeen = st.counts.c; localStorage.setItem(keyS('lastSeen'), lastSeen); }
+    applyState(st, true);
+    connectSSE(mine);
   } catch (e) { toast(e.message); }
-  poll(mine);
 }
+
 async function loadSessions(sel) {
   const l = await api('/api/sessions');
   $('#sess').innerHTML = l.map(s => `<option value="${esc(s.id)}">${s.closed_at ? '[închisă] ' : ''}${esc(s.name)}</option>`).join('');
   const want = sel || localStorage.getItem('canal.s');
   const id = l.some(s => s.id === want) ? want : (l.find(s => !s.closed_at) || l[0] || {}).id;
   if (id) { $('#sess').value = id; await openSession(id); }
-  else $('#log').innerHTML = `<div class="empty">Nicio sesiune. Apasă «+ Sesiune» ca să creezi una.</div>`;
 }
 $('#sess').onchange = e => openSession(e.target.value);
 
-// ── dialoguri: sesiune nouă, invitație ──
-$('#newS').onclick = () => {
+(function initTheme() {
+  const t = localStorage.getItem('canal.theme') || 'light';
+  document.documentElement.dataset.theme = t;
+  $('#theme').textContent = t === 'dark' ? '☀' : '☾';
+})();
+
+$('#topInvBtn').onclick = () => showInviteDialog();
+$('#newS').onclick = async () => {
+  await ensureSettings();
+  const pbs = settingsData?.playbooks || {};
   const d = $('#dlg');
-  d.innerHTML = `<h3 style="margin-top:0">Sesiune nouă</h3>
-    <div class="row"><input id="sn" placeholder="Nume (ex. Migrarea bazei de date)" style="flex:1"></div>
-    <div class="row"><textarea id="sg" rows="3" placeholder="Scop: ce trebuie realizat și de ce" style="flex:1"></textarea></div>
-    <div class="row"><button class="btn pri" id="mk">Creează</button><button class="btn" id="cl">Anulează</button></div>`;
-  $('#cl').onclick = () => d.close();
-  $('#mk').onclick = async () => { try { const r = await api('/api/session', {nume: $('#sn').value, scop: $('#sg').value}); d.close(); await loadSessions(r.id); } catch (e) { toast(e.message); } };
-  d.showModal();
+  const openModal = (presetProj = '', presetPb = 'implementare') => {
+    d.innerHTML = `<h3 style="margin-top:0">Sesiune nouă</h3>
+      <div class="row"><input id="sn" placeholder="Nume sesiune" style="flex:1"></div>
+      <div class="row"><label style="font-size:13.5px;color:var(--dim);min-width:75px">Playbook:</label>
+        <select id="spb" style="flex:1">${Object.entries(pbs).map(([k, v]) => `<option value="${esc(k)}" ${k === presetPb ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
+      <div id="spbDesc" style="font-size:12.5px;color:var(--dim);margin:-2px 0 6px">${esc((pbs[presetPb] || {}).desc || '')}</div>
+      <div class="row"><input id="sp" value="${esc(presetProj)}" placeholder="Folder proiect (opțional — implicit canal-agenti)" style="flex:1"><button class="btn sm" id="spPick">📁 Răsfoiește</button></div>
+      <div class="row"><textarea id="sg" rows="3" placeholder="Scop" style="width:100%"></textarea></div>
+      <div class="row"><button class="btn pri" id="mk">Creează</button><button class="btn" id="cl">Anulează</button></div>`;
+    $('#cl').onclick = () => d.close();
+    $('#spb').onchange = e => { $('#spbDesc').textContent = (pbs[e.target.value] || {}).desc || ''; };
+    $('#spPick').onclick = () => {
+      const nameVal = $('#sn').value, goalVal = $('#sg').value, pbVal = $('#spb').value;
+      showFolderPicker($('#sp').value || (sessionInfo.project_dir || ''), p => {
+        openModal(p, pbVal); $('#sn').value = nameVal; $('#sg').value = goalVal;
+      });
+    };
+    $('#mk').onclick = async () => { try { const r = await api('/api/session', {nume: $('#sn').value, scop: $('#sg').value, project_dir: $('#sp').value, playbook: $('#spb').value}); d.close(); await loadSessions(r.id); } catch (e) { toast(e.message); } };
+    if (!d.open) d.showModal();
+  };
+  openModal(sessionInfo.project_dir || '');
 };
-$('#inv').onclick = async () => {
-  const d = $('#dlg');
-  const draw = async () => {
-    const r = await api(`/api/invitatie?s=${encodeURIComponent(S)}&handle=${encodeURIComponent($('#ih').value)}&role=${encodeURIComponent($('#ir').value)}`);
-    $('#it').value = r.text;
-  };
-  d.innerHTML = `<h3 style="margin-top:0">Invitație pentru un agent</h3>
-    <p style="color:var(--dim)">Alege un handle (ex. A-claude, B-gemini) și copiază textul în sesiunea agentului.</p>
-    <div class="row"><input id="ih" placeholder="handle (ex. A-claude)"><input id="ir" placeholder="rol (opțional)" style="flex:1"></div>
-    <textarea id="it" rows="16" readonly style="width:100%;font-family:var(--mono);font-size:12px"></textarea>
-    <div class="row"><button class="btn pri" id="cp">Copiază</button><button class="btn" id="cl">Închide</button></div>`;
-  $('#ih').oninput = draw; $('#ir').oninput = draw; $('#cl').onclick = () => d.close();
-  $('#cp').onclick = async () => {
-    const h = $('#ih').value.trim();
-    if (h) await api('/api/join', {s: S, handle: h, role: $('#ir').value});
-    try { await navigator.clipboard.writeText($('#it').value); $('#cp').textContent = 'Copiat ✓'; } catch (e) { $('#it').select(); toast('Selectat — copiază cu Ctrl+C'); }
-  };
-  await draw(); d.showModal();
+$('#stop').onclick = async () => {
+  if (!confirm('Oprești portalul?')) return;
+  token++; if (sse) sse.close();
+  try { await api('/api/opreste', {}); } catch {}
+  document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:var(--dim);text-align:center"><div><h2>Portal oprit</h2>Repornește cu <code>./canal start</code>.</div></div>';
 };
 
 loadSessions();

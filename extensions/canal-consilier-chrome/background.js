@@ -1,0 +1,217 @@
+const DEFAULTS = {
+  serverUrl: 'http://127.0.0.1:8766',
+  sessionId: '',
+  handle: 'consilier-web',
+  autoReply: true,
+  lastMsgN: 0,
+};
+
+let busy = false;
+
+async function getCfg() {
+  const cfg = await chrome.storage.local.get(DEFAULTS);
+  if (!cfg.sessionId) {
+    try {
+      const r = await fetch(`${cfg.serverUrl}/api/sessions`, {cache: 'no-store'});
+      if (r.ok) {
+        const list = await r.json();
+        const open = list.find(s => !s.closed_at) || list[0];
+        if (open) {
+          cfg.sessionId = open.id;
+          await chrome.storage.local.set({sessionId: open.id});
+        }
+      }
+    } catch {}
+  }
+  return cfg;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isAddressedToMe(msg, handle) {
+  if (!msg || !handle || msg.de === handle) return false;
+  if (msg.catre === handle) return true;
+  const re = new RegExp(`@${escapeRegExp(handle)}(?![\\w-])`, 'i');
+  return re.test(msg.text || '');
+}
+
+async function findAiTab() {
+  const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*']});
+  if (!tabs.length) return null;
+  tabs.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  return tabs[0];
+}
+
+function buildAdvisorPrompt(state, targetMsg, handle) {
+  const goal = state.session?.goal || '(nespecificat)';
+  const mem = (state.memory || []).slice(0, 6).map(m => `- [${m.kind}] ${m.title}: ${m.text}`).join('\n') || '(nimic salvat)';
+  const recent = (state.messages || []).slice(-8).map(m => `#${m.n} ${m.de} → ${m.catre} (${m.tip}): ${m.text}`).join('\n');
+  const ask = targetMsg
+    ? `Mesaj direct către tine (#${targetMsg.n} de la ${targetMsg.de}):\n${targetMsg.text}`
+    : 'Analizează discuția recentă și oferă recomandări concrete, riscuri omise sau alternative mai bune.';
+  return [
+    `Ești «${handle}», consilier extern într-o echipă de agenți AI (fără acces la fișiere locale).`,
+    `Răspunde concis, structurat și practic (maxim ~250-350 cuvinte), bazându-te strict pe contextul de mai jos.`,
+    '',
+    `## Scopul sesiunii (${state.session?.name || ''})`,
+    goal,
+    '',
+    `## Memorie proiect (Decizii & Capcane)`,
+    mem,
+    '',
+    `## Ultimele mesaje din canal`,
+    recent,
+    '',
+    `## Cererea curentă`,
+    ask,
+  ].join('\n');
+}
+
+async function ensureJoined(cfg) {
+  try {
+    await fetch(`${cfg.serverUrl}/api/join`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        s: cfg.sessionId,
+        handle: cfg.handle,
+        role: 'Consilier extern din browser (fără acces la fișiere)',
+      }),
+    });
+  } catch {}
+}
+
+async function sendAskToTab(tabId, prompt) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, {type: 'ASK_WEB_AI', prompt});
+  } catch (e) {
+    if (!String(e?.message || '').includes('Receiving end does not exist')) throw e;
+    await chrome.scripting.executeScript({target: {tabId}, files: ['content.js']});
+    return await chrome.tabs.sendMessage(tabId, {type: 'ASK_WEB_AI', prompt});
+  }
+}
+
+async function askAndReply(cfg, state, targetMsg) {
+  const tab = await findAiTab();
+  if (!tab) throw new Error('Nu există niciun tab deschis pe chatgpt.com sau gemini.google.com');
+  await ensureJoined(cfg);
+  const prompt = buildAdvisorPrompt(state, targetMsg, cfg.handle);
+  await chrome.storage.local.set({lastStatus: `Trimis către ${tab.url?.includes('chatgpt') ? 'ChatGPT' : 'Gemini'}, aștept răspunsul…`});
+  const ka = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15000);
+  let resp;
+  try {
+    resp = await sendAskToTab(tab.id, prompt);
+  } finally {
+    clearInterval(ka);
+  }
+  if (!resp || !resp.ok || !resp.reply) {
+    throw new Error(resp?.error || 'Nu am primit răspuns din tab-ul AI');
+  }
+  const postRes = await fetch(`${cfg.serverUrl}/api/post`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      s: cfg.sessionId,
+      de: cfg.handle,
+      catre: targetMsg ? targetMsg.de : 'toți',
+      tip: 'propunere',
+      raspuns_la: targetMsg ? targetMsg.n : null,
+      text: resp.reply,
+    }),
+  });
+  const pj = await postRes.json();
+  if (!postRes.ok) throw new Error(pj.error || postRes.status);
+  return pj;
+}
+
+async function pollOnce() {
+  if (busy) return;
+  const cfg = await getCfg();
+  if (!cfg.sessionId || cfg.autoReply === false) return;
+  busy = true;
+  try {
+    const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {cache: 'no-store'});
+    if (!r.ok) return;
+    const state = await r.json();
+    const msgs = state.messages || [];
+    const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
+    if (!cfg.lastMsgN) {
+      await chrome.storage.local.set({lastMsgN: maxN});
+      return;
+    }
+    const fresh = msgs.filter(m => +m.n > cfg.lastMsgN && isAddressedToMe(m, cfg.handle));
+    if (maxN > cfg.lastMsgN) {
+      await chrome.storage.local.set({lastMsgN: maxN});
+    }
+    if (fresh.length) {
+      const target = fresh[fresh.length - 1];
+      await askAndReply(cfg, state, target);
+    }
+  } catch (e) {
+    console.warn('[canal-consilier]', e.message);
+    await chrome.storage.local.set({lastStatus: 'Eroare auto: ' + e.message});
+  } finally {
+    busy = false;
+  }
+}
+
+function ensureAlarm() {
+  chrome.alarms.get('canal-poll', al => {
+    if (!al) chrome.alarms.create('canal-poll', {periodInMinutes: 0.5});
+  });
+}
+
+ensureAlarm();
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create('canal-poll', {periodInMinutes: 0.5});
+  pollOnce();
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create('canal-poll', {periodInMinutes: 0.5});
+  pollOnce();
+});
+chrome.alarms.onAlarm.addListener(al => {
+  if (al.name === 'canal-poll') pollOnce();
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'RECONNECT') {
+    chrome.alarms.create('canal-poll', {periodInMinutes: 0.5});
+    pollOnce();
+    sendResponse({ok: true});
+    return;
+  }
+  if (msg?.type === 'POLL_NOW') {
+    pollOnce();
+    sendResponse({ok: true});
+    return;
+  }
+  if (msg?.type === 'ASK_NOW') {
+    (async () => {
+      if (busy) throw new Error('O altă cerere către tab-ul AI este deja în curs.');
+      busy = true;
+      try {
+        const cfg = await getCfg();
+        if (!cfg.sessionId) throw new Error('Nicio sesiune selectată');
+        const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {cache: 'no-store'});
+        if (!r.ok) throw new Error('Portalul :8766 nu răspunde');
+        const state = await r.json();
+        const msgs = state.messages || [];
+        const target = [...msgs].reverse().find(m => isAddressedToMe(m, cfg.handle)) || null;
+        const pj = await askAndReply(cfg, state, target);
+        const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n), +pj.n) : +pj.n;
+        await chrome.storage.local.set({lastMsgN: maxN, lastStatus: `Postat în canal (#${pj.n}) ✓`});
+        sendResponse({ok: true, n: pj.n});
+      } finally {
+        busy = false;
+      }
+    })().catch(async e => {
+      await chrome.storage.local.set({lastStatus: 'Eroare: ' + e.message});
+      sendResponse({ok: false, error: e.message});
+    });
+    return true;
+  }
+});

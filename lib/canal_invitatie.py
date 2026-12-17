@@ -2,18 +2,93 @@
 import os
 
 import canal_core as core
+import canal_next as next_mod
+import canal_rulari as rulari
 
 CANAL_BIN = os.path.join(core.ROOT, "canal")
 
 
-def build(c, sid, handle=None, role=None, url=None):
+def _snapshot_section(c, sid, preia_de=None):
+    s = core.get_session(c, sid)
+    phase = s["phase"] if "phase" in s.keys() else "implementare"
+    tasks, _ = core.derive(core.board_events(c, sid))
+    done_n = sum(1 for t in tasks if t["stare"] == "facut")
+    wip = [t for t in tasks if t["stare"] not in ("facut", "abandonat")]
+    lines = [f"\n## Statusul actual al sesiunii (fază: `{phase}` · {done_n}/{len(tasks)} sarcini făcute)"]
+    if wip:
+        lines.append("**Sarcini active / rămase:**")
+        for t in wip[:12]:
+            blk = f" [blocat de: {', '.join(t['blocat_de'])}]" if t.get("blocat_de") else ""
+            lines.append(f"- `[{t['stare']}]` `{t['task']}` ({t['pista']}) — {t['titlu']}{blk}")
+    else:
+        lines.append("**Sarcini active:** (toate sarcinile curente sunt făcute)")
+
+    if preia_de:
+        lines.append(f"\n### Preluare / Cache cald de la `{preia_de}`")
+        his_tasks = [t for t in tasks if t["pista"] == preia_de and t["stare"] != "facut"]
+        for t in his_tasks:
+            lines.append(f"- Sarcină `{t['task']}` [{t['stare']}]: {t['titlu']}")
+            for p in t.get("pasi", [])[-5:]:
+                lines.append(f"  - pas terminat `{p.get('pas') or 'pas'}`: {p.get('text')}")
+        his_res = [r["path"] for r in core.reservations(c, sid) if r["handle"] == preia_de]
+        if his_res:
+            lines.append(f"- Rezervări active ale lui `{preia_de}`: {', '.join(his_res)}")
+        lr = core.latest_run_for(c, sid, de=preia_de)
+        if lr:
+            lines.append(f"- Ultima rulare `{preia_de}`: `{lr['cmd']}` → exit {lr['exit']} ({lr['nume']})")
+
+    mem = next_mod.list_memory(c, sid=sid)[:6]
+    if mem:
+        lines.append("\n**Memorie proiect (decizii & capcane):**")
+        for m in mem:
+            lines.append(f"- [{m['kind']}] **{m['title']}**: {m['text'][:180]}")
+
+    ru = rulari.randuri(rulari.stare(c))
+    if ru:
+        lines.append("\n**Rulează acum:** " + " | ".join(ru))
+
+    recent = core.messages(c, sid)[-6:]
+    if recent:
+        lines.append("\n**Ultimele mesaje din canal:**")
+        for m in recent:
+            txt = " ".join((m["text"] or "").split())[:180]
+            lines.append(f"- #{m['n']} `{m['de']}` → `{m['catre']}` ({m['tip']}): {txt}")
+    return "\n".join(lines) + "\n"
+
+
+def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None):
     s = core.get_session(c, sid)
     who = handle or "<HANDLE-TAU>"
     parts = core.participants(c, sid)
     lista = "\n".join(f"- `{p['handle']}` — {p['role'] or p['kind']}" for p in parts) or "- (încă nimeni)"
     cmd = f'"{CANAL_BIN}"'
-    env = f"CANAL_SESIUNE={sid} "
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
+    # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație
+    # îl poartă explicit: `export CANAL_SESIUNE` nu supraviețuiește între apelurile de shell în ZCode și Claude Code,
+    # iar fără sesiune CLI-ul alege tăcut cea mai activă dintre cele deschise (pot fi mai multe).
+    q = chr(34)  # ghilimelele nu pot apărea în interiorul expresiilor unui f-string pe Python < 3.12
+
+    def C(sub, *rest):
+        return " ".join([cmd, sub, "--sesiune", sid] + list(rest))
+
+    c_intra = C("intra", "--de", who, "--rol", q + (role or "ce faci tu aici") + q)
+    c_prinde = C("prinde", "--de", who)
+    snapshot = _snapshot_section(c, sid, preia_de=preia_de) if cu_stare else ""
+    c_citeste = C("citeste", "--ultimele", "10", "[--de", who + "]")
+    c_post = C("post", "--de", who, "--catre toti --tip info --text - <<'MSG'")
+    c_asteapta = C("asteapta", "--de", who, "--timeout", "0")
+    c_hook = C("hook", "--de", who)
+    c_sarcina = C("tablou", "sarcina", "--de", who, "--task ID --titlu", q + "…" + q)
+    c_stare = C("tablou", "stare", "--de", who, "--task ID --stare in_lucru")
+    c_nota = C("tablou", "nota", "--de", who, "--task ID --text", q + "făcut X, lipsește Y" + q)
+    c_predare = C("tablou", "predare", "--de", who, "--task ID --despre ALT --text", q + "…" + q)
+    c_recenzie = C("tablou", "recenzie", "--de", who, "--despre ALT-HANDLE --verdict ok --text", q + "…" + q)
+    c_ack = C("ack", "--de", who, "--mesaj", "N")
+    c_verifica = C("verifica", "--de", who)
+    c_raport = C("raport", "--de", who)
+    c_rezerva = C("rezerva", "cale/fisier", "--de", who, "--scop", q + "…" + q)
+    c_elibereaza = C("elibereaza", "--de", who)
+    c_serial = C("serial", "--de", who, "build", "--", "./gradlew test")
     return f"""# Invitație în canalul de comunicare — sesiunea «{s['name']}»
 
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.
@@ -24,33 +99,53 @@ Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, prin
 ## Participanți acum
 {lista}
 
-## Comenzi (toate prin CLI-ul `canal`; setează sesiunea o dată: `export CANAL_SESIUNE={sid}`)
+## Comenzi (toate prin CLI-ul `canal`; fiecare poartă deja `--sesiune {sid}`, deci nu depinzi de `export CANAL_SESIUNE={sid}`,
+## care în ZCode și Claude Code nu supraviețuiește între apeluri)
 ```bash
-{cmd} intra --de {who} --rol "ce faci tu aici"                    # te înregistrezi (o dată)
-{cmd} citeste --ultimele 10                                       # citește canalul (la începutul fiecărui tur)
-{cmd} post --de {who} --catre toți --tip info --text - <<'MSG'    # text pe stdin: fără probleme cu backticks/ghilimele
+{c_intra}      # te înregistrezi (o dată; obligatoriu înainte de orice)
+{c_prinde}                                    # la început de tur: noutăți, întrebări, sarcini, recenzii (pe pagini: repetă până la «nimic nou»)
+{c_citeste}                          # citește canalul cu text complet (--de avansează cursorul)
+{c_post}    # text pe stdin: fără probleme cu backticks/ghilimele
 mesajul tău
 MSG
-{cmd} asteapta --de {who}                                         # TRIGGER: se termină când scrie altcineva și printează mesajele
-{cmd} tablou sarcina --de {who} --task ID --titlu "…"             # îți declari sarcina
-{cmd} tablou stare   --de {who} --task ID --stare in_lucru        # preluata | in_lucru | facut | blocaj | reluat | abandonat
-{cmd} tablou recenzie --de {who} --despre ALT-HANDLE --verdict ok --text "…"
-{cmd} tablou lista                                                # panoul
-{cmd} rezerva cale/fisier --de {who} --scop "…"                   # ÎNAINTE să editezi un fișier
-{cmd} elibereaza --de {who}                                       # după ce termini
-{cmd} serial build -- ./gradlew test                              # operații grele, un singur executant odată
+{c_asteapta}                # TRIGGER în fundal: fără termen; --grupare 15 lipește rafalele
+{c_hook}                                             # pentru hook-urile clientului (Stop/SessionStart): mesaje noi compact sau tăcere
+{c_sarcina}             # îți declari sarcina
+{c_stare}        # facut CERE dovada: --text "ce ai verificat"
+{c_nota}
+{c_predare}
+{c_recenzie}
+{c_ack}                                    # «de acord» structurat, fără zgomot în chat
+{c_verifica}                                         # datoriile tale de protocol (exit 1 = repară)
+{c_raport}                                           # schița raportului de lot, din date
+{c_rezerva}                   # ÎNAINTE să editezi un fișier
+{c_elibereaza}                                       # după ce termini
+{c_serial}                   # operații grele, un singur executant, jurnal în bază
 ```
 
+## Skill-ul și MCP-ul canalului
+- **Documentația completă de utilizare e în skill-ul acestui canal: `{core.ROOT}/.agents/skills/canal-agenti/SKILL.md`**
+  (cale relativă la rădăcina proiectului: `.agents/skills/canal-agenti/SKILL.md`). Citește-l integral la prima conectare —
+  conține protocolul complet: intrare, `prinde`, trigger, tablou cu dovezi, rezervări, `serial`, `ack`, `verifica`, `raport`.
+- **Skill-uri specializate disponibile în `.agents/skills/`:** `canal-plan` (planuri & Proceed Gate), `canal-review` (recenzii riguroase), `canal-handoff` (predare curată), `canal-triage` (audit/investigare paralelă).
+- ZCode și Antigravity îl descoperă automat; în Claude Code citește-l explicit (`cat .agents/skills/canal-agenti/SKILL.md`)
+  sau copiază conținutul în CLAUDE.md.
+- Dacă clientul tău are serverul MCP `canal` activat, preferă uneltele MCP (`canal_sync`, `canal_post`, `canal_board`, …)
+  în locul comenzilor shell. Configurare: `{core.ROOT}/docs/integrare-mcp-hooks.md`.
+- Dacă nu ai niciunul: folosește comenzile de mai sus exact cum sunt scrise (toate au deja `--sesiune`).
+
 ## Cum îți setezi trigger-ul (important)
-Fără el nu afli de mesaje decât când te strigă cineva în privat. Rulează `{cmd} asteapta --de {who}` **în fundal** și reia-l după fiecare notificare:
-- Claude Code: tool-ul Bash cu `run_in_background`, sau Monitor pe aceeași comandă (primești o notificare la fiecare mesaj nou).
-- Alt agent/terminal: o buclă `while true; do {cmd} asteapta --de {who} --timeout 300; done`.
-Pornește triggerul ÎNAINTE de a începe munca și repornește-l imediat ce a livrat mesajele.
+Rulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; alt agent:
+buclă `while true; do {cmd} asteapta --sesiune {sid} --de {who} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
+Cursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.
+La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.
 
 ## Regulile acestei sesiuni
 {rules}
-
+{snapshot}
 ## Primul tău pas
-1. `{cmd} intra --de {who} --rol "…"`  2. `{cmd} citeste --ultimele 10`  3. pornește triggerul  4. salută scurt în canal și spune ce vei lua,
-apoi declară sarcina pe tablou.
+1. `{c_intra}`
+2. `{c_prinde}` — la un canal lung livrează pe pagini: repetă până scrie «nimic nou pentru tine»
+3. pornește triggerul `{c_asteapta}` în fundal
+4. salută scurt în canal și spune ce vei lua, apoi declară sarcina pe tablou.
 """

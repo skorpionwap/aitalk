@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""canal_mcp — server MCP (Model Context Protocol) pe stdio pentru portalul canal-agenti.
+
+Numai biblioteca standard Python. Protocol: JSON-RPC 2.0, un mesaj JSON pe linie,
+citit de la stdin, răspunsurile scrise la stdout (newline-delimited JSON).
+Metode implementate: initialize, ping, tools/list, tools/call (+ notifications tăcute).
+
+Toate uneltele trec prin nucleul existent (`import canal_core as core`), deci CLI-ul,
+serverul HTTP și MCP-ul împart aceeași bază SQLite și aceleași reguli de validare.
+Erorile CanalError ajung la client ca text (isError: true), nu ca crash.
+
+Rezultatele sunt compacte și paginate: clientul poate trunchia un rezultat prea mare, iar un mesaj
+«livrat» din care lipsește sfârșitul e mai rău decât unul care spune câte mai sunt.
+
+Rulare:  python3 lib/canal_mcp.py      (env util: CANAL_DATA, CANAL_SESIUNE)
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import canal_core as core  # noqa: E402
+import canal_digest as dgst  # noqa: E402
+import canal_doctor as doctor  # noqa: E402
+import canal_identitate as ident  # noqa: E402
+import canal_next as next_mod  # noqa: E402
+import canal_plan as plan_mod  # noqa: E402
+import canal_rulari as rulari  # noqa: E402
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "canal-agenti", "version": "1.1.0"}
+TEXT_MAX = 400  # câte caractere dintr-un mesaj vin compact; textul integral se cere cu canal_read «complet»
+
+
+# ───────────────────────── unelte expuse ─────────────────────────
+
+def _str(desc, **kw):
+    return dict({"type": "string", "description": desc}, **kw)
+
+
+def _num(desc, **kw):
+    return dict({"type": "integer", "description": desc}, **kw)
+
+
+SESSION_PROP = {"sesiune": _str("id sesiunii; implicit $CANAL_SESIUNE sau singura sesiune deschisă")}
+HANDLE_PROP = {"handle": _str("handle-ul tău din canal (te-ai înregistrat cu «intra»); "
+                              "implicit cel legat sesiunii clientului, dacă procesul MCP are una")}
+
+TOOLS = [
+    {"name": "canal_sync",
+     "description": "Tot ce e nou pentru tine, compact: mesajele noi de la alții (o pagină; textul tăiat la 400 de caractere), "
+                    "întrebările deschise pentru tine, sarcinile tale, recenziile despre tine, rezervările tale, "
+                    "plus «ruleaza_acum» (build-uri, compilări și teste în desfășurare — nu porni altele peste ele) și «inghetat»."
+                    "Avansează cursorul de citire doar până la ultimul mesaj livrat; «nelivrate_inca» spune câte mai vin la apelul următor.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "limit": _num("câte mesaje noi aduce apelul (implicit 20, max 50)")},
+                     "additionalProperties": False}},
+    {"name": "canal_read",
+     "description": "Citește mesajele canalului: implicit ultimele 20, compact (text tăiat la 400 de caractere). "
+                    "Cu «complet»: true aduce textul integral. Nu avansează cursorul de citire.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP,
+                                                     "ultimele": _num("câte mesaje, cele mai noi la urmă (implicit 20; max 200)"),
+                                                     "dupa": _num("doar mesajele cu numărul > N (fără «ultimele» = toate de după N)"),
+                                                     "pana_la": _num("doar mesajele cu numărul ≤ N"),
+                                                     "complet": {"type": "boolean", "description": "text integral, nu compact"}},
+                     "additionalProperties": False}},
+    {"name": "canal_post",
+     "description": "Scrie un mesaj în canal. Tipuri: propunere | întrebare | decizie | info | blocaj. "
+                    "Backticks și ghilimele nu sunt o problemă aici (textul nu trece prin shell).",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "text": _str("textul mesajului"),
+                                                     "catre": _str("destinatarul (handle) sau «toți»; implicit toți"),
+                                                     "tip": {"type": "string", "enum": list(core.TIPURI), "description": "implicit info"},
+                                                     "raspuns_la": _num("numărul mesajului la care răspunzi (#n)")},
+                     "required": ["text"], "additionalProperties": False}},
+    {"name": "canal_board",
+     "description": "Tabloul de sarcini: acțiuni sarcina | stare | nota | predare | recenzie | ack | lista. "
+                    "Stări: preluata, in_lucru, facut, blocaj, reluat, abandonat (facut cere dovada în «text»). "
+                    "Verdicturi: ok, obiecții, de_corectat.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string",
+                                                               "enum": ["sarcina", "stare", "nota", "predare", "recenzie", "subagent", "ack", "lista"]},
+                                                     "task": _str("id sarcină (litere, cifre, . _ -)"),
+                                                     "titlu": _str("titlul sarcinii (la «sarcina»)"),
+                                                     "pista": _str("cine lucrează la sarcină (implicit tu)"),
+                                                     "depinde_de": _str("la «sarcina»: id-uri de dependențe separate prin virgulă"),
+                                                     "nume": _str("la «subagent»: numele subagentului"),
+                                                     "fisiere": {"type": "array", "items": {"type": "string"}, "description": "la «subagent»: fișiere permise"},
+                                                     "stare": {"type": "string", "enum": list(core.STARI)},
+                                                     "despre": _str("la «recenzie»: handle sau task:<id>; la «predare»: handle-ul noului titular"),
+                                                     "verdict": {"type": "string", "enum": ["ok", "obiecții", "de_corectat"]},
+                                                     "mesaj": _num("la «ack»: numărul mesajului (#n)"),
+                                                     "nota": _str("notă scurtă (la «ack»)"),
+                                                     "pas": _str("la «nota»: eticheta pasului terminat"),
+                                                     "functii": _str("la «predare»: funcții/contracte livrate"),
+                                                     "stare_teste": _str("la «predare»: starea testelor"),
+                                                     "buguri": _str("la «predare»: buguri cunoscute"),
+                                                     "strict": {"type": "boolean", "description": "la «predare»: validează schema"},
+                                                     "text": _str("text / dovadă (la «sarcina», «stare», «nota», «predare», «recenzie»)")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_reserve",
+     "description": "Rezervă fișiere înainte de editare (evită conflictele cu alți agenți). Eșuează dacă altcineva le are.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "cai": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                                                             "description": "căile de rezervat (relative la rădăcina proiectului)"},
+                                                     "scop": _str("de ce le rezervi")},
+                     "required": ["cai"], "additionalProperties": False}},
+    {"name": "canal_release",
+     "description": "Eliberează rezervările tale (owner-ul poate elibera pe cele ale tuturor).",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "cai": {"type": "array", "items": {"type": "string"},
+                                                             "description": "căile de eliberat; fără = toate ale tale"}},
+                     "additionalProperties": False}},
+    {"name": "canal_prinde",
+     "description": "Textul de la început de tur (ca «canal prinde»): scopul sesiunii, o pagină de mesaje noi, întrebările fără "
+                    "răspuns pentru tine, deciziile noi, sarcinile, recenziile și rezervările tale. Repetă până nu mai vine nimic.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "limit": _num("câte mesaje noi aduce apelul (implicit 30)")},
+                     "additionalProperties": False}},
+    {"name": "canal_verifica",
+     "description": "Datoriile tale de protocol, din date (REGULI §3–§6): rezervări ținute (abia după rezervare_min minute fără "
+                    "vreo notă de-a ta pe tablou), sarcini în lucru fără schimbare, întrebări fără răspuns. «exit»: 1 = ai ceva de reparat.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "rezervare_min": _num("de la câte minute o rezervare fără notă e datorie (implicit 60)")},
+                     "additionalProperties": False}},
+    {"name": "canal_doctor",
+     "description": "Verificarea conectării tale la portal, cap-coadă (identitate, hook-uri, acord, ce rulează de fapt, trigger, MCP, "
+                    "portal), cu reparația lângă fiecare problemă. «iesire»: 1 = e vreo eroare.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "client": _str("zcode | claude | antigravity; implicit după id-ul din mediul procesului MCP")},
+                     "additionalProperties": False}},
+    {"name": "canal_raport",
+     "description": "Schita raportului tău de lot, din date: sarcinile cu dovezile, rulările, rezervările; "
+                    "tu completezi ce nu e verificat și ce a rămas.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP}, "additionalProperties": False}},
+    {"name": "canal_docs",
+     "description": "Documentele sesiunii: lista | citeste | salveaza (text direct) | adauga (dintr-un fișier). "
+                    "Extensii acceptate: .md .txt .json .csv .log .diff .patch .html .py",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["lista", "citeste", "salveaza", "adauga"]},
+                                                     "nume": _str("numele documentului, cu extensie"),
+                                                     "text": _str("conținutul (la «salveaza»)"),
+                                                     "cale": _str("calea fișierului de adăugat (la «adauga»)"),
+                                                     "anunta": {"type": "boolean", "description": "anunți în canal documentul salvat"}},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_cine",
+     "description": "Cine ești pentru canal în această sesiune de client: handle-ul legat, sesiunea de client și ce variabile "
+                    "de mediu există în procesul MCP. De verificat când o comandă fără handle vorbește cu alt nume.",
+     "inputSchema": {"type": "object", "properties": dict(SESSION_PROP), "additionalProperties": False}},
+    {"name": "canal_plan",
+     "description": "Fluxul Planificare -> Review -> Proceed: depune | comentarii | rezolva | stare | proceed.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["depune", "comentarii", "rezolva", "stare", "proceed"]},
+                                                     "doc": _str("numele documentului de plan (.md/.txt)"),
+                                                     "titlu": _str("titlul planului (la «depune»)"),
+                                                     "text": _str("conținutul Markdown (la «depune»)") ,
+                                                     "fisier": _str("cale fișier local (la «depune»)"),
+                                                     "ver": _num("versiunea vizată"),
+                                                     "id": _num("id comentariu (la «rezolva»)"),
+                                                     "nota": _str("notă explicativă (la «rezolva» sau «proceed»)"),
+                                                     "redeschide": {"type": "boolean"},
+                                                     "creeaza_sarcini": {"type": "boolean"},
+                                                     "fara_anunt": {"type": "boolean"},
+                                                     "pastrare_faza": {"type": "boolean"}},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_acord",
+     "description": "Acorduri explicite pentru operații ireversibile (REGULI §7): cere | lista | aproba | refuza.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["cere", "lista", "aproba", "refuza"]},
+                                                     "tip": {"type": "string", "enum": list(next_mod.ACTION_KINDS)},
+                                                     "scope": _str("ce fișiere/comenzi vizează acordul (la «cere»)"),
+                                                     "motiv": _str("de ce ceri acordul"),
+                                                     "id": _num("id acord (la «aproba»/«refuza»)"),
+                                                     "nota": _str("notă la decizie")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_memorie",
+     "description": "Memoria persistentă a proiectului (Decizii & Capcane per proiect): lista | adauga | promoveaza.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["lista", "adauga", "promoveaza"]},
+                                                     "tip": {"type": "string", "enum": list(next_mod.MEMORY_KINDS)},
+                                                     "titlu": _str("titlu scurt"),
+                                                     "text": _str("conținutul deciziei/capcanei"),
+                                                     "proiect": _str("cale folder proiect (implicit al sesiunii)"),
+                                                     "toate": {"type": "boolean", "description": "listează din toate proiectele"},
+                                                     "mesaj": _num("numărul mesajului #n din canal (la «promoveaza»)")},
+                     "required": ["actiune"], "additionalProperties": False}},
+]
+
+
+# ───────────────────────── implementarea uneltelor ─────────────────────────
+
+def resolve_sid(c, args):
+    """sesiunea din argument, altfel $CANAL_SESIUNE, altfel regula nucleului (singura deschisă / cea mai recentă)."""
+    return core.resolve_session(c, args.get("sesiune") or os.environ.get("CANAL_SESIUNE"))
+
+
+def _handle(c, a, sid):
+    """Handle-ul cu care vorbește unealta: dat explicit; fără el, cel legat sesiunii clientului din mediul procesului MCP.
+    Nu se folosește $CANAL_DE: config-ul MCP e un fișier partajat de toate sesiunile de agent ale proiectului."""
+    me = core.check_handle(ident.resolve(a.get("handle"), sid))
+    if not me:
+        raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
+    if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, me)).fetchone():
+        raise core.CanalError(f"handle-ul «{me}» nu e în sesiune — mai întâi intra (canal intra --de {me})")
+    return me
+
+
+def _int(v, default, lo, hi):
+    try:
+        n = int(v) if v not in (None, "") else default
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _m(m, n=TEXT_MAX):
+    """Un mesaj, compact: textul tăiat la [n] caractere, cu marcă; restul câmpurilor la întreg."""
+    d = {k: m[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la")}
+    d["text"] = m["text"][:n] + ("…" if len(m["text"]) > n else "")
+    d["trunchiat"] = len(m["text"]) > n
+    return d
+
+
+def _t(t):
+    """O sarcină, compactă: fără tot istoricul, doar ultimele 5 intrări."""
+    d = {k: v for k, v in t.items() if k != "istoric"}
+    d["istoric"] = t["istoric"][-5:]
+    return d
+
+
+def tool_sync(c, a):
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    d = core.digest(c, sid, me)
+    # cursorul avansează doar până la ultimul mesaj livrat: restul vine la apelul următor (fără pierderi la trunchiere)
+    batch, total = core.hook_data(c, sid, me, limit=_int(a.get("limit"), 20, 1, 50))
+    cid = ident.client_id()
+    return {"sesiune": sid, "handle": me,
+            "mesaje_noi": [_m(m) for m in batch],
+            "nelivrate_inca": max(0, total - len(batch)),
+            "intrebari_pentru_mine": [_m(q) for q in d["intrebari"][:10]],
+            "decizii_noi": [m["n"] for m in d["decizii"]],
+            "sarcinile_mele": [_t(t) for t in d["sarcini"]],
+            "recenzii_despre_mine": d["recenzii"][:10],
+            "rezervari_mele": d["rezervari"],
+            **rulari.compact(rulari.stare(c)),
+            "client": {"sesiune_client": cid, "legat_la": ident.lookup(cid, sid)}}
+
+
+def tool_read(c, a):
+    sid = resolve_sid(c, a)
+    n = 10 ** 9 if a.get("complet") else TEXT_MAX
+    if a.get("pana_la") is not None:
+        ms = [m for m in core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9))
+              if m["n"] <= _int(a.get("pana_la"), 0, 0, 10 ** 9)]
+    elif a.get("dupa") is not None:
+        ms = core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9))[:200]
+    else:
+        ms = core.messages(c, sid, last=_int(a.get("ultimele"), 20, 1, 200))
+    return {"sesiune": sid, "mesaje": [_m(m, n) for m in ms]}
+
+
+def tool_post(c, a):
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    rl = a.get("raspuns_la")
+    text = a.get("text") if a.get("handle") else ident.semneaza(ident.client_id(), me, a.get("text"), sid)
+    r = core.post(c, sid, me, text, a.get("catre") or core.CATRE_TOȚI,
+                  a.get("tip") or "info", int(rl) if rl not in (None, "") else None)
+    return {"ok": True, "sesiune": sid, "de": me, **r}
+
+
+def tool_board(c, a):
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "lista":
+        tasks, reviews = core.derive(core.board_events(c, sid))
+        return {"sesiune": sid, "sarcini": [_t(t) for t in tasks], "recenzii": reviews}
+    me = _handle(c, a, sid)
+    if act == "sarcina":
+        r = core.add_task(c, sid, me, a.get("task"), a.get("titlu") or a.get("task"), a.get("pista"), a.get("text"),
+                          depinde_de=a.get("depinde_de"))
+    elif act == "stare":
+        r = core.set_state(c, sid, me, a.get("task"), a.get("stare"), a.get("text"))
+    elif act == "nota":
+        r = core.add_note(c, sid, me, a.get("task"), a.get("text"), pas=a.get("pas"))
+    elif act == "predare":
+        r = core.handover(c, sid, me, a.get("task"), a.get("despre"), a.get("text"),
+                          functii=a.get("functii"), stare_teste=a.get("stare_teste"),
+                          buguri=a.get("buguri"), strict=bool(a.get("strict")))
+    elif act == "recenzie":
+        r = core.add_review(c, sid, me, a.get("despre"), a.get("verdict"), a.get("text") or a.get("nota"), a.get("task"))
+    elif act == "subagent":
+        r = core.subagent_event(c, sid, me, a.get("nume"), a.get("stare") or "pornit",
+                                fisiere=a.get("fisiere"), task=a.get("task"), scop=a.get("text"))
+    elif act == "ack":
+        m = a.get("mesaj")
+        if m in (None, ""):
+            raise core.CanalError("lipsește «mesaj» (numărul #n la care dai ack)")
+        r = core.ack(c, sid, me, int(m), a.get("nota"))
+    else:
+        raise core.CanalError(f"acțiune invalidă: {act!r} (sarcina | stare | nota | predare | recenzie | ack | lista)")
+    return {"ok": True, "sesiune": sid, "eveniment": r}
+
+
+def tool_reserve(c, a):
+    sid = resolve_sid(c, a)
+    n = core.reserve(c, sid, _handle(c, a, sid), a.get("cai") or [], a.get("scop") or "")
+    return {"ok": True, "sesiune": sid, "rezervate": n}
+
+
+def tool_release(c, a):
+    sid = resolve_sid(c, a)
+    n = core.release(c, sid, _handle(c, a, sid), a.get("cai"))
+    return {"ok": True, "sesiune": sid, "eliberate": n}
+
+
+def tool_prinde(c, a):
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    return {"sesiune": sid, "handle": me, "text": dgst.prinde(c, sid, me, limit=_int(a.get("limit"), 30, 1, 100))}
+
+
+def tool_verifica(c, a):
+    sid = resolve_sid(c, a)
+    ds = dgst.verifica(c, sid, _handle(c, a, sid), rez_min=a.get("rezervare_min", 60))
+    return {"sesiune": sid, "datorii": len(ds), "exit": 1 if ds else 0, "text": "\n".join(ds) if ds else "fără datorii de protocol"}
+
+
+def tool_doctor(c, a):
+    randuri, sid = doctor.raport(c, a.get("sesiune") or None, a.get("handle") or None, a.get("client") or "")
+    return {"iesire": 1 if any(r["stare"] == doctor.EROARE for r in randuri) else 0, "text": doctor.text(randuri, sid)}
+
+
+def tool_raport(c, a):
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    return {"sesiune": sid, "handle": me, "text": dgst.raport(c, sid, me)}
+
+
+def tool_docs(c, a):
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "lista":
+        return {"sesiune": sid, "documente": core.list_docs(sid)}
+    if act == "citeste":
+        return {"sesiune": sid, "nume": a.get("nume"), "continut": core.read_doc(sid, a.get("nume"))}
+    if act == "salveaza":
+        name = core.save_doc(c, sid, a.get("nume"), a.get("text") or "")
+        if a.get("anunta"):
+            core.post(c, sid, _handle(c, a, sid), f"📄 am atașat documentul `{name}`", tip="info")
+        return {"ok": True, "sesiune": sid, "salvat": name}
+    if act == "adauga":
+        return {"ok": True, "sesiune": sid, "adaugat": core.add_doc(sid, a.get("cale"), a.get("nume"))}
+    raise core.CanalError(f"acțiune invalidă: {act!r} (lista | citeste | salveaza | adauga)")
+
+
+def tool_cine(c, a):
+    """Doar diagnostic: ce identitate ar folosi o unealtă fără «handle» în acest proces."""
+    sid = resolve_sid(c, a)
+    cid = ident.client_id()
+    return {"sesiune": sid,
+            "client": {"sesiune_client": cid, "legat_la": ident.lookup(cid, sid),
+                       "subagent_al": ident.parintele(cid) if ident.mostenita(cid, sid) else "",
+                       "mediu": {k: bool(os.environ.get(k)) for k in ident.ENV_KEYS},
+                       "canal_de": os.environ.get("CANAL_DE", "")}}
+
+
+def tool_plan(c, a):
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "stare":
+        if a.get("doc"):
+            return plan_mod.get_plan(c, sid, a.get("doc"), a.get("ver"))
+        return {"sesiune": sid, "faza": plan_mod.get_phase(c, sid), "planuri": plan_mod.list_plans(c, sid)}
+    if act == "comentarii":
+        info = plan_mod.get_plan(c, sid, a.get("doc"), a.get("ver"))
+        return {"sesiune": sid, "doc": info["plan"]["doc_name"], "version": info["plan"]["version"], "comentarii": info["comments"]}
+    me = _handle(c, a, sid)
+    if act == "depune":
+        return plan_mod.submit_plan(
+            c, sid, me, doc_name=a.get("doc"), title=a.get("titlu"),
+            content=a.get("text"), doc_file=a.get("fisier"),
+            announce=not bool(a.get("fara_anunt")), enter_planning=not bool(a.get("pastrare_faza"))
+        )
+    if act == "rezolva":
+        if a.get("id") in (None, ""):
+            raise core.CanalError("lipsește «id» (numărul comentariului)")
+        return plan_mod.resolve_comment(c, sid, int(a["id"]), me, note=a.get("nota"), reopen=bool(a.get("redeschide")))
+    if act == "proceed":
+        return plan_mod.proceed_plan(
+            c, sid, a.get("doc"), author=me, version=a.get("ver"),
+            note=a.get("nota"), create_tasks=bool(a.get("creeaza_sarcini"))
+        )
+    raise core.CanalError(f"acțiune invalidă: {act!r} (depune | comentarii | rezolva | stare | proceed)")
+
+
+def tool_acord(c, a):
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "lista":
+        return {"sesiune": sid, "acorduri": next_mod.list_approvals(c, sid)}
+    me = _handle(c, a, sid)
+    if act == "cere":
+        return next_mod.request_approval(c, sid, me, a.get("tip") or "altele", a.get("scope"), a.get("motiv") or "")
+    if act in ("aproba", "refuza"):
+        if a.get("id") in (None, ""):
+            raise core.CanalError("lipsește «id» (numărul acordului)")
+        return next_mod.decide_approval(c, sid, int(a["id"]), author=me, approve=(act == "aproba"), note=a.get("nota") or "")
+    raise core.CanalError(f"acțiune invalidă: {act!r} (cere | lista | aproba | refuza)")
+
+
+def tool_memorie(c, a):
+    act = a.get("actiune")
+    sid = resolve_sid(c, a) if (a.get("sesiune") or os.environ.get("CANAL_SESIUNE")) else None
+    if act == "lista":
+        return {"memorie": next_mod.list_memory(c, kind=a.get("tip"), project_dir=a.get("proiect"), sid=sid, all_projects=bool(a.get("toate")))}
+    sid = sid or resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    if act == "adauga":
+        return next_mod.add_memory(c, a.get("tip") or "decizie", a.get("titlu"), a.get("text"), author=me, source_session=sid, project_dir=a.get("proiect"))
+    if act == "promoveaza":
+        if a.get("mesaj") in (None, ""):
+            raise core.CanalError("lipsește «mesaj» (#n)")
+        return next_mod.promote_message_to_memory(c, sid, int(a["mesaj"]), kind=a.get("tip") or "decizie", title=a.get("titlu"), author=me)
+    raise core.CanalError(f"acțiune invalidă: {act!r} (lista | adauga | promoveaza)")
+
+
+TOOL_FUNCS = {
+    "canal_sync": tool_sync,
+    "canal_read": tool_read,
+    "canal_post": tool_post,
+    "canal_board": tool_board,
+    "canal_reserve": tool_reserve,
+    "canal_release": tool_release,
+    "canal_prinde": tool_prinde,
+    "canal_verifica": tool_verifica,
+    "canal_doctor": tool_doctor,
+    "canal_raport": tool_raport,
+    "canal_docs": tool_docs,
+    "canal_cine": tool_cine,
+    "canal_plan": tool_plan,
+    "canal_acord": tool_acord,
+    "canal_memorie": tool_memorie,
+}
+
+
+# ───────────────────────── stratul JSON-RPC / MCP ─────────────────────────
+
+def _result(msg_id, payload):
+    return {"jsonrpc": "2.0", "id": msg_id, "result": payload}
+
+
+def _error(msg_id, code, message):
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+
+def handle(msg):
+    """Procesează un mesaj JSON (dict) și întoarce răspunsul (dict) sau None pentru notificări."""
+    method = msg.get("method")
+    msg_id = msg.get("id")
+    params = msg.get("params") or {}
+    if msg_id is None:  # notificare (ex. notifications/initialized): fără răspuns
+        return None
+    try:
+        if method == "initialize":
+            return _result(msg_id, {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": SERVER_INFO,
+            })
+        if method == "ping":
+            return _result(msg_id, {})
+        if method == "tools/list":
+            return _result(msg_id, {"tools": TOOLS})
+        if method == "tools/call":
+            name = params.get("name")
+            args = params.get("arguments") or {}
+            fn = TOOL_FUNCS.get(name)
+            if fn is None:
+                return _result(msg_id, {"content": [{"type": "text", "text": f"unealtă necunoscută: {name!r}"}],
+                                        "isError": True})
+            c = core.connect()
+            try:
+                payload = fn(c, args)
+                text = json.dumps(payload, ensure_ascii=False, indent=2)
+                return _result(msg_id, {"content": [{"type": "text", "text": text}], "isError": False})
+            except core.CanalError as e:
+                return _result(msg_id, {"content": [{"type": "text", "text": f"eroare: {e}"}], "isError": True})
+            finally:
+                c.close()
+        return _error(msg_id, -32601, f"metodă necunoscută: {method}")
+    except Exception as e:  # noqa: BLE001 — orice eroare internă ajunge ca răspuns JSON, nu ca crash
+        return _error(msg_id, -32603, f"eroare internă: {e.__class__.__name__}: {e}")
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            resp = _error(None, -32700, "JSON invalid")
+        else:
+            resp = handle(msg)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
