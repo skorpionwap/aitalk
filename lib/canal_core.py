@@ -750,6 +750,9 @@ def leave(c, sid, handle, by=None):
         raise
     sarcini, _ = derive(board_events(c, sid))
     deschise = [t["task"] for t in sarcini if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
+    if by == "owner" and handle != "owner":
+        extra = f" · sarcini deschise: {', '.join(deschise)}" if deschise else ""
+        post(c, sid, "owner", f"👋 `{handle}` a fost eliminat din sesiune (rezervări eliberate: {eliberate}{extra}).", tip="info")
     return {"de": handle, "rezervari_eliberate": eliberate, "sarcini_deschise": deschise}
 
 
