@@ -34,7 +34,6 @@ function escapeRegExp(s) {
 
 function isAddressedToMe(msg, handle) {
   if (!msg || !handle || msg.de === handle) return false;
-  if (msg.catre === handle) return true;
   const re = new RegExp(`@${escapeRegExp(handle)}(?![\\w-])`, 'i');
   return re.test(msg.text || '');
 }
@@ -140,20 +139,21 @@ async function pollOnce() {
     const msgs = state.messages || [];
     const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
     const bySess = cfg.lastMsgBySession || {};
-    const prevN = bySess[cfg.sessionId] ?? cfg.lastMsgN ?? 0;
+    const prevN = (cfg.sessionId in bySess) ? bySess[cfg.sessionId] : 0;
     if (!prevN) {
       bySess[cfg.sessionId] = maxN;
-      await chrome.storage.local.set({lastMsgBySession: bySess, lastMsgN: maxN});
+      await chrome.storage.local.set({lastMsgBySession: bySess});
       return;
     }
     const fresh = msgs.filter(m => +m.n > prevN && isAddressedToMe(m, cfg.handle));
     if (fresh.length) {
       const target = fresh[fresh.length - 1];
-      await askAndReply(cfg, state, target);
-    }
-    if (maxN > prevN) {
       bySess[cfg.sessionId] = maxN;
-      await chrome.storage.local.set({lastMsgBySession: bySess, lastMsgN: maxN});
+      await chrome.storage.local.set({lastMsgBySession: bySess});
+      await askAndReply(cfg, state, target);
+    } else if (maxN > prevN) {
+      bySess[cfg.sessionId] = maxN;
+      await chrome.storage.local.set({lastMsgBySession: bySess});
     }
   } catch (e) {
     console.warn('[canal-consilier]', e.message);

@@ -166,6 +166,7 @@
   .card h3{margin:0 0 10px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:8px}
   .goalbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:12px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;box-shadow:var(--sh)}
   .goalbox .gtext{font-size:14.5px;color:var(--txt);flex:1;min-width:240px}
+  .goalbox .gtext.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .item{display:flex;gap:9px;align-items:flex-start;padding:8px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);margin-bottom:7px}
   .item:last-child{margin-bottom:0}
   .item .itmain{flex:1;min-width:0}
@@ -361,7 +362,7 @@ let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], task
 let cm = 0, cb = 0, cr = -1, cv = -1, token = 0, sse = null;
 let tab = 'acum', who = new Set(), tipf = new Set(), q = '', replyTo = null, docName = null, docEditing = false, docFilter = '';
 let boardMode = 'agents', boardOpen = null, actFilter = 'all', wideRead = false;
-let lastSig = '', lastSeen = 0, seenDocs = {}, unreadDocs = new Set(), away = false, unseen = 0, seenT = 0, seenBoardB = -1;
+let lastSig = '', lastSeen = 0, seenDocs = {}, unreadDocs = new Set(), away = false, unseen = 0, seenT = 0, seenBoardB = -1, goalExpanded = false;
 const docCache = {}, planCache = {}, planVerSel = {}, planShowDiff = {}, planOpenBoxes = {}, planDrafts = {};
 const keyS = k => `canal.cc.${k}.${S}`;
 const planOf = name => plans.find(p => p.doc_name === name);
@@ -534,7 +535,7 @@ function isOperationalNoise(m) {
   const txt = (m.text || '').trim();
   if (m.tip === 'întrebare' && /^@\S+,\s*verifică canalul$/i.test(txt)) return true;
   if (m.tip !== 'info') return false;
-  return /^(👋\s+\S+\s+a fost eliminat|Salut!.*am intrat în sesiune|Am reintrat în sesiune)/i.test(txt);
+  return /^(👋\s+\S+\s+a fost (eliminat|dezactivat|reactivat)|Salut!.*am intrat în sesiune|Am reintrat în sesiune)/i.test(txt);
 }
 function renderCanal() {
   const log = $('#log'), stick = !away;
@@ -622,10 +623,12 @@ function renderAcum(out) {
     return {p, mine, cur, unread, status, dotCls, ageMin, myResv, pct: progress(mine).pct};
   });
 
+  const gLong = (sessionInfo.goal || '').length > 220;
   out.innerHTML = `
   <div class="goalbox">
-    <div class="gtext"><b style="font-size:12px;text-transform:uppercase;color:var(--dim);letter-spacing:.06em;display:block;margin-bottom:2px">Scopul sesiunii</b>${esc(sessionInfo.goal || '(nespecificat)')}</div>
-    <div style="display:flex;gap:6px;align-items:center">
+    <div class="gtext ${gLong && !goalExpanded ? 'clamp' : ''}"><b style="font-size:12px;text-transform:uppercase;color:var(--dim);letter-spacing:.06em;display:block;margin-bottom:2px">Scopul sesiunii</b>${esc(sessionInfo.goal || '(nespecificat)')}</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      ${gLong ? `<button class="btn sm" id="toggleGoalBtn">${goalExpanded ? '▴ Restrânge' : '⋯ Arată tot'}</button>` : ''}
       <button class="btn sm" id="editGoalBtn">✏ Editează scop / fază</button>
       <button class="btn sm ${freeze ? 'bad' : ''}" id="toggleFreeze">${freeze ? '▶ Deblochează build' : '⏸ Îngheață build'}</button>
     </div>
@@ -1631,6 +1634,7 @@ document.addEventListener('click', e => {
     try { await api('/api/session/update', {s: S, project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
   });
   if (t.id === 'toggleFreeze') return toggleFreeze().catch(er => toast(er.message));
+  if (t.id === 'toggleGoalBtn') { goalExpanded = !goalExpanded; return renderWork(); }
   if (t.id === 'cmdkBtn') return showCmdK();
   if (t.id === 'theme') {
     const nxt = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -1807,7 +1811,7 @@ async function openSession(id) {
   S = id; token++; if (sse) { sse.close(); sse = null; }
   lastSig = ''; msgs = []; evs = []; parts = []; resv = []; tasks = []; reviews = []; acks = []; runs = []; activeRuns = []; subagents = []; docs = []; plans = []; approvals = []; memory = []; dod = null;
   Object.keys(planCache).forEach(x => delete planCache[x]);
-  cm = cb = 0; cr = -1; cv = -1; unseen = 0; replyTo = null; who = new Set(); tipf = new Set(); away = false; docName = null;
+  cm = cb = 0; cr = -1; cv = -1; unseen = 0; replyTo = null; who = new Set(); tipf = new Set(); away = false; docName = null; goalExpanded = false;
   lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1);
   seenBoardB = +(localStorage.getItem(keyS('seenBoardB')) || -1);
   try { seenDocs = JSON.parse(localStorage.getItem(keyS('seenDocs')) || '{}'); } catch { seenDocs = {}; }

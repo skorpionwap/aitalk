@@ -113,3 +113,29 @@ class TestHardeningBatch(unittest.TestCase):
             core.get_session(self.c, sid2)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (sid2,)).fetchone()[0], 0)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM reservations WHERE session=?", (sid2,)).fetchone()[0], 0)
+
+    def test_join_reactivates_eliminated_participant(self):
+        core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
+        with self.assertRaises(core.CanalError):
+            core.post(self.c, self.sid, "agent2", "blocat")
+        core.join(self.c, self.sid, "agent2", role="rev")
+        r = core.post(self.c, self.sid, "agent2", "revenit")
+        self.assertGreater(r["n"], 0)
+
+    def test_handover_nested_fields_in_derive_and_rejects_eliminat(self):
+        core.add_task(self.c, self.sid, "agent1", "T-HO", "Predare structurata")
+        core.reserve(self.c, self.sid, "agent1", ["app.py"], "edit")
+        core.handover(
+            self.c, self.sid, "agent1", "T-HO", "agent2",
+            text="predat", functii="api()", stare_teste="10/10 OK", buguri="niciunul"
+        )
+        tasks, _ = core.derive(core.board_events(self.c, self.sid))
+        t = next(x for x in tasks if x["task"] == "T-HO")
+        self.assertEqual(t["predare"]["fisiere"], ["app.py"])
+        self.assertEqual(t["predare"]["functii"], "api()")
+        self.assertEqual(t["predare"]["stare_teste"], "10/10 OK")
+        self.assertEqual(t["predare"]["buguri"], "niciunul")
+
+        core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
+        with self.assertRaises(core.CanalError):
+            core.handover(self.c, self.sid, "agent1", "T-HO", "agent2", text="nu merge")

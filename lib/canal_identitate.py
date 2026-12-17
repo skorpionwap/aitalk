@@ -161,6 +161,16 @@ def bind(handle, sid, cid):
     return _locked_update("conv_handles.json", _do)
 
 
+def unbind_session(sid):
+    """Scoate toate legăturile asociate unei sesiuni șterse."""
+    def _do(m):
+        rm = [k for k, v in m.items() if isinstance(v, dict) and v.get("s") == sid]
+        for k in rm:
+            del m[k]
+        return len(rm), bool(rm)
+    return _locked_update("conv_handles.json", _do)
+
+
 def unbind(handle, sid):
     """Scoate legăturile handle-ului [handle] din sesiunea [sid] de canal: un participant ieșit (`canal iesi`)
     nu mai e găsit de hook-urile și comenzile din sesiunile lui de client. Întoarce câte legături au fost scoase."""

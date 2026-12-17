@@ -146,8 +146,11 @@ def cmd_sesiune(a):
         print("ok")
     elif a.act == "sterge":
         if not a.nume:
-            sys.exit("lipsește id-ul sesiunii: canal sesiune sterge ID")
+            sys.exit("lipsește id-ul sesiunii: canal sesiune sterge ID --da")
+        if not getattr(a, "da", False):
+            sys.exit(f"confirmare necesară: canal sesiune sterge {a.nume} --da")
         core.delete_session(c, a.nume)
+        ident.unbind_session(a.nume)
         print(f"ok sesiune ștearsă: {a.nume}")
     elif a.act == "reguli":
         if a.fisier_reguli:
@@ -929,6 +932,7 @@ def main():
     q.add_argument("--scop")
     q.add_argument("--proiect", help="folderul de proiect asociat sesiunii")
     q.add_argument("--fisier-reguli", help="fișier cu regulile sesiunii (la «nou» sau «reguli»)")
+    q.add_argument("--da", action="store_true", help="confirmă ștergerea definitivă a sesiunii (la «sterge»)")
 
     q = with_sess(sub("intra", cmd_intra, "te înregistrezi în sesiune (și leagă handle-ul de sesiunea clientului)"))
     q.add_argument("--de", required=True)

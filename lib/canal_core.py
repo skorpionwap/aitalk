@@ -269,6 +269,10 @@ def join(c, sid, handle, kind="agent", role=""):
         c.execute("INSERT INTO participants(session,handle,kind,role,color,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)",
                   (sid, handle, kind, role, CULORI[n % len(CULORI)], now(), now()))
         bump(c)
+    elif r["status"] == "eliminat":
+        c.execute("UPDATE participants SET status='activ', role=?, last_seen=? WHERE session=? AND handle=?",
+                  (role or r["role"], now(), sid, handle))
+        bump(c)
     elif role and not r["role"]:
         c.execute("UPDATE participants SET role=? WHERE session=? AND handle=?", (role, sid, handle))
     return handle
@@ -546,14 +550,20 @@ def derive(events):
         elif e["tip"] == "predare" and e.get("task") in tasks:
             t = tasks[e["task"]]
             t["pista"] = e.get("catre") or t["pista"]
+            cache = e.get("cache") or {}
+            schema = e.get("schema") or {}
+            fisiere = e.get("fisiere") or cache.get("fisiere_rezervate")
+            functii = e.get("functii") or schema.get("functii")
+            stare_teste = e.get("stare_teste") or schema.get("stare_teste")
+            buguri = e.get("buguri") or schema.get("buguri_cunoscute")
             handoff = {
                 "ts": e["ts"], "de": e["de"], "catre": t["pista"], "text": e.get("text"),
-                "fisiere": e.get("fisiere"), "functii": e.get("functii"),
-                "stare_teste": e.get("stare_teste"), "buguri": e.get("buguri"),
+                "fisiere": fisiere, "functii": functii,
+                "stare_teste": stare_teste, "buguri": buguri,
             }
             t["predare"] = handoff
             t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": f"→ {t['pista']}", "text": e.get("text"),
-                                 "fisiere": e.get("fisiere"), "stare_teste": e.get("stare_teste"), "buguri": e.get("buguri")})
+                                 "fisiere": fisiere, "stare_teste": stare_teste, "buguri": buguri})
         elif e["tip"] == "recenzie":
             reviews.append(e)
             if e.get("task") in tasks:
@@ -690,9 +700,7 @@ def add_note(c, sid, de, task, text, pas=None):
 def handover(c, sid, de, task, catre, text=None, functii=None, stare_teste=None, buguri=None, strict=False):
     """Predarea unei sarcini către alt participant: include cache cald (pași, rezervări, ultimul run) și schemă tipată."""
     de = _actor(c, sid, de)
-    catre = check_handle(catre)
-    if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, catre)).fetchone():
-        raise CanalError(f"destinatarul «{catre}» nu e participant în această sesiune")
+    catre = _actor(c, sid, catre)
     tasks, _ = derive(board_events(c, sid))
     t = next((x for x in tasks if x["task"] == task), None)
     if not t:

@@ -285,6 +285,15 @@ class Handler(BaseHTTPRequestHandler):
                         next_mod.apply_playbook(c, sid, d.get("playbook"))
                     _notify()
                     return self._json(200, {"id": sid})
+                if self.path == "/api/session/delete":
+                    del_sid = (d.get("s") or "").strip()
+                    if not del_sid:
+                        raise core.CanalError("lipsește id-ul sesiunii «s»")
+                    core.delete_session(c, del_sid)
+                    ident.unbind_session(del_sid)
+                    r = {"ok": True, "deleted": del_sid}
+                    _notify()
+                    return self._json(200, r)
                 sid = core.resolve_session(c, d.get("s"))
                 if self.path == "/api/session/update":
                     if "goal" in d and d.get("goal") is not None:
@@ -298,9 +307,6 @@ class Handler(BaseHTTPRequestHandler):
                     if "closed" in d:
                         core.close_session(c, sid, reopen=not bool(d.get("closed")))
                     r = {"ok": True}
-                elif self.path == "/api/session/delete":
-                    core.delete_session(c, sid)
-                    r = {"ok": True, "deleted": sid}
                 elif self.path == "/api/participant":
                     core.set_participant_status(c, sid, d.get("handle"), d.get("status"))
                     r = {"ok": True}
