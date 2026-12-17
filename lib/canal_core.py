@@ -281,7 +281,10 @@ def set_participant_status(c, sid, handle, status):
         eliberate = c.execute("SELECT changes()").fetchone()[0]
     bump(c)
     if status == "eliminat" and handle != "owner":
-        post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info")
+        try:
+            post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info")
+        except CanalError:
+            pass
 
 
 # ───────────────────────── mesaje ─────────────────────────
@@ -756,7 +759,10 @@ def leave(c, sid, handle, by=None):
     deschise = [t["task"] for t in sarcini if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
     if by == "owner" and handle != "owner":
         extra = f" · sarcini deschise: {', '.join(deschise)}" if deschise else ""
-        post(c, sid, "owner", f"👋 `{handle}` a fost eliminat din sesiune (rezervări eliberate: {eliberate}{extra}).", tip="info")
+        try:
+            post(c, sid, "owner", f"👋 `{handle}` a fost eliminat din sesiune (rezervări eliberate: {eliberate}{extra}).", tip="info")
+        except CanalError:
+            pass
     return {"de": handle, "rezervari_eliberate": eliberate, "sarcini_deschise": deschise}
 
 

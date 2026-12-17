@@ -579,14 +579,22 @@ function pendingAttention() {
   const questions = allQ.slice(-8).reverse(), blocks = allB.slice(-6).reverse(), proposals = allP.slice(-6).reverse(), durRev = allR.slice(-6).reverse();
   const _allKeys = [
     ...plansPending.map(p => attKey('plan', p.doc_name + '@' + p.version)),
-    ...pendingApprovals.map(a => attKey('ap', a.id)),
     ...allQ.map(m => attKey('msg', m.n)),
     ...allB.map(m => attKey('msg', m.n)),
     ...allP.map(m => attKey('msg', m.n)),
     ...allR.map(r => attKey('rev', r.n)),
     ...blkTasks.map(t => attKey('blk', t.task + '@' + t.la)),
   ];
-  return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, _allKeys, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
+  const _liveSet = new Set([
+    ...(plans || []).filter(p => p.status === 'in_revizie' || p.status === 'modificari_cerute').map(p => attKey('plan', p.doc_name + '@' + p.version)),
+    ...(approvals || []).filter(a => a.status === 'in_asteptare').map(a => attKey('ap', a.id)),
+    ...msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && (m.tip === 'întrebare' || m.tip === 'blocaj')).map(m => attKey('msg', m.n)),
+    ...msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de))).map(m => attKey('msg', m.n)),
+    ...unresolvedReviews().filter(r => !r.task || !doneTasks.has(r.task)).map(r => attKey('rev', r.n)),
+    ...tasks.filter(t => t.stare === 'blocaj').map(t => attKey('blk', t.task + '@' + t.la)),
+  ]);
+  const hiddenCount = [...dismissedAtt].filter(k => _liveSet.has(k)).length;
+  return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, _allKeys, hiddenCount, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
 }
 
 function renderAcum(out) {
@@ -631,7 +639,7 @@ function renderAcum(out) {
 
   <div class="grid2">
     <div class="card wide ${att.total ? 'attn' : ''}">
-      <h3><span>⚡ Cere atenția ta</span><span style="display:flex;gap:6px;align-items:center"><span class="vb ${att.total ? 'warn' : 'ok'}">${att.total ? att.total + ' lucruri' : 'ești la zi ✓'}</span>${att.total ? `<button class="btn sm" id="clearAttBtn" title="Curăță toate elementele afișate acum">🧹 Curăță tot</button>` : ''}${dismissedAtt.size ? `<button class="btn sm" id="restoreAttBtn" title="Afișează din nou elementele curățate">↺ (${dismissedAtt.size})</button>` : ''}</span></h3>
+      <h3><span>⚡ Cere atenția ta</span><span style="display:flex;gap:6px;align-items:center"><span class="vb ${att.total ? 'warn' : 'ok'}">${att.total ? att.total + ' lucruri' : 'ești la zi ✓'}</span>${att.total ? `<button class="btn sm" id="clearAttBtn" title="Curăță toate elementele afișate acum (acordurile rămân)">🧹 Curăță tot</button>` : ''}${att.hiddenCount ? `<button class="btn sm" id="restoreAttBtn" title="Afișează din nou elementele curățate">↺ (${att.hiddenCount})</button>` : ''}</span></h3>
       ${att.plansPending.map(pl => `<div class="item">${avatar(pl.author, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(pl.author)}</b><span class="vb ${pl.status === 'modificari_cerute' ? 'warn' : 'new'}">📋 PLAN v${pl.version} · ${pl.status === 'modificari_cerute' ? 'modificări cerute' : 'așteaptă review'}</span>
           <code class="cmd">${esc(pl.doc_name)}</code>${pl.open_comments ? `<span class="vb warn">${pl.open_comments} comentarii</span>` : ''}<time>${rel(pl.updated_at)}</time></div>
