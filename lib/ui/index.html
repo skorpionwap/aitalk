@@ -1729,10 +1729,15 @@ $('#ptext').oninput = e => {
 };
 $('#ptext').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
 async function send() {
-  const ta = $('#ptext'), text = ta.value.trim(); if (!text) return;
+  const ta = $('#ptext');
+  let text = ta.value.trim(); if (!text) return;
+  const catre = $('#ptarget').value;
+  if (/consilier/i.test(catre) && !new RegExp(`@${catre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text)) {
+    text = `@${catre} ` + text;
+  }
   $('#send').disabled = true;
   try {
-    await api('/api/post', {s: S, de: $('#pname').value || 'owner', catre: $('#ptarget').value, tip: $('#ptype').value, raspuns_la: replyTo, text});
+    await api('/api/post', {s: S, de: $('#pname').value || 'owner', catre, tip: $('#ptype').value, raspuns_la: replyTo, text});
     window.postMessage({type: 'CANAL_POLL_NOW'}, '*');
     ta.value = ''; ta.style.height = 'auto'; localStorage.removeItem(keyS('draft'));
     replyTo = null; $('#replytag').innerHTML = ''; away = false;
