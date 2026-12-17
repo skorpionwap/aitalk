@@ -144,6 +144,7 @@ Rulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; 
 buclă `while true; do {cmd} asteapta --sesiune {sid} --de {who} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
 Cursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.
 La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.
+> **Dacă lucrezi din alt workspace cu sandbox pe shell** (comenzile `canal ...` sunt blocate): folosește uneltele MCP **`canal_sync`** / **`canal_asteapta`** (alături de `canal_post`, `canal_board`, `canal_reserve`).
 
 ## Regulile acestei sesiuni
 {rules}

@@ -638,24 +638,31 @@ def cmd_instalare(a):
     sid = core.resolve_session(c, a.sesiune)
     de = a.de or os.environ.get("CANAL_DE") or ""
     root = core.ROOT
+    target_dir = os.path.expanduser("~") if getattr(a, "global_cfg", False) else os.path.abspath(getattr(a, "proiect", "") or root)
+    is_global = bool(getattr(a, "global_cfg", False))
     canal_bin = os.path.join(root, "canal")
     # `export` nu supraviețuiește între apeluri în ZCode și Claude Code: sesiunea e în fiecare comandă din invitație,
     # iar handle-ul se leagă de sesiunea clientului la `canal intra`
     env_hint = (f'# în sesiunea agentului, o dată:\n"{canal_bin}" intra --sesiune {sid} --de {de or "<HANDLE-TAU>"}'
                 f'\n# (leagă identitatea: de atunci hook-urile și comenzile găsesc singure handle-ul)')
+    mcp_env = {}
+    if a.sesiune or not is_global:
+        mcp_env["CANAL_SESIUNE"] = sid
+    if de:
+        mcp_env["CANAL_DE"] = de
     mcp_srv = {"command": "python3", "args": [os.path.join(root, "lib", "canal_mcp.py")],
-               "env": {"CANAL_SESIUNE": sid, **({"CANAL_DE": de} if de else {})}}
-    comenzi = doctor.hook_comenzi(root, sid)
+               **({"env": mcp_env} if mcp_env else {})}
+    comenzi = doctor.hook_comenzi(root, "" if is_global and not a.sesiune else sid)
 
     if a.client in ("zcode", "claude"):
-        cfg_path = os.path.join(root, ".zcode", "config.json") if a.client == "zcode" else os.path.join(root, ".claude", "settings.json")
-        mcp_path = os.path.join(root, ".mcp.json") if a.client == "claude" else None
+        cfg_path = os.path.join(target_dir, ".zcode", "config.json") if a.client == "zcode" else os.path.join(target_dir, ".claude", "settings.json")
+        mcp_path = (os.path.join(target_dir, ".claude.json") if is_global else os.path.join(target_dir, ".mcp.json")) if a.client == "claude" else None
         cfg = {}
         if os.path.isfile(cfg_path):
             with open(cfg_path, encoding="utf-8") as f:
                 cfg = json.load(f)
         if a.client == "claude":
-            # schema Claude Code: hook-urile stau direct sub «hooks», fără events/enabled; MCP separat în .mcp.json
+            # schema Claude Code: hook-urile stau direct sub «hooks», fără events/enabled; MCP separat în .mcp.json / ~/.claude.json
             _scrie_hookuri(cfg.setdefault("hooks", {}), comenzi)
             mcp = {}
             if os.path.isfile(mcp_path):
@@ -683,27 +690,46 @@ def cmd_instalare(a):
                 print(f"ok: {cfg_path} actualizat (hook-uri SessionStart/PreToolUse/Stop + server MCP «canal»)")
             else:
                 print(f"# adaugă în {cfg_path} (sau rulează din nou cu --scrie):\n{text}")
-        print("\n# hook-urile de proiect cer acordul utilizatorului în interfața clientului, o dată pentru fiecare "
-              "comandă nouă;\n# fără acord ele nu rulează. Activează-le din sesiunea în care lucrează agentul.")
+        if not is_global:
+            print("\n# hook-urile de proiect cer acordul utilizatorului în interfața clientului, o dată pentru fiecare "
+                  "comandă nouă;\n# fără acord ele nu rulează. Activează-le din sesiunea în care lucrează agentul.")
         print(f"\n# variabile pentru sesiunile de agent:\n{env_hint}")
     elif a.client == "antigravity":
-        print(f"""# Antigravity — pas cu pas:
-1. Hook-urile sunt deja în .agents/hooks.json (SessionStart / PreToolUse / Stop) și trec prin {canal_bin} hook --format auto:
-   handle-ul se leagă singur când agentul rulează `canal intra` (primul `canal intra` după deschiderea conversației
-   îl leagă la ea), deci nu mai e nevoie de CANAL_DE.
-2. MCP (opțional): adaugă în ~/.gemini/config/mcp_config.json sau .agents/plugins/canal/mcp_config.json:
-   {{
-     "canal": {json.dumps(mcp_srv, ensure_ascii=False, indent=6).replace(chr(10), chr(10) + "   ")}
-   }}
+        hooks_path = (os.path.join(target_dir, ".gemini", "antigravity", "hooks.json")
+                      if is_global else os.path.join(target_dir, ".agents", "hooks.json"))
+        mcp_path = (os.path.join(target_dir, ".gemini", "antigravity", "mcp_config.json")
+                    if is_global else os.path.join(target_dir, ".agents", "plugins", "canal", "mcp_config.json"))
+        agy_hooks = {
+            "hooks": {
+                "SessionStart": [{"matcher": ".*", "hooks": [{"type": "command", "command": comenzi["SessionStart"].replace("hook", "hook --format agy", 1)}]}],
+                "PreToolUse": [{"matcher": "Edit|Write|edit_file|write_file", "hooks": [{"type": "command", "command": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"'}]}],
+                "Stop": [{"matcher": ".*", "hooks": [{"type": "command", "command": comenzi["Stop"].replace("hook", "hook --format agy", 1)}]}],
+            }
+        }
+        if a.scrie:
+            _scrie_json(hooks_path, agy_hooks)
+            mcp = {}
+            if os.path.isfile(mcp_path):
+                with open(mcp_path, encoding="utf-8") as f:
+                    mcp = json.load(f)
+            mcp.setdefault("mcpServers", {})["canal"] = mcp_srv
+            _scrie_json(mcp_path, mcp)
+            print(f"ok: {hooks_path} (hook-uri Antigravity) și {mcp_path} (server MCP «canal»)")
+        else:
+            print(f"""# Antigravity — pas cu pas (sau rulează cu --scrie):
+1. Hook-uri ({hooks_path}):
+{json.dumps(agy_hooks, ensure_ascii=False, indent=2)}
+2. MCP ({mcp_path}):
+{json.dumps({"mcpServers": {"canal": mcp_srv}}, ensure_ascii=False, indent=2)}
 3. În sesiunea agentului, o dată:
 {env_hint}""")
     elif a.client == "opencode":
-        # schema opencode: MCP în .opencode/opencode.jsonc (uneltele canal_*); refuzul rezervărilor prin pluginul de
-        # proiect .opencode/plugins/canal.js, descoperit automat de TUI și Desktop (API V1 de hook-uri, 1.18.29+)
-        cfg_path = os.path.join(root, ".opencode", "opencode.jsonc")
-        plugin_path = os.path.join(root, ".opencode", "plugins", "canal.js")
+        # schema opencode: MCP în opencode.jsonc (uneltele canal_*); refuzul rezervărilor prin pluginul canal.js
+        base_oc = os.path.join(target_dir, ".config", "opencode") if is_global else os.path.join(target_dir, ".opencode")
+        cfg_path = os.path.join(base_oc, "opencode.jsonc")
+        plugin_path = os.path.join(base_oc, "plugins", "canal.js")
         srv = {"type": "local", "command": "python3", "args": [os.path.join(root, "lib", "canal_mcp.py")],
-               "environment": {"CANAL_SESIUNE": sid}}
+               **({"environment": {"CANAL_SESIUNE": sid}} if (a.sesiune or not is_global) else {})}
         cfg = doctor._citeste_json(cfg_path) or {}
         cfg.setdefault("mcp", {})["canal"] = srv  # rescris: e al portalului
         plugin = doctor.plugin_opencode(root)
@@ -716,7 +742,7 @@ def cmd_instalare(a):
         else:
             print(f"# adaugă în {cfg_path} (sau rulează din nou cu --scrie):\n{json.dumps({'mcp': cfg['mcp']}, ensure_ascii=False, indent=2)}")
             print(f"# și scrie pluginul {plugin_path} (conținutul îl scrie --scrie)")
-        print("\n# opencode nu are Stop-hook: triggerul pornește în fundal, iar prinde/canal_sync aduc mesajele la început de tur.")
+        print("\n# opencode nu are Stop-hook: din alt workspace folosește MCP canal_sync / canal_asteapta.")
         print(f"\n# variabile pentru sesiunile de agent:\n{env_hint}")
     else:
         sys.exit(f"client necunoscut: {a.client!r} (zcode | claude | antigravity | opencode)")
@@ -1054,10 +1080,12 @@ def main():
     q = with_sess(sub("raport", cmd_raport, "schița raportului de lot, generată din date"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
 
-    q = with_sess(sub("instalare", cmd_instalare, "configurația de conectare pentru un client: zcode | claude | antigravity"))
+    q = with_sess(sub("instalare", cmd_instalare, "configurația de conectare pentru un client: zcode | claude | antigravity | opencode"))
     q.add_argument("--client", default="zcode", help="clientul țintă (implicit zcode)")
     q.add_argument("--de", help="handle-ul agentului (CANAL_DE)")
     q.add_argument("--scrie", action="store_true", help="scrie configurația, nu doar o tipărește")
+    q.add_argument("--global", dest="global_cfg", action="store_true", help="instalează global în $HOME (pentru orice proiect)")
+    q.add_argument("--proiect", help="instalează într-un alt folder de proiect (implicit canal-agenti)")
 
     q = with_sess(sub("doctor", cmd_doctor, "verifică conectarea ta la portal, cap-coadă, și spune cum repari fiecare problemă"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")

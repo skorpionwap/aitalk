@@ -17,6 +17,7 @@ Rulare:  python3 lib/canal_mcp.py      (env util: CANAL_DATA, CANAL_SESIUNE)
 import json
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -55,6 +56,14 @@ TOOLS = [
                     "plus «ruleaza_acum» (build-uri, compilări și teste în desfășurare — nu porni altele peste ele) și «inghetat»."
                     "Avansează cursorul de citire doar până la ultimul mesaj livrat; «nelivrate_inca» spune câte mai vin la apelul următor.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "limit": _num("câte mesaje noi aduce apelul (implicit 20, max 50)")},
+                     "additionalProperties": False}},
+    {"name": "canal_asteapta",
+     "description": "Așteaptă sincron (1–55s, implicit 30s) un mesaj nou pentru tine fără shell `canal asteapta` "
+                    "(util din alt workspace cu sandbox pe run_command). Avansează cursorul doar la livrare.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "timeout": _num("secunde de așteptare (1–55, implicit 30)"),
+                                                     "grupare": _num("secunde suplimentare pentru rafale (0–15, implicit 0)"),
                                                      "limit": _num("câte mesaje noi aduce apelul (implicit 20, max 50)")},
                      "additionalProperties": False}},
     {"name": "canal_read",
@@ -232,6 +241,27 @@ def _t(t):
     d = {k: v for k, v in t.items() if k != "istoric"}
     d["istoric"] = t["istoric"][-5:]
     return d
+
+
+def tool_asteapta(c, a):
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    timeout = _int(a.get("timeout"), 30, 1, 55)
+    grupare = _int(a.get("grupare"), 0, 0, 15)
+    limit = _int(a.get("limit"), 20, 1, 50)
+    end = time.time() + timeout
+    while True:
+        batch, _ = core.hook_data(c, sid, me, limit=1, mark=False)
+        if batch:
+            if grupare > 0:
+                time.sleep(min(grupare, max(0.0, end - time.time())))
+            batch, total = core.hook_data(c, sid, me, limit=limit, mark=True)
+            return {"sesiune": sid, "handle": me, "timeout": False,
+                    "mesaje_noi": [_m(m) for m in batch],
+                    "nelivrate_inca": max(0, total - len(batch))}
+        if time.time() >= end:
+            return {"sesiune": sid, "handle": me, "timeout": True, "mesaje_noi": [], "nelivrate_inca": 0}
+        time.sleep(0.5)
 
 
 def tool_sync(c, a):
@@ -434,6 +464,7 @@ def tool_memorie(c, a):
 
 TOOL_FUNCS = {
     "canal_sync": tool_sync,
+    "canal_asteapta": tool_asteapta,
     "canal_read": tool_read,
     "canal_post": tool_post,
     "canal_board": tool_board,

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 import canal_core as core  # noqa: E402
 import canal_digest as dgst  # noqa: E402
+import canal_mcp as mcp_mod  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
@@ -139,3 +140,24 @@ class TestHardeningBatch(unittest.TestCase):
         core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
         with self.assertRaises(core.CanalError):
             core.handover(self.c, self.sid, "agent1", "T-HO", "agent2", text="nu merge")
+
+    def test_mcp_canal_asteapta_returns_new_message_and_timeout(self):
+        core.post(self.c, self.sid, "agent1", "mesaj pentru agent2")
+        res = mcp_mod.tool_asteapta(self.c, {"sesiune": self.sid, "handle": "agent2", "timeout": 1})
+        self.assertFalse(res["timeout"])
+        self.assertEqual(len(res["mesaje_noi"]), 1)
+        self.assertEqual(res["mesaje_noi"][0]["text"], "mesaj pentru agent2")
+        res2 = mcp_mod.tool_asteapta(self.c, {"sesiune": self.sid, "handle": "agent2", "timeout": 1})
+        self.assertTrue(res2["timeout"])
+        self.assertEqual(res2["mesaje_noi"], [])
+
+    def test_instalare_proiect_extern_writes_claude_hooks(self):
+        with tempfile.TemporaryDirectory() as proj_dir:
+            env = dict(os.environ, CANAL_DATA=self.td.name)
+            p = subprocess.run(
+                [os.path.join(ROOT, "canal"), "instalare", "--sesiune", self.sid, "--client", "claude", "--proiect", proj_dir, "--scrie"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(proj_dir, ".claude", "settings.json")))
+            self.assertTrue(os.path.isfile(os.path.join(proj_dir, ".mcp.json")))
