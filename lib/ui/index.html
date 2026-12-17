@@ -286,6 +286,7 @@
   <span class="pill run hidden" id="runsPill" title="Build-uri / compilări / teste active acum"></span>
   <div class="right">
     <button class="btn sm pri" id="topInvBtn" title="Generează invitație cu statusul actual pentru un agent nou">+ Invită agent</button>
+    <button class="btn sm" id="refreshBtn" title="Reîncarcă interfața (F5 / Ctrl+R)">↻</button>
     <span class="pill live" id="mode">conectare…</span>
     <button class="btn sm" id="cmdkBtn" title="Salt rapid (Ctrl+K)">⌘K Caută</button>
     <button class="btn sm" id="theme" title="Temă luminoasă / întunecată">☾</button>
@@ -335,7 +336,7 @@
       <button data-tab="docs">📄 Documente <span class="badge hidden" id="b-docs"></span></button>
       <button data-tab="tablou">🗂 Tablou &amp; Recenzii <span class="badge hidden" id="b-tablou"></span></button>
       <button data-tab="activitate">📡 Activitate</button>
-      <button data-tab="control">⚙ Setări &amp; Echipă</button>
+      <button data-tab="control">⚙ Setări</button>
     </nav>
     <div class="workbody" id="workbody"></div>
   </section>
@@ -354,7 +355,7 @@ const api = async (p, b) => {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
 };
 
-let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], acks = [], runs = [], activeRuns = [], subagents = [], docs = [], plans = [], approvals = [], memory = [], dod = null, settingsData = null, freeze = '', rules = '';
+let S = null, sessionInfo = {}, parts = [], resv = [], msgs = [], evs = [], tasks = [], reviews = [], acks = [], runs = [], activeRuns = [], subagents = [], docs = [], plans = [], approvals = [], memory = [], dod = null, settingsData = null, freeze = '', rules = '', dismissedAtt = new Set();
 let cm = 0, cb = 0, cr = -1, cv = -1, token = 0, sse = null;
 let tab = 'acum', who = new Set(), tipf = new Set(), q = '', replyTo = null, docName = null, docEditing = false, docFilter = '';
 let boardMode = 'agents', boardOpen = null, actFilter = 'all', wideRead = false;
@@ -562,15 +563,19 @@ function renderCanal() {
 }
 
 // ── WORKSPACE TABS ──
+function attKey(kind, id) { return kind + ':' + id; }
+function saveDismissedAtt() { try { localStorage.setItem(keyS('dismissedAtt'), JSON.stringify([...dismissedAtt])); } catch {} }
 function pendingAttention() {
   const answered = new Set(msgs.filter(m => m.raspuns_la).map(m => +m.raspuns_la));
-  const plansPending = (plans || []).filter(p => p.status === 'in_revizie' || p.status === 'modificari_cerute');
-  const pendingApprovals = (approvals || []).filter(a => a.status === 'in_asteptare');
-  const questions = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'întrebare' && (m.catre === 'owner' || m.catre === 'toți' || /@owner\b/i.test(m.text || ''))).slice(-8).reverse();
-  const blocks = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'blocaj').slice(-6).reverse();
-  const proposals = msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de))).slice(-6).reverse();
-  const durRev = unresolvedReviews().slice(-6).reverse();
-  const blkTasks = tasks.filter(t => t.stare === 'blocaj');
+  const doneTasks = new Set(tasks.filter(t => t.stare === 'facut' || t.stare === 'abandonat').map(t => t.task));
+  const keep = (k) => !dismissedAtt.has(k);
+  const plansPending = (plans || []).filter(p => (p.status === 'in_revizie' || p.status === 'modificari_cerute') && keep(attKey('plan', p.doc_name + '@' + p.version)));
+  const pendingApprovals = (approvals || []).filter(a => a.status === 'in_asteptare' && keep(attKey('ap', a.id)));
+  const questions = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'întrebare' && (m.catre === 'owner' || m.catre === 'toți' || /@owner\b/i.test(m.text || '')) && keep(attKey('msg', m.n))).slice(-8).reverse();
+  const blocks = msgs.filter(m => !isOwner(m.de) && !answered.has(+m.n) && m.tip === 'blocaj' && keep(attKey('msg', m.n))).slice(-6).reverse();
+  const proposals = msgs.filter(m => !isOwner(m.de) && m.tip === 'propunere' && !msgs.some(r => +r.raspuns_la === +m.n && r.tip === 'decizie' && isOwner(r.de)) && !acks.some(a => a.mesaj === +m.n && isOwner(a.de)) && keep(attKey('msg', m.n))).slice(-6).reverse();
+  const durRev = unresolvedReviews().filter(r => (!r.task || !doneTasks.has(r.task)) && keep(attKey('rev', r.n))).slice(-6).reverse();
+  const blkTasks = tasks.filter(t => t.stare === 'blocaj' && keep(attKey('blk', t.task)));
   return {plansPending, pendingApprovals, questions, blocks, proposals, durRev, blkTasks, total: plansPending.length + pendingApprovals.length + questions.length + blocks.length + proposals.length + durRev.length + blkTasks.length};
 }
 
@@ -616,27 +621,27 @@ function renderAcum(out) {
 
   <div class="grid2">
     <div class="card wide ${att.total ? 'attn' : ''}">
-      <h3><span>⚡ Cere atenția ta</span><span class="vb ${att.total ? 'warn' : 'ok'}">${att.total ? att.total + ' lucruri' : 'ești la zi ✓'}</span></h3>
+      <h3><span>⚡ Cere atenția ta</span><span style="display:flex;gap:6px;align-items:center"><span class="vb ${att.total ? 'warn' : 'ok'}">${att.total ? att.total + ' lucruri' : 'ești la zi ✓'}</span>${att.total ? `<button class="btn sm" id="clearAttBtn" title="Curăță toate elementele afișate acum">🧹 Curăță tot</button>` : ''}${dismissedAtt.size ? `<button class="btn sm" id="restoreAttBtn" title="Afișează din nou elementele curățate">↺ (${dismissedAtt.size})</button>` : ''}</span></h3>
       ${att.plansPending.map(pl => `<div class="item">${avatar(pl.author, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(pl.author)}</b><span class="vb ${pl.status === 'modificari_cerute' ? 'warn' : 'new'}">📋 PLAN v${pl.version} · ${pl.status === 'modificari_cerute' ? 'modificări cerute' : 'așteaptă review'}</span>
           <code class="cmd">${esc(pl.doc_name)}</code>${pl.open_comments ? `<span class="vb warn">${pl.open_comments} comentarii</span>` : ''}<time>${rel(pl.updated_at)}</time></div>
         <div class="ittxt"><b>${esc(pl.title)}</b></div>
-        <div class="itact"><button class="btn sm pri" data-opendoc="${esc(pl.doc_name)}">📖 Revizuiește în Documente</button><button class="btn sm proceed" data-proceed="${esc(pl.doc_name)}">🚀 Proceed</button></div>
+        <div class="itact"><button class="btn sm pri" data-opendoc="${esc(pl.doc_name)}">📖 Revizuiește în Documente</button><button class="btn sm proceed" data-proceed="${esc(pl.doc_name)}">🚀 Proceed</button><button class="btn sm" data-dismiss="${esc(attKey('plan', pl.doc_name + '@' + pl.version))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
       ${att.pendingApprovals.map(ap => `<div class="item">${avatar(ap.requester, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(ap.requester)}</b><span class="vb warn">🔐 ACORD #${ap.id} · ${esc(ap.action_kind)}</span><code class="cmd">${esc(ap.scope)}</code><time>${rel(ap.ts)}</time></div>
         ${ap.reason ? `<div class="ittxt">${esc(ap.reason)}</div>` : ''}
-        <div class="itact"><button class="btn sm ok" data-apok="${ap.id}">✓ Aprobă acord</button><button class="btn sm bad" data-apno="${ap.id}">✕ Refuză</button></div>
+        <div class="itact"><button class="btn sm ok" data-apok="${ap.id}">✓ Aprobă acord</button><button class="btn sm bad" data-apno="${ap.id}">✕ Refuză</button><button class="btn sm" data-dismiss="${esc(attKey('ap', ap.id))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
       ${att.questions.map(m => `<div class="item">${avatar(m.de, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(m.de)}</b><span class="tip întrebare">întrebare</span><button class="jump" data-jump="${m.n}">#${m.n}</button><time>${rel(m.ts)}</time></div>
         ${mdSnippet(m.text, 320)}
-        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Răspunde</button><button class="btn sm" data-jump="${m.n}">Vezi context</button></div>
+        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Răspunde</button><button class="btn sm" data-jump="${m.n}">Vezi context</button><button class="btn sm" data-dismiss="${esc(attKey('msg', m.n))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
       ${att.blocks.map(m => `<div class="item">${avatar(m.de, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(m.de)}</b><span class="tip blocaj">blocaj</span><button class="jump" data-jump="${m.n}">#${m.n}</button><time>${rel(m.ts)}</time></div>
         ${mdSnippet(m.text, 320)}
-        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Deblochează</button></div>
+        <div class="itact"><button class="btn sm pri" data-reply="${m.n}">💬 Deblochează</button><button class="btn sm" data-dismiss="${esc(attKey('msg', m.n))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
       ${att.proposals.map(m => {
         const macks = acks.filter(a => a.mesaj === +m.n);
@@ -644,15 +649,15 @@ function renderAcum(out) {
           <div class="ithead"><b>${esc(m.de)}</b><span class="tip propunere">propunere</span><button class="jump" data-jump="${m.n}">#${m.n}</button>
             ${macks.length ? `<span class="vb ok">✓ ${macks.map(a => esc(a.de)).join(', ')}</span>` : ''}<time>${rel(m.ts)}</time></div>
           ${mdSnippet(m.text, 360)}
-          <div class="itact"><button class="btn sm ok" data-approve="${m.n}">✓ Aprobă ca Decizie</button><button class="btn sm" data-reply="${m.n}">💬 Cere ajustare</button><button class="btn sm" data-jump="${m.n}">Citește tot</button></div>
+          <div class="itact"><button class="btn sm ok" data-approve="${m.n}">✓ Aprobă ca Decizie</button><button class="btn sm" data-reply="${m.n}">💬 Cere ajustare</button><button class="btn sm" data-jump="${m.n}">Citește tot</button><button class="btn sm" data-dismiss="${esc(attKey('msg', m.n))}" title="Ascunde">✕</button></div>
         </div></div>`;
       }).join('')}
       ${att.durRev.map(r => `<div class="item">${avatar(r.de, 1)}<div class="itmain">
         <div class="ithead"><b>${esc(r.de)}</b><span class="vb ${VCLS[r.verdict]}">${esc(VL[r.verdict])}</span><span>pe <b>${esc(r.task || r.despre)}</b></span><time>${rel(r.ts)}</time></div>
         ${mdSnippet(r.text || '', 280)}
-        <div class="itact"><button class="btn sm" data-tab="tablou">Vezi în Tablou</button></div>
+        <div class="itact"><button class="btn sm" data-tab="tablou">Vezi în Tablou</button><button class="btn sm" data-dismiss="${esc(attKey('rev', r.n))}" title="Ascunde">✕</button></div>
       </div></div>`).join('')}
-      ${att.blkTasks.map(t => `<div class="item"><span class="vb bad">⛔ ${esc(t.task)}</span><div class="itmain"><div class="ittxt"><b>${esc(t.titlu)}</b> (${esc(t.pista)})</div></div><button class="btn sm" data-tab="tablou">Deschide</button></div>`).join('')}
+      ${att.blkTasks.map(t => `<div class="item"><span class="vb bad">⛔ ${esc(t.task)}</span><div class="itmain"><div class="ittxt"><b>${esc(t.titlu)}</b> (${esc(t.pista)})</div></div><button class="btn sm" data-tab="tablou">Deschide</button><button class="btn sm" data-dismiss="${esc(attKey('blk', t.task))}" title="Ascunde">✕</button></div>`).join('')}
       ${!att.total ? '<div style="color:var(--dim);font-size:14px">Nicio întrebare, propunere neaprobată sau blocaj în așteptare.</div>' : ''}
     </div>
 
@@ -668,7 +673,7 @@ function renderAcum(out) {
     </div>
 
     <div class="card">
-      <h3><span>👥 Echipa live</span><button class="btn sm" data-tab="control">Gestionează →</button></h3>
+      <h3><span>👥 Echipă live (${team.length})</span><button class="btn sm pri" data-invite="1" title="Invită un agent nou">+ Invită</button></h3>
       ${team.map(x => `<div class="agent-row">
         <span class="dot ${x.dotCls}"></span>
         <div style="min-width:0">
@@ -676,14 +681,17 @@ function renderAcum(out) {
             <b style="color:${colorOf(x.p.handle)}">${esc(x.p.handle)}</b>
             ${x.status === 'eliminat' ? '<span class="vb bad">eliminat</span>' : ''}
             ${x.unread ? `<span class="vb warn">${x.unread} necitite</span>` : ''}
+            <small style="color:var(--dim2);font-size:11.5px">${rel(x.p.last_seen)}</small>
           </div>
-          <div style="font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-            ${x.cur ? esc(ST[x.cur.stare].icon + ' ' + x.cur.task + ': ' + x.cur.titlu) : `${x.mine.filter(t => t.stare === 'facut').length}/${x.mine.length} sarcini făcute`}
+          <div style="font-size:12.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.p.role || '')}">
+            ${x.cur ? esc((ST[x.cur.stare] || ST.preluata).icon + ' ' + x.cur.task + ': ' + x.cur.titlu) : `${x.mine.filter(t => t.stare === 'facut').length}/${x.mine.length} sarcini făcute`}${x.p.role ? ' · ' + esc(x.p.role) : ''}
           </div>
         </div>
-        <div style="display:flex;gap:4px;align-items:center">
-          <span style="font-size:13px;font-weight:700;color:var(--dim)">${x.pct}%</span>
-          <button class="btn sm" data-nudge="${esc(x.p.handle)}" title="Amintește-i să verifice canalul">🔔</button>
+        <div style="display:flex;gap:4px;align-items:center;flex-shrink:0">
+          <span style="font-size:12.5px;font-weight:700;color:var(--dim)">${x.pct}%</span>
+          <button class="btn sm" data-nudge="${esc(x.p.handle)}" title="Notifică să verifice canalul">🔔</button>
+          <button class="btn sm ${x.status === 'eliminat' ? 'ok' : ''}" data-pstatus="${esc(x.p.handle)}" data-nextst="${x.status === 'eliminat' ? 'activ' : 'eliminat'}" title="${x.status === 'eliminat' ? 'Reactivează' : 'Dezactivează'}">${x.status === 'eliminat' ? '▶' : '⏸'}</button>
+          <button class="btn sm bad" data-pleave="${esc(x.p.handle)}" title="Elimină definitiv din sesiune (mesajele rămân)">🗑</button>
         </div>
         <div class="bar"><i style="width:${x.mine.length ? x.pct : 0}%;background:${colorOf(x.p.handle)}"></i></div>
       </div>`).join('') || '<div style="color:var(--dim)">Încă niciun agent.</div>'}
@@ -1260,14 +1268,6 @@ function renderControl(out) {
     </div>
 
     <div class="card wide">
-      <h3><span>👥 Participanți (${parts.length})</span></h3>
-      ${parts.map(p => `<div class="item">${avatar(p.handle, 1)}<div class="itmain">
-        <div class="ithead"><b style="color:${colorOf(p.handle)}">${esc(p.handle)}</b><span>${esc(p.kind)}</span><span class="vb ${p.status === 'eliminat' ? 'bad' : 'ok'}">${esc(p.status || 'activ')}</span><time>văzut ${rel(p.last_seen)}</time></div>
-        <div style="font-size:13.5px;color:var(--dim)">${esc(p.role || '—')}</div>
-      </div>${p.kind !== 'owner' ? `<div style="display:flex;gap:6px;flex-shrink:0"><button class="btn sm ${p.status === 'eliminat' ? 'ok' : 'bad'}" data-pstatus="${esc(p.handle)}" data-nextst="${p.status === 'eliminat' ? 'activ' : 'eliminat'}">${p.status === 'eliminat' ? 'Reactivează' : 'Dezactivează'}</button><button class="btn sm bad" data-pleave="${esc(p.handle)}" title="Elimină definitiv participantul din sesiune (mesajele vechi rămân)">🗑 Elimină</button></div>` : ''}</div>`).join('')}
-    </div>
-
-    <div class="card wide">
       <h3><span>📜 Regulile sesiunii</span><button class="btn sm pri" id="saveRulesBtn">Salvează regulile</button></h3>
       <textarea id="rulesTa" rows="12" style="width:100%;font-family:var(--mono);font-size:13.5px;line-height:1.5;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px"></textarea>
     </div>
@@ -1631,6 +1631,20 @@ document.addEventListener('click', e => {
   }
   if (t.dataset.nudge) return api('/api/post', {s: S, de: 'owner', catre: t.dataset.nudge, tip: 'întrebare', text: `@${t.dataset.nudge}, verifică canalul`}).then(() => toast('Notificat.')).catch(er => toast(er.message));
   if (t.dataset.release) return api('/api/rezervare', {s: S, actiune: 'elibereaza', de: 'owner', cai: [t.dataset.release]}).then(() => toast('Rezervare eliberată.')).catch(er => toast(er.message));
+  if (t.dataset.invite) { showInviteDialog(); return; }
+  if (t.dataset.dismiss) { dismissedAtt.add(t.dataset.dismiss); saveDismissedAtt(); renderWork(); return; }
+  if (t.id === 'clearAttBtn') {
+    const a = pendingAttention();
+    a.plansPending.forEach(p => dismissedAtt.add(attKey('plan', p.doc_name + '@' + p.version)));
+    a.pendingApprovals.forEach(x => dismissedAtt.add(attKey('ap', x.id)));
+    a.questions.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
+    a.blocks.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
+    a.proposals.forEach(m => dismissedAtt.add(attKey('msg', m.n)));
+    a.durRev.forEach(r => dismissedAtt.add(attKey('rev', r.n)));
+    a.blkTasks.forEach(x => dismissedAtt.add(attKey('blk', x.task)));
+    saveDismissedAtt(); renderWork(); return;
+  }
+  if (t.id === 'restoreAttBtn') { dismissedAtt.clear(); saveDismissedAtt(); renderWork(); return; }
   if (t.dataset.pstatus) return api('/api/participant', {s: S, handle: t.dataset.pstatus, status: t.dataset.nextst}).then(() => toast('Status actualizat.')).catch(er => toast(er.message));
   if (t.dataset.pleave) {
     const h = t.dataset.pleave;
@@ -1746,6 +1760,7 @@ async function openSession(id) {
   cm = cb = 0; cr = -1; cv = -1; unseen = 0; replyTo = null; who = new Set(); tipf = new Set(); away = false; docName = null;
   lastSeen = +(localStorage.getItem(keyS('lastSeen')) || -1);
   try { seenDocs = JSON.parse(localStorage.getItem(keyS('seenDocs')) || '{}'); } catch { seenDocs = {}; }
+  try { dismissedAtt = new Set(JSON.parse(localStorage.getItem(keyS('dismissedAtt')) || '[]')); } catch { dismissedAtt = new Set(); }
   unreadDocs = new Set();
   localStorage.setItem('canal.s', id);
   $('#ptext').value = localStorage.getItem(keyS('draft')) || '';
@@ -1774,6 +1789,8 @@ $('#sess').onchange = e => openSession(e.target.value);
   $('#theme').textContent = t === 'dark' ? '☀' : '☾';
 })();
 
+$('#refreshBtn').onclick = () => location.reload();
+window.addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) { e.preventDefault(); location.reload(); } });
 $('#topInvBtn').onclick = () => showInviteDialog();
 $('#newS').onclick = async () => {
   await ensureSettings();
