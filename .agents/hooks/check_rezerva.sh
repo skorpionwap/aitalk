@@ -12,5 +12,5 @@
 # deci exit 0 pe orice fișier, chiar rezervat de altcineva.
 # Rădăcina proiectului se ia din locul scriptului, nu din directorul curent al hook-ului (care poate fi oricare).
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)"
-[ -n "$1" ] && set -- --cale "$1"
+[ -n "$1" ] && set -- --cale "$1" "${@:2}"  # prima args e calea; restul argumentelor (--sesiune, --de…) se păstrează
 exec python3 "$ROOT/canal" hook --format auto "$@"

@@ -32,22 +32,29 @@ HOOK_LOG = "hook.log"
 AGY_SEMN = {"SessionStart": "hook --format agy", "Stop": "hook --format agy", "PreToolUse": "check_rezerva.sh"}
 
 
-def hook_comenzi(root, sid):
-    """Comenzile de hook pentru ZCode și Claude Code, la fel ca formă. `canal` e script Python, deci se rulează cu
+def hook_comenzi(root, sid="", fmt="zcode"):
+    """Comenzile de hook pentru ZCode, Claude Code și Antigravity. `canal` e script Python, deci se rulează cu
     python3: prin `bash` ar fi citit ca shell și ar ieși cu 2 la fiecare final de tur. Handle-ul nu stă în comandă:
-    `canal hook` îl ia din identitatea legată sesiunii clientului (vezi `canal intra`)."""
-    baza = f'python3 "{os.path.join(root, "canal")}" hook --format zcode --sesiune {sid}'
+    `canal hook` îl ia din identitatea legată sesiunii clientului (vezi `canal intra`). Când `sid` e gol (instalare
+    globală fără sesiune fixată), `--sesiune` se omite și `canal hook` îl rezolvă la rulare."""
+    ses = f" --sesiune {sid}" if sid else ""
+    baza = f'python3 "{os.path.join(root, "canal")}" hook --format {fmt}{ses}'
     return {"SessionStart": baza, "PreToolUse": baza, "Stop": baza + " --continua"}
 
 
 def plugin_opencode(root):
     """Textul pluginului de proiect pentru opencode (TUI și Desktop): refuză editarea fișierelor rezervate de alții,
-    prin același check_rezerva.sh, și e descoperit automat din .opencode/plugins/."""
+    prin același check_rezerva.sh, și e descoperit automat din .opencode/plugins/. ROOT se derivă din locul pluginului
+    (import.meta.url), ca garda să nu tacă dacă proiectul e mutat; fallback la rădăcina instalării.
+    Payload-ul trimite `tool_input` (snake_case), la fel ca ZCode și Claude Code — `canal hook` citește ambele forme."""
     return '''// plugin de proiect pentru canal-agenti: refuză atingerea fișierelor rezervate de alt agent (REGULI §5).
 // Descoperit automat din .opencode/plugins/ de opencode TUI și Desktop. Suportă API-ul V1 de hook-uri (1.18.29+).
 import { spawnSync } from "child_process"
 
-const ROOT = %(root)r
+const ROOT = (() => {
+  try { return decodeURIComponent(new URL("../../", import.meta.url).pathname) }
+  catch { return %(root)r }
+})()
 const UNELTE = ["edit", "write", "bash", "patch", "multiedit"]
 
 export const CanalPlugin = async () => ({
@@ -55,7 +62,7 @@ export const CanalPlugin = async () => ({
     const tool = (output && output.tool) || input.tool
     const sursă = (output && output.input) || input.input
     if (!UNELTE.includes(String(tool))) return
-    const sarcina = JSON.stringify({ hookEventName: "PreToolUse", toolName: tool, toolInput: sursă, cwd: ROOT })
+    const sarcina = JSON.stringify({ hookEventName: "PreToolUse", toolName: tool, tool_input: sursă, cwd: ROOT })
     const r = spawnSync("bash", [`${ROOT}/.agents/hooks/check_rezerva.sh`],
       { input: sarcina, cwd: ROOT, encoding: "utf8", timeout: 10000 })
     if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || ""))
@@ -103,10 +110,54 @@ def _pluginul_opencode():
         return cale, ""
 
 
+def _fara_comentarii(text):
+    """Scoate comentariile JSONC (// și /* */) din afara șirurilor: fișierele de config ale clienților
+    (ex. .opencode/opencode.jsonc) au voie cu comentarii, deci citirea nu trebuie să moară pe ele."""
+    out, i, n, in_str, esc = [], 0, len(text), False, False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _citeste_json(cale):
     try:
         with open(cale, encoding="utf-8") as f:
             v = json.load(f)
+        return v if isinstance(v, dict) else None
+    except (OSError, ValueError):
+        pass
+    except Exception:
+        return None
+    try:  # JSONC: comentarii în afara șirurilor
+        with open(cale, encoding="utf-8") as f:
+            v = json.loads(_fara_comentarii(f.read()))
         return v if isinstance(v, dict) else None
     except (OSError, ValueError):
         return None
@@ -299,11 +350,12 @@ def mcpul():
 
 
 # ───────────────────────── probe ─────────────────────────
-def proba_hookului(sid, cid):
-    """Rulează comanda de `SessionStart` din configurație, cu JSON de hook pe stdin: exit 0 și tăcere, sau JSON valid.
-    Cu `--nu-avansa`: arată ce s-ar livra, fără să consume cursorul agentului (altfel doctorul însuși citea
-    pentru agent o pagină de mesaje)."""
-    cmd = [sys.executable, os.path.join(core.ROOT, "canal"), "hook", "--format", "zcode", "--sesiune", sid, "--nu-avansa"]
+def proba_hookului(sid, cid, fmt="zcode"):
+    """Rulează comanda de SessionStart pe care clientul o ar instala, cu JSON de hook pe stdin: exit 0 și tăcere,
+    sau JSON valid. Cu `--nu-avansa`: arată ce s-ar livra, fără să consume cursorul agentului (altfel doctorul
+    însuși citea pentru agent o pagină de mesaje). [fmt] se potrivește cu formatul instalat pentru client
+    (`agy` la Antigravity, altfel `zcode`)."""
+    cmd = [sys.executable, os.path.join(core.ROOT, "canal"), "hook", "--format", fmt, "--sesiune", sid, "--nu-avansa"]
     try:
         r = subprocess.run(cmd, input=json.dumps({"hook_event_name": "SessionStart", "session_id": cid or "proba-doctor"}),
                            capture_output=True, text=True, timeout=30)
@@ -345,7 +397,11 @@ def proba_mcp(client):
         srv = servere.get("canal") if isinstance(servere, dict) else None
     if not isinstance(srv, dict):
         return AVERTISMENT, "serverul MCP «canal» nu e în configurația clientului", f"canal instalare --client {client} --scrie"
-    cmd = [srv.get("command") or "python3", *(srv.get("args") or [])]
+    comanda = srv.get("command")
+    if isinstance(comanda, list):  # schema opencode permite command: ["python3", "…/canal_mcp.py"]
+        cmd = [str(x) for x in comanda] + [str(x) for x in (srv.get("args") or [])]
+    else:
+        cmd = [comanda or "python3", *(srv.get("args") or [])]
     env = dict(os.environ, **(srv.get("env") or {}))
     cereri = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
               {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
@@ -458,7 +514,7 @@ def raport(c, sid, de, client, port=8766):
             stare, detaliu, reparatie = ce_ruleaza(cid, hook_comenzi(core.ROOT, sid), client)
             pune(stare, "ce rulează de fapt (jurnalul propriu)", detaliu, reparatie)
 
-    stare, detaliu, reparatie, livrate = proba_hookului(sid, cid)
+    stare, detaliu, reparatie, livrate = proba_hookului(sid, cid, fmt="agy" if client == "antigravity" else "zcode")
     pune(stare, "proba de hook (SessionStart, pornită de mână)", detaliu, reparatie, livrate)
 
     proc = triggerul()

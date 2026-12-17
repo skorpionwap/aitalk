@@ -1,5 +1,6 @@
 """Generatorul de invitație: textul pe care owner-ul îl lipește într-o sesiune de agent ca acesta să intre în canal."""
 import os
+import shlex
 
 import canal_core as core
 import canal_next as next_mod
@@ -76,10 +77,10 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     def C(sub, *rest):
         return " ".join([cmd, sub, "--sesiune", sid] + list(rest))
 
-    c_intra = C("intra", "--de", who, "--rol", q + (role or "ce faci tu aici") + q)
+    c_intra = C("intra", "--de", who, "--rol", shlex.quote(role or "ce faci tu aici"))
     c_prinde = C("prinde", "--de", who)
     snapshot = _snapshot_section(c, sid, preia_de=preia_de) if cu_stare else ""
-    c_citeste = C("citeste", "--ultimele", "10", "[--de", who + "]")
+    c_citeste = C("citeste", "--ultimele", "10", "--de", who)
     c_post = C("post", "--de", who, "--catre toti --tip info --text - <<'MSG'")
     c_asteapta = C("asteapta", "--de", who, "--timeout", "0")
     c_hook = C("hook", "--de", who)

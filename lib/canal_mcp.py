@@ -122,6 +122,21 @@ TOOLS = [
                                                      "cai": {"type": "array", "items": {"type": "string"},
                                                              "description": "căile de eliberat; fără = toate ale tale"}},
                      "additionalProperties": False}},
+    {"name": "canal_intra",
+     "description": "Te înregistrezi în sesiune din clienți fără shell (workspace extern, MCP-only): participant nou "
+                    "+ legarea identității, ca la `canal intra`. Fără el, uneltele operaționale resping handle-ul nou.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP,
+                                                      "handle": _str("handle-ul cu care vrei să vorbești (obligatoriu)"),
+                                                      "rol": _str("ce faci tu în această sesiune"),
+                                                      "releaga": {"type": "boolean",
+                                                                  "description": "relegă sesiunea de client dacă e deja legată de alt handle"}},
+                     "required": ["handle"], "additionalProperties": False}},
+    {"name": "canal_iesi",
+     "description": "Ieși din sesiune (ca `canal iesi`): te scoate din participanți și îți eliberează rezervările; "
+                    "owner-ul poate scoate pe altcineva cu «pe». Mesajele și tabloul rămân.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                      "pe": _str("cine să iasă, dacă nu tu (numai owner-ul)")},
+                     "additionalProperties": False}},
     {"name": "canal_prinde",
      "description": "Textul de la început de tur (ca «canal prinde»): scopul sesiunii, o pagină de mesaje noi, întrebările fără "
                     "răspuns pentru tine, deciziile noi, sarcinile, recenziile și rezervările tale. Repetă până nu mai vine nimic.",
@@ -136,7 +151,7 @@ TOOLS = [
                      "additionalProperties": False}},
     {"name": "canal_doctor",
      "description": "Verificarea conectării tale la portal, cap-coadă (identitate, hook-uri, acord, ce rulează de fapt, trigger, MCP, "
-                    "portal), cu reparația lângă fiecare problemă. «iesire»: 1 = e vreo eroare.",
+                    "portal), cu reparația lângă fiecare problemă. «iesire»: 1 = e vreo eroare. Clienți: zcode | claude | antigravity | opencode.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "client": _str("zcode | claude | antigravity; implicit după id-ul din mediul procesului MCP")},
                      "additionalProperties": False}},
@@ -207,8 +222,12 @@ def resolve_sid(c, args):
 
 def _handle(c, a, sid):
     """Handle-ul cu care vorbește unealta: dat explicit; fără el, cel legat sesiunii clientului din mediul procesului MCP.
-    Nu se folosește $CANAL_DE: config-ul MCP e un fișier partajat de toate sesiunile de agent ale proiectului."""
-    me = core.check_handle(ident.resolve(a.get("handle"), sid))
+    NU se folosește $CANAL_DE (și-l ignorăm explicit cu env={}): config-ul MCP e un fișier partajat de toate sesiunile
+    de agent ale proiectului, iar un CANAL_DE din el ar face ca toate să semneze cu același handle."""
+    me = (ident.resolve(a.get("handle"), sid, env={}) or "").strip()
+    if not me:
+        raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
+    me = core.check_handle(me)
     if not me:
         raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
     if me == "owner":
@@ -226,6 +245,16 @@ def _int(v, default, lo, hi):
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+
+
+def _numar(v, nume):
+    """Id numeric din argumente: invalid → CanalError (ajunge ca isError), nu -32603 (#239.11)."""
+    if v in (None, ""):
+        raise core.CanalError(f"lipsește «{nume}»")
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        raise core.CanalError(f"«{nume}» trebuie să fie un număr, nu {v!r}")
 
 
 def _m(m, n=TEXT_MAX):
@@ -256,9 +285,10 @@ def tool_asteapta(c, a):
             if grupare > 0:
                 time.sleep(min(grupare, max(0.0, end - time.time())))
             batch, total = core.hook_data(c, sid, me, limit=limit, mark=True)
-            return {"sesiune": sid, "handle": me, "timeout": False,
-                    "mesaje_noi": [_m(m) for m in batch],
-                    "nelivrate_inca": max(0, total - len(batch))}
+            if batch:
+                return {"sesiune": sid, "handle": me, "timeout": False,
+                        "mesaje_noi": [_m(m) for m in batch],
+                        "nelivrate_inca": max(0, total - len(batch))}
         if time.time() >= end:
             return {"sesiune": sid, "handle": me, "timeout": True, "mesaje_noi": [], "nelivrate_inca": 0}
         time.sleep(0.5)
@@ -330,13 +360,41 @@ def tool_board(c, a):
         r = core.subagent_event(c, sid, me, a.get("nume"), a.get("stare") or "pornit",
                                 fisiere=a.get("fisiere"), task=a.get("task"), scop=a.get("text"))
     elif act == "ack":
-        m = a.get("mesaj")
-        if m in (None, ""):
-            raise core.CanalError("lipsește «mesaj» (numărul #n la care dai ack)")
-        r = core.ack(c, sid, me, int(m), a.get("nota"))
+        r = core.ack(c, sid, me, _numar(a.get("mesaj"), "mesaj"), a.get("nota"))
     else:
         raise core.CanalError(f"acțiune invalidă: {act!r} (sarcina | stare | nota | predare | recenzie | ack | lista)")
     return {"ok": True, "sesiune": sid, "eveniment": r}
+
+
+def tool_intra(c, a):
+    """Înregistrare în sesiune din clienți fără shell (workspace extern, MCP-only): join + legarea identității."""
+    sid = resolve_sid(c, a)
+    h = core.check_handle(a.get("handle") or "")
+    if not h:
+        raise core.CanalError("lipsește «handle» (canal_intra cere handle-ul cu care vrei să vorbești)")
+    h = core.join(c, sid, h, role=a.get("rol") or "")
+    cid = ident.client_id()
+    if not cid:
+        return {"ok": True, "sesiune": sid, "handle": h,
+                "identitate": "fără id de client în mediu: trimite «handle» la fiecare unealtă (nu există ce să leg)"}
+    vechi = ident.lookup(cid)
+    if vechi and vechi != h and not a.get("releaga"):
+        return {"ok": True, "sesiune": sid, "handle": h,
+                "identitate": f"sesiunea clientului e deja legată de «{vechi}» și rămâne așa; pentru a o relega, trimite releaga: true"}
+    legat = ident.bind(h, sid, cid)
+    if legat:
+        ident.pending_clear(cid)
+    return {"ok": True, "sesiune": sid, "handle": h,
+            "identitate": f"legată la «{h}» (de acum uneltele te găsesc singură)" if legat else "era deja legată așa"}
+
+
+def tool_iesi(c, a):
+    """Ieșire din sesiune pentru clienți fără shell: scoate participantul și rezervările lui; owner-ul poate scoate pe altcineva."""
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    r = core.leave(c, sid, a.get("pe") or me, by=me)
+    legaturi = ident.unbind(r["de"], sid)
+    return {"ok": True, "sesiune": sid, **r, "legaturi_scoase": legaturi}
 
 
 def tool_reserve(c, a):
@@ -420,9 +478,7 @@ def tool_plan(c, a):
             announce=not bool(a.get("fara_anunt")), enter_planning=not bool(a.get("pastrare_faza"))
         )
     if act == "rezolva":
-        if a.get("id") in (None, ""):
-            raise core.CanalError("lipsește «id» (numărul comentariului)")
-        return plan_mod.resolve_comment(c, sid, int(a["id"]), me, note=a.get("nota"), reopen=bool(a.get("redeschide")))
+        return plan_mod.resolve_comment(c, sid, _numar(a.get("id"), "id"), me, note=a.get("nota"), reopen=bool(a.get("redeschide")))
     if act == "proceed":
         return plan_mod.proceed_plan(
             c, sid, a.get("doc"), author=me, version=a.get("ver"),
@@ -440,9 +496,7 @@ def tool_acord(c, a):
     if act == "cere":
         return next_mod.request_approval(c, sid, me, a.get("tip") or "altele", a.get("scope"), a.get("motiv") or "")
     if act in ("aproba", "refuza"):
-        if a.get("id") in (None, ""):
-            raise core.CanalError("lipsește «id» (numărul acordului)")
-        return next_mod.decide_approval(c, sid, int(a["id"]), author=me, approve=(act == "aproba"), note=a.get("nota") or "")
+        return next_mod.decide_approval(c, sid, _numar(a.get("id"), "id"), author=me, approve=(act == "aproba"), note=a.get("nota") or "")
     raise core.CanalError(f"acțiune invalidă: {act!r} (cere | lista | aproba | refuza)")
 
 
@@ -456,9 +510,7 @@ def tool_memorie(c, a):
     if act == "adauga":
         return next_mod.add_memory(c, a.get("tip") or "decizie", a.get("titlu"), a.get("text"), author=me, source_session=sid, project_dir=a.get("proiect"))
     if act == "promoveaza":
-        if a.get("mesaj") in (None, ""):
-            raise core.CanalError("lipsește «mesaj» (#n)")
-        return next_mod.promote_message_to_memory(c, sid, int(a["mesaj"]), kind=a.get("tip") or "decizie", title=a.get("titlu"), author=me)
+        return next_mod.promote_message_to_memory(c, sid, _numar(a.get("mesaj"), "mesaj"), kind=a.get("tip") or "decizie", title=a.get("titlu"), author=me)
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | adauga | promoveaza)")
 
 
@@ -470,6 +522,8 @@ TOOL_FUNCS = {
     "canal_board": tool_board,
     "canal_reserve": tool_reserve,
     "canal_release": tool_release,
+    "canal_intra": tool_intra,
+    "canal_iesi": tool_iesi,
     "canal_prinde": tool_prinde,
     "canal_verifica": tool_verifica,
     "canal_doctor": tool_doctor,
@@ -541,7 +595,10 @@ def main():
         except ValueError:
             resp = _error(None, -32700, "JSON invalid")
         else:
-            resp = handle(msg)
+            if not isinstance(msg, dict):
+                resp = _error(None, -32600, "cererea nu e un obiect JSON")
+            else:
+                resp = handle(msg)
         if resp is not None:
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()

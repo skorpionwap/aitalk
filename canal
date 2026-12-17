@@ -16,9 +16,11 @@ import itertools
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,8 +46,15 @@ def sess(c, a):
 
 def cine(a, obligatoriu=False, c=None, sid=None):
     """Cine vorbește: --de, altfel $CANAL_DE, altfel handle-ul legat sesiunii clientului (`canal intra` l-a legat).
-    Cu sesiunea dată, handle-ul trebuie să fie participant în ea, altfel comanda ar vorbi în alt canal."""
+    Cu sesiunea dată, handle-ul trebuie să fie participant în ea, altfel comanda ar vorbi în alt canal.
+    Garda din MCP (`canal_mcp._handle`), acum și aici: un client legat pe alt handle nu poate semna ca `owner`."""
     a.de = ident.resolve(getattr(a, "de", None), None) or None
+    if a.de == "owner":
+        cid = ident.client_id()
+        legat = ident.lookup(cid, sid) if cid else ""
+        if legat and legat != "owner":
+            sys.exit(f"eroare: identitatea legată sesiunii clientului e «{legat}», nu poți semna ca «owner» "
+                     f"(vorbește cu handle-ul tău sau relegă: canal intra --sesiune {sid or '<ID>'} --de <HANDLE> --releaga)")
     if not a.de and obligatoriu:
         sys.exit("lipsește --de: canal COMANDA --de HANDLE  (sau, o dată pe sesiune: canal intra --de HANDLE "
                  "— de atunci handle-ul se găsește singur)")
@@ -228,7 +237,8 @@ def cmd_asteapta(a):
 
 def _arata_a_hook(p):
     """JSON-ul de pe stdin pare trimis de un client de agenți, nu scris de om la mână."""
-    return any(k in p for k in ("hook_event_name", "hookEventName", "session_id", "tool_input", "toolCall", "conversationId"))
+    return any(k in p for k in ("hook_event_name", "hookEventName", "session_id", "tool_input", "toolInput",
+                                "toolCall", "conversationId"))
 
 
 def _hook_payload():
@@ -351,9 +361,12 @@ def _hook(a, p, fmt, agy, ev):
         sid = a.sesiune or os.environ.get("CANAL_SESIUNE") or None
         de = ident.resolve(a.de, sid, p)
         tc = p.get("toolCall")
-        ti = (tc.get("args") if isinstance(tc, dict) else None) or p.get("tool_input")
+        ti = (tc.get("args") if isinstance(tc, dict) else None) or p.get("tool_input") or p.get("toolInput")
         ti = ti if isinstance(ti, dict) else {}
         raw = a.cale or next((str(ti[k]) for k in CAI_UNELTE if ti.get(k)), "")
+        if ev == "PreToolUse" and not raw:
+            return  # unealtă fără cale (ex. `bash` prin pluginul opencode): e doar gardă — nu livrăm mesaje
+            # și nu avansăm cursorul în timpul unei comenzi/editări (#239.3)
         if raw:  # eveniment de editare; fără sesiune dată, rezervările se caută în toate sesiunile deschise
             owner = rezervat_de(c, sid, raw)
             if owner and owner != de:
@@ -586,7 +599,7 @@ def cmd_serial(a):
             time.sleep(2)
     pid = None
     try:
-        pk = core.run_start(c, sid, de, a.nume, " ".join(cmdline)) if de else None
+        pk = core.run_start(c, sid, de, a.nume, " ".join(cmdline), pid=None, ppid=os.getpid()) if de else None
         proc = subprocess.Popen(cmdline)
         pid = proc.pid
         if pk is not None:
@@ -619,55 +632,66 @@ def _al_nostru(cmd):
     return bool(re.search(r"""canal["']?\s+hook\b|check_rezerva\.sh""", cmd or ""))
 
 
-def _scrie_hookuri(events, comenzi):
+def _scrie_hookuri(events, comenzi, matchers=None):
     """Pune hook-urile noastre în tabela de evenimente a clientului, scoțând întâi ce am mai scris noi acolo
     (altfel cele vechi ar rămâne alături de cele noi). Idempotent: a doua rulare lasă config-ul neschimbat."""
+    matchers = matchers if matchers is not None else {"PreToolUse": "Edit|Write|MultiEdit|NotebookEdit"}
     for ev, cmd in comenzi.items():
         grupuri = [g for g in events.get(ev, []) if not any(_al_nostru(h.get("command")) for h in g.get("hooks", []))]
         nou = {"hooks": [{"type": "command", "command": cmd}]}
-        if ev == "PreToolUse":
-            nou = {"matcher": "Edit|Write", **nou}
+        if ev in matchers:
+            nou = {"matcher": matchers[ev], **nou}
         grupuri.append(nou)
         events[ev] = grupuri
+
+
+def _citeste_config(cale):
+    """Config existent de client, cu mesaj prietenos dacă fișierul există dar nu e JSON valid (M2):
+    un `settings.json` corupt nu trebuie să dea traceback, ci să spună cum repari."""
+    if not os.path.isfile(cale):
+        return {}
+    cfg = doctor._citeste_json(cale)
+    if cfg is None:
+        bak = cale + ".bak"
+        sfat = f" (există backup: {bak})" if os.path.isfile(bak) else ""
+        sys.exit(f"eroare: {cale} nu e un obiect JSON valid — repară fișierul sau restaurează-l{sfat}, apoi reia instalarea")
+    return cfg
 
 
 def cmd_instalare(a):
     """Instalare într-o comandă: tipărește (și, cu --scrie, scrie) configurația pentru clientul ales.
     Nu modifică nimic fără --scrie, iar cu --scrie nu atinge decât hook-urile și serverul MCP ale portalului."""
+    is_global = bool(getattr(a, "global_cfg", False))
+    if is_global and getattr(a, "proiect", ""):
+        sys.exit("eroare: --global și --proiect nu se pot folosi împreună")
     c = core.connect()
-    sid = core.resolve_session(c, a.sesiune)
+    sid = "" if (is_global and not a.sesiune) else core.resolve_session(c, a.sesiune)
     de = a.de or os.environ.get("CANAL_DE") or ""
     root = core.ROOT
-    target_dir = os.path.expanduser("~") if getattr(a, "global_cfg", False) else os.path.abspath(getattr(a, "proiect", "") or root)
-    is_global = bool(getattr(a, "global_cfg", False))
+    target_dir = os.path.expanduser("~") if is_global else os.path.abspath(getattr(a, "proiect", "") or root)
     canal_bin = os.path.join(root, "canal")
     # `export` nu supraviețuiește între apeluri în ZCode și Claude Code: sesiunea e în fiecare comandă din invitație,
     # iar handle-ul se leagă de sesiunea clientului la `canal intra`
-    env_hint = (f'# în sesiunea agentului, o dată:\n"{canal_bin}" intra --sesiune {sid} --de {de or "<HANDLE-TAU>"}'
+    ses_arg = f" --sesiune {sid}" if sid else " --sesiune <ID-SESIUNE>"
+    env_hint = (f'# în sesiunea agentului, o dată:\n"{canal_bin}" intra{ses_arg} --de {de or "<HANDLE-TAU>"}'
                 f'\n# (leagă identitatea: de atunci hook-urile și comenzile găsesc singure handle-ul)')
     mcp_env = {}
-    if a.sesiune or not is_global:
+    if sid:
         mcp_env["CANAL_SESIUNE"] = sid
-    if de:
-        mcp_env["CANAL_DE"] = de
+    # CANAL_DE NU intră în config-ul MCP: fișierul e partajat de toate sesiunile de agent ale proiectului, iar un
+    # handle fixat aici ar face ca toate uneltele MCP să semneze cu el (vezi _handle din lib/canal_mcp.py).
     mcp_srv = {"command": "python3", "args": [os.path.join(root, "lib", "canal_mcp.py")],
                **({"env": mcp_env} if mcp_env else {})}
-    comenzi = doctor.hook_comenzi(root, "" if is_global and not a.sesiune else sid)
+    comenzi = doctor.hook_comenzi(root, sid)
 
     if a.client in ("zcode", "claude"):
         cfg_path = os.path.join(target_dir, ".zcode", "config.json") if a.client == "zcode" else os.path.join(target_dir, ".claude", "settings.json")
         mcp_path = (os.path.join(target_dir, ".claude.json") if is_global else os.path.join(target_dir, ".mcp.json")) if a.client == "claude" else None
-        cfg = {}
-        if os.path.isfile(cfg_path):
-            with open(cfg_path, encoding="utf-8") as f:
-                cfg = json.load(f)
+        cfg = _citeste_config(cfg_path)
         if a.client == "claude":
             # schema Claude Code: hook-urile stau direct sub «hooks», fără events/enabled; MCP separat în .mcp.json / ~/.claude.json
             _scrie_hookuri(cfg.setdefault("hooks", {}), comenzi)
-            mcp = {}
-            if os.path.isfile(mcp_path):
-                with open(mcp_path, encoding="utf-8") as f:
-                    mcp = json.load(f)
+            mcp = _citeste_config(mcp_path)
             # serverul MCP e al portalului: se rescrie (fără CANAL_DE, căci un fișier partajat nu poate duce
             # identitatea unei singure sesiuni de agent; handle-ul vine din `handle` sau din identitatea legată)
             mcp.setdefault("mcpServers", {})["canal"] = mcp_srv
@@ -699,26 +723,25 @@ def cmd_instalare(a):
                       if is_global else os.path.join(target_dir, ".agents", "hooks.json"))
         mcp_path = (os.path.join(target_dir, ".gemini", "antigravity", "mcp_config.json")
                     if is_global else os.path.join(target_dir, ".agents", "plugins", "canal", "mcp_config.json"))
-        agy_hooks = {
-            "hooks": {
-                "SessionStart": [{"matcher": ".*", "hooks": [{"type": "command", "command": comenzi["SessionStart"].replace("hook", "hook --format agy", 1)}]}],
-                "PreToolUse": [{"matcher": "Edit|Write|edit_file|write_file", "hooks": [{"type": "command", "command": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"'}]}],
-                "Stop": [{"matcher": ".*", "hooks": [{"type": "command", "command": comenzi["Stop"].replace("hook", "hook --format agy", 1)}]}],
-            }
+        agy_base = doctor.hook_comenzi(root, sid, fmt="agy")
+        agy_cmds = {
+            "SessionStart": agy_base["SessionStart"],
+            "PreToolUse": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"',
+            "Stop": agy_base["Stop"],
         }
+        agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|edit_file|write_file|replace_file_content|multi_replace_file_content", "Stop": ".*"}
+        agy_cfg = _citeste_config(hooks_path)
+        _scrie_hookuri(agy_cfg.setdefault("hooks", {}), agy_cmds, matchers=agy_matchers)
         if a.scrie:
-            _scrie_json(hooks_path, agy_hooks)
-            mcp = {}
-            if os.path.isfile(mcp_path):
-                with open(mcp_path, encoding="utf-8") as f:
-                    mcp = json.load(f)
+            _scrie_json(hooks_path, agy_cfg)
+            mcp = _citeste_config(mcp_path)
             mcp.setdefault("mcpServers", {})["canal"] = mcp_srv
             _scrie_json(mcp_path, mcp)
             print(f"ok: {hooks_path} (hook-uri Antigravity) și {mcp_path} (server MCP «canal»)")
         else:
             print(f"""# Antigravity — pas cu pas (sau rulează cu --scrie):
 1. Hook-uri ({hooks_path}):
-{json.dumps(agy_hooks, ensure_ascii=False, indent=2)}
+{json.dumps({"hooks": agy_cfg["hooks"]}, ensure_ascii=False, indent=2)}
 2. MCP ({mcp_path}):
 {json.dumps({"mcpServers": {"canal": mcp_srv}}, ensure_ascii=False, indent=2)}
 3. În sesiunea agentului, o dată:
@@ -730,7 +753,13 @@ def cmd_instalare(a):
         plugin_path = os.path.join(base_oc, "plugins", "canal.js")
         srv = {"type": "local", "command": "python3", "args": [os.path.join(root, "lib", "canal_mcp.py")],
                **({"environment": {"CANAL_SESIUNE": sid}} if (a.sesiune or not is_global) else {})}
-        cfg = doctor._citeste_json(cfg_path) or {}
+        cfg = _citeste_config(cfg_path)
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, encoding="utf-8") as f:
+                text_vechi = f.read()
+            if "//" in text_vechi or "/*" in text_vechi:
+                # opencode.jsonc suportă comentarii, dar rescrierea o face JSON curat: originalul rămâne în .bak
+                print(f"# notă: comentariile din {cfg_path} se pierd la rescriere (originalul rămâne în {cfg_path}.bak)")
         cfg.setdefault("mcp", {})["canal"] = srv  # rescris: e al portalului
         plugin = doctor.plugin_opencode(root)
         if a.scrie:
@@ -749,9 +778,25 @@ def cmd_instalare(a):
 
 
 def _scrie_json(path, obj):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    mod_vechi = None
+    if os.path.isfile(path):
+        shutil.copy2(path, path + ".bak")
+        mod_vechi = os.stat(path).st_mode  # păstrăm permisiunile: mkstemp creează cu 0600
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp.", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+        if mod_vechi is not None:
+            os.chmod(path, mod_vechi)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
 
 
 def cmd_doctor(a):

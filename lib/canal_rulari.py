@@ -203,12 +203,15 @@ def procese(proiecte, jurnale=(), ai_mei=()):
 # ───────────────────────── starea ─────────────────────────
 def stare(c):
     """Ce rulează acum: {"inghetat": motiv sau "", "rulari": [...], "procese": [...]}; doar procesele vii.
-    Rulările jurnaleze ale căror procese au dispărut se închid aici (exit -1: întreruptă, fără cod de ieșire)."""
+    Rulările jurnaleze ale căror procese au dispărut se închid aici (exit -1: întreruptă, fără cod de ieșire),
+    dar doar când e mort și învelișul (`ppid`, adică `canal serial`): fereastra dintre ieșirea copilului și
+    scrierea `run_end` nu trebuie confundată cu o prăbușire a porții (#239.8)."""
     rulari, inchise = [], []
     for r in c.execute("SELECT * FROM runs WHERE ts_end IS NULL ORDER BY pk").fetchall():
         r = dict(r)
         fara_pid_tanar = not r.get("pid") and core._minute_de_la(r["ts_start"]) < FARA_PID_VIU_MIN
-        if fara_pid_tanar or pid_viu(r.get("pid"), r["ts_start"]):
+        invelis_viu = bool(r.get("ppid")) and pid_viu(r["ppid"], r["ts_start"])
+        if fara_pid_tanar or pid_viu(r.get("pid"), r["ts_start"]) or invelis_viu:
             rulari.append(r)
         else:
             inchise.append(r["pk"])

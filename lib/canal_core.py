@@ -61,6 +61,7 @@ MIGRATIONS = [
     ("sessions", "phase", "TEXT NOT NULL DEFAULT 'implementare'"),
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
     ("runs", "pid", "INTEGER"),
+    ("runs", "ppid", "INTEGER"),  # pid-ul învelișului (canal serial): rularea nu e «întreruptă» cât încă trăiește el
 ]
 
 # cod de ieșire al unei rulări ale cărei proces a dispărut fără să raporteze unul (poarta s-a prăbușit);
@@ -86,7 +87,13 @@ def connect(path=None):
     for table, col, decl in MIGRATIONS:
         cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
         if col not in cols:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            try:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            except sqlite3.OperationalError as e:
+                # cursă între procese (server, hook-uri, agenți activi): alt proces a adăugat coloana între
+                # verificarea PRAGMA și ALTER-ul nostru — e exact ce voiam, continuăm
+                if "duplicate column name" not in str(e):
+                    raise
     return c
 
 
@@ -115,9 +122,13 @@ def norm_catre(catre, c, sid):
     t = (catre or CATRE_TOȚI).strip()
     t = CATRE_ALIASES.get(t.lower(), t)
     if t != CATRE_TOȚI:
-        # fără destinatari-fantome: cineva trebuie să fie participant (E7)
-        if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, t)).fetchone():
+        # fără destinatari-fantome: cineva trebuie să fie participant (E7) — și activ: un mesaj către un
+        # eliminat ar pleca „cu succes” spre un handle care nu mai poate fi trezit niciodată
+        r = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, t)).fetchone()
+        if not r:
             raise CanalError(f"destinatarul «{t}» nu e participant în această sesiune (vezi: canal participanti)")
+        if r["status"] == "eliminat":
+            raise CanalError(f"destinatarul «{t}» e eliminat din sesiune — alege alt destinatar sau «toți»")
     return t
 
 
@@ -210,7 +221,8 @@ def delete_session(c, sid):
         bump(c)
         c.execute("COMMIT")
     except Exception:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
     doc_dir = os.path.join(DATA, "docs", sid)
     if os.path.isdir(doc_dir):
@@ -345,7 +357,8 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None):
         bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
     return {"n": n, "ts": ts}
 
@@ -380,7 +393,8 @@ def mark_read(c, sid, handle, upto=None):
                      WHERE session=? AND handle=?""", (sid, lim, sid, sid, handle))
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
 
 
@@ -506,16 +520,23 @@ def dues(c, sid, me, stale_min=30, rez_min=60):
 
 # ───────────────────────── tablou ─────────────────────────
 def _board_write(c, sid, tip, data):
-    c.execute("BEGIN IMMEDIATE")
+    """Scrie un eveniment de tablou. Dacă apelatorul a deschis deja tranzacția (ex. add_task verifică duplicatele
+    în interiorul ei, fără TOCTOU), scrie în ea și lasă apelatorul să dea COMMIT."""
+    own = not c.in_transaction
+    if own:
+        c.execute("BEGIN IMMEDIATE")
     try:
         n = _next_n(c, "board", sid)
         ts = now()
         c.execute("INSERT INTO board(session,n,ts,tip,data) VALUES(?,?,?,?,?)", (sid, n, ts, tip, json.dumps(data, ensure_ascii=False)))
         bump(c)
-        c.execute("COMMIT")
+        if own:
+            c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if own and c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
+    return {"n": n, "ts": ts}
     return {"n": n, "ts": ts}
 
 
@@ -577,14 +598,7 @@ def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None):
     de = _actor(c, sid, de)
     if not TASK_RE.match(task or ""):
         raise CanalError(f"task invalid: {task!r} (litere, cifre, . _ - ; max 48)")
-    tasks, _ = derive(board_events(c, sid))
-    if any(t["task"] == task for t in tasks):
-        raise CanalError(f"sarcina {task} există deja — folosește «stare»")
     deps = [d.strip() for d in (depinde_de.split(",") if isinstance(depinde_de, str) else (depinde_de or [])) if (d or "").strip()]
-    known = {t["task"] for t in tasks}
-    for d in deps:
-        if d == task or d not in known:
-            raise CanalError(f"dependență invalidă «{d}» (sarcina nu există)")
     # pista trebuie să fie cineva real (E6): un --pista greșit nu mai creează participant-fantoma
     if pista:
         pista = check_handle(pista)
@@ -592,8 +606,25 @@ def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None):
             raise CanalError(f"pista «{pista}» nu e participant în această sesiune (declar-o cu «intra» sau lasă pista goală)")
     else:
         pista = de
-    return _board_write(c, sid, "sarcina", {"de": de, "task": task, "titlu": (titlu or task).strip()[:200],
-                                            "pista": pista, "depinde_de": deps, "text": text})
+    # verificarea duplicatei și a dependențelor se face ÎN tranzacția de scriere: două adăugiri concurente ale
+    # aceluiași id nu mai trec amândouă pe rocătul „verific, apoi scriu” (TOCTOU, #239.8)
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        tasks, _ = derive(board_events(c, sid))
+        if any(t["task"] == task for t in tasks):
+            raise CanalError(f"sarcina {task} există deja — folosește «stare»")
+        known = {t["task"] for t in tasks}
+        for d in deps:
+            if d == task or d not in known:
+                raise CanalError(f"dependență invalidă «{d}» (sarcina nu există)")
+        res = _board_write(c, sid, "sarcina", {"de": de, "task": task, "titlu": (titlu or task).strip()[:200],
+                                               "pista": pista, "depinde_de": deps, "text": text})
+        c.execute("COMMIT")
+    except BaseException:
+        if c.in_transaction:
+            c.execute("ROLLBACK")
+        raise
+    return res
 
 
 def subagent_event(c, sid, de, nume, stare, fisiere=None, task=None, scop=None):
@@ -760,7 +791,8 @@ def reserve(c, sid, handle, paths, scope=""):
         bump(c)
         c.execute("COMMIT")
     except Exception:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
     return len(paths)
 
@@ -805,7 +837,8 @@ def leave(c, sid, handle, by=None):
         bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
     sarcini, _ = derive(board_events(c, sid))
     deschise = [t["task"] for t in sarcini if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
@@ -823,11 +856,13 @@ def reservations(c, sid):
 
 
 # ───────────────────────── jurnal de rulări (`canal serial`) ─────────────────────────
-def run_start(c, sid, de, nume, cmd, pid=None):
-    """Notează o rulare în jurnal. [pid] e al procesului pornit de poartă: cu el, «în curs» înseamnă proces viu
-    (vezi canal_rulari.stare), nu doar rând fără ts_end."""
+def run_start(c, sid, de, nume, cmd, pid=None, ppid=None):
+    """Notează o rulare în jurnal. [pid] e al procesului pornit de poartă, [ppid] al învelișului (`canal serial`):
+    cu ele, «în curs» înseamnă proces viu (vezi canal_rulari.stare), nu doar rând fără ts_end — și fereastra dintre
+    ieșirea copilului și scrierea `run_end` nu mai e confundată cu o prăbușire a porții."""
     de = _actor(c, sid, de)
-    c.execute("INSERT INTO runs(session,de,nume,cmd,ts_start,pid) VALUES(?,?,?,?,?,?)", (sid, de, nume, cmd, now(), pid))
+    c.execute("INSERT INTO runs(session,de,nume,cmd,ts_start,pid,ppid) VALUES(?,?,?,?,?,?,?)",
+              (sid, de, nume, cmd, now(), pid, ppid))
     pk = c.execute("SELECT last_insert_rowid()").fetchone()[0]
     bump(c)
     return pk
@@ -915,8 +950,11 @@ def save_doc(c, sid, name, content):
     raw = (content or "").encode("utf-8")
     if len(raw) > DOC_MAX:
         raise CanalError("document prea mare (max 2 MB)")
-    with open(os.path.join(docs_dir(sid), name), "wb") as f:
+    d = docs_dir(sid)
+    tmp = os.path.join(d, f".tmp.{name}")  # scriere atomică, la fel ca _scrie_json din CLI
+    with open(tmp, "wb") as f:
         f.write(raw)
+    os.replace(tmp, os.path.join(d, name))
     bump(c)
     return name
 
