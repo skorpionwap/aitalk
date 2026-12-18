@@ -418,20 +418,72 @@ def evaluate_permission(c, sid, handle, params):
 
 
 def choose_option(options, allow):
-    """Opțiunea ACP corespunzătoare deciziei. Niciodată allow_always: acordul e per operație,
-    nu un cec în alb pentru restul sesiunii."""
+    """Opțiunea ACP corespunzătoare deciziei. Aprobarea e DOAR `allow_once`:
+    niciodată `allow_always` (nici ca fallback) — acordul e per operație, nu un
+    cec în alb pentru restul sesiunii. Dacă agentul oferă doar `allow_always`,
+    întoarcem `cancelled` (nu aprobăm), iar supervizorul spune clar de ce.
+    Refuzul poate folosi `reject_always` ca fallback: refuzul pentru restul
+    sesiunii e direcția sigură."""
     opts = [o for o in (options or []) if isinstance(o, dict) and o.get("optionId")]
     if allow:
-        for kind in ("allow_once", "allow_always"):
-            for o in opts:
-                if o.get("kind") == kind:
-                    return {"outcome": "selected", "optionId": o["optionId"]}
-    else:
-        for kind in ("reject_once", "reject_always"):
-            for o in opts:
-                if o.get("kind") == kind:
-                    return {"outcome": "selected", "optionId": o["optionId"]}
+        for o in opts:
+            if o.get("kind") == "allow_once":
+                return {"outcome": "selected", "optionId": o["optionId"]}
+        return {"outcome": "cancelled"}
+    for kind in ("reject_once", "reject_always"):
+        for o in opts:
+            if o.get("kind") == kind:
+                return {"outcome": "selected", "optionId": o["optionId"]}
     return {"outcome": "cancelled"}
+
+
+def _doar_allow_always(options):
+    """Agentul oferă aprobare, dar numai `allow_always` (fără `allow_once`)?"""
+    kinds = {o.get("kind") for o in (options or []) if isinstance(o, dict)}
+    return "allow_always" in kinds and "allow_once" not in kinds
+
+
+def verifica_pornire(c, sid, de, tip, incredere, mod_permisiune):
+    """Garda anti-escaladare la pornirea unui agent (MCP/API/CLI/delegare/transfer):
+    cine nu e owner nu poate porni un agent peste nivelul lui de încredere și
+    nu poate acorda `deplin` (care sare peste contract+mod) — `deplin` îl acordă
+    doar owner-ul, prin CLI/UI/API. Întoarce încrederea efectivă cerută."""
+    if mod_permisiune not in MODURI_PERMISIUNE:
+        raise core.CanalError(f"mod de permisiune invalid ({' | '.join(MODURI_PERMISIUNE)})")
+    cerut = (incredere or gandire.INCREDERE_IMPLICITA.get(tip, "comentariu")).strip().lower()
+    if cerut not in gandire.NIVELURI_INCREDERE:
+        raise core.CanalError(f"nivel de încredere invalid ({' | '.join(gandire.NIVELURI_INCREDERE)})")
+    if de == "owner":
+        return cerut
+    if mod_permisiune == "deplin":
+        raise core.CanalError(
+            "nu poți porni un agent cu mod de permisiune «deplin» — «deplin» sare peste "
+            "contract+mod și îl acordă doar owner-ul (CLI/UI/API), nu prin delegare/MCP")
+    if not gandire.trust_allows(c, sid, de, cerut):
+        contract = gandire.get_contract(c, sid, de)
+        raise core.CanalError(
+            f"nu poți porni un agent cu încredere «{cerut}» peste nivelul tău "
+            f"(«{contract['incredere'] if contract else '?'}») — permisiunile nu se ridică prin ACP")
+    return cerut
+
+
+def verifica_control(c, sid, de, handle):
+    """Proprietatea la controlul unui agent ACP: owner-ul (CLI/UI/API) sau cel
+    care l-a pornit (`pornit_de`), sau perechea de verificare din contractul
+    agentului (drept explicit). Alt participant nu-i dă prompt/config/mod/
+    sesiune/oprire agentului altuia."""
+    if de == "owner":
+        return get_agent(c, sid, handle)
+    agent = get_agent(c, sid, handle)
+    if not agent:
+        raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
+    pereche = (agent.get("contract") or {}).get("pereche") or ""
+    if agent.get("pornit_de") != de and pereche != de:
+        raise core.CanalError(
+            f"agentul ACP «{handle}» a fost pornit de «{agent.get('pornit_de') or '?'}» — "
+            "îl controlează doar cel care l-a pornit (sau perechea de verificare din "
+            "contract); owner-ul controlează prin CLI/UI/API")
+    return agent
 
 
 # ───────────────────────── client ACP (stdio, NDJSON) ─────────────────────────
@@ -473,6 +525,7 @@ class AcpClient:
         self.title = ""
         self._next_id = 0
         self._pending = {}
+        self._prompt_lock = threading.Lock()  # un singur prompt activ: fără suprapuneri
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._reader = None
@@ -828,8 +881,24 @@ class AcpClient:
         if not self.session_id:
             raise AcpError("nicio sesiune ACP activă — deschide una (noua/incarca/reia) înainte de prompt")
         validate_content_blocks(blocuri, self.agent_capabilities)
-        result = self.request("session/prompt", {
-            "sessionId": self.session_id, "prompt": blocuri}, timeout=timeout)
+        if not self._prompt_lock.acquire(blocking=False):
+            raise AcpError("un prompt e deja activ pe această sesiune ACP — "
+                           "așteaptă-l sau anulează-l înainte de altul (fără suprapunere)")
+        try:
+            result = self.request("session/prompt", {
+                "sessionId": self.session_id, "prompt": blocuri}, timeout=timeout)
+        except AcpError as e:
+            if "timeout la session/prompt" in str(e):
+                # anulare reală, nu doar abandonarea așteptării: agentul primește
+                # session/cancel, ca să nu continue turul în fundal
+                try:
+                    self.cancel()
+                except Exception:  # noqa: BLE001
+                    pass
+                raise AcpError(f"{e}; am trimis session/cancel agentului") from e
+            raise
+        finally:
+            self._prompt_lock.release()
         return result.get("stopReason") or "end_turn"
 
     def prompt(self, text, timeout=None):
@@ -1154,27 +1223,89 @@ def probe_preset(c, preset="claude", comanda=None, cwd=None, timeout=30):
                                  (cheie,)).fetchone())
 
 
+# statusuri în care supervizorul e viu (sau pe cale să fie): repornirea ar dubla supervizorul
+STATUSURI_VII = ("activ", "pornire", "autentificare_necesara")
+
+
+def _agent_ruleaza(agent):
+    return bool(agent and agent["status"] in STATUSURI_VII and _pid_alive(agent["pid"]))
+
+
+def _snapshot_rand(c, tabel, unde, params):
+    r = c.execute(f"SELECT * FROM {tabel} WHERE {unde}", params).fetchone()
+    return {k: r[k] for k in r.keys()} if r is not None else None
+
+
+def _restaureaza_rand(c, tabel, chei, snapshot):
+    """Compensare: aduce rândul la starea dinainte de pornirea eșuată (sau îl șterge)."""
+    unde = " AND ".join(f"{k}=?" for k in chei)
+    c.execute(f"DELETE FROM {tabel} WHERE {unde}", tuple(chei.values()))
+    if snapshot:
+        coloane = list(snapshot)
+        c.execute(f"INSERT INTO {tabel}({','.join(coloane)}) VALUES({','.join('?' * len(coloane))})",
+                  tuple(snapshot[k] for k in coloane))
+
+
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor", rol=None,
                 mod=None, incredere=None, sarcina="", cwd=None, timeout_permisiune=120,
                 spawn=True, buget="", model=None, config=None, mod_acp=None, mod_permisiune="auto"):
     """Adaugă un agent prin ACP: contract de intrare + rol + mod + supervizor detașat.
     Agentul primește invitația tipizată ca prim prompt și serverul MCP al canalului.
     model/config/mod_acp se aplică după deschiderea sesiunii ACP, doar dacă agentul
-    anunță opțiunea/modul (altfel avertisment vizibil, agentul rămâne pornit)."""
+    anunță opțiunea/modul (altfel avertisment vizibil, agentul rămâne pornit).
+
+    Atomicitate (review 5a1acfb9): TOATE validările (rol/mod/tip/încredere/mod de
+    permisiune/binar/cwd/config/timeout, garda anti-escaladare, «rulează deja»
+    inclusiv `autentificare_necesara`) se fac ÎNAINTE de orice scriere; pornirea
+    e serializată cu flock per (sesiune, handle) contra pornirilor concurente;
+    dacă spawn-ul supervizorului eșuează, compensăm: contract/participant/rol/
+    mod/rândul agentului revin la starea de dinainte — fără rând `pornire` orfan."""
     ensure_schema(c)
+    handle = core.check_handle(handle)
+    # lock per agent: două porniri concurente ale aceluiași handle se serializează,
+    # a doua vede supervizorul viu și e refuzată (nu pornește al doilea supervizor)
+    os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
+    lock_f = open(os.path.join(core.DATA, "locks", f"acp-start-{sid}-{handle}.lock"), "w")
+    try:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        return _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod,
+                                   incredere, sarcina, cwd, timeout_permisiune, spawn,
+                                   buget, model, config, mod_acp, mod_permisiune)
+    finally:
+        lock_f.close()
+
+
+def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incredere,
+                        sarcina, cwd, timeout_permisiune, spawn, buget, model, config,
+                        mod_acp, mod_permisiune):
+    # ── validări complete, înainte de orice scriere ──
     if mod_permisiune not in MODURI_PERMISIUNE:
         raise core.CanalError(f"mod de permisiune invalid ({' | '.join(MODURI_PERMISIUNE)})")
     de = gandire._actor(c, sid, de)
-    handle = core.check_handle(handle)
     if handle == "owner":
         raise core.CanalError("«owner» nu se pornește prin ACP — owner-ul e omul")
+    tip = (tip or "").strip().lower()
+    if tip not in gandire.TIPURI_INVITATIE:
+        raise core.CanalError(f"tip invitație invalid: {tip!r} ({' | '.join(gandire.TIPURI_INVITATIE)})")
+    rol = gandire.norm_rol(rol) if rol else None
+    mod = gandire.norm_mod(mod) if mod else None
+    verifica_pornire(c, sid, de, tip, incredere, mod_permisiune)  # anti-escaladare
+    if config is not None and not isinstance(config, dict):
+        raise core.CanalError("config trebuie să fie un obiect JSON {config_id: valoare}")
+    try:
+        timeout_permisiune = int(timeout_permisiune)
+    except (TypeError, ValueError):
+        raise core.CanalError("timeout_permisiune trebuie să fie un număr de secunde")
+    if timeout_permisiune <= 0:
+        raise core.CanalError("timeout_permisiune trebuie să fie pozitiv")
     existent = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
                          (sid, handle)).fetchone()
     if existent and existent["status"] == "eliminat":
         raise core.CanalError(f"handle-ul «{handle}» a fost eliminat din sesiune — reactivarea o face owner-ul")
     curent = get_agent(c, sid, handle)
-    if curent and curent["status"] in ("activ", "pornire") and _pid_alive(curent["pid"]):
-        raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}) — oprește-l întâi")
+    if _agent_ruleaza(curent):
+        raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}, "
+                              f"status {curent['status']}) — oprește-l întâi")
     preset = canonical_preset(preset)
     cmd = preset_command(preset, comanda)
     # binarul se verifică înainte de a scrie contractul: eroare clară, fără stare pe jumătate
@@ -1184,6 +1315,26 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor
     cwd = os.path.abspath(cwd or (sesiune["project_dir"] if "project_dir" in sesiune.keys() and sesiune["project_dir"] else core.ROOT))
     if not os.path.isdir(cwd):
         raise core.CanalError(f"cwd inexistent pentru agentul ACP: {cwd}")
+    log_path = os.path.join(core.DATA, f"acp-{sid}-{handle}.log")
+    if spawn:
+        # jurnalul și scriptul supervizorului se verifică tot înainte de scrieri
+        if not os.path.isfile(os.path.join(HERE, "canal_acp.py")):
+            raise AcpError("supervizorul ACP (lib/canal_acp.py) lipsește — nucleu incomplet")
+        os.makedirs(core.DATA, exist_ok=True)
+        with open(log_path, "ab"):
+            pass
+    # ── snapshot pentru compensare dacă spawn-ul eșuează ──
+    snap_agent = _snapshot_rand(c, "acp_agents", "session=? AND handle=?", (sid, handle))
+    snap_contract = _snapshot_rand(c, "agent_contracts", "session=? AND handle=?", (sid, handle))
+    snap_participant = _snapshot_rand(c, "participants", "session=? AND handle=?", (sid, handle))
+    snap_roluri = [dict(r) for r in c.execute(
+        "SELECT * FROM role_assignments WHERE session=? AND handle=?", (sid, handle))]
+    mod_vechi = gandire.get_mode(c, sid)
+    max_mesaj = c.execute("SELECT COALESCE(MAX(pk),0) FROM messages WHERE session=?",
+                          (sid,)).fetchone()[0]
+    max_istoric_mod = c.execute("SELECT COALESCE(MAX(id),0) FROM mode_history WHERE session=?",
+                                (sid,)).fetchone()[0]
+    # ── scrierile ──
     contract = gandire.set_contract(c, sid, de, handle, tip, incredere=incredere,
                                     buget=buget or "",
                                     limite=f"agent ACP ({preset}); permisiunile trec prin politicile canalului")
@@ -1200,25 +1351,41 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor
                  ON CONFLICT(session,handle) DO UPDATE SET preset=excluded.preset, comanda=excluded.comanda,
                  cwd=excluded.cwd, status='pornire', tip=excluded.tip, rol=excluded.rol, mod=excluded.mod,
                  sarcina=excluded.sarcina, pornit_de=excluded.pornit_de,
-                 timeout_permisiune=excluded.timeout_permisiune, detalii='',
+                 timeout_permisiune=excluded.timeout_permisiune, detalii='', pid=NULL,
                  config_dorita_json=excluded.config_dorita_json, buget_prag_atins=0,
                  buget_avertisment='', mod_permisiune=excluded.mod_permisiune,
                  actualizat=excluded.actualizat""",
               (sid, handle, preset if not comanda else "custom", json.dumps(cmd), cwd, tip,
                rol or "", mod or gandire.get_mode(c, sid), sarcina or "", de,
-               int(timeout_permisiune), core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
+               timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
                mod_permisiune))
     core.bump(c)
     if spawn:
         env = dict(os.environ, CANAL_DATA=core.DATA, CANAL_DB=_db_path(c))
-        log_path = os.path.join(core.DATA, f"acp-{sid}-{handle}.log")
-        os.makedirs(core.DATA, exist_ok=True)
-        with open(log_path, "ab") as log:
-            proc = subprocess.Popen(
-                [sys.executable, os.path.join(HERE, "canal_acp.py"), "serve",
-                 "--sesiune", sid, "--handle", handle],
-                env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                start_new_session=True)
+        try:
+            with open(log_path, "ab") as log:
+                proc = subprocess.Popen(
+                    [sys.executable, os.path.join(HERE, "canal_acp.py"), "serve",
+                     "--sesiune", sid, "--handle", handle],
+                    env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                    start_new_session=True)
+        except OSError as e:
+            # compensare completă: nimic din pornirea eșuată nu rămâne în urmă
+            _restaureaza_rand(c, "acp_agents", {"session": sid, "handle": handle}, snap_agent)
+            _restaureaza_rand(c, "agent_contracts", {"session": sid, "handle": handle}, snap_contract)
+            _restaureaza_rand(c, "participants", {"session": sid, "handle": handle}, snap_participant)
+            c.execute("DELETE FROM role_assignments WHERE session=? AND handle=?", (sid, handle))
+            for r in snap_roluri:
+                coloane = list(r)
+                c.execute(f"INSERT INTO role_assignments({','.join(coloane)}) "
+                          f"VALUES({','.join('?' * len(coloane))})",
+                          tuple(r[k] for k in coloane))
+            c.execute("UPDATE sessions SET mode=? WHERE id=?", (mod_vechi, sid))
+            c.execute("DELETE FROM mode_history WHERE session=? AND id>?", (sid, max_istoric_mod))
+            c.execute("DELETE FROM messages WHERE session=? AND pk>?", (sid, max_mesaj))
+            core.bump(c)
+            raise AcpError(f"supervizorul ACP pentru «{handle}» nu a pornit ({e}) — "
+                           "pornirea a fost anulată complet, fără stare pe jumătate") from e
         _set_status(c, sid, handle, "pornire", pid=proc.pid)
     return {**get_agent(c, sid, handle), "contract": contract}
 
@@ -1467,7 +1634,10 @@ class TerminalManager:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError, OSError):
                     proc.kill()
-                proc.wait(timeout=3)
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass  # procesul e în D-state/zombie: nu blocăm supervizorul pe el
 
     def create(self, params):
         sup = self.sup
@@ -1477,6 +1647,23 @@ class TerminalManager:
             raise AcpError("terminal/create fără command")
         cwd = sup._cale_in_workspace(params.get("cwd") or sup.cwd)
         linie = " ".join([comanda] + args)
+        # validarea env/freeze/limită ÎNAINTE de politici și de aprobarea owner-ului:
+        # owner-ul nu aprobă o cerere care oricum ar fi respinsă după
+        inghetat = core.get_freeze(sup.db())
+        if inghetat:
+            raise AcpError(f"build-urile sunt înghețate: {inghetat}")
+        env = dict(os.environ)
+        for pereche in params.get("env") or []:
+            nume = (pereche or {}).get("name") or ""
+            if nume in _ENV_INTERZISE or nume.startswith(("LD_", "DYLD_")):
+                raise AcpError(f"variabila de mediu «{nume}» nu se injectează în terminalul canalului")
+            if nume:
+                env[nume] = str(pereche.get("value") or "")
+        try:
+            limita = int(params.get("outputByteLimit") or 1_000_000)
+        except (TypeError, ValueError):
+            raise AcpError("outputByteLimit trebuie să fie un număr de octeți")
+        limita = max(1024, min(limita, 4_000_000))
         # politici: aceeași evaluare ca la o unealtă execute + modul fără cod refuză shell-ul
         decizie, motiv = evaluate_permission(sup.db(), sup.sid, sup.handle, {"toolCall": {
             "kind": "execute", "title": linie, "locations": [{"path": cwd}],
@@ -1489,23 +1676,25 @@ class TerminalManager:
             raise AcpError(f"terminal refuzat de politicile canalului: {motiv}")
         if decizie == "ask" and not sup._asteapta_owner(f"terminal: {linie}", motiv):
             raise AcpError("terminal refuzat de owner (sau expirat fără decizie)")
-        inghetat = core.get_freeze(sup.db())
-        if inghetat:
-            raise AcpError(f"build-urile sunt înghețate: {inghetat}")
-        env = dict(os.environ)
-        for pereche in params.get("env") or []:
-            nume = (pereche or {}).get("name") or ""
-            if nume in _ENV_INTERZISE or nume.startswith(("LD_", "DYLD_")):
-                raise AcpError(f"variabila de mediu «{nume}» nu se injectează în terminalul canalului")
-            if nume:
-                env[nume] = str(pereche.get("value") or "")
-        limita = params.get("outputByteLimit")
-        limita = int(limita) if limita else 1_000_000
-        limita = max(1024, min(limita, 4_000_000))
-        # poarta serială: un singur terminal gestionat odată, ca `canal serial`
+        # poarta serială: un singur terminal gestionat odată, ca `canal serial`,
+        # dar cu timeout — nu blocăm supervizorul la nesfârșit pe alt terminal
         os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
         lock_f = open(os.path.join(core.DATA, "locks", "acp-terminal.lock"), "w")
-        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        try:
+            timeout_lock = float(os.environ.get("CANAL_TERMINAL_LOCK_TIMEOUT", "30"))
+        except ValueError:
+            timeout_lock = 30.0
+        termen = time.time() + max(0.0, timeout_lock)
+        while True:
+            try:
+                fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= termen:
+                    lock_f.close()
+                    raise AcpError(f"poarta serială a terminalului e ocupată de alt terminal "
+                                   f"(timeout {timeout_lock:g}s) — reîncearcă după ce se termină")
+                time.sleep(0.1)
         tid = "term-" + uuid.uuid4().hex[:12]
         t0 = time.time()
         try:
@@ -1522,11 +1711,13 @@ class TerminalManager:
         except Exception:  # noqa: BLE001 — jurnalul nu blochează rularea deja pornită
             pk = None
         t = {"id": tid, "proc": proc, "lock_f": lock_f, "pk": pk, "t0": t0,
-             "buffer": bytearray(), "truncated": False, "limita": limita,
+             "buffer": bytearray(), "buffer_lock": threading.Lock(),
+             "truncated": False, "limita": limita,
              "exit_code": None, "semnal": None}
 
         def output_text():
-            return bytes(t["buffer"]).decode("utf-8", errors="replace")
+            with t["buffer_lock"]:
+                return bytes(t["buffer"]).decode("utf-8", errors="replace")
 
         def exit_status():
             if proc.poll() is None:
@@ -1552,14 +1743,15 @@ class TerminalManager:
                 bucata = t["proc"].stdout.read(65536)
                 if not bucata:
                     break
-                t["buffer"].extend(bucata)
-                if len(t["buffer"]) > t["limita"]:
-                    # trunchiere de la început, la graniță de caracter (spec)
-                    exces = len(t["buffer"]) - t["limita"]
-                    del t["buffer"][:exces]
-                    while t["buffer"] and (t["buffer"][0] & 0xC0) == 0x80:
-                        del t["buffer"][0]
-                    t["truncated"] = True
+                with t["buffer_lock"]:  # citit/scris din fire diferite (output vs reader)
+                    t["buffer"].extend(bucata)
+                    if len(t["buffer"]) > t["limita"]:
+                        # trunchiere de la început, la graniță de caracter (spec)
+                        exces = len(t["buffer"]) - t["limita"]
+                        del t["buffer"][:exces]
+                        while t["buffer"] and (t["buffer"][0] & 0xC0) == 0x80:
+                            del t["buffer"][0]
+                        t["truncated"] = True
         except (ValueError, OSError):
             pass
 
@@ -1675,8 +1867,9 @@ def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
     if sarcina_extra:
         context += f"\n\n### Sarcina suplimentară\n{sarcina_extra}"
     tinta = get_agent(c, sid, la)
-    if tinta and tinta["status"] in ("activ", "pornire", "autentificare_necesara") \
-            and tinta.get("supervizor_viu"):
+    if _agent_ruleaza(tinta):
+        # prompt pe agentul altuia = control: doar proprietarul/perechea/owner-ul
+        verifica_control(c, sid, de, la)
         rezultat = prompt_agent(c, sid, de, la, text=context)
         mod_transfer = "prompt"
     else:
@@ -1750,16 +1943,31 @@ def delegate_task(c, sid, de, tip_sarcina, sarcina, handle=None, tip="executor")
             "cu `canal acp rutare seteaza`)")
     handle = handle or f"{regula['preset']}-{regula['tip_sarcina']}"
     existent = get_agent(c, sid, handle)
-    if existent and existent["status"] in ("activ", "pornire") and existent.get("supervizor_viu"):
+    if _agent_ruleaza(existent):
+        verifica_control(c, sid, de, handle)  # prompt = control, ca la transfer
         rezultat = prompt_agent(c, sid, de, handle, text=sarcina)
         return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
                 "mod": "prompt", "regula": regula, "rezultat": rezultat}
+    # încrederea și modul de permisiune sunt cele din REGULA de rutare (setată de
+    # owner), nu cele cerute de apelant; garda anti-escaladare le verifică pe acelea
+    verifica_pornire(c, sid, de, tip, regula["incredere"] or None,
+                     regula["mod_permisiune"] or "auto")
     comanda = regula["comanda"] or None
-    rezultat = start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
-                           tip=tip, rol=regula["rol"] or None,
-                           incredere=regula["incredere"] or None, sarcina=sarcina,
-                           buget=regula["buget"] or "", model=regula["model"] or None,
-                           mod_permisiune=regula["mod_permisiune"] or "auto")
+    try:
+        rezultat = start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
+                               tip=tip, rol=regula["rol"] or None,
+                               incredere=regula["incredere"] or None, sarcina=sarcina,
+                               buget=regula["buget"] or "", model=regula["model"] or None,
+                               mod_permisiune=regula["mod_permisiune"] or "auto")
+    except core.CanalError as e:
+        # cursă între delegări concurente: altcineva l-a pornit între timp —
+        # delegăm prin prompt, nu dublăm supervizorul și nu eșuăm degeaba
+        if "rulează deja" not in str(e):
+            raise
+        verifica_control(c, sid, de, handle)
+        rezultat = prompt_agent(c, sid, de, handle, text=sarcina)
+        return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
+                "mod": "prompt", "regula": regula, "rezultat": rezultat}
     return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
             "mod": "invitare", "regula": regula, "rezultat": rezultat}
 
@@ -1817,6 +2025,7 @@ class Supervisor:
         self._tool_vazute = set()
         self._elicitari_deschise = {}  # request_id JSON-RPC -> id elicitation în bază
         self._prompt_activ = threading.Event()
+        self._prompt_lock = threading.Lock()
         self._stop = threading.Event()
 
     def db(self):
@@ -2024,12 +2233,27 @@ class Supervisor:
                date={"kind": tc["kind"], "categorie": tc["categorie"],
                      "ireversibil": tc["ireversibil"], "cai": tc["cai"]})
         if decizie == "allow":
-            return choose_option(params.get("options"), True)
+            return self._alege_allow(params, tc)
         if decizie == "reject":
             self._post(f"⛔ ACP `{self.handle}`: refuzat automat — {motiv}.")
             return choose_option(params.get("options"), False)
         aprobat = self._asteapta_owner(tc["titlu"], motiv)
-        return choose_option(params.get("options"), aprobat)
+        if aprobat:
+            return self._alege_allow(params, tc)
+        return choose_option(params.get("options"), False)
+
+    def _alege_allow(self, params, tc):
+        """Aprobare = doar allow_once. Dacă agentul oferă doar allow_always, NU
+        aprobăm (o aprobare per operație nu devine acord pentru toată sesiunea)
+        și spunem clar în canal de ce."""
+        outcome = choose_option(params.get("options"), True)
+        if outcome.get("outcome") == "cancelled" and _doar_allow_always(params.get("options")):
+            self._post(f"⛔ ACP `{self.handle}`: «{tc['titlu']}» nu a fost aprobat — agentul "
+                       "oferă doar `allow_always`, iar canalul aprobă doar `allow_once` "
+                       "(per operație, niciodată pentru restul sesiunii).")
+            _event(self.db(), self.sid, self.handle, "permisiune",
+                   f"{tc['titlu']}: neaprobat — doar allow_always oferit")
+        return outcome
 
     # — elicitation: formular/URL către owner, răspuns întors agentului —
     def _on_elicitation(self, params, request_id):
@@ -2109,21 +2333,66 @@ class Supervisor:
                 core.bump(self.db())
 
     # — fs/* cu aceleași gărzi —
+    # fișiere sensibile: citirea lor cere mod `deplin` acordat de owner; un agent
+    # plan/auto/intreaba (chiar cu încredere mare) nu citește secrete din workspace
+    _FS_SENSIBIL_BAZA = {".env", ".netrc", ".npmrc", "credentials", "credentials.json",
+                         ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+    _FS_SENSIBIL_EXT = (".pem", ".key", ".p12", ".pfx", ".keystore")
+    _FS_SENSIBIL_DIR = {".ssh", ".aws", ".gnupg", ".azure", ".kube"}
+    FS_READ_MAX = 1_000_000  # octeți întorși per citire; cere line/limit pentru fișiere mari
+
     def _cale_in_workspace(self, path):
-        ap = os.path.normpath(path if os.path.isabs(path) else os.path.join(self.cwd, path))
-        radacina = os.path.normpath(self.cwd)
+        # realpath pe ambele părți: un symlink din workspace spre exterior NU trece
+        # garda (nici la citire/scriere, nici ca cwd de terminal)
+        brut = path if os.path.isabs(path or "") else os.path.join(self.cwd, path or "")
+        ap = os.path.realpath(brut)
+        radacina = os.path.realpath(self.cwd)
         if ap != radacina and not ap.startswith(radacina + os.sep):
             raise AcpError(f"cale în afara workspace-ului agentului: {path}")
         return ap
 
+    def _fs_sensibil(self, ap):
+        baza = os.path.basename(ap).lower()
+        parti = {p.lower() for p in ap.split(os.sep)}
+        return (baza in self._FS_SENSIBIL_BAZA or baza.startswith(".env.")
+                or baza.endswith(self._FS_SENSIBIL_EXT)
+                or "secret" in baza or bool(parti & self._FS_SENSIBIL_DIR))
+
     def _fs_read(self, params):
         ap = self._cale_in_workspace(params.get("path") or "")
+        rel = os.path.relpath(ap, os.path.realpath(self.cwd))
+        # aceeași evaluare ca o unealtă read: contract + mod de permisiune
+        decizie, motiv = evaluate_permission(self.db(), self.sid, self.handle,
+                                             {"toolCall": {"kind": "read",
+                                                           "title": f"citește {rel}",
+                                                           "locations": [{"path": ap}]}})
+        if decizie != "allow":
+            raise AcpError(f"citire refuzată de politicile canalului: {motiv}")
+        if self._fs_sensibil(ap) and \
+                mod_permisiune_agent(self.db(), self.sid, self.handle) != "deplin":
+            raise AcpError(f"fișierul «{rel}» e sensibil (secrete/credențiale) — citirea lui "
+                           "cere mod de permisiune «deplin» acordat de owner")
+        try:
+            start = int(params.get("line") or 1)
+            limit = int(params["limit"]) if params.get("limit") is not None else None
+        except (TypeError, ValueError):
+            raise AcpError("line/limit trebuie să fie numere întregi")
+        if start < 1 or (limit is not None and limit < 0):
+            raise AcpError("line e 1-based și limit nu poate fi negativ")
+        bucati, total = [], 0
         with open(ap, encoding="utf-8") as f:
-            linii = f.readlines()
-        start = int(params.get("line") or 1)
-        limit = params.get("limit")
-        bucata = linii[start - 1: start - 1 + int(limit)] if limit else linii[start - 1:]
-        return "".join(bucata)
+            for i, linie in enumerate(f, start=1):
+                if i < start:
+                    continue
+                if limit is not None and len(bucati) >= limit:
+                    break
+                total += len(linie.encode("utf-8"))
+                if total > self.FS_READ_MAX:
+                    raise AcpError(f"fișierul «{rel}» depășește limita de citire "
+                                   f"({self.FS_READ_MAX} octeți per citire) — cere o felie "
+                                   "cu line/limit")
+                bucati.append(linie)
+        return "".join(bucati)
 
     def _fs_write(self, params):
         ap = self._cale_in_workspace(params.get("path") or "")
@@ -2140,6 +2409,19 @@ class Supervisor:
 
     # — prompturi —
     def _ruleaza_prompt(self, blocuri, eticheta="prompt"):
+        # fără suprapunere: al doilea prompt nu resetează textul celui activ
+        lock = getattr(self, "_prompt_lock", None)
+        if lock is None:
+            lock = self._prompt_lock = threading.Lock()
+        if not lock.acquire(blocking=False):
+            raise AcpError("un prompt e deja activ pentru acest agent — "
+                           "așteaptă încheierea lui sau anulează-l (fără suprapunere)")
+        try:
+            return self._ruleaza_prompt_locked(blocuri, eticheta)
+        finally:
+            lock.release()
+
+    def _ruleaza_prompt_locked(self, blocuri, eticheta="prompt"):
         self._text_curent = []
         self._ganduri = []
         self._prompt_activ.set()

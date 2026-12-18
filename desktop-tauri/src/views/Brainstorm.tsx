@@ -1,183 +1,256 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { Avatar, Badge, Bar, Empty, Field, SectionTitle } from "../components/ui";
 import { PHASES_BRAINSTORM } from "../api/types";
+import { Avatar, colorOf, mdClick } from "../components/ui";
+import { md, rel } from "../lib/md";
 
-const PHASE_LABEL: Record<string, string> = {
-  incadrare: "Încadrare", generare: "Generare (oarbă)", cartografiere: "Cartografiere",
-  atac: "Atac", polenizare: "Polenizare", sinteza: "Sinteză", decizie: "Decizie", inchis: "Închis",
-};
-const ITEM_LABEL: Record<string, string> = {
-  propunere: "propunere", contraargument: "contraargument", steelman: "steelman",
-  hibrid: "hibrid", sinteza: "sinteză", raport_minoritar: "raport minoritar",
-  experiment: "experiment", premortem: "premortem", pozitie_schimbata: "poziție schimbată",
+/* 🧠 Brainstorming — faze stricte (încadrare → generare → cartografiere → atac →
+   polenizare → sinteză → decizie → închis), rundă oarbă cu propuneri sigilate până la
+   dezvăluirea simultană, contraargumente/steelman/hibrizi, raport minoritar,
+   experiment/premortem/poziție schimbată, predicții + calibrare (Brier). */
+
+const TYPE_LABEL: Record<string, string> = {
+  propunere: "💡 propunere", contraargument: "⚔ contraargument", steelman: "🛡 steelman",
+  hibrid: "🧬 hibrid", sinteza: "🧩 sinteză", raport_minoritar: "🗣 raport minoritar",
+  experiment: "🧪 experiment", premortem: "⚰ premortem", pozitie_schimbata: "🔄 poziție schimbată",
 };
 
-/** Brainstorming pe faze: rundă oarbă sigilată, cartografiere, atacuri, minoritate, calibrare. */
-export function BrainstormView({ snap, api, sid, act }: ViewProps) {
-  const b = snap.brainstorm;
-  const [type, setType] = React.useState("contraargument");
-  const [text, setText] = React.useState("");
-  const [target, setTarget] = React.useState<number | undefined>(undefined);
+export function BrainstormView({ ctx }: { ctx: ViewProps }) {
+  const { snap, sid } = ctx;
+  const bs = snap.brainstorm;
+  const [title, setTitle] = React.useState("");
+  const [problem, setProblem] = React.useState("");
+  const [constraints, setConstraints] = React.useState("");
+  const [criteria, setCriteria] = React.useState("");
+  const [itemType, setItemType] = React.useState("propunere");
+  const [itemText, setItemText] = React.useState("");
+  const [itemTarget, setItemTarget] = React.useState("");
+  const [evidence, setEvidence] = React.useState("");
+  const [decision, setDecision] = React.useState("");
   const [predText, setPredText] = React.useState("");
-  const [predProb, setPredProb] = React.useState(70);
+  const [predProb, setPredProb] = React.useState("70");
   const [predDue, setPredDue] = React.useState("");
 
-  if (!b) {
+  if (!bs) {
     return (
-      <div>
-        <h2 className="view-title">Brainstorming</h2>
-        <Empty>Niciun brainstorming activ în sesiunea asta. Se deschide din canal/CLI
-          (<span className="mono">canal brainstorm deschide</span>) sau de un agent cu rol de moderator.</Empty>
+      <div className="card">
+        <h3><span>🧠 Brainstorming nou</span></h3>
+        <p style={{ fontSize: 14, color: "var(--dim)", marginTop: 0 }}>
+          Dezacord structurat, nu consens rapid: rundă oarbă cu propuneri sigilate, cartografiere pe familii,
+          atac cu contraargumente și steelman, raport minoritar păstrat în memorie.</p>
+        <div className="row"><input className="inp" placeholder="Titlu" style={{ flex: 1 }} value={title}
+          onChange={(e) => setTitle(e.target.value)} /></div>
+        <div className="row"><textarea rows={2} placeholder="Problema…" style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+          value={problem} onChange={(e) => setProblem(e.target.value)} /></div>
+        <div className="row">
+          <input className="inp" placeholder="Constrângeri" style={{ flex: 1 }} value={constraints} onChange={(e) => setConstraints(e.target.value)} />
+          <input className="inp" placeholder="Criterii de decizie" style={{ flex: 1 }} value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+        </div>
+        <div className="row">
+          <button className="btn pri" disabled={!title.trim()} onClick={() => ctx.act(
+            () => ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria),
+            "Brainstorming pornit — faza de încadrare.")}>🧠 Pornește brainstormingul</button>
+        </div>
+        {snap.brainstorms.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", textTransform: "uppercase" }}>Anterioare</div>
+            {snap.brainstorms.map((b) => (
+              <div key={b.id} className="item"><div className="itmain">
+                <div className="ithead"><b>{b.title}</b><span className="vb">{b.phase}</span><time>{rel(b.at)}</time></div>
+              </div></div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
-  const phaseIdx = PHASES_BRAINSTORM.indexOf(b.phase as typeof PHASES_BRAINSTORM[number]);
+
+  const phaseIdx = PHASES_BRAINSTORM.indexOf(bs.phase as never);
   const nextPhase = PHASES_BRAINSTORM[phaseIdx + 1];
-  const families = [...new Set(b.items.map((i) => i.family).filter(Boolean))] as string[];
-  const minority = b.items.filter((i) => i.type === "raport_minoritar");
-  const sealedCount = b.items.filter((i) => i.sealed).length;
+  const sealed = bs.items.filter((i) => i.sealed && !i.text);
+  const families = [...new Set(bs.items.map((i) => i.family).filter(Boolean))] as string[];
 
   return (
-    <div>
-      <h2 className="view-title">{b.title}</h2>
-      <p className="view-sub">{b.problem}</p>
-      <div className="row small dim">
-        <span><strong>Constrângeri:</strong> {b.constraints}</span>
-        <span><strong>Criterii:</strong> {b.criteria}</span>
-      </div>
-
-      <div className="phase-steps" role="list" aria-label="Fazele brainstormingului">
-        {PHASES_BRAINSTORM.map((p, i) => (
-          <div key={p} role="listitem" className={`phase-step ${i < phaseIdx ? "done" : i === phaseIdx ? "now" : ""}`}>
-            {i < phaseIdx ? "✓ " : ""}{PHASE_LABEL[p]}
-          </div>
-        ))}
-      </div>
-      <div className="row">
-        {b.phase === "generare" && (
-          <Badge tone="warn">rundă oarbă: {sealedCount} propuneri sigilate — se dezvăluie simultan la cartografiere</Badge>
-        )}
-        <span className="grow" />
-        {nextPhase && (
-          <button className="btn primary" onClick={() => void act(() => api.brainstormAdvance(sid, b.id, nextPhase),
-            `Faza → ${PHASE_LABEL[nextPhase]}`)}>
-            Avansează la {PHASE_LABEL[nextPhase]} →
-          </button>
-        )}
-      </div>
-
-      {families.length > 0 && (
-        <>
-          <SectionTitle>Cartografiere — familii de idei</SectionTitle>
-          <div className="grid grid-apps">
-            {families.map((f) => (
-              <div key={f} className="card">
-                <strong>{f}</strong>
-                <span className="faint small"> · {b.items.filter((i) => i.family === f).length} propuneri</span>
-                {b.items.filter((i) => i.family === f).map((i) => (
-                  <div key={i.id} className="small dim" style={{ marginTop: 4 }}>
-                    <strong>{i.author}:</strong> {i.sealed ? <span className="sealed">sigilat</span> : i.text}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      <SectionTitle>Dezbaterea</SectionTitle>
-      {b.items.map((i) => (
-        <div key={i.id} className={`bs-item bs-${i.type}`} style={i.target ? { marginLeft: 26 } : undefined}>
-          <div className="row">
-            <Avatar handle={i.author || "?"} size={20} />
-            <strong>{i.author || "anonim"}</strong>
-            <Badge tone={i.type === "raport_minoritar" ? "warn" : i.type === "contraargument" ? "bad" : "neutral"}>
-              {ITEM_LABEL[i.type] ?? i.type}
-            </Badge>
-            {i.family && <Badge>{i.family}</Badge>}
-            {i.target && <span className="faint small">→ #{i.target}</span>}
-            <span className="grow" /><span className="faint small">#{i.id}</span>
-          </div>
-          {i.sealed
-            ? <p className="sealed" style={{ margin: "6px 0 0" }}>🔒 Propunere sigilată (rundă oarbă) — textul se dezvăluie simultan pentru toți.</p>
-            : <p style={{ margin: "6px 0 0" }}>{i.text}</p>}
-          {i.convictionEvidence && !i.sealed && (
-            <div className="faint small" style={{ marginTop: 4 }}>Dovada convingerii: {i.convictionEvidence}</div>
+    <div onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
+      <div className="goalbox" style={{ display: "block" }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <b style={{ fontSize: 16 }}>🧠 {bs.title}</b>
+          {bs.anonymous && <span className="vb warn">anonim</span>}
+          {bs.threshold != null && <span className="vb">prag sigilare {bs.threshold}</span>}
+          {nextPhase && bs.phase !== "inchis" && (
+            <button className="btn sm pri" style={{ marginLeft: "auto" }}
+              title="Fazele se succed strict; trecerea din generare dezvăluie simultan propunerile sigilate"
+              onClick={() => ctx.act(() => ctx.api.brainstormAdvance(sid, bs.id, nextPhase),
+                `Fază → ${nextPhase}`)}>▶ Avansează la {nextPhase}</button>
           )}
         </div>
-      ))}
-      {minority.length > 0 && (
-        <p className="small" style={{ color: "var(--orange)" }}>
-          Raportul minoritar ({minority.length}) se păstrează la sinteză/decizie — nu se pierde în consens.
-        </p>
-      )}
-      {b.decision && <div className="card"><strong>Decizie:</strong> {b.decision}</div>}
-
-      <SectionTitle>Adaugă în dezbatere</SectionTitle>
-      <div className="card">
-        <div className="invite-form">
-          <Field label="Tip">
-            <select value={type} onChange={(e) => setType(e.target.value)}>
-              {Object.entries(ITEM_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </Field>
-          <Field label="Țintă (pentru atac/steelman)">
-            <select value={target ?? ""} onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : undefined)}>
-              <option value="">—</option>
-              {b.items.filter((i) => !i.sealed).map((i) => <option key={i.id} value={i.id}>#{i.id} {i.author}</option>)}
-            </select>
-          </Field>
-          <div className="wide">
-            <Field label={b.phase === "generare" && type === "propunere" ? "Text (se sigilează automat)" : "Text"}>
-              <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
-            </Field>
-          </div>
+        <div className="phase-steps">
+          {PHASES_BRAINSTORM.map((ph, i) => (
+            <React.Fragment key={ph}>
+              {i > 0 && <span className="phase-arr">→</span>}
+              <span className={`phase-step${i < phaseIdx ? " done" : i === phaseIdx ? " on" : ""}`}>{ph}</span>
+            </React.Fragment>
+          ))}
         </div>
-        <button className="btn primary" style={{ marginTop: 9 }} disabled={!text.trim()}
-          onClick={() => { void act(() => api.brainstormAddItem(sid, b.id, type, text, target), "Adăugat în dezbatere"); setText(""); }}>
-          Adaugă
-        </button>
+        {bs.problem && <div className="mdtext" dangerouslySetInnerHTML={{ __html: md(bs.problem, false, true) }} />}
+        {(bs.constraints || bs.criteria) && (
+          <div style={{ fontSize: 13.5, color: "var(--dim)", marginTop: 4 }}>
+            {bs.constraints && <>Constrângeri: {bs.constraints} </>}
+            {bs.criteria && <>· Criterii: {bs.criteria}</>}
+          </div>
+        )}
+        {bs.counter && (
+          <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 8 }}>
+            {Object.entries(bs.counter).map(([k, v]) => <span key={k} className="vb">{k}: {v}</span>)}
+          </div>
+        )}
+        {bs.decision && (
+          <div style={{ marginTop: 8, padding: "8px 11px", borderRadius: 9, background: "var(--ok-soft)", color: "var(--ok)", fontWeight: 600 }}>
+            ✔ Decizie: {bs.decision}</div>
+        )}
       </div>
 
-      <SectionTitle>Predicții și calibrare</SectionTitle>
-      <div className="grid grid-2">
-        <div className="card">
-          <strong>Predicții</strong>
-          {b.predictions.map((p) => (
-            <div key={p.id} className="row" style={{ marginTop: 7 }}>
-              <Avatar handle={p.author} size={18} />
-              <span className="grow">{p.text}<span className="faint small"> · {p.author} · termen {p.due}</span></span>
-              <Bar fraction={p.probability} tone="accent" />
-              <strong className="mono">{Math.round(p.probability * 100)}%</strong>
-              {p.outcome != null && <Badge tone={p.outcome ? "ok" : "bad"}>{p.outcome ? "adevărat" : "fals"}</Badge>}
+      {sealed.length > 0 && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <h3><span>🔒 Rundă oarbă — {sealed.length} propuneri sigilate</span>
+            <span className="vb warn">dezvăluire simultană la ieșirea din generare</span></h3>
+          {sealed.map((i) => (
+            <div key={i.id} className="sealed">
+              🔒 Propunere sigilată #{i.id}{bs.anonymous ? " (autor ascuns)" : ` · ${i.author}`}
+              {" "}— textul apare la dezvăluire, ca nimeni să nu ancoreze pe ceilalți.
             </div>
           ))}
-          <div className="invite-form" style={{ marginTop: 12 }}>
-            <div className="wide"><Field label="Predicție nouă">
-              <input type="text" value={predText} onChange={(e) => setPredText(e.target.value)} /></Field></div>
-            <Field label={`Probabilitate: ${predProb}%`}>
-              <input type="range" min={1} max={99} value={predProb} onChange={(e) => setPredProb(Number(e.target.value))} />
-            </Field>
-            <Field label="Termen"><input type="date" value={predDue} onChange={(e) => setPredDue(e.target.value)} /></Field>
+        </div>
+      )}
+
+      <div className="grid2">
+        <div className="card wide">
+          <h3><span>💡 Itemi ({bs.items.filter((i) => i.text).length})</span>
+            {families.length > 0 && <span className="vb">familii: {families.join(", ")}</span>}</h3>
+          {bs.items.filter((i) => i.text).map((i) => (
+            <div key={i.id} className="item">
+              <Avatar handle={i.author} color={colorOf(snap, i.author)} small />
+              <div className="itmain">
+                <div className="ithead">
+                  <b style={{ color: colorOf(snap, i.author) }}>{i.author}</b>
+                  <span className={`vb ${i.type === "raport_minoritar" ? "warn" : i.type === "contraargument" ? "bad" : ""}`}>
+                    {TYPE_LABEL[i.type] || i.type}</span>
+                  <span style={{ fontSize: 12, color: "var(--dim)" }}>#{i.id}</span>
+                  {i.target != null && <span className="vb">→ #{i.target}</span>}
+                  {i.parents?.length ? <span className="vb">părinți {i.parents.map((p) => "#" + p).join(" + ")}</span> : null}
+                  {i.family && <span className="vb">{i.family}</span>}
+                  <time>{rel(i.at)}</time>
+                </div>
+                <div className="ittxt mdtext" dangerouslySetInnerHTML={{ __html: md(i.text, false, true) }} />
+                {i.convictionEvidence && (
+                  <div style={{ fontSize: 13, color: "var(--dim)", marginTop: 3 }}>
+                    Dovadă care m-ar convinge: {i.convictionEvidence}</div>
+                )}
+              </div>
+            </div>
+          ))}
+          {!bs.items.some((i) => i.text) && (
+            <div style={{ color: "var(--dim)", fontSize: 14 }}>Niciun item dezvăluit încă.</div>
+          )}
+
+          {bs.phase !== "inchis" && (
+            <div style={{ marginTop: 12, borderTop: "1px dashed var(--line)", paddingTop: 10 }}>
+              <div className="row">
+                <select value={itemType} onChange={(e) => setItemType(e.target.value)}>
+                  {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                {["contraargument", "steelman"].includes(itemType) && (
+                  <input className="inp" placeholder="ținta #id" style={{ width: 110 }} value={itemTarget}
+                    onChange={(e) => setItemTarget(e.target.value)} />
+                )}
+              </div>
+              <div className="row">
+                <textarea rows={3} placeholder="Textul itemului…" style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+                  value={itemText} onChange={(e) => setItemText(e.target.value)} />
+              </div>
+              <div className="row">
+                <input className="inp" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)"
+                  style={{ flex: 1 }} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+                <button className="btn pri" disabled={!itemText.trim()} onClick={() => ctx.act(async () => {
+                  await ctx.api.brainstormAddItem(sid, bs.id, itemType, itemText.trim(),
+                    itemTarget ? +itemTarget.replace("#", "") : undefined, evidence || undefined);
+                  setItemText(""); setEvidence("");
+                }, "Item adăugat.")}>Adaugă</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h3><span>🎯 Predicții &amp; calibrare</span>
+            <span className="vb">{bs.predictions.length} deschise</span></h3>
+          {bs.predictions.map((p) => (
+            <div key={p.id} className="item">
+              <Avatar handle={p.author} color={colorOf(snap, p.author)} small />
+              <div className="itmain">
+                <div className="ithead"><b>{p.author}</b>
+                  <span className="vb warn">{Math.round(p.probability * 100)}%</span>
+                  <span style={{ fontSize: 12.5, color: "var(--dim)" }}>termen {p.due}</span></div>
+                <div className="ittxt">{p.text}</div>
+                <div className="itact">
+                  <button className="btn sm ok" onClick={() => ctx.act(
+                    () => ctx.api.scorePrediction(sid, p.id, true), "Punctată: s-a întâmplat ✓")}>✓ S-a întâmplat</button>
+                  <button className="btn sm bad" onClick={() => ctx.act(
+                    () => ctx.api.scorePrediction(sid, p.id, false), "Punctată: nu s-a întâmplat.")}>✗ Nu</button>
+                </div>
+              </div>
+            </div>
+          ))}
+          {!bs.predictions.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>Nicio predicție deschisă.</div>}
+          <div className="row" style={{ marginTop: 10 }}>
+            <input className="inp" placeholder="Predicție verificabilă…" style={{ flex: 1 }} value={predText}
+              onChange={(e) => setPredText(e.target.value)} />
           </div>
-          <button className="btn sm" style={{ marginTop: 8 }} disabled={!predText.trim() || !predDue}
-            onClick={() => { void act(() => api.addPrediction(sid, predText, predProb / 100, predDue), "Predicție înregistrată"); setPredText(""); }}>
-            Înregistrează predicția
-          </button>
+          <div className="row">
+            <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Probabilitate %</label>
+            <input className="inp" type="number" min={1} max={99} style={{ width: 80 }} value={predProb}
+              onChange={(e) => setPredProb(e.target.value)} />
+            <input className="inp" type="date" value={predDue} onChange={(e) => setPredDue(e.target.value)} />
+            <button className="btn sm pri" disabled={!predText.trim() || !predDue}
+              onClick={() => ctx.act(async () => {
+                await ctx.api.addPrediction(sid, predText.trim(), +predProb / 100, predDue);
+                setPredText("");
+              }, "Predicție înregistrată.")}>Adaugă</button>
+          </div>
+          {bs.calibration.length > 0 && (
+            <table className="mx" style={{ marginTop: 10 }}>
+              <thead><tr><th>Autor</th><th>Punctate</th><th>Brier ↓</th><th>Prob. medie</th><th>Frecvență reală</th></tr></thead>
+              <tbody>
+                {bs.calibration.map((c) => (
+                  <tr key={c.author}>
+                    <td style={{ color: colorOf(snap, c.author), fontWeight: 700 }}>{c.author}</td>
+                    <td>{c.scored}</td><td>{c.brier.toFixed(3)}</td>
+                    <td>{c.avgProb != null ? Math.round(c.avgProb * 100) + "%" : "—"}</td>
+                    <td>{c.realFreq != null ? Math.round(c.realFreq * 100) + "%" : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
-        <div className="card">
-          <strong>Calibrare (scor Brier — mai mic = mai bine calibrat)</strong>
-          {b.calibration.length === 0 && <p className="faint small">Nicio predicție punctată încă.</p>}
-          {b.calibration.slice().sort((x, y) => x.brier - y.brier).map((c) => (
-            <div key={c.author} className="row" style={{ marginTop: 7 }}>
-              <Avatar handle={c.author} size={18} /><span className="grow">{c.author}</span>
-              <Bar fraction={Math.min(1, c.brier * 2)} tone={c.brier < 0.15 ? "ok" : c.brier < 0.25 ? "warn" : "bad"} />
-              <strong className="mono">{c.brier.toFixed(2)}</strong>
-              <span className="faint small">({c.scored} punctate)</span>
+
+        {bs.phase !== "inchis" && (
+          <div className="card">
+            <h3><span>⚖ Decizia owner-ului</span></h3>
+            <p style={{ fontSize: 13.5, color: "var(--dim)", marginTop: 0 }}>
+              Decizia se scrie în memoria de proiect împreună cu rapoartele minoritare —
+              dezacordul nu se șterge, se păstrează cu dovada care l-ar răsturna.</p>
+            <div className="row">
+              <textarea rows={3} placeholder="Decizia + motivul…" style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+                value={decision} onChange={(e) => setDecision(e.target.value)} />
             </div>
-          ))}
-        </div>
+            <button className="btn proceed" disabled={!decision.trim()}
+              onClick={() => ctx.act(async () => {
+                await ctx.api.brainstormDecide(sid, bs.id, decision.trim());
+                setDecision("");
+              }, "Decizie înregistrată în memorie.")}>⚖ Decide și închide</button>
+          </div>
+        )}
       </div>
     </div>
   );

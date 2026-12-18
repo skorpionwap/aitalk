@@ -26,13 +26,31 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
-    "icon": ["icons/icon.png"],
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Canal Agenți — coordonare agenți AI prin ACP",
     "longDescription": "Aplicația nativă Canal Agenți: aplicații și modele ACP (Claude Code, Antigravity, OpenCode, ZCode, Codex, Gemini), invitare și gestionare agenți, canal viu, tablou, brainstorming, consum și bugete. Client al nucleului Python local pe 127.0.0.1:8766.",
     "linux": {
-      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "python3"] }
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "python3"
+        ]
+      }
+    },
+    "resources": {
+      "../lib/*.py": "lib/",
+      "../lib/ui/index.html": "lib/ui/index.html",
+      "../canal": "canal",
+      "../REGULI.md": "REGULI.md",
+      "../extensions/canal-consilier-chrome": "extensions/canal-consilier-chrome"
     }
   }
 }

@@ -289,7 +289,7 @@ class TestHardeningBatch(unittest.TestCase):
                 port = httpd.server_address[1]
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/skill",
-                    data=json.dumps({"name": "test-skill", "text": "# Skill\n"}).encode("utf-8"),
+                    data=json.dumps({"de": "owner", "name": "test-skill", "text": "# Skill\n"}).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                     method="POST",
                 )

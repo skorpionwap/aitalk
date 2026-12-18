@@ -591,8 +591,10 @@ class ApiLocal(Baza):
         cod, stare = self.cere("GET", f"{s}/brainstorming/{bid}", query={"pentru": "owner"})
         # sigilată pentru alții, vizibilă autorului
         self.assertIn("sigilat", stare["itemi"][0]["text"])
-        cod, stare_a = self.cere("GET", f"{s}/brainstorming/{bid}", query={"pentru": "A"})
-        self.assertEqual(stare_a["itemi"][0]["text"], "propunerea lui A")
+        # prin API nu te poți da drept autor ca să citești propunerea sigilată
+        with self.assertRaises(core.CanalError):
+            self.cere("GET", f"{s}/brainstorming/{bid}", query={"pentru": "A"})
+        stare_a = {"itemi": stare["itemi"]}
         for faza in ("cartografiere", "atac"):
             self.cere("POST", f"{s}/brainstorming/{bid}/faza", {"de": "owner", "la": faza})
         item = stare_a["itemi"][0]["id"]
@@ -774,15 +776,20 @@ class CliSiMcp(Baza):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_mcp_acp_extins(self):
-        self.porneste(handle="mcp2", tip="executor")
+        # pornit de A: controlul prin MCP e al proprietarului, nu al owner-ului
+        os.environ["FAKE_ACP_MODE"] = "normal"
+        self.addCleanup(os.environ.pop, "FAKE_ACP_MODE", None)
+        acp.start_agent(self.c, self.sid, "A", "mcp2",
+                        comanda=[sys.executable, self.fake], cwd=self.dir, tip="executor")
+        self.addCleanup(self._opreste, "mcp2")
         self.asteapta_mesaj("tur încheiat")
         r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "modele", "pe": "mcp2"})
         self.assertEqual([m["id"] for m in r["modele"]], ["model-a", "model-b"])
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "owner",
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A",
                                   "actiune": "config", "pe": "mcp2", "config_id": "model",
                                   "valoare": "model-b", "asteapta": 15})
         self.assertEqual(r["status"], "procesata")
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "owner",
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A",
                                   "actiune": "sesiune", "pe": "mcp2", "operatie": "lista",
                                   "asteapta": 15})
         self.assertEqual(len(r["rezultat"]["sesiuni"]), 1)

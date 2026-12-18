@@ -10,7 +10,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -80,15 +80,23 @@ fn is_canal_server() -> bool {
     head.starts_with("HTTP/1.") && head.contains("CanalAgenti")
 }
 
-fn find_server_script() -> Option<PathBuf> {
+/// Unde e nucleul Python: întâi în resursele împachetate (bundle.resources din
+/// tauri.conf.json — .deb/AppImage includ lib/*.py + lib/ui + canal + REGULI.md),
+/// apoi lângă executabil / CANAL_ROOT / arborele de dezvoltare.
+fn find_server_script(app: Option<&tauri::AppHandle>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        for anc in exe.ancestors().take(6) {
-            candidates.push(anc.join("lib/canal_server.py"));
+    if let Some(app) = app {
+        if let Ok(resource_dir) = app.path().resource_dir() {
+            candidates.push(resource_dir.join("lib/canal_server.py"));
         }
     }
     if let Ok(root) = std::env::var("CANAL_ROOT") {
         candidates.push(PathBuf::from(root).join("lib/canal_server.py"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().take(6) {
+            candidates.push(anc.join("lib/canal_server.py"));
+        }
     }
     #[cfg(debug_assertions)]
     {
@@ -101,24 +109,54 @@ fn find_server_script() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn start_core() -> Option<Child> {
-    if is_canal_server() {
-        return None; // nucleul rula deja — nu-l atingem, nu-l oprim la ieșire
+fn is_packaged(app: Option<&tauri::AppHandle>, script: &Path) -> bool {
+    // scriptul din resource_dir = instalare împachetată: datele (SQLite, loguri)
+    // merg în app_data_dir, nu lângă resurse (read-only în .deb)
+    match app.and_then(|a| a.path().resource_dir().ok()) {
+        Some(resource_dir) => script.starts_with(&resource_dir),
+        None => false,
     }
-    let script = find_server_script()?;
+}
+
+/// Pornește nucleul dacă nu rulează. Ok(Some) = pornit de noi, Ok(None) = rula
+/// deja (nu-l atingem), Err = nu am putut porni (mesaj pentru om, nu tăcere).
+fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
+    if is_canal_server() {
+        return Ok(None);
+    }
+    let script = find_server_script(app).ok_or_else(|| {
+        "nucleul Python (lib/canal_server.py) nu a fost găsit nici în resursele          aplicației, nici lângă executabil, nici în CANAL_ROOT"
+            .to_string()
+    })?;
     let mut cmd = Command::new("python3");
     cmd.arg(&script).arg("--port").arg("8766");
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     if let Some(root) = script.parent().and_then(|p| p.parent()) {
         cmd.current_dir(root);
     }
-    let spawned = cmd.spawn().ok();
+    if is_packaged(app, &script) {
+        if let Some(data_dir) = app.and_then(|a| a.path().app_data_dir().ok()) {
+            let canal_data = data_dir.join("data");
+            let _ = std::fs::create_dir_all(&canal_data);
+            cmd.env("CANAL_DATA", &canal_data);
+        }
+    }
+    let mut spawned = cmd
+        .spawn()
+        .map_err(|e| format!("nucleul Python nu a pornit ({}): {e}", script.display()))?;
     for _ in 0..30 {
         if is_canal_server() {
-            break;
+            return Ok(Some(spawned));
+        }
+        if let Ok(Some(status)) = spawned.try_wait() {
+            return Err(format!(
+                "nucleul Python s-a închis imediat ({status}) — verifică python3 și {}",
+                script.display()
+            ));
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    spawned
+    Err("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:8766 după ~4,5s".to_string())
 }
 
 #[derive(serde::Serialize)]
@@ -136,14 +174,31 @@ fn core_status(state: tauri::State<'_, ServerGuard>) -> CoreStatus {
     }
 }
 
-/// Repornește nucleul pornit de noi (dacă l-am pornit noi).
+/// Repornește nucleul. Niciodată no-op tăcut: dacă nucleul rulează dar nu a
+/// fost pornit de aplicație, întoarcem eroare vizibilă; dacă nu rulează, îl
+/// pornim cu adevărat; dacă pornirea eșuează, eroarea ajunge la interfață.
 #[tauri::command]
-fn restart_core(state: tauri::State<'_, ServerGuard>) -> CoreStatus {
-    state.stop();
-    if let Ok(mut guard) = state.0.lock() {
-        *guard = start_core();
+fn restart_core(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ServerGuard>,
+) -> Result<CoreStatus, String> {
+    if is_canal_server() && !state.ours_alive() {
+        return Err(
+            "nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
+             oprește-l din CLI (`./canal opreste`) sau din panoul web, apoi repornește-l"
+                .to_string(),
+        );
     }
-    core_status(state)
+    state.stop();
+    let started = start_core(Some(&app))?;
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = started;
+    }
+    let status = core_status(state);
+    if !status.responding {
+        return Err("nucleul nu răspunde după repornire (127.0.0.1:8766)".to_string());
+    }
+    Ok(status)
 }
 
 /// Notificare de sistem (permisiuni în așteptare, blocaje) cerută de frontend.
@@ -204,7 +259,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let guard = ServerGuard(Mutex::new(start_core()));
+    // nucleul se pornește în setup, unde avem AppHandle (resource_dir/app_data_dir)
+    let guard = ServerGuard(Mutex::new(None));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -213,11 +269,35 @@ fn main() {
         .setup(|app| {
             let menu = build_menu(app.handle())?;
             app.set_menu(menu)?;
+            match start_core(Some(app.handle())) {
+                Ok(child) => {
+                    if let Ok(mut guard) = app.state::<ServerGuard>().0.lock() {
+                        *guard = child;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Canal Agenți: {e}");
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title("Canal Agenți — nucleul nu a pornit")
+                        .body(&e)
+                        .show();
+                }
+            }
             // CANAL_MOCK=1: frontendul pornește pe date mock (dezvoltare/capturi),
-            // cu banner vizibil — niciodată prezentat ca date reale.
-            if std::env::var("CANAL_MOCK").as_deref() == Ok("1") {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.eval("localStorage.setItem('canal-mock','1'); location.reload()");
+            // cu banner vizibil — niciodată prezentat ca date reale. Mock-ul NU
+            // persistă: sessionStorage + ?mock=1, iar vechiul localStorage se
+            // șterge mereu (altfel o rulare mock rămânea lipită de aplicație).
+            if let Some(win) = app.get_webview_window("main") {
+                if std::env::var("CANAL_MOCK").as_deref() == Ok("1") {
+                    let _ = win.eval(
+                        "localStorage.removeItem('canal-mock'); \
+                         sessionStorage.setItem('canal-mock','1'); \
+                         if (!location.search.includes('mock=1')) location.search = '?mock=1';",
+                    );
+                } else {
+                    let _ = win.eval("localStorage.removeItem('canal-mock');");
                 }
             }
             Ok(())
@@ -230,11 +310,21 @@ fn main() {
                 }
             } else if id == "core:restart" {
                 let state = app.state::<ServerGuard>();
-                state.stop();
-                if let Ok(mut guard) = state.0.lock() {
-                    *guard = start_core();
+                match restart_core(app.clone(), state) {
+                    Ok(_) => {
+                        let _ = app.emit("core-restarted", ());
+                    }
+                    Err(e) => {
+                        // eroare vizibilă, nu no-op tăcut
+                        let _ = app.emit("core-restart-error", &e);
+                        let _ = app
+                            .notification()
+                            .builder()
+                            .title("Canal Agenți — repornirea nucleului a eșuat")
+                            .body(&e)
+                            .show();
+                    }
                 }
-                let _ = app.emit("core-restarted", ());
             }
         })
         .run(tauri::generate_context!())

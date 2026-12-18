@@ -1,301 +1,396 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { Avatar, Badge, Bar, Empty, Field, Modal, SectionTitle, StatusDot } from "../components/ui";
-import { fmtBytes, fmtNum, fmtTime } from "../lib/format";
-import { budgetFraction, budgetLevel, usageTotal } from "../api/types";
+import { budgetFraction, budgetLevel } from "../api/types";
+import { Avatar, Fmt, VL, colorOf, mdClick } from "../components/ui";
+import {
+  AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, SkillDialog,
+} from "../components/Dialogs";
+import { fmt, kb, rel } from "../lib/md";
 
-export function DocsView({ snap, api, sid, act, openDoc }: ViewProps) {
-  const [showNew, setShowNew] = React.useState(false);
-  const [name, setName] = React.useState("");
-  const [text, setText] = React.useState("");
-  const [note, setNote] = React.useState("");
+/* 📡 Activitate, 📊 Consum, ⚙ Setări (+ doctor și registru ACP în Setări).
+   Activitate/Setări = paritate web; Consum/Doctor = extensiile ACP. */
+
+export function ActivitateView({ ctx }: { ctx: ViewProps }) {
+  const { snap } = ctx;
+  const [filter, setFilter] = React.useState("all");
+  type Item = { ts: string; cat: string; who: string; html: string; doc?: string; jump?: number };
+  const items: Item[] = [];
+  for (const m of snap.messages) items.push({
+    ts: m.at, cat: m.type === "decizie" ? "decizii" : "mesaje", who: m.from, jump: m.n,
+    html: `<span class="tip ${m.type}">${m.type}</span> <button class="jump" data-jump="${m.n}">#${m.n}</button> → ${m.to}: ${fmt(m.text.replace(/\s+/g, " ").slice(0, 150))}`,
+  });
+  for (const e of snap.events) items.push({
+    ts: e.at, cat: "tablou", who: e.by,
+    html: `<b>${e.type}</b> ${e.task ? `<code class="cmd">${e.task}</code>` : ""} ${e.state ? "→ " + e.state : ""} ${e.verdict ? (VL[e.verdict] || e.verdict) : ""} ${fmt((e.text || e.title || "").replace(/\s+/g, " ").slice(0, 130))}`,
+  });
+  for (const r of snap.runs) items.push({
+    ts: r.at, cat: "runs", who: r.by,
+    html: `<span class="vb ${!r.endedAt ? "warn" : r.exitCode === 0 ? "ok" : "bad"}">${!r.endedAt ? "⏳" : "exit " + r.exitCode}</span> <code class="cmd">${r.command}</code>`,
+  });
+  for (const d of snap.docs) items.push({
+    ts: d.mtime, cat: "docs", who: "doc", doc: d.name,
+    html: `📄 <b>${d.name}</b> (${kb(d.size)})`,
+  });
+  const shown = items.filter((x) => filter === "all" || x.cat === filter)
+    .sort((a, b) => String(b.ts).localeCompare(String(a.ts))).slice(0, 80);
   return (
-    <div>
-      <div className="row">
-        <div className="grow">
-          <h2 className="view-title">Documente și planuri</h2>
-          <p className="view-sub" style={{ margin: 0 }}>Documentul se deschide în panoul lateral extensibil (ca în panoul web).</p>
-        </div>
-        <button className="btn primary" onClick={() => setShowNew(true)}>+ Document</button>
-      </div>
-
-      <SectionTitle>Planuri (cu poartă de aprobare)</SectionTitle>
-      {snap.plans.length === 0 && <Empty>Niciun plan depus.</Empty>}
-      {snap.plans.map((p) => (
-        <div key={p.doc} className="card" style={{ marginBottom: 9 }}>
-          <div className="row">
-            <strong>{p.title || p.doc}</strong>
-            <Badge>v{p.version}</Badge>
-            <Badge tone={p.status === "proceed" || p.status === "aprobat" ? "ok" : p.status === "modificari_cerute" ? "warn" : "info"}>{p.status}</Badge>
-            <span className="dim small">de {p.author}</span>
-            <span className="grow" />
-            <button className="btn sm" onClick={() => openDoc(p.doc)}>Deschide</button>
-          </div>
-          {p.comments.map((c) => (
-            <div key={c.id} className="small dim" style={{ marginTop: 5 }}>
-              {c.resolved ? "✓" : "○"} <strong>{c.author}</strong> [{c.section}]: {c.text}
-            </div>
+    <div onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
+      <div className="chips" style={{ marginBottom: 10 }}>
+        {[["all", "Tot"], ["tablou", "Tablou"], ["docs", "Documente"], ["runs", "Rulări teste"], ["decizii", "Decizii"]]
+          .map(([k, lbl]) => (
+            <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{lbl}</button>
           ))}
-          <div className="row" style={{ marginTop: 9 }}>
-            <input type="text" className="grow" placeholder="Notă pentru decizie…" value={note}
-              onChange={(e) => setNote(e.target.value)} />
-            <button className="btn sm" onClick={() => void act(() => api.planAction(sid, p.doc, "request_changes", note), "Modificări cerute")}>
-              Cere modificări
-            </button>
-            <button className="btn sm primary" onClick={() => void act(() => api.planAction(sid, p.doc, "proceed", note), "Proceed — plan aprobat")}>
-              🚀 Proceed
-            </button>
+      </div>
+      {shown.map((x, i) => (
+        <div key={i} className="item" style={{ padding: "7px 10px" }}>
+          <Avatar handle={x.who} color={colorOf(snap, x.who)} small />
+          <div className="itmain">
+            <div className="ithead"><b>{x.who}</b><time>{rel(x.ts)}</time></div>
+            <div className="ittxt" dangerouslySetInnerHTML={{ __html: x.html }} />
           </div>
+          {x.doc && <button className="btn sm pri" onClick={() => ctx.openDoc(x.doc!)}>📖 Deschide</button>}
         </div>
       ))}
+      {!shown.length && <div className="empty">Nicio activitate.</div>}
+    </div>
+  );
+}
 
-      <SectionTitle>Toate documentele sesiunii</SectionTitle>
-      <div className="card" style={{ padding: 0 }}>
-        <table>
-          <thead><tr><th>Nume</th><th>Mărime</th><th>Modificat</th><th /></tr></thead>
-          <tbody>
-            {snap.docs.map((d) => (
-              <tr key={d.name} className="clickable" onClick={() => openDoc(d.name)}>
-                <td className="mono">{d.isPlan ? "📋 " : "📄 "}{d.name}</td>
-                <td className="dim">{fmtBytes(d.size)}</td>
-                <td className="dim">{fmtTime(d.mtime)}</td>
-                <td><button className="btn sm">Deschide</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {snap.docs.length === 0 && <Empty>Niciun document.</Empty>}
+const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
+  : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
+
+export function ConsumView({ ctx }: { ctx: ViewProps }) {
+  const { snap } = ctx;
+  const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
+  return (
+    <div>
+      <div className="goalbox" style={{ alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+          <b style={{ fontSize: 20 }}>📊 Consum &amp; bugete</b>
+          <span style={{ fontSize: 13.5, color: "var(--dim)" }}>
+            {snap.agents.length} agenți ACP · cost total raportat ${totalCost.toFixed(2)} ·
+            avertizare la 80% și 100% din bugetul din contract (bugetul avertizează, nu oprește singur)</span>
+        </div>
       </div>
-
-      {showNew && (
-        <Modal title="Document nou" onClose={() => setShowNew(false)} wide>
-          <Field label="Nume (ex. note-decizie.md)"><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <div style={{ marginTop: 9 }}><Field label="Conținut (Markdown)">
-            <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} /></Field></div>
-          <div className="row" style={{ marginTop: 11 }}>
-            <button className="btn primary" disabled={!name.trim()}
-              onClick={() => { void act(() => api.saveDoc(sid, name.trim(), text), "Document salvat"); setShowNew(false); }}>Salvează</button>
-            <button className="btn" onClick={() => setShowNew(false)}>Anulează</button>
-          </div>
-        </Modal>
+      <div className="agent-grid">
+        {snap.agents.map((a) => {
+          const frac = budgetFraction(a);
+          const lvl = budgetLevel(a);
+          const used = a.usage.inputTokens + a.usage.outputTokens;
+          return (
+            <div key={a.handle} className="card">
+              <h3><span style={{ display: "flex", gap: 7, alignItems: "center" }}>
+                <Avatar handle={a.handle} color={colorOf(snap, a.handle)} small />
+                <b style={{ color: colorOf(snap, a.handle), textTransform: "none", letterSpacing: 0, fontSize: 14.5 }}>{a.handle}</b>
+              </span><span className="vb">{a.appName}{a.model ? ` · ${a.model}` : ""}</span></h3>
+              <div style={{ fontSize: 14 }}>
+                <b>{fmtTok(used)}</b> tokeni
+                {a.budgetTokens ? <> din bugetul de <b>{fmtTok(a.budgetTokens)}</b></> : <> · fără buget în contract</>}
+                {a.usage.costUsd != null && <> · <b>${a.usage.costUsd.toFixed(2)}</b></>}
+              </div>
+              {frac !== null ? (
+                <>
+                  <div className="usage-bar" style={{ height: 10 }}>
+                    <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
+                      style={{ width: `${Math.min(100, frac * 100)}%` }} />
+                  </div>
+                  <div style={{ fontSize: 13, color: lvl === "ok" ? "var(--dim)" : lvl === "atentie" ? "var(--warn)" : "var(--bad)", fontWeight: 600 }}>
+                    {Math.round(frac * 100)}% din buget
+                    {lvl === "atentie" && " — pragul de 80% depășit"}
+                    {lvl === "depasit" && " — buget depășit (100%+)"}
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 13, color: "var(--dim)" }}>Fără procent — bugetul lipsește sau nu e în tokeni.</div>
+              )}
+              {a.usage.contextSize ? (
+                <div style={{ fontSize: 13, color: "var(--dim)", marginTop: 4 }}>
+                  Context: {fmtTok(a.usage.contextUsed || 0)} / {fmtTok(a.usage.contextSize)} tokeni
+                  <div className="usage-bar">
+                    <i style={{ width: `${Math.min(100, ((a.usage.contextUsed || 0) / a.usage.contextSize) * 100)}%`, background: "var(--a)" }} />
+                  </div>
+                </div>
+              ) : null}
+              {a.budgetWarning && (
+                <div style={{ marginTop: 6, fontSize: 13, color: "var(--warn)", fontWeight: 600 }}>⚠ {a.budgetWarning}</div>
+              )}
+              <div className="itact" style={{ display: "flex", gap: 5, marginTop: 8 }}>
+                <button className="btn sm" onClick={() => ctx.goTab("agenti")}>🎛 Gestionează</button>
+                <button className="btn sm bad" onClick={() => ctx.act(
+                  () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`)}>⏻ Oprește</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!snap.agents.length && (
+        <div className="empty">Niciun agent ACP în sesiune — consumul apare aici din usage_update-urile agenților.</div>
       )}
     </div>
   );
 }
 
-const MEMORY_KINDS = ["decizie", "capcana", "minoritate", "preferinta"];
+export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessionDeleted: () => void }) {
+  const { snap, sid } = ctx;
+  const [proj, setProj] = React.useState(snap.session.projectDir || "");
+  const [goal, setGoal] = React.useState(snap.session.goal || "");
+  const [rules, setRules] = React.useState(snap.rules || "");
+  const [pb, setPb] = React.useState("");
+  const dirty = React.useRef({ proj: false, goal: false, rules: false });
+  React.useEffect(() => { if (!dirty.current.proj) setProj(snap.session.projectDir || ""); }, [snap.session.projectDir]);
+  React.useEffect(() => { if (!dirty.current.goal) setGoal(snap.session.goal || ""); }, [snap.session.goal]);
+  React.useEffect(() => { if (!dirty.current.rules) setRules(snap.rules || ""); }, [snap.rules]);
 
-export function MemoryView({ snap, api, sid, act }: ViewProps) {
-  const [kind, setKind] = React.useState("decizie");
-  const [title, setTitle] = React.useState("");
-  const [text, setText] = React.useState("");
-  const [filter, setFilter] = React.useState("toate");
-  const items = snap.memory.filter((m) => filter === "toate" || m.kind === filter);
+  const projDir = snap.session.projectDir || "";
+  const projName = projDir ? projDir.split("/").filter(Boolean).pop() : "implicit";
+  const pbs = snap.settings?.playbooks || {};
+  const skills = snap.settings?.skills || [];
+  const integs = snap.settings?.integrations || [];
+  const lbl: React.CSSProperties = { fontSize: 13.5, color: "var(--dim)", minWidth: 60 };
+  const taStyle: React.CSSProperties = {
+    width: "100%", background: "var(--panel2)", border: "1px solid var(--line)",
+    borderRadius: 8, padding: 7,
+  };
+
   return (
-    <div>
-      <h2 className="view-title">Memorie de proiect</h2>
-      <p className="view-sub">Decizii, capcane și preferințe care supraviețuiesc sesiunilor — precedentul pe care îl citește arheologul.</p>
-      <div className="filters" style={{ padding: "0 0 10px", border: 0 }}>
-        {["toate", ...MEMORY_KINDS].map((k) => (
-          <button key={k} className={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>{k}</button>
-        ))}
-      </div>
-      <div className="grid grid-2">
-        {items.map((m) => (
-          <div key={m.id} className="card">
-            <div className="row">
-              <Badge tone={m.kind === "decizie" ? "ok" : m.kind === "capcana" ? "bad" : m.kind === "minoritate" ? "warn" : "accent"}>{m.kind}</Badge>
-              <strong className="grow">{m.title}</strong>
-              <button className="icon-btn" title="Șterge" onClick={() => void act(() => api.deleteMemory(sid, m.id), "Intrare ștearsă")}>🗑</button>
-            </div>
-            <p className="dim" style={{ margin: "6px 0" }}>{m.text}</p>
-            <div className="faint small">{m.author} · {fmtTime(m.at)}</div>
-          </div>
-        ))}
-      </div>
-      {items.length === 0 && <Empty>Nimic pe filtrul ăsta.</Empty>}
-      <SectionTitle>Adaugă în memorie</SectionTitle>
+    <div className="grid2" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="card">
-        <div className="invite-form">
-          <Field label="Tip"><select value={kind} onChange={(e) => setKind(e.target.value)}>
-            {MEMORY_KINDS.map((k) => <option key={k}>{k}</option>)}</select></Field>
-          <Field label="Titlu"><input type="text" value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-          <div className="wide"><Field label="Text"><textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} /></Field></div>
+        <h3><span>⚙ Control sesiune &amp; Playbook</span></h3>
+        <div className="row"><label style={lbl}>Fază:</label>
+          <select value={snap.session.phase} onChange={(e) => ctx.act(
+            () => ctx.api.updateSession(sid, { phase: e.target.value }), "Fază actualizată.")}>
+            {["planificare", "analiza", "implementare", "verificare"].map((ph) =>
+              <option key={ph} value={ph}>{ph}</option>)}
+          </select>
+          <button className={`btn sm ${snap.freeze ? "bad" : "warn"}`}
+            onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
+            {snap.freeze ? "▶ Deblochează build-urile" : "⏸ Îngheață build-urile"}</button>
+          <button className="btn sm" onClick={() => ctx.act(
+            () => ctx.api.updateSession(sid, { closed: !snap.session.closed }), "Stare sesiune actualizată.")}>
+            {snap.session.closed ? "🔓 Redeschide sesiunea" : "🔒 Închide sesiunea"}</button>
+          <button className="btn sm bad" onClick={() => ctx.openDialog(
+            <DeleteSessionDialog ctx={ctx} sid={sid} name={snap.session.name} onDeleted={onSessionDeleted} />)}>
+            🗑 Șterge sesiunea</button>
         </div>
-        <button className="btn primary" style={{ marginTop: 9 }} disabled={!title.trim() || !text.trim()}
-          onClick={() => { void act(() => api.addMemory(sid, kind, title, text), "Adăugat în memorie"); setTitle(""); setText(""); }}>
-          Adaugă
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function UsageView({ snap }: ViewProps) {
-  const totalTok = snap.agents.reduce((s, a) => s + usageTotal(a.usage), 0);
-  const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd ?? 0), 0);
-  const warnings = snap.agents.filter((a) => budgetLevel(a) === "atentie" || budgetLevel(a) === "depasit" || a.budgetWarning);
-  return (
-    <div>
-      <h2 className="view-title">Consum și bugete</h2>
-      <p className="view-sub">
-        Din <span className="mono">usage_update</span> ACP, față de bugetele din contracte.
-        Bugetul avertizează la 80% și 100% — nu oprește agentul singur; oprirea e decizia ta.
-      </p>
-      <div className="grid grid-apps">
-        <div className="card"><div className="faint small">Total sesiune</div>
-          <div style={{ fontSize: 22, fontWeight: 700 }}>{fmtNum(totalTok)} tokeni</div>
-          {totalCost > 0 && <div className="dim">${totalCost.toFixed(2)} cumulat</div>}</div>
-        <div className="card"><div className="faint small">Agenți activi</div>
-          <div style={{ fontSize: 22, fontWeight: 700 }}>{snap.agents.filter((a) => a.status !== "oprit").length} / {snap.agents.length}</div></div>
-        <div className="card"><div className="faint small">Avertizări de buget</div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: warnings.length ? "var(--warn)" : undefined }}>{warnings.length}</div></div>
-      </div>
-
-      {warnings.map((a) => (
-        <div key={a.handle} className="perm-card" style={{ borderColor: budgetLevel(a) === "depasit" ? "var(--bad)" : "var(--warn)" }}>
-          <strong>{a.handle}</strong> — {a.budgetWarning
-            ?? (budgetLevel(a) === "depasit" ? "bugetul din contract e depășit" : "peste 80% din bugetul din contract")}
-          <span className="dim small"> ({fmtNum(usageTotal(a.usage))}{a.budgetTokens ? ` / ${fmtNum(a.budgetTokens)}` : ""} tokeni)</span>
+        <div className="row"><label style={lbl}>Mod:</label>
+          <select value={snap.session.mode} onChange={(e) => ctx.act(
+            () => ctx.api.setSessionMode(sid, e.target.value), "Mod de lucru actualizat.")}>
+            {snap.modes.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <span style={{ fontSize: 12.5, color: "var(--dim)" }}>schimbarea e eveniment în canal</span>
         </div>
-      ))}
-
-      <SectionTitle>Per agent</SectionTitle>
-      <div className="card" style={{ padding: 0, overflowX: "auto" }}>
-        <table>
-          <thead><tr><th>Agent</th><th>Model</th><th>Tokeni</th><th>Cost</th><th>Context</th><th>Buget contract</th></tr></thead>
-          <tbody>
-            {snap.agents.map((a) => {
-              const frac = budgetFraction(a);
-              return (
-                <tr key={a.handle}>
-                  <td><span className="row" style={{ gap: 6 }}><StatusDot status={a.status} /><Avatar handle={a.handle} size={20} /><strong>{a.handle}</strong></span></td>
-                  <td className="mono small">{a.model || "implicit"}</td>
-                  <td className="mono">{fmtNum(usageTotal(a.usage))}</td>
-                  <td className="mono">{a.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</td>
-                  <td>{a.usage.contextSize
-                    ? <span className="row" style={{ gap: 5 }}><Bar fraction={(a.usage.contextUsed ?? 0) / a.usage.contextSize} />
-                      <span className="faint small">{fmtNum(a.usage.contextUsed ?? 0)}/{fmtNum(a.usage.contextSize)}</span></span>
-                    : <span className="faint">necunoscut</span>}</td>
-                  <td>{frac !== null
-                    ? <span className="row" style={{ gap: 5 }}><Bar fraction={frac} />
-                      <strong style={{ color: budgetLevel(a) === "depasit" ? "var(--bad)" : budgetLevel(a) === "atentie" ? "var(--warn)" : undefined }}>
-                        {Math.round(frac * 100)}%</strong>
-                      {a.budgetTokens && <span className="faint small">din {fmtNum(a.budgetTokens)}</span>}</span>
-                    : <span className="faint">fără buget în contract</span>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {snap.agents.length === 0 && <Empty>Niciun agent — niciun consum.</Empty>}
-      </div>
-    </div>
-  );
-}
-
-export function DoctorView({ snap, api, sid, act }: ViewProps) {
-  const [freezeReason, setFreezeReason] = React.useState("");
-  return (
-    <div>
-      <h2 className="view-title">Doctor, rulări și poarta serială</h2>
-      <p className="view-sub">Starea integrărilor (MCP, hook-uri, portal, punți) și jurnalul de rulări.</p>
-
-      <div className="card row">
-        <div className="grow">
-          <strong>Poarta serială (build/teste)</strong>
-          <div className="dim small">
-            {snap.freeze ? `Înghețată: ${snap.freeze}` : snap.runningNow ? `Rulează acum: ${snap.runningNow}` : "Liberă — nimeni nu rulează."}
+        {Object.keys(pbs).length > 0 && (
+          <div className="row"><label style={lbl}>Playbook:</label>
+            <select style={{ flex: 1 }} value={pb} onChange={(e) => setPb(e.target.value)}>
+              <option value="">— alege —</option>
+              {Object.entries(pbs).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+            <button className="btn sm pri" disabled={!pb} onClick={() => ctx.act(
+              () => ctx.api.updateSession(sid, { playbook: pb }), "Playbook aplicat.")}>Aplică mod</button>
           </div>
+        )}
+        <div className="row"><label style={lbl}>Proiect:</label>
+          <input className="inp" value={proj} placeholder="Cale folder proiect…"
+            style={{ flex: 1, minWidth: 160 }}
+            onChange={(e) => { dirty.current.proj = true; setProj(e.target.value); }} />
+          <button className="btn sm" onClick={() => ctx.openDialog(
+            <FolderPicker ctx={ctx} start={proj || projDir} onSelect={(p) => {
+              setProj(p);
+              ctx.act(() => ctx.api.updateSession(sid, { projectDir: p }), "Folder proiect actualizat: " + p);
+            }} />)}>📁 Răsfoiește</button>
+          <button className="btn sm pri" onClick={() => ctx.act(async () => {
+            await ctx.api.updateSession(sid, { projectDir: proj }); dirty.current.proj = false;
+          }, "Folder proiect actualizat.")}>Salvează</button>
         </div>
-        {snap.freeze
-          ? <button className="btn primary" onClick={() => void act(() => api.setFreeze(null), "Build-uri deblocate")}>▶ Deblochează</button>
-          : <>
-              <input type="text" placeholder="motivul înghețării" value={freezeReason} onChange={(e) => setFreezeReason(e.target.value)} />
-              <button className="btn" disabled={!freezeReason.trim()}
-                onClick={() => void act(() => api.setFreeze(freezeReason), "Build-uri înghețate")}>⏸ Îngheață</button>
-            </>}
+        <div className="row">
+          <textarea rows={3} style={taStyle} value={goal}
+            onChange={(e) => { dirty.current.goal = true; setGoal(e.target.value); }} />
+        </div>
+        <div className="row">
+          <button className="btn sm pri" onClick={() => ctx.act(async () => {
+            await ctx.api.updateSession(sid, { goal }); dirty.current.goal = false;
+          }, "Scop salvat.")}>Salvează scopul</button>
+          <button className="btn sm" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
+            ✉ Generator invitație agent</button>
+        </div>
       </div>
 
-      <SectionTitle>Registru ACP — aplicații descoperite</SectionTitle>
-      <div className="card" style={{ padding: 0, overflowX: "auto" }}>
-        <table>
-          <thead><tr><th>Aplicație</th><th>Comanda de pornire</th><th>Instalat</th><th>Sondat</th><th>Modele anunțate</th><th /></tr></thead>
-          <tbody>
-            {snap.apps.map((a) => (
-              <tr key={a.preset}>
-                <td><strong>{a.name}</strong><div className="faint small">{a.description}</div></td>
-                <td className="mono small dim">{a.command}</td>
-                <td>{a.installed ? <Badge tone="ok">da</Badge> : <Badge tone="bad">nu</Badge>}</td>
-                <td>{a.probed ? <Badge tone="ok">da</Badge> : <Badge tone="warn">nu</Badge>}</td>
-                <td className="small dim">{a.probed ? (a.models.map((m) => m.label).join(", ") || "implicitul uneltei") : "necunoscut"}</td>
-                <td><button className="btn sm" disabled={!a.installed}
-                  onClick={() => void act(() => api.connectApp(a.preset), `${a.name} sondat`)}>Sondează</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {snap.apps.length === 0 && <Empty>Registrul e gol — nucleul nu a expus presetările.</Empty>}
-      </div>
-      {snap.launchers.length > 0 && (
-        <div className="row" style={{ marginTop: 8 }}>
-          <span className="dim small">Lansatoare în PATH:</span>
-          {snap.launchers.map((l) => (
-            <Badge key={l.binary} tone={l.installed ? "ok" : "bad"} title={l.path ?? ""}>
-              {l.binary}{l.installed ? "" : " (lipsă)"}
-            </Badge>
-          ))}
-        </div>
-      )}
-      {snap.localSkills.length > 0 && (
-        <div style={{ marginTop: 8 }}>
-          <span className="dim small">Skill-uri locale ale proiectului (.agents/skills):</span>
-          {snap.localSkills.map((k) => (
-            <div key={k.id} className="small" style={{ marginTop: 3 }}>
-              <strong>{k.name}</strong> <span className="dim">— {k.description}</span>
-              <span className="mono faint"> {k.path}</span>
+      <div className="card">
+        <h3><span>🔒 Fișiere rezervate ({snap.reservations.length})</span>
+          {snap.reservations.length > 0 && (
+            <button className="btn sm bad" onClick={() => ctx.act(
+              () => ctx.api.releaseReservations(sid, "owner"), "Toate rezervările eliberate.")}>
+              Eliberează tot</button>
+          )}</h3>
+        {snap.reservations.map((r) => (
+          <div key={r.path + r.handle} className="item">
+            <div className="itmain">
+              <code className="cmd">{r.path}</code> · <b style={{ color: colorOf(snap, r.handle) }}>{r.handle}</b>
+              <div style={{ fontSize: 12.5, color: "var(--dim)" }}>{r.scope || "—"} · {rel(r.at)}</div>
             </div>
-          ))}
-        </div>
-      )}
-      <p className="faint small">Sondarea = initialize fără prompt: descoperă modele/capabilități fără consum de model.
-        Autentificarea rămâne a fiecărei unelte; niciun secret nu trece prin canal.</p>
-
-      <SectionTitle>Verificări</SectionTitle>
-      <div className="grid grid-2">
-        {snap.doctor.map((c, i) => (
-          <div key={i} className="card row">
-            <span style={{ fontSize: 16 }}>{c.ok === true ? "🟢" : c.ok === false ? "🔴" : "🟡"}</span>
-            <div className="grow"><strong>{c.name}</strong><div className="dim small">{c.detail}</div></div>
+            <button className="btn sm bad" onClick={() => ctx.act(
+              () => ctx.api.releaseReservation(sid, r.path), "Rezervare eliberată.")}>✕</button>
           </div>
         ))}
-        {snap.doctor.length === 0 && <Empty>Nucleul nu a întors raportul doctor.</Empty>}
+        {!snap.reservations.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>Nimic rezervat.</div>}
+        {(snap.dod?.unreservedDirty.length || 0) > 0 && (
+          <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px dashed var(--line)" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--bad)", marginBottom: 5 }}>
+              ⚠ Watchdog git: modificate fără rezervare ({snap.dod!.unreservedDirty.length})</div>
+            {snap.dod!.unreservedDirty.slice(0, 8).map((f) => (
+              <div key={f.path} style={{ fontSize: 12.5, margin: "2px 0" }}>
+                <code className="cmd">{f.path}</code> <span className="vb warn">{f.gitStatus}</span></div>
+            ))}
+          </div>
+        )}
       </div>
 
-      <SectionTitle>Rulări recente</SectionTitle>
-      <div className="card" style={{ padding: 0, overflowX: "auto" }}>
-        <table>
-          <thead><tr><th>#</th><th>Cine</th><th>Rulare</th><th>Comanda</th><th>Stare</th><th>Durată</th><th>Când</th></tr></thead>
-          <tbody>
-            {snap.runs.map((r) => (
-              <tr key={r.id}>
-                <td className="faint">{r.id}</td>
-                <td><span className="row" style={{ gap: 5 }}><Avatar handle={r.by} size={18} />{r.by}</span></td>
-                <td>{r.name}</td>
-                <td className="mono small dim">{r.command}</td>
-                <td><Badge tone={r.status === "terminat" ? "ok" : r.status === "esuat" ? "bad" : "info"}>
-                  {r.status}{r.exitCode != null ? ` (${r.exitCode})` : ""}</Badge></td>
-                <td className="dim">{r.durationS != null ? `${r.durationS}s` : "—"}</td>
-                <td className="dim">{fmtTime(r.at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {snap.runs.length === 0 && <Empty>Nicio rulare înregistrată.</Empty>}
+      <div className="card wide">
+        <h3><span>📌 Memorie proiect — {projName} ({snap.memory.length})</span>
+          <button className="btn sm pri" onClick={() => ctx.openDialog(<AddMemoryDialog ctx={ctx} />)}>+ Adaugă</button></h3>
+        {snap.memory.map((m) => (
+          <div key={m.id} className="item">
+            <div className="itmain">
+              <div className="ithead">
+                <span className={`vb ${m.kind === "capcana" ? "warn" : "ok"}`}>
+                  {m.kind === "capcana" ? "⚠ capcană" : m.kind === "minoritate" ? "🗣 minoritate"
+                    : m.kind === "preferinta" ? "★ preferință" : "📌 decizie"}</span>
+                <b>{m.title}</b><time>{rel(m.at)}</time></div>
+              <div className="ittxt"><Fmt text={m.text} /></div>
+            </div>
+            <button className="btn sm bad" onClick={() => ctx.act(
+              () => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</button>
+          </div>
+        ))}
+        {!snap.memory.length && (
+          <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
+            Nicio decizie/capcană salvată încă. Poți promova orice mesaj de tip „decizie” din chat cu 📌 Memorie.</div>
+        )}
       </div>
-      <p className="faint small" style={{ marginTop: 10 }}>
-        Sesiune: <span className="mono">{sid}</span> · sursa datelor: {snap.source === "mock" ? "mock (dezvoltare)" : "nucleul real :8766"}
-      </p>
+
+      <div className="card wide">
+        <h3><span>🧩 Setări — Skill-uri (.agents/skills/) &amp; Hook-uri / MCP</span>
+          <button className="btn sm" onClick={() => { ctx.refresh(); ctx.toast("Setări reîmprospătate."); }}>↻ Reîmprospătează</button></h3>
+        <div className="grid2" style={{ gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", marginBottom: 6 }}>
+              SKILL-URI DISPONIBILE ({skills.length})</div>
+            {skills.map((sk) => (
+              <div key={sk.id} className="item">
+                <div className="itmain">
+                  <div className="ithead"><b>{sk.name}</b><code className="cmd">{sk.path}</code>
+                    <span style={{ fontSize: 12, color: "var(--dim)" }}>{sk.lines} linii</span></div>
+                  <div style={{ fontSize: 13, color: "var(--dim)" }}>{sk.description || "—"}</div>
+                </div>
+                <button className="btn sm pri" onClick={() => ctx.openDialog(<SkillDialog ctx={ctx} skillId={sk.id} />, true)}>📖 Citește</button>
+                <button className="btn sm" onClick={() => ctx.openDialog(<SkillDialog ctx={ctx} skillId={sk.id} edit />, true)}>✏</button>
+              </div>
+            ))}
+            {!skills.length && <div style={{ color: "var(--dim)", fontSize: 13 }}>Se încarcă skill-urile…</div>}
+            {snap.localSkills.length > 0 && (
+              <>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", margin: "10px 0 6px" }}>
+                  SKILL-URI LOCALE ALE PROIECTULUI ({snap.localSkills.length})</div>
+                {snap.localSkills.map((k) => (
+                  <div key={k.id} className="item"><div className="itmain">
+                    <div className="ithead"><b>{k.name}</b><code className="cmd">{k.path}</code></div>
+                    <div style={{ fontSize: 13, color: "var(--dim)" }}>{k.description || "—"}</div>
+                  </div></div>
+                ))}
+              </>
+            )}
+          </div>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", marginBottom: 6 }}>
+              INTEGRĂRI HOOK-URI &amp; MCP</div>
+            {integs.map((ig) => (
+              <div key={ig.label} className="item"><div className="itmain">
+                <div className="ithead"><b>{ig.label}</b>
+                  <span className={`vb ${ig.configured ? "ok" : "warn"}`}>{ig.configured ? "✔ configurat" : "lipsă"}</span></div>
+                <div style={{ fontSize: 12.5, color: "var(--dim)" }}><code className="cmd">{ig.path}</code> · {ig.desc}</div>
+              </div></div>
+            ))}
+            {!integs.length && <div style={{ color: "var(--dim)", fontSize: 13 }}>Se încarcă integrările…</div>}
+            {snap.settings?.extensionPath && (
+              <div className="item" style={{ marginTop: 8, borderColor: "color-mix(in srgb,var(--a) 45%,var(--line))" }}>
+                <div className="itmain">
+                  <div className="ithead"><b>🌐 Extensie Chrome — Consilier Web (ChatGPT &amp; Gemini)</b></div>
+                  <div style={{ fontSize: 12.5, color: "var(--dim)", marginBottom: 5 }}>
+                    1. Deschide <code className="cmd">chrome://extensions</code> → <b>Developer mode</b> → <b>Load unpacked</b> → alege:</div>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <code className="cmd" style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {snap.settings.extensionPath}</code>
+                    <button className="btn sm pri" onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(snap.settings!.extensionPath);
+                        ctx.toast("Calea extensiei copiată! Lipește-o în chrome://extensions → Load unpacked.");
+                      } catch { ctx.toast(snap.settings!.extensionPath); }
+                    }}>📋 Copiază calea</button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="card wide">
+        <h3><span>🩺 Doctor &amp; registru ACP</span>
+          <span className="vb">{snap.doctor.filter((d) => d.ok === false).length} erori · {snap.doctor.filter((d) => d.ok === null).length} avertismente</span></h3>
+        <div className="grid2" style={{ gap: 10 }}>
+          <div>
+            {snap.doctor.map((d, i) => (
+              <div key={i} className="item" style={{ padding: "6px 10px" }}>
+                <span className={`vb ${d.ok === true ? "ok" : d.ok === false ? "bad" : "warn"}`}>
+                  {d.ok === true ? "✔" : d.ok === false ? "✖" : "⚠"}</span>
+                <div className="itmain">
+                  <div className="ithead"><b>{d.name}</b></div>
+                  <div style={{ fontSize: 13, color: "var(--dim)" }}>{d.detail}</div>
+                </div>
+              </div>
+            ))}
+            {!snap.doctor.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>Doctorul nu a raportat nimic.</div>}
+          </div>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", marginBottom: 6 }}>
+              LANSATOARE ACP DETECTATE ÎN PATH</div>
+            {snap.launchers.map((l) => (
+              <div key={l.binary} className="item" style={{ padding: "6px 10px" }}>
+                <span className={`vb ${l.installed ? "ok" : "bad"}`}>{l.installed ? "✔" : "✗"}</span>
+                <div className="itmain">
+                  <div className="ithead"><code className="cmd">{l.binary}</code>
+                    {l.preset && <span className="vb">{l.preset}</span>}</div>
+                  {l.path && <div style={{ fontSize: 12.5, color: "var(--dim)" }}>{l.path}</div>}
+                </div>
+              </div>
+            ))}
+            {!snap.launchers.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>Niciun lansator detectat.</div>}
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", margin: "10px 0 6px" }}>
+              PRESETĂRI ÎNREGISTRATE</div>
+            {snap.apps.map((a) => (
+              <div key={a.preset} className="item" style={{ padding: "6px 10px" }}>
+                <div className="itmain">
+                  <div className="ithead"><b>{a.name}</b>
+                    <span className={`vb ${a.installed ? "ok" : "bad"}`}>{a.installed ? "instalat" : "lipsă"}</span>
+                    <span className="vb">{a.probed ? "sondat" : "nesondat"}</span></div>
+                  <div style={{ fontSize: 12.5, color: "var(--dim)" }}><code className="cmd">{a.command}</code></div>
+                </div>
+                <button className="btn sm" onClick={() => ctx.goTab("agenti")}>Gestionează →</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="card wide">
+        <h3><span>📜 Regulile sesiunii</span>
+          <button className="btn sm pri" onClick={() => ctx.act(async () => {
+            await ctx.api.saveRules(sid, rules); dirty.current.rules = false;
+          }, "Reguli salvate.")}>Salvează regulile</button></h3>
+        <textarea rows={12} value={rules}
+          style={{ width: "100%", fontFamily: "var(--mono)", fontSize: 13.5, lineHeight: 1.5, background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 10 }}
+          onChange={(e) => { dirty.current.rules = true; setRules(e.target.value); }} />
+      </div>
     </div>
   );
 }

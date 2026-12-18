@@ -294,8 +294,10 @@ TOOLS = [
                     "rol, mod, invitația tipizată ca prim prompt și serverul MCP al canalului; permisiunile "
                     "și terminalul lui trec prin politicile canalului. Modelele/configul se setează doar "
                     "dacă agentul le anunță. Autentificarea și deciziile de permisiune/elicitation sunt ale "
-                    "owner-ului (CLI/aplicație), nu prin MCP. Nu-ți poți ridica propriile permisiuni pornind "
-                    "un agent, iar «owner»/eliminatul nu trec prin MCP.",
+                    "owner-ului (CLI/aplicație), nu prin MCP. Nu-ți poți ridica propriile permisiuni pornind/"
+                    "transferând/delegând un agent (nici încredere, nici mod de permisiune «deplin»); "
+                    "controlezi prin MCP doar agenții porniți de tine (sau perechea de verificare din "
+                    "contract) — owner-ul controlează prin CLI/UI/API, nu prin MCP, iar eliminatul nu trece.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["porneste", "opreste",
                                                                                             "lista", "prompt",
@@ -802,21 +804,23 @@ def tool_acp(c, a):
                 "terminale": acp.list_terminals(c, sid, pe_citire)}
     me = _handle(c, a, sid)
     pe = (a.get("pe") or "").strip()
+    # owner-ul nu acționează prin MCP: identitatea MCP e declarativă (handle legat
+    # sesiunii de client), iar privilegiile owner-ului (deplin, controlul oricărui
+    # agent, decizii) rămân pe CLI/UI/API
+    if me == "owner":
+        raise core.CanalError("owner-ul nu pornește/controlează agenți prin MCP — "
+                              "folosește CLI/UI/API (prin MCP controlezi doar agenții tăi)")
     if act == "porneste":
-        # aceleași gărzi ca la canal_intra/canal_agent + nu-ți ridici permisiunile prin agentul pornit:
-        # nivelul noului agent nu-l depășește pe al tău (fără contract = participant deplin, ca azi)
+        # aceleași gărzi ca la canal_intra/canal_agent + nu-ți ridici permisiunile prin
+        # agentul pornit: nici încrederea, nici modul de permisiune («deplin» doar owner)
         if pe == "owner":
             raise core.CanalError("«owner» nu se pornește prin ACP — owner-ul e omul")
         row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, pe)).fetchone()
         if row and row["status"] == "eliminat":
             raise core.CanalError(f"handle-ul «{pe}» a fost eliminat din sesiune — reactivarea o face owner-ul")
         tip = a.get("tip") or "executor"
-        cerut = a.get("incredere") or gandire.INCREDERE_IMPLICITA.get(tip, "comentariu")
-        if me != "owner" and not gandire.trust_allows(c, sid, me, cerut):
-            contract = gandire.get_contract(c, sid, me)
-            raise core.CanalError(
-                f"nu poți porni un agent cu încredere «{cerut}» peste nivelul tău "
-                f"(«{contract['incredere'] if contract else '?'}») — permisiunile nu se ridică prin ACP")
+        acp.verifica_pornire(c, sid, me, tip, a.get("incredere"),
+                             a.get("mod_permisiune") or "auto")
         return acp.start_agent(c, sid, me, pe, preset=a.get("preset") or "claude",
                                comanda=a.get("comanda"), tip=tip, rol=a.get("rol"),
                                mod=a.get("mod"), incredere=a.get("incredere"),
@@ -825,16 +829,28 @@ def tool_acp(c, a):
                                mod_permisiune=a.get("mod_permisiune") or "auto")
     asteapta = a.get("asteapta") or 0
     if act in ("transfera", "deleaga"):
-        # pornirea unui agent nou nu ridică permisiunile celui care cere
+        # pornirea unui agent nou nu ridică permisiunile celui care cere; promptul
+        # pe un agent existent e control și cere proprietate
         tinta = a.get("la") if act == "transfera" else a.get("pe")
+        if act == "deleaga" and not tinta:
+            reguli = {r["tip_sarcina"]: r for r in acp.list_routing(c)}
+            regula = reguli.get((a.get("tip_sarcina") or "").strip().lower())
+            tinta = f"{regula['preset']}-{regula['tip_sarcina']}" if regula else None
         existent = acp.get_agent(c, sid, tinta) if tinta else None
-        if not (existent and existent["status"] in ("activ", "pornire")):
-            tip_cerut = a.get("tip") or "executor"
-            cerut = a.get("incredere") or gandire.INCREDERE_IMPLICITA.get(tip_cerut, "comentariu")
-            if me != "owner" and not gandire.trust_allows(c, sid, me, cerut):
-                raise core.CanalError(
-                    f"nu poți porni un agent cu încredere «{cerut}» peste nivelul tău "
-                    "prin transfer/delegare")
+        if acp._agent_ruleaza(existent):
+            acp.verifica_control(c, sid, me, tinta)
+        elif act == "transfera":
+            acp.verifica_pornire(c, sid, me, a.get("tip") or "executor",
+                                 a.get("incredere"), a.get("mod_permisiune") or "auto")
+        else:
+            # delegare: încrederea/modul sunt cele din REGULA de rutare, nu cele
+            # cerute de apelant (delegate_task le reverifică; aici eșuăm devreme, clar)
+            reguli = {r["tip_sarcina"]: r for r in acp.list_routing(c)}
+            regula = reguli.get((a.get("tip_sarcina") or "").strip().lower())
+            if regula:
+                acp.verifica_pornire(c, sid, me, a.get("tip") or "executor",
+                                     regula["incredere"] or None,
+                                     regula["mod_permisiune"] or "auto")
         if act == "transfera":
             return acp.transfer_agent(c, sid, me, pe, a.get("la"),
                                       preset=a.get("preset"), comanda=a.get("comanda"),
@@ -846,6 +862,10 @@ def tool_acp(c, a):
         return acp.delegate_task(c, sid, me, a.get("tip_sarcina"),
                                  a.get("sarcina") or a.get("text") or "",
                                  handle=a.get("pe"), tip=a.get("tip") or "executor")
+    if act in ("prompt", "slash", "anuleaza", "opreste", "config", "mod_acp", "sesiune"):
+        # control doar pe agenții proprii (porniți de tine) sau cu drept explicit
+        # (perechea de verificare din contract); inclusiv sesiune/sterge (delete)
+        acp.verifica_control(c, sid, me, pe)
     if act == "prompt":
         return acp.prompt_agent(c, sid, me, pe, text=a.get("text") or "", asteapta=asteapta)
     if act == "slash":

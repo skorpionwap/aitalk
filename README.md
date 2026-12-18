@@ -141,7 +141,7 @@ Presetări: `claude` (adaptor oficial), `gemini`, `opencode` și `antigravity`/`
 sau `--comanda` custom.
 
 ## Securitate & Git
-Serverul ascultă doar pe `127.0.0.1` (acceptă `Origin: chrome-extension://` doar pentru extensia locală), refuză `Host`/`Origin` străine și cere `application/json` la scrieri.
+Serverul ascultă doar pe `127.0.0.1`, refuză `Host`/`Origin` străine (extensia Chrome are acces doar la rutele ei de consilier, aplicația Tauri doar la `/api/v1/…`), cere `application/json` la scrieri și declarația explicită `de: "owner"` pe rutele sensibile. Modelul de încredere, onest, e în `docs/api-local.md`.
 Nu pune secrete în canal. Datele locale (`data/`) și configurațiile generate per mașină (`.zcode/`, `.claude/`, `.opencode/`, `.mcp.json`, `porneste-canal.desktop`) sunt excluse în `.gitignore` și se regenerează oricând cu `./canal instalare --scrie`.
 
 ## Teste

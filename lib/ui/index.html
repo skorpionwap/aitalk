@@ -1310,9 +1310,9 @@ function renderControl(out) {
     </div>
   </div>`;
   $('#rulesTa').value = rules;
-  $('#saveRulesBtn').onclick = async () => { try { await api('/api/rules', {s: S, text: $('#rulesTa').value}); rules = $('#rulesTa').value; toast('Reguli salvate.'); } catch (e) { toast(e.message); } };
-  $('#ctrlPhase').onchange = async e => { try { await api('/api/session/update', {s: S, phase: e.target.value}); toast('Fază actualizată.'); } catch (er) { toast(er.message); } };
-  if ($('#applyPbBtn')) $('#applyPbBtn').onclick = async () => { try { await api('/api/session/update', {s: S, playbook: $('#ctrlPb').value}); toast('Playbook aplicat.'); } catch (er) { toast(er.message); } };
+  $('#saveRulesBtn').onclick = async () => { try { await api('/api/rules', {s: S, de: 'owner', text: $('#rulesTa').value}); rules = $('#rulesTa').value; toast('Reguli salvate.'); } catch (e) { toast(e.message); } };
+  $('#ctrlPhase').onchange = async e => { try { await api('/api/session/update', {s: S, de: 'owner', phase: e.target.value}); toast('Fază actualizată.'); } catch (er) { toast(er.message); } };
+  if ($('#applyPbBtn')) $('#applyPbBtn').onclick = async () => { try { await api('/api/session/update', {s: S, de: 'owner', playbook: $('#ctrlPb').value}); toast('Playbook aplicat.'); } catch (er) { toast(er.message); } };
   if ($('#refSetBtn')) $('#refSetBtn').onclick = async () => { await ensureSettings(true); renderControl(out); toast('Setări reîmprospătate.'); };
   if ($('#copyExtPathBtn')) $('#copyExtPathBtn').onclick = async () => {
     try { await navigator.clipboard.writeText(settingsData.extension_path); toast('Calea extensiei copiată! Lipește-o în chrome://extensions → Load unpacked.'); }
@@ -1320,13 +1320,13 @@ function renderControl(out) {
   };
   out.querySelectorAll('[data-viewskill]').forEach(b => b.onclick = () => showSkillDialog(b.dataset.viewskill, false));
   out.querySelectorAll('[data-editskill]').forEach(b => b.onclick = () => showSkillDialog(b.dataset.editskill, true));
-  $('#saveProjBtn').onclick = async () => { try { await api('/api/session/update', {s: S, project_dir: $('#ctrlProj').value}); toast('Folder proiect actualizat.'); } catch (er) { toast(er.message); } };
+  $('#saveProjBtn').onclick = async () => { try { await api('/api/session/update', {s: S, de: 'owner', project_dir: $('#ctrlProj').value}); toast('Folder proiect actualizat.'); } catch (er) { toast(er.message); } };
   $('#pickProjBtn').onclick = () => showFolderPicker($('#ctrlProj').value || projDir, async p => {
     $('#ctrlProj').value = p;
-    try { await api('/api/session/update', {s: S, project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
+    try { await api('/api/session/update', {s: S, de: 'owner', project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
   });
-  $('#saveGoal').onclick = async () => { try { await api('/api/session/update', {s: S, goal: $('#ctrlGoal').value}); toast('Scop salvat.'); } catch (er) { toast(er.message); } };
-  $('#ctrlClose').onclick = async () => { try { await api('/api/session/update', {s: S, closed: !sessionInfo.closed}); toast('Stare sesiune actualizată.'); } catch (er) { toast(er.message); } };
+  $('#saveGoal').onclick = async () => { try { await api('/api/session/update', {s: S, de: 'owner', goal: $('#ctrlGoal').value}); toast('Scop salvat.'); } catch (er) { toast(er.message); } };
+  $('#ctrlClose').onclick = async () => { try { await api('/api/session/update', {s: S, de: 'owner', closed: !sessionInfo.closed}); toast('Stare sesiune actualizată.'); } catch (er) { toast(er.message); } };
   $('#ctrlDelete').onclick = () => showDeleteSessionDialog(S, sessionInfo.name);
   $('#ctrlFreeze').onclick = () => toggleFreeze();
   $('#openInvBtn').onclick = () => showInviteDialog();
@@ -1373,11 +1373,11 @@ function showAddMemoryDialog() {
 // ── DIALOGURI & ACȚIUNI ──
 async function toggleFreeze() {
   if (freeze) {
-    await api('/api/freeze', {s: S, reason: ''});
+    await api('/api/freeze', {s: S, de: 'owner', reason: ''});
     toast('Build-urile au fost deblocate.');
   } else {
     const reason = prompt('Motiv înghețare build-uri:', 'Verificare owner în curs') || 'Înghețat de owner';
-    await api('/api/freeze', {s: S, reason});
+    await api('/api/freeze', {s: S, de: 'owner', reason});
     toast('Build-urile au fost înghețate.');
   }
 }
@@ -1389,7 +1389,7 @@ function showEditGoalDialog() {
     <div class="row"><textarea id="dgGoal" rows="4" style="width:100%">${esc(sessionInfo.goal || '')}</textarea></div>
     <div class="row"><button class="btn pri" id="dgSave">Salvează</button><button class="btn" id="dgClose">Închide</button></div>`;
   $('#dgClose').onclick = () => d.close();
-  $('#dgSave').onclick = async () => { try { await api('/api/session/update', {s: S, goal: $('#dgGoal').value, phase: $('#dgPhase').value}); d.close(); toast('Actualizat.'); } catch (e) { toast(e.message); } };
+  $('#dgSave').onclick = async () => { try { await api('/api/session/update', {s: S, de: 'owner', goal: $('#dgGoal').value, phase: $('#dgPhase').value}); d.close(); toast('Actualizat.'); } catch (e) { toast(e.message); } };
   d.showModal();
 }
 function showNewTaskDialog() {
@@ -1440,7 +1440,7 @@ function showSkillDialog(skillId, editMode = false) {
     $('#skView').onclick = () => showSkillDialog(skillId, false);
     $('#skSave').onclick = async () => {
       try {
-        await api('/api/skill', {s: S, name: sk.id, text: $('#skTa').value});
+        await api('/api/skill', {s: S, de: 'owner', name: sk.id, text: $('#skTa').value});
         await ensureSettings(true);
         d.close();
         if (tab === 'control') renderControl($('#workbody'));
@@ -1634,7 +1634,7 @@ document.addEventListener('click', e => {
   if (t.id === 'newpill') { away = false; $('#log').scrollTop = $('#log').scrollHeight; return markSeen(); }
   if (t.id === 'editGoalBtn' || t.id === 'goalBtn') return showEditGoalDialog();
   if (t.id === 'projBtn') return showFolderPicker(sessionInfo.project_dir || '', async p => {
-    try { await api('/api/session/update', {s: S, project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
+    try { await api('/api/session/update', {s: S, de: 'owner', project_dir: p}); toast('Folder proiect actualizat: ' + p); } catch (er) { toast(er.message); }
   });
   if (t.id === 'toggleFreeze') return toggleFreeze().catch(er => toast(er.message));
   if (t.id === 'toggleGoalBtn') { goalExpanded = !goalExpanded; return renderWork(); }
@@ -1682,7 +1682,7 @@ document.addEventListener('click', e => {
     saveDismissedAtt(); renderWork(); return;
   }
   if (t.id === 'restoreAttBtn') { dismissedAtt.clear(); saveDismissedAtt(); renderWork(); return; }
-  if (t.dataset.pstatus) return api('/api/participant', {s: S, handle: t.dataset.pstatus, status: t.dataset.nextst}).then(() => toast('Status actualizat.')).catch(er => toast(er.message));
+  if (t.dataset.pstatus) return api('/api/participant', {s: S, de: 'owner', handle: t.dataset.pstatus, status: t.dataset.nextst}).then(() => toast('Status actualizat.')).catch(er => toast(er.message));
   if (t.dataset.pleave) {
     const h = t.dataset.pleave;
     const d = $('#dlg');
@@ -1871,7 +1871,7 @@ function showDeleteSessionDialog(sid, name) {
   $('#dsCl').onclick = () => d.close();
   $('#dsOk').onclick = async () => {
     try {
-      await api('/api/session/delete', {s: sid});
+      await api('/api/session/delete', {s: sid, de: 'owner'});
       d.close();
       localStorage.removeItem('canal.s');
       toast('Sesiunea a fost ștearsă.');
@@ -1921,7 +1921,7 @@ $('#newS').onclick = async () => {
 $('#stop').onclick = async () => {
   if (!confirm('Oprești portalul?')) return;
   token++; if (sse) sse.close();
-  try { await api('/api/opreste', {}); } catch {}
+  try { await api('/api/opreste', {de: 'owner'}); } catch {}
   document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:var(--dim);text-align:center"><div><h2>Portal oprit</h2>Repornește cu <code>./canal start</code>.</div></div>';
 };
 

@@ -399,7 +399,7 @@ class McpAcp(Baza):
     def test_porneste_prin_mcp(self):
         os.environ["FAKE_ACP_MODE"] = "normal"
         self.addCleanup(os.environ.pop, "FAKE_ACP_MODE", None)
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "owner", "actiune": "porneste",
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
                                   "pe": "mcp-agent", "tip": "reviewer", "rol": "reviewer",
                                   "comanda": f"{sys.executable} {self.fake}"})
         self.assertEqual(r["handle"], "mcp-agent")

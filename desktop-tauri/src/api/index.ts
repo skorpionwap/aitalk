@@ -6,14 +6,18 @@ export * from "./types";
 
 /**
  * Alegerea adaptorului:
- * - `?mock=1` sau VITE_MOCK=1 → date mock (dezvoltare, teste, capturi)
+ * - `?mock=1`, VITE_MOCK=1 sau sessionStorage canal-mock (CANAL_MOCK=1 la
+ *   pornirea nativă, doar sesiunea curentă de dezvoltare) → date mock.
+ *   Mock-ul NU se persistă în localStorage: o pornire normală ulterioară
+ *   nu are voie să rămână pe date false.
  * - altfel → nucleul real; dacă nu răspunde, App cade pe mock cu banner vizibil
  *   (niciodată date mock prezentate ca reale).
  */
 export function createApi(): { api: CanalApi; forcedMock: boolean } {
   const params = new URLSearchParams(location.search);
+  localStorage.removeItem("canal-mock"); // moștenire veche: nu mai persistăm mock-ul
   const forcedMock = params.get("mock") === "1" || import.meta.env.VITE_MOCK === "1"
-    || localStorage.getItem("canal-mock") === "1"; // CANAL_MOCK=1 la pornirea nativă (dev/capturi)
+    || sessionStorage.getItem("canal-mock") === "1";
   return { api: forcedMock ? new MockApi() : new HttpApi(), forcedMock };
 }
 

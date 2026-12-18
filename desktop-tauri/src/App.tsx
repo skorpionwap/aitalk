@@ -1,352 +1,592 @@
 import React from "react";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
+import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
+import { pendingAttention } from "./components/ui";
+import {
+  DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
+  NewSessionDialog, NewTaskDialog, StopPortalDialog,
+} from "./components/Dialogs";
+import { Chat, type ChatHandle } from "./views/Chat";
+import { AcumView } from "./views/Acum";
 import { AgentsView } from "./views/Agents";
-import { CanalView } from "./views/Canal";
+import { DocsView } from "./views/Docs";
 import { BoardView } from "./views/Board";
 import { BrainstormView } from "./views/Brainstorm";
-import { DocsView, MemoryView, UsageView, DoctorView } from "./views/Rest";
-import { Badge, Field, Modal } from "./components/ui";
-import { Markdown, fmtTime } from "./lib/format";
+import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
+import { setMentionNames } from "./lib/md";
+import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
 
-const VIEWS = [
-  { id: "agenti", label: "Agenți și modele", icon: "🤖" },
-  { id: "canal", label: "Canal", icon: "💬" },
-  { id: "tablou", label: "Tablou", icon: "🗂" },
-  { id: "brainstorming", label: "Brainstorming", icon: "🧠" },
-  { id: "documente", label: "Documente", icon: "📄" },
-  { id: "memorie", label: "Memorie", icon: "📌" },
-  { id: "consum", label: "Consum", icon: "📊" },
-  { id: "doctor", label: "Doctor", icon: "🩺" },
-] as const;
-type ViewId = (typeof VIEWS)[number]["id"];
+/* Shell desktop peste modelul web chat|lucru (gândirea lui Mircea):
+   header identic web + controale panouri, splitter drag 24–60% persistat,
+   mod citire 25%, panouri colapsabile cu scurtături, inspector extensibil,
+   status bar subțire, meniuri contextuale, overflow în headere,
+   paletă Ctrl+K cu navigare săgeți+Enter, focus vizibil, tooltip-uri cu scurtături.
+   Persistențe localStorage ca web: temă, sesiune, split, hideOps, lastSeen,
+   seenDocs, seenBoard, dismissed, draft + layout panouri. */
 
-interface Toast { id: number; text: string; err?: boolean }
+const TABS: { id: TabId; label: string; key: string }[] = [
+  { id: "acum", label: "⚡ Acum", key: "1" },
+  { id: "agenti", label: "🤖 Agenți ACP", key: "2" },
+  { id: "docs", label: "📄 Documente", key: "3" },
+  { id: "tablou", label: "🗂 Tablou & Recenzii", key: "4" },
+  { id: "brainstorm", label: "🧠 Brainstorming", key: "5" },
+  { id: "activitate", label: "📡 Activitate", key: "6" },
+  { id: "consum", label: "📊 Consum", key: "7" },
+  { id: "control", label: "⚙ Setări", key: "8" },
+];
 
-function initialView(): ViewId {
-  const h = location.hash.replace("#/", "").replace("#", "");
-  return (VIEWS.some((v) => v.id === h) ? h : "agenti") as ViewId;
-}
+const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
+const params = new URLSearchParams(location.search);
 
-/** Notificare de sistem prin Rust (Tauri), dacă rulăm în aplicația nativă. */
-async function notifySystem(title: string, body: string) {
+interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean; inspector: boolean }
+const loadLayout = (): Layout => {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("notify", { title, body });
-  } catch { /* în browser nu există — banda de urgențe din interfață rămâne */ }
-}
+    const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}");
+    return {
+      tab: params.get("tab") as TabId || raw.tab || "acum",
+      chatHidden: Boolean(raw.chatHidden), workHidden: Boolean(raw.workHidden),
+      inspector: Boolean(raw.inspector),
+    };
+  } catch { return { tab: "acum", chatHidden: false, workHidden: false, inspector: false }; }
+};
 
 export default function App() {
-  const [{ api: initialApi, forcedMock }] = React.useState(createApi);
-  const [api, setApi] = React.useState<CanalApi>(initialApi);
-  const [fallbackMock, setFallbackMock] = React.useState(false);
+  const [{ api, forcedMock }] = React.useState(createApi);
+  const [activeApi, setActiveApi] = React.useState<CanalApi>(api);
   const [snap, setSnap] = React.useState<Snapshot | null>(null);
-  const [sid, setSid] = React.useState<string>("");
-  const [view, setView] = React.useState<ViewId>(initialView);
-  const [theme, setTheme] = React.useState(() => new URLSearchParams(location.search).get("theme") ?? localStorage.getItem("canal-theme") ?? "dark");
-  const [density, setDensity] = React.useState(() => localStorage.getItem("canal-density") ?? "normal");
-  const [palette, setPalette] = React.useState(false);
-  const [help, setHelp] = React.useState(false);
-  const [newSession, setNewSession] = React.useState(false);
-  const [docName, setDocName] = React.useState<string | null>(null);
-  const [docText, setDocText] = React.useState("");
-  const [docWide, setDocWide] = React.useState(false);
-  const [toasts, setToasts] = React.useState<Toast[]>([]);
-  const seenUrgent = React.useRef<Set<string>>(new Set());
+  const [sid, setSid] = React.useState<string>(
+    () => params.get("sesiune") || localStorage.getItem("canal.s") || "");
+  const [live, setLive] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [stopped, setStopped] = React.useState(false);
+  const [theme, setTheme] = React.useState(
+    () => params.get("theme") || localStorage.getItem("canal.theme") || "light");
+  const [layout, setLayout] = React.useState<Layout>(loadLayout);
+  const [split, setSplit] = React.useState(() => localStorage.getItem("canal.splitW") || "33%");
+  const [wideRead, setWideRead] = React.useState(false);
+  const [dialog, setDialog] = React.useState<{ node: React.ReactNode; wide?: boolean } | null>(null);
+  const [toastState, setToastState] = React.useState<{ msg: string; label?: string; fn?: () => void } | null>(null);
+  const [ctxMenuState, setCtxMenuState] = React.useState<{
+    x: number; y: number; title: string; items: (CtxMenuItem | "---")[];
+  } | null>(null);
+  const [overflow, setOverflow] = React.useState(false);
+  const [cmdk, setCmdk] = React.useState(false);
+  const [inspector, setInspector] = React.useState<React.ReactNode | null>(null);
+  const [docName, setDocNameState] = React.useState<string | null>(() => params.get("doc"));
+  const [dismissed, setDismissedState] = React.useState<Set<string>>(new Set());
+  const [unreadDocs, setUnreadDocs] = React.useState<Set<string>>(new Set());
+  const [chatUnread, setChatUnread] = React.useState(0);
+  const [seenBoardB, setSeenBoardB] = React.useState(-1);
+  const chatRef = React.useRef<ChatHandle>(null);
+  const toastTimer = React.useRef(0);
+  const seenDocsRef = React.useRef<Record<string, number | string>>({});
+  const prevDocsRef = React.useRef<Map<string, number | string>>(new Map());
+  const initialLoad = React.useRef(true);
 
-  const toast = React.useCallback((text: string, err = false) => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, err }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), err ? 7000 : 3800);
+  const tab = layout.tab;
+  const setLayoutPersist = (next: Layout) => {
+    setLayout(next);
+    localStorage.setItem("canal.layout", JSON.stringify(next));
+  };
+  const goTab = React.useCallback((t: TabId) => {
+    setLayout((prev) => {
+      const next = { ...prev, tab: t, workHidden: false };
+      localStorage.setItem("canal.layout", JSON.stringify(next));
+      return next;
+    });
   }, []);
-
-  const refresh = React.useCallback(async (a: CanalApi, s: string) => {
-    const next = await a.getSnapshot(s || undefined);
-    setSnap(next);
-    if (!s) setSid(next.session.id);
-    return next;
-  }, []);
-
-  // pornire: nucleul real; dacă nu răspunde, mock cu banner vizibil (nu date false ca reale)
-  React.useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        await refresh(initialApi, "");
-      } catch {
-        if (!alive || forcedMock) return;
-        const mock = new MockApi();
-        setApi(mock); setFallbackMock(true);
-        await refresh(mock, "");
-        toast("Nucleul :8766 nu răspunde — afișez date mock de dezvoltare", true);
-      }
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  React.useEffect(() => {
-    if (!sid) return;
-    const unsub = api.subscribe(sid, () => { void refresh(api, sid).catch(() => {}); });
-    return unsub;
-  }, [api, sid, refresh]);
 
   React.useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("canal-theme", theme);
+    localStorage.setItem("canal.theme", theme);
   }, [theme]);
-  React.useEffect(() => {
-    document.documentElement.dataset.density = density;
-    localStorage.setItem("canal-density", density);
-  }, [density]);
-  React.useEffect(() => { location.hash = `/${view}`; }, [view]);
 
-  // notificări de sistem la permisiuni/blocaje noi
+  const toast = React.useCallback((msg: string, label?: string, fn?: () => void) => {
+    setToastState({ msg, label, fn });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToastState(null), label ? 6500 : 3000);
+  }, []);
+
+  const genRef = React.useRef(new GenerationGuard());
+  const refresh = React.useCallback(async (targetSid?: string, light = false) => {
+    const gen = genRef.current.next();
+    try {
+      const s = await activeApi.getSnapshot(targetSid || sid || undefined, { light });
+      if (!genRef.current.isCurrent(gen)) return; // snapshot vechi: nu suprascrie unul nou
+      setSnap(s);
+      setError("");
+      if (s.session.id !== sid) setSid(s.session.id);
+      setMentionNames(s.participants.map((p) => p.handle));
+      // documente noi/actualizate → badge NOU + toast cu acțiune (ca web)
+      const seenKey = keyS(s.session.id, "seenDocs");
+      if (initialLoad.current) {
+        try { seenDocsRef.current = JSON.parse(localStorage.getItem(seenKey) || "{}"); }
+        catch { seenDocsRef.current = {}; }
+        const unread = new Set<string>();
+        for (const d of s.docs) {
+          const v = d.mtimeNs ?? d.mtime;
+          if (!(d.name in seenDocsRef.current)) seenDocsRef.current[d.name] = v;
+          else if (seenDocsRef.current[d.name] !== v) unread.add(d.name);
+        }
+        localStorage.setItem(seenKey, JSON.stringify(seenDocsRef.current));
+        setUnreadDocs(unread);
+        initialLoad.current = false;
+      } else {
+        for (const d of s.docs) {
+          const v = d.mtimeNs ?? d.mtime;
+          if (prevDocsRef.current.get(d.name) !== v && seenDocsRef.current[d.name] !== v) {
+            setUnreadDocs((prev) => new Set(prev).add(d.name));
+            toast("📄 Document nou/actualizat: " + d.name, "Deschide", () => {
+              setDocNameState(d.name); goTab("docs");
+            });
+          }
+        }
+      }
+      prevDocsRef.current = new Map(s.docs.map((d) => [d.name, d.mtimeNs ?? d.mtime]));
+    } catch (e) {
+      if (!genRef.current.isCurrent(gen)) return;
+      if (!forcedMock && activeApi === api) {
+        // nucleul real nu răspunde → mock cu banner vizibil, niciodată date mock ca reale
+        setActiveApi(new MockApi());
+        setError("Nucleul local (127.0.0.1:8766) nu răspunde — afișez date mock de demonstrație.");
+      } else {
+        setError((e as Error).message);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeApi, sid]);
+
+  const refreshRef = React.useRef(refresh);
+  refreshRef.current = refresh;
+  const schedulerRef = React.useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
+  if (!schedulerRef.current) {
+    schedulerRef.current = createRefreshScheduler(() => refreshRef.current(undefined, true));
+  }
+
+  React.useEffect(() => { refresh(); }, [activeApi]); // eslint-disable-line react-hooks/exhaustive-deps
+
   React.useEffect(() => {
-    if (!snap) return;
-    for (const p of snap.permissions) {
-      if (!seenUrgent.current.has(`perm:${p.id}`)) {
-        seenUrgent.current.add(`perm:${p.id}`);
-        void notifySystem("Permisiune în așteptare", `${p.handle}: ${p.title}`);
-      }
-    }
-    for (const m of snap.messages.filter((x) => x.type === "blocaj")) {
-      if (!seenUrgent.current.has(`blocaj:${m.n}`)) {
-        seenUrgent.current.add(`blocaj:${m.n}`);
-        void notifySystem("Blocaj în canal", `${m.from}: ${m.text.slice(0, 120)}`);
-      }
-    }
-  }, [snap]);
+    if (!sid) return;
+    localStorage.setItem("canal.s", sid);
+    initialLoad.current = true;
+    try { setDismissedState(new Set(JSON.parse(localStorage.getItem(keyS(sid, "dismissedAtt")) || "[]"))); }
+    catch { setDismissedState(new Set()); }
+    setSeenBoardB(+(localStorage.getItem(keyS(sid, "seenBoardB")) ?? -1));
+    setDocNameState(params.get("doc") || localStorage.getItem(keyS(sid, "docName")));
+    refresh(sid);
+    const unsub = activeApi.subscribe(sid, () => schedulerRef.current?.schedule(), setLive);
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sid, activeApi]);
 
   const act = React.useCallback(async (fn: () => Promise<void>, success?: string) => {
     try {
       await fn();
-      await refresh(api, sid);
       if (success) toast(success);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), true);
-    }
-  }, [api, sid, refresh, toast]);
+      await refresh();
+    } catch (e) { toast((e as Error).message); }
+  }, [refresh, toast]);
 
-  // ?doc=nume.md deschide documentul la pornire (capturi / linkuri adânci)
-  React.useEffect(() => {
-    const d = new URLSearchParams(location.search).get("doc");
-    if (d && sid) openDoc(d);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const setDismissed = React.useCallback((next: Set<string>) => {
+    setDismissedState(next);
+    if (sid) localStorage.setItem(keyS(sid, "dismissedAtt"), JSON.stringify([...next]));
   }, [sid]);
 
-  const openDoc = React.useCallback((name: string) => {
-    setDocName(name); setDocText("Se încarcă…");
-    api.readDoc(sid, name).then(setDocText).catch((e) => setDocText(`Eroare: ${e instanceof Error ? e.message : e}`));
-  }, [api, sid]);
+  const setDocName = React.useCallback((name: string | null) => {
+    setDocNameState(name);
+    if (sid && name) localStorage.setItem(keyS(sid, "docName"), name);
+  }, [sid]);
 
-  // tastatură întâi: Ctrl+K paletă, Alt+1..8 ecrane, ? ajutor, t temă
+  const markDocSeen = React.useCallback((name: string) => {
+    setUnreadDocs((prev) => { const n = new Set(prev); n.delete(name); return n; });
+    const d = snap?.docs.find((x) => x.name === name);
+    if (d && sid) {
+      seenDocsRef.current[name] = d.mtimeNs ?? d.mtime;
+      localStorage.setItem(keyS(sid, "seenDocs"), JSON.stringify(seenDocsRef.current));
+    }
+  }, [snap, sid]);
+
+  const openDoc = React.useCallback((name: string) => {
+    setDocName(name);
+    goTab("docs");
+  }, [goTab, setDocName]);
+
+  const ctx: ViewProps | null = snap ? {
+    snap, api: activeApi, sid, act, toast, openDoc, goTab,
+    jumpMsg: (n) => {
+      setLayoutPersist({ ...layout, chatHidden: false });
+      requestAnimationFrame(() => chatRef.current?.jump(n));
+    },
+    replyTo: (n) => {
+      setLayoutPersist({ ...layout, chatHidden: false });
+      requestAnimationFrame(() => chatRef.current?.reply(n));
+    },
+    openDialog: (node, wide) => setDialog({ node, wide }),
+    closeDialog: () => setDialog(null),
+    ctxMenu: (e, title, items) => {
+      e.preventDefault();
+      setCtxMenuState({
+        x: Math.min(e.clientX, window.innerWidth - 240),
+        y: Math.min(e.clientY, window.innerHeight - 40 - items.length * 34),
+        title, items,
+      });
+    },
+    dismissed, setDismissed, unreadDocs, markDocSeen,
+    docName, setDocName, wideRead,
+    setWideRead: (v) => setWideRead(v),
+    inspector,
+    setInspector: (node) => {
+      setInspector(node);
+      setLayoutPersist({ ...layout, inspector: Boolean(node) });
+    },
+    refresh: () => refresh(),
+  } : null;
+
+  // badge-uri + titlu (N) ca web
+  const att = snap ? pendingAttention(snap, dismissed) : null;
+  const attTotal = (att?.total || 0) + (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
+  React.useEffect(() => {
+    document.title = (attTotal ? `(${attTotal}) ` : "") + "Canal agenți — " + (snap?.session.name || "");
+  }, [attTotal, snap?.session.name]);
+
+  React.useEffect(() => {
+    if (!snap) return;
+    if (tab === "tablou" || seenBoardB < 0) {
+      setSeenBoardB(snap.counts.b);
+      if (sid) localStorage.setItem(keyS(sid, "seenBoardB"), String(snap.counts.b));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, snap?.counts.b]);
+  const newBoard = snap && seenBoardB >= 0 ? Math.max(0, snap.counts.b - seenBoardB) : 0;
+
+  const badges: Partial<Record<TabId, { text: string; cls?: string }>> = {};
+  if (attTotal) badges.acum = { text: String(attTotal), cls: "warn" };
+  const agentsWaiting = (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
+  if (agentsWaiting) badges.agenti = { text: String(agentsWaiting), cls: "bad" };
+  if (unreadDocs.size) badges.docs = { text: unreadDocs.size + " noi" };
+  if (newBoard) badges.tablou = { text: newBoard + " noi" };
+  const budgetWarn = snap?.agents.some((a) => (a.budgetPercent || 0) >= 80);
+  if (budgetWarn) badges.consum = { text: "⚠", cls: "warn" };
+
+  // scurtături globale
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdk(true); return; }
+      if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) { e.preventDefault(); location.reload(); return; }
+      if (e.key === "Escape") { setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); return; }
       const target = e.target as HTMLElement;
-      const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault(); setPalette((p) => !p); return;
+      const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
+      if (mod && e.key === "1") { e.preventDefault(); setLayoutPersist({ ...layout, chatHidden: !layout.chatHidden }); }
+      else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist({ ...layout, workHidden: !layout.workHidden }); }
+      else if (mod && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setLayoutPersist({ ...layout, inspector: !layout.inspector });
+      } else if (!typing && e.altKey && /^[1-8]$/.test(e.key)) {
+        e.preventDefault();
+        goTab(TABS[+e.key - 1].id);
       }
-      if (typing) return;
-      if (e.altKey && /^[1-8]$/.test(e.key)) {
-        e.preventDefault(); setView(VIEWS[Number(e.key) - 1].id);
-      } else if (e.key === "?") setHelp(true);
-      else if (e.key === "t") setTheme((t) => (t === "dark" ? "light" : "dark"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  });
 
-  if (!snap) {
-    return <div className="app"><div style={{ margin: "auto", textAlign: "center" }}>
-      <h2>◈ Canal Agenți</h2><p className="dim">Se conectează la nucleul local pe :8766…</p></div></div>;
+  // splitter drag 24–60% persistat
+  const onSplitterDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const move = (ev: MouseEvent) => {
+      const pct = Math.min(60, Math.max(24, (ev.clientX / window.innerWidth) * 100)).toFixed(1) + "%";
+      setSplit(pct);
+      localStorage.setItem("canal.splitW", pct);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.style.userSelect = "";
+    };
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  if (stopped) {
+    return (
+      <div className="app" style={{ display: "grid", placeItems: "center", color: "var(--dim)", textAlign: "center" }}>
+        <div><h2>Portal oprit</h2>Repornește cu <code>./canal start</code>.</div>
+      </div>
+    );
+  }
+  if (!snap || !ctx) {
+    return (
+      <div className="app" style={{ display: "grid", placeItems: "center" }}>
+        <div style={{ textAlign: "center", color: "var(--dim)" }}>
+          <div className="logo" style={{ margin: "0 auto 10px" }}>◈</div>
+          Se conectează la nucleul local…{error && <div style={{ color: "var(--bad)", marginTop: 8 }}>{error}</div>}
+        </div>
+      </div>
+    );
   }
 
-  const urgentCount = snap.permissions.length + snap.elicitations.length
-    + snap.approvals.filter((a) => a.status === "in_asteptare").length;
-  const blockers = snap.messages.filter((m) => m.type === "blocaj" && m.acks.length === 0);
-  const viewProps = { snap, api, sid, act, openDoc, goView: (v: string) => setView(v as ViewId) };
+  const sess = snap.session;
+  const projName = sess.projectDir ? sess.projectDir.split("/").filter(Boolean).pop() : "proiect";
+  const chatW = wideRead && tab === "docs" ? "25%" : split;
+  const activeAgents = snap.agents.filter((a) =>
+    ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length;
+
+  const workBody = (
+    <>
+      {tab === "acum" && <AcumView ctx={ctx} />}
+      {tab === "agenti" && <AgentsView ctx={ctx} />}
+      {tab === "docs" && <DocsView ctx={ctx} />}
+      {tab === "tablou" && <BoardView ctx={ctx} />}
+      {tab === "brainstorm" && <BrainstormView ctx={ctx} />}
+      {tab === "activitate" && <ActivitateView ctx={ctx} />}
+      {tab === "consum" && <ConsumView ctx={ctx} />}
+      {tab === "control" && <SetariView ctx={ctx} onSessionDeleted={() => {
+        localStorage.removeItem("canal.s");
+        const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
+        if (next) setSid(next.id);
+      }} />}
+    </>
+  );
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <span className="logo">◈ Canal <span>Agenți</span></span>
-        <strong>{snap.session.name}</strong>
-        <Badge>{snap.session.phase}</Badge>
-        <Badge tone="accent">mod {snap.session.mode}</Badge>
-        <span className="session-goal" title={snap.session.goal}>{snap.session.goal}</span>
-        <span className="spacer" />
-        {snap.runningNow && <Badge tone="info">▶ {snap.runningNow}</Badge>}
-        {snap.freeze && <Badge tone="bad">⏸ înghețat: {snap.freeze}</Badge>}
-        <button className="btn sm" onClick={() => setPalette(true)}>⌘K Caută / comandă</button>
-        <button className="icon-btn" title="Densitate" onClick={() => setDensity(density === "compact" ? "normal" : "compact")}>
-          {density === "compact" ? "☰" : "≣"}
+    <div className="app" onClick={() => { setCtxMenuState(null); setOverflow(false); }}>
+      <header className="top">
+        <div className="brand"><span className="logo">◈</span> Canal agenți</div>
+        <select title="Sesiunea activă" value={sid}
+          onChange={(e) => setSid(e.target.value)}
+          onContextMenu={(e) => ctx.ctxMenu(e, sess.name, [
+            { label: "✏ Editează scop / fază", fn: () => setDialog({ node: <EditGoalDialog ctx={ctx} /> }) },
+            { label: "✉ Generator invitație", fn: () => setDialog({ node: <InviteTextDialog ctx={ctx} /> }) },
+            "---",
+            { label: "🗑 Șterge sesiunea", danger: true, fn: () => setDialog({
+              node: <DeleteSessionDialog ctx={ctx} sid={sid} name={sess.name} onDeleted={() => {
+                const next = snap.sessions.find((s) => s.id !== sid && !s.closed);
+                if (next) setSid(next.id);
+              }} /> }) },
+          ])}>
+          {snap.sessions.map((s) => (
+            <option key={s.id} value={s.id}>{s.closed ? "[închisă] " : ""}{s.name}</option>
+          ))}
+        </select>
+        <button className="btn sm" title="Creează sesiune nouă"
+          onClick={() => setDialog({
+            node: <NewSessionDialog ctx={ctx} onCreated={(id) => setSid(id)} />,
+          })}>+ Sesiune</button>
+        <button className="btn sm bad" title="Șterge sesiunea curentă"
+          onClick={() => setDialog({
+            node: <DeleteSessionDialog ctx={ctx} sid={sid} name={sess.name} onDeleted={() => {
+              const next = snap.sessions.find((s) => s.id !== sid && !s.closed);
+              if (next) setSid(next.id);
+            }} />,
+          })}>🗑</button>
+        <button className="goal-btn" title="Clic pentru a vedea / edita scopul complet"
+          onClick={() => setDialog({ node: <EditGoalDialog ctx={ctx} /> })}>
+          <span>{sess.goal || "(fără scop — clic ca să adaugi)"}</span>
         </button>
-        <button className="icon-btn" title="Temă (t)" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-          {theme === "dark" ? "☀" : "☾"}
-        </button>
-        <button className="icon-btn" title="Scurtături (?)" onClick={() => setHelp(true)}>?</button>
+        <span className={`pill${sess.phase === "planificare" ? " plan" : ""}`}>fază: {sess.phase}</span>
+        <button className="pill" title={sess.projectDir ? `Proiect: ${sess.projectDir} (clic pentru a schimba)` : "Alege folderul de proiect"}
+          onClick={() => setDialog({
+            node: <FolderPicker ctx={ctx} start={sess.projectDir} onSelect={(p) =>
+              act(() => activeApi.updateSession(sid, { projectDir: p }), "Folder proiect actualizat: " + p)} />,
+          })}>📁 {projName}</button>
+        {snap.freeze && <span className="pill freeze" title={snap.freeze}>⏸ Build-uri înghețate</span>}
+        {snap.activeRuns.length > 0 && (
+          <span className="pill run" title={snap.activeRuns.map((x) => `${x.source}: ${x.what} — ${x.cmd}`).join("\n")}>
+            ⚙ {snap.activeRuns.length} în curs: {snap.activeRuns.map((x) => `${x.what}${x.who ? ` (${x.who})` : ""}`).join(", ")}
+          </span>
+        )}
+        <div className="right">
+          <button className="btn sm" title="Ascunde/arată coloana de chat (Ctrl+1)"
+            onClick={() => setLayoutPersist({ ...layout, chatHidden: !layout.chatHidden })}>
+            {layout.chatHidden ? "▸ Chat" : "◂ Chat"}</button>
+          <button className="btn sm" title="Ascunde/arată masa de lucru (Ctrl+2)"
+            onClick={() => setLayoutPersist({ ...layout, workHidden: !layout.workHidden })}>
+            {layout.workHidden ? "Lucru ▸" : "Lucru ▾"}</button>
+          <button className="btn sm" title="Inspector extensibil (Ctrl+I)"
+            onClick={() => setLayoutPersist({ ...layout, inspector: !layout.inspector })}>🔎</button>
+          <button className="btn sm pri" title="Invită un agent ACP cu model, rol și mod"
+            onClick={() => setDialog({ node: <InviteAgentDialog ctx={ctx} /> })}>+ Invită agent</button>
+          <button className="btn sm" title="Reîncarcă interfața (F5 / Ctrl+R)"
+            onClick={() => location.reload()}>↻</button>
+          <span className={`pill ${live ? "live" : "off"}`}>{live ? "live · SSE" : "reconectez…"}</span>
+          <button className="btn sm" title="Salt rapid (Ctrl+K)" onClick={() => setCmdk(true)}>⌘K Caută</button>
+          <button className="btn sm" title="Temă luminoasă / întunecată"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+            {theme === "dark" ? "☀" : "☾"}</button>
+          <span className="overflow-wrap">
+            <button className="btn sm" title="Mai multe acțiuni"
+              onClick={(e) => { e.stopPropagation(); setOverflow(!overflow); }}>⋯</button>
+            {overflow && (
+              <div className="ctxmenu overflow-menu" onClick={(e) => e.stopPropagation()}>
+                <button onClick={() => { setOverflow(false); setDialog({ node: <InviteTextDialog ctx={ctx} /> }); }}>
+                  ✉ Invitație text (agent extern)</button>
+                <button onClick={() => { setOverflow(false); setDialog({ node: <NewTaskDialog ctx={ctx} /> }); }}>
+                  🗂 Sarcină nouă</button>
+                <button onClick={() => { setOverflow(false); goTab("control"); }}>⚙ Setări &amp; doctor</button>
+                <hr />
+                <button className="danger" onClick={() => {
+                  setOverflow(false);
+                  setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => setStopped(true)} /> });
+                }}>⏻ Oprește portalul</button>
+              </div>
+            )}
+          </span>
+          <button className="btn sm" title="Oprește portalul"
+            onClick={() => setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => setStopped(true)} /> })}>⏻</button>
+        </div>
       </header>
 
-      {(fallbackMock || snap.source === "mock") && (
+      {(forcedMock || snap.source === "mock") && (
         <div className="mock-banner">
-          ⚠ Date mock de dezvoltare{fallbackMock ? " — nucleul :8766 nu a răspuns" : " (?mock=1)"}.
-          Interfața e aceeași; adaptorul real vorbește cu API-ul v1 al nucleului.
+          Date mock de demonstrație{error ? ` — ${error}` : " (?mock=1)"} — nu sunt date reale din nucleu.
         </div>
       )}
+      {error && snap.source === "real" && <div className="err-banner">{error}</div>}
 
-      {(urgentCount > 0 || blockers.length > 0) && view !== "canal" && (
-        <div className="urgency" role="alert">
-          <strong>⚠ Atenție:</strong>
-          {snap.permissions.map((p) => <span key={p.id}>permisiune de la <strong>{p.handle}</strong>: {p.title}</span>)}
-          {snap.elicitations.map((e) => <span key={e.id}>întrebare structurată de la <strong>{e.handle}</strong></span>)}
-          {blockers.map((m) => <span key={m.n}>blocaj #{m.n} de la <strong>{m.from}</strong></span>)}
-          <button className="btn sm primary" onClick={() => setView("canal")}>Rezolvă în Canal</button>
-        </div>
-      )}
-
-      <div className="main">
-        <nav className="rail" aria-label="Navigare">
-          <div className="nav">
-            {VIEWS.map((v, i) => (
-              <button key={v.id} className={view === v.id ? "active" : ""} onClick={() => setView(v.id)}>
-                <span>{v.icon}</span>{v.label}
-                {v.id === "canal" && urgentCount > 0 && <span className="count hot">{urgentCount}</span>}
-                {v.id === "agenti" && <span className="count">{snap.agents.filter((a) => a.status !== "oprit").length}</span>}
-                {v.id !== "canal" && v.id !== "agenti" && <kbd>Alt+{i + 1}</kbd>}
+      <main className={`workspace${layout.chatHidden ? " chat-hidden" : ""}${layout.workHidden ? " work-hidden" : ""}`}
+        style={{ "--chat-w": chatW } as React.CSSProperties}>
+        <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread} />
+        <div className="splitter" title="Trage pentru a redimensiona (24–60%)"
+          onMouseDown={onSplitterDown}
+          onDoubleClick={() => { setSplit("33%"); localStorage.setItem("canal.splitW", "33%"); }} />
+        <section className="workcol">
+          <nav className="wtabs">
+            {TABS.map((t) => (
+              <button key={t.id} className={tab === t.id ? "on" : ""}
+                title={`${t.label} (Alt+${t.key})`}
+                onClick={() => goTab(t.id)}>
+                {t.label}
+                {badges[t.id] && <span className={`badge ${badges[t.id]!.cls || ""}`}>{badges[t.id]!.text}</span>}
               </button>
             ))}
-          </div>
-          <h4>Sesiuni
-            <button className="icon-btn" title="Sesiune nouă" onClick={() => setNewSession(true)}>＋</button>
-          </h4>
-          <div className="sessions">
-            {snap.sessions.map((s) => (
-              <button key={s.id} className={`session-item ${s.id === sid ? "active" : ""}`}
-                onClick={() => { setSid(s.id); void refresh(api, s.id); }}>
-                <span className="name">{s.closed ? "[închisă] " : ""}{s.name}</span>
-                <span className="meta">{s.phase} · {s.messages} mesaje{s.updatedAt ? ` · ${fmtTime(s.updatedAt)}` : ""}</span>
-              </button>
-            ))}
-          </div>
-          <div className="rail-foot">
-            {snap.session.projectDir && <div className="mono truncate" title={snap.session.projectDir}>{snap.session.projectDir}</div>}
-            <div>nucleu :8766 · {snap.source === "mock" ? "mock" : "conectat"}</div>
-          </div>
-        </nav>
-
-        <main className={`content ${view === "canal" ? "flush" : ""}`}>
-          {view === "agenti" && <AgentsView {...viewProps} />}
-          {view === "canal" && <CanalView {...viewProps} />}
-          {view === "tablou" && <BoardView {...viewProps} />}
-          {view === "brainstorming" && <BrainstormView {...viewProps} />}
-          {view === "documente" && <DocsView {...viewProps} />}
-          {view === "memorie" && <MemoryView {...viewProps} />}
-          {view === "consum" && <UsageView {...viewProps} />}
-          {view === "doctor" && <DoctorView {...viewProps} />}
-        </main>
-
-        {docName && (
-          <aside className={`doc-panel ${docWide ? "wide" : ""}`} aria-label={`Document ${docName}`}>
-            <div className="doc-head">
-              <strong className="mono truncate grow">{docName}</strong>
-              <button className="icon-btn" title={docWide ? "Restrânge" : "Extinde panoul"}
-                onClick={() => setDocWide(!docWide)}>{docWide ? "⤡" : "⤢"}</button>
-              <button className="icon-btn" title="Închide (Esc)" onClick={() => setDocName(null)}>✕</button>
+          </nav>
+          <div className={`worksplit${layout.inspector && inspector ? "" : " no-insp"}`}>
+            <div className="workbody" style={tab === "docs" ? { overflow: "hidden", display: "flex", flexDirection: "column" } : undefined}>
+              {workBody}
             </div>
-            <div className="doc-body"><Markdown text={docText} /></div>
-          </aside>
-        )}
-      </div>
+            {layout.inspector && inspector && (
+              <aside className="inspector" aria-label="Inspector">{inspector}</aside>
+            )}
+          </div>
+        </section>
+      </main>
 
-      {palette && (
-        <Palette snap={snap} onClose={() => setPalette(false)}
-          go={(v) => { setView(v); setPalette(false); }}
-          openDoc={(n) => { openDoc(n); setPalette(false); }}
-          toggleTheme={() => { setTheme(theme === "dark" ? "light" : "dark"); setPalette(false); }} />
-      )}
-      {help && (
-        <Modal title="Scurtături de tastatură" onClose={() => setHelp(false)}>
-          <table><tbody>
-            <tr><td><kbd>Ctrl+K</kbd></td><td>Paletă de comenzi (ecrane, documente, agenți)</td></tr>
-            <tr><td><kbd>Alt+1…8</kbd></td><td>Schimbă ecranul</td></tr>
-            <tr><td><kbd>Ctrl+Enter</kbd></td><td>Trimite mesajul / promptul</td></tr>
-            <tr><td><kbd>t</kbd></td><td>Temă întunecată / luminoasă</td></tr>
-            <tr><td><kbd>?</kbd></td><td>Ajutorul ăsta</td></tr>
-            <tr><td><kbd>Esc</kbd></td><td>Închide dialogul / panoul</td></tr>
-          </tbody></table>
-        </Modal>
-      )}
-      {newSession && (
-        <NewSession onClose={() => setNewSession(false)}
-          onCreate={async (name, goal, dir) => {
-            try {
-              const id = await api.createSession(name, goal, dir);
-              setSid(id); await refresh(api, id); setNewSession(false);
-              toast(`Sesiune creată: ${name}`);
-            } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
-          }} />
+      <footer className="statusbar">
+        <span title="Modul de lucru al sesiunii">mod: <b>{sess.mode}</b></span>
+        <span title="Agenți ACP activi">🤖 {activeAgents} agenți activi</span>
+        <button onClick={() => goTab("acum")} title="Lucruri care cer atenția ta">
+          ⚡ {attTotal} în așteptare</button>
+        {chatUnread > 0 && <span>💬 {chatUnread} mesaje noi</span>}
+        {snap.freeze && <span style={{ color: "var(--bad)", fontWeight: 700 }}>⏸ înghețat</span>}
+        <span className="sp" />
+        <span>{live ? "● live · SSE" : "○ reconectez…"}</span>
+        <span><kbd>Ctrl+K</kbd> caută · <kbd>Alt+1…8</kbd> tab-uri · <kbd>Ctrl+1/2</kbd> panouri · <kbd>Ctrl+I</kbd> inspector</span>
+      </footer>
+
+      {dialog && (
+        <div className="dlg-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setDialog(null); }}>
+          <div className={`dlg${dialog.wide ? " wide" : ""}`} role="dialog">{dialog.node}</div>
+        </div>
       )}
 
-      <div className="toasts">
-        {toasts.map((t) => <div key={t.id} className={`toast ${t.err ? "err" : ""}`}>{t.text}</div>)}
+      {cmdk && <CmdK ctx={ctx} onClose={() => setCmdk(false)} />}
+
+      {ctxMenuState && (
+        <div className="ctxmenu" style={{ left: ctxMenuState.x, top: ctxMenuState.y }}
+          onClick={(e) => e.stopPropagation()}>
+          <div className="ctxhd">{ctxMenuState.title}</div>
+          {ctxMenuState.items.map((item, i) => item === "---"
+            ? <hr key={i} />
+            : (
+              <button key={i} className={item.danger ? "danger" : ""}
+                onClick={() => { setCtxMenuState(null); item.fn?.(); }}>
+                {item.icon && <span>{item.icon}</span>}<span style={{ flex: 1 }}>{item.label}</span>
+                {item.hint && <span className="kbd">{item.hint}</span>}
+              </button>
+            ))}
+        </div>
+      )}
+
+      <div className={`toast${toastState ? " on" : ""}`}>
+        {toastState && <>
+          <span>{toastState.msg}</span>
+          {toastState.label && (
+            <button className="btn sm pri" onClick={() => { setToastState(null); toastState.fn?.(); }}>
+              {toastState.label}</button>
+          )}
+        </>}
       </div>
     </div>
   );
 }
 
-function Palette({ snap, onClose, go, openDoc, toggleTheme }: {
-  snap: Snapshot; onClose: () => void; go: (v: ViewId) => void;
-  openDoc: (name: string) => void; toggleTheme: () => void;
-}) {
+/** Paletă Ctrl+K completă: documente, sarcini, mesaje, tab-uri, agenți, acțiuni.
+ *  Navigare săgeți + Enter (web-ul nu o avea — îmbunătățire desktop). */
+function CmdK({ ctx, onClose }: { ctx: ViewProps; onClose: () => void }) {
   const [q, setQ] = React.useState("");
   const [sel, setSel] = React.useState(0);
-  const items = [
-    ...VIEWS.map((v) => ({ label: `${v.icon} ${v.label}`, hint: "ecran", run: () => go(v.id) })),
-    ...snap.docs.map((d) => ({ label: `📄 ${d.name}`, hint: "document", run: () => openDoc(d.name) })),
-    ...snap.agents.map((a) => ({ label: `🤖 ${a.handle} (${a.model || a.appName})`, hint: "agent", run: () => go("agenti") })),
-    ...snap.tasks.map((t) => ({ label: `🗂 ${t.id}: ${t.title}`, hint: "sarcină", run: () => go("tablou") })),
-    { label: "☀/☾ Schimbă tema", hint: "acțiune", run: toggleTheme },
-  ].filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <Modal title="Paletă de comenzi" onClose={onClose}>
-      <input className="palette-input" autoFocus placeholder="Caută ecran, document, agent, sarcină…"
-        value={q} onChange={(e) => { setQ(e.target.value); setSel(0); }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setSel(Math.min(sel + 1, items.length - 1)); }
-          if (e.key === "ArrowUp") { e.preventDefault(); setSel(Math.max(sel - 1, 0)); }
-          if (e.key === "Enter" && items[sel]) items[sel].run();
-        }} />
-      <div style={{ marginTop: 8 }}>
-        {items.slice(0, 14).map((i, idx) => (
-          <button key={idx} className={`palette-item ${idx === sel ? "sel" : ""}`}
-            onMouseEnter={() => setSel(idx)} onClick={i.run}>
-            <span className="grow">{i.label}</span><span className="faint small">{i.hint}</span>
-          </button>
-        ))}
-        {items.length === 0 && <p className="faint">Nimic găsit pentru „{q}".</p>}
-      </div>
-    </Modal>
-  );
-}
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { inputRef.current?.focus(); }, []);
 
-function NewSession({ onClose, onCreate }: {
-  onClose: () => void; onCreate: (name: string, goal: string, dir: string) => void;
-}) {
-  const [name, setName] = React.useState("");
-  const [goal, setGoal] = React.useState("");
-  const [dir, setDir] = React.useState("");
+  const k = q.trim().toLowerCase();
+  type Entry = { lbl: string; sub: string; fn: () => void };
+  const list: Entry[] = [];
+  for (const t of TABS) {
+    if (!k || t.label.toLowerCase().includes(k)) {
+      list.push({ lbl: t.label, sub: `tab · Alt+${t.key}`, fn: () => ctx.goTab(t.id) });
+    }
+  }
+  for (const doc of ctx.snap.docs) {
+    if (!k || doc.name.toLowerCase().includes(k)) {
+      list.push({ lbl: "📄 " + doc.name, sub: doc.isPlan ? "plan" : "document", fn: () => ctx.openDoc(doc.name) });
+    }
+  }
+  for (const t of ctx.snap.tasks) {
+    if (!k || (t.id + " " + t.title).toLowerCase().includes(k)) {
+      list.push({ lbl: `🗂 ${t.id} — ${t.title}`, sub: `${t.lane} · ${t.state}`, fn: () => ctx.goTab("tablou") });
+    }
+  }
+  for (const a of ctx.snap.agents) {
+    if (!k || a.handle.toLowerCase().includes(k)) {
+      list.push({ lbl: `🤖 ${a.handle}`, sub: `${a.appName} · ${a.status}`, fn: () => ctx.goTab("agenti") });
+    }
+  }
+  for (const m of [...ctx.snap.messages].reverse()) {
+    if (list.length > 24) break;
+    if (!k || (m.text + " " + m.from + " #" + m.n).toLowerCase().includes(k)) {
+      list.push({ lbl: `💬 #${m.n} ${m.from}`, sub: m.text.slice(0, 70), fn: () => ctx.jumpMsg(m.n) });
+    }
+  }
+  const shown = list.slice(0, 15);
+
   return (
-    <Modal title="Sesiune nouă" onClose={onClose}>
-      <div className="invite-form">
-        <div className="wide"><Field label="Nume"><input type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} /></Field></div>
-        <div className="wide"><Field label="Scop"><textarea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} /></Field></div>
-        <div className="wide"><Field label="Folder de proiect"><input type="text" value={dir} placeholder="~/workspace/projects/…" onChange={(e) => setDir(e.target.value)} /></Field></div>
+    <div className="dlg-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="dlg" role="dialog" aria-label="Caută">
+        <input ref={inputRef} value={q} placeholder="Caută document, sarcină, mesaj #n, agent sau tab…"
+          style={{ width: "100%", fontSize: 15.5, padding: "9px 12px" }}
+          onChange={(e) => { setQ(e.target.value); setSel(0); }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(shown.length - 1, s + 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
+            else if (e.key === "Enter" && shown[sel]) { onClose(); shown[sel].fn(); }
+          }} />
+        <div style={{ maxHeight: 320, overflowY: "auto", marginTop: 8 }}>
+          {shown.map((x, i) => (
+            <button key={i} className={`cmdk-item${i === sel ? " sel" : ""}`}
+              onMouseEnter={() => setSel(i)}
+              onClick={() => { onClose(); x.fn(); }}>
+              <b>{x.lbl}</b>
+              <span style={{ marginLeft: "auto", fontSize: 12.5, color: "var(--dim)" }}>{x.sub}</span>
+            </button>
+          ))}
+          {!shown.length && <div className="empty">Nimic găsit.</div>}
+        </div>
+        <div style={{ fontSize: 12.5, color: "var(--dim2)", marginTop: 8 }}>
+          <span className="kbd">↑↓</span> navighează · <span className="kbd">Enter</span> deschide · <span className="kbd">Esc</span> închide
+        </div>
       </div>
-      <div className="row" style={{ marginTop: 12 }}>
-        <button className="btn primary" disabled={!name.trim()} onClick={() => onCreate(name.trim(), goal, dir)}>Creează sesiunea</button>
-        <button className="btn" onClick={onClose}>Anulează</button>
-      </div>
-    </Modal>
+    </div>
   );
 }

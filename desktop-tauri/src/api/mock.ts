@@ -1,16 +1,22 @@
-// Adaptor mock cu date realiste (aceeași formă ca API-ul real).
+// Adaptor mock cu date realiste românești (aceeași formă ca API-ul real).
+// Acoperă TOATE ecranele cu date bogate: chat cu toate tipurile, atenție, echipă,
+// documente + plan cu comentarii/diff, tablou + matrice, brainstorming cu rundă
+// oarbă, agenți ACP cu permisiuni/elicitation, consum/bugete, doctor, setări.
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, InviteRequest, Snapshot,
+  AgentInstance, AppInfo, CanalApi, InviteRequest, PlanDetail, Snapshot,
 } from "./types";
 
 const now = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
 
 const configTemplate = (models: string[], current: string) => [
-  { id: "model", label: "Model", value: current, options: models.map((m) => ({ value: m, label: m })) },
-  { id: "effort", label: "Efort de raționament", value: "high", options: ["low", "medium", "high", "xhigh"].map((v) => ({ value: v, label: v })) },
-  { id: "mode", label: "Mod de aprobare", value: "default", options: [
+  { id: "model", label: "Model", type: "select" as const, value: current,
+    options: models.map((m, i) => ({ value: m, label: m, group: i === 0 ? "Recomandate" : "Altele" })) },
+  { id: "effort", label: "Efort de raționament", type: "select" as const, value: "high",
+    options: ["low", "medium", "high", "xhigh"].map((v) => ({ value: v, label: v })) },
+  { id: "fast", label: "Mod rapid", type: "boolean" as const, value: false, options: [] },
+  { id: "mode", label: "Mod de aprobare", type: "select" as const, value: "default", options: [
     { value: "default", label: "Întreabă la scriere" },
     { value: "acceptEdits", label: "Acceptă editări" },
     { value: "plan", label: "Doar plan" },
@@ -72,23 +78,14 @@ function apps(): AppInfo[] {
     {
       preset: "zcode", name: "ZCode", command: "zcode-agent acp",
       description: "ZCode prin puntea terță zcode-agent (neoficială)", installed: true,
-      auth: "neautentificat", probed: true, authMethods: ["Cont Z.ai (în aplicația ZCode)"],
-      capabilities: ["session/load", "usage"],
-      models: [
-        { id: "glm-5.3", label: "GLM-5.3", current: true },
-        { id: "glm-5.3-flash", label: "GLM-5.3-Flash" },
-      ],
-      slashCommands: [],
-      configOptions: configTemplate(["glm-5.3", "glm-5.3-flash"], "glm-5.3"),
+      auth: "neautentificat", probed: false, authMethods: ["Cont Z.ai (în aplicația ZCode)"],
+      capabilities: [], models: [], slashCommands: [], configOptions: [],
     },
     {
       preset: "codex", name: "Codex", command: "npx -y @agentclientprotocol/codex-acp",
       description: "Codex prin adaptorul ACP", installed: false,
       auth: "necunoscut", probed: false, authMethods: ["Cont ChatGPT"],
-      capabilities: [],
-      models: [{ id: "gpt-5.2-codex", label: "GPT-5.2 Codex", current: true }, { id: "gpt-5.2", label: "GPT-5.2" }],
-      slashCommands: [{ name: "status", description: "Starea sesiunii" }],
-      configOptions: configTemplate(["gpt-5.2-codex", "gpt-5.2"], "gpt-5.2-codex"),
+      capabilities: [], models: [], slashCommands: [], configOptions: [],
     },
     {
       preset: "gemini", name: "Gemini CLI", command: "gemini --acp",
@@ -105,20 +102,93 @@ function apps(): AppInfo[] {
   ];
 }
 
+const PLAN_TEXT = `# Plan: interfața nativă la paritate cu web-ul
+
+## Context
+
+Interfața livrată prima dată (Tokyo Night, carduri mari) a fost respinsă:
+nu se simte desktop, nu respectă culorile web-ului și e departe de
+funcționalitățile panoului. **Nu se aprobă nimic sub nivelul interfeței web.**
+
+## Faza 1 — Identitate vizuală
+
+- [x] Variabilele CSS identice cu \`lib/ui/index.html\` (temă deschisă implicită)
+- [x] Avataruri pătrate rotunjite, pill-uri, border-top portocaliu pe header
+- [ ] Verificare vizuală pe capturi, ecran cu ecran
+
+## Faza 2 — Paritate funcțională
+
+Chat complet, Acum, Documente cu planuri și comentarii pe secțiuni,
+Tablou & Recenzii, Activitate, Setări — plus tab-urile ACP noi:
+Agenți, Brainstorming, Consum.
+
+| Ecran | Web | Nativ |
+|---|---|---|
+| Chat | filtre + composer | identic + meniuri contextuale |
+| Documente | reader + TOC | identic + inspector |
+| Agenți ACP | — | nou |
+
+## Faza 3 — Finisaj desktop
+
+Splitter persistat, panouri colapsabile, status bar, paletă Ctrl+K cu
+navigare din tastatură, meniuri contextuale pe obiecte, focus vizibil.
+
+> Regula de aur: starea nu se pierde la navigare — drafturi, scroll,
+> panouri și tab-ul curent se persistă.
+
+## Riscuri
+
+- Re-render-ul care pierde textul scris în comentarii (protecție explicită)
+- Mock-ul care arată bine dar API-ul real nu expune datele (verificat în docs/api-local.md)
+`;
+
+const DOC_TEXTS: Record<string, string> = {
+  "plan-interfata-nativa.md": PLAN_TEXT,
+  "analiza-acp-v1.md": `# Analiza protocolului ACP v1
+
+## Ce anunță agenții la initialize
+
+Capabilitățile se negociază cinstit: \`session/load\`, \`session/fork\`,
+elicitation, terminal, conținut bogat. O funcție neanunțată primește
+eroare clară, nu o simulare.
+
+## Permisiuni
+
+Contract + mod + rezervări. Ireversibilul ajunge la owner, cu refuz
+implicit la timeout. Acordul e mereu \`allow_once\`.
+
+## Consum
+
+Din \`usage_update\`: tokeni de context + cost cumulat. Avertizare la
+80% și 100% din bugetul din contract; oprirea rămâne decizia owner-ului.
+`,
+  "note-review-79f447a1.md": `# Note review 79f447a1
+
+- Fără critice/majore; note mici rămase.
+- 218/218 teste verzi raportate.
+- Agenți reali netestați live — prima pornire reală rămâne de făcut de owner.
+`,
+  "jurnal-rulari.log": `2026-12-18 11:02 canal serial: python3 -m unittest (exit 0, 41.2s)
+2026-12-18 12:47 canal serial: npm test (exit 0, 8.4s)
+2026-12-18 13:15 canal serial: cargo build (exit 0, 96.0s)
+`,
+};
+
 function initialSnapshot(): Snapshot {
   const session = {
     id: "acp-complet", name: "ACP complet + aplicația nativă",
-    goal: "Protocol ACP v1 complet în nucleu și aplicația nativă Canal Agenți la nivelul OpenCode/ZCode: modele per aplicație, invitare și gestionare completă din interfață.",
-    phase: "implementare", mode: "implementare", projectDir: "~/workspace/projects/multi-agent-hub",
-    closed: false, participants: 5, messages: 128, updatedAt: now(2),
+    goal: "Protocol ACP v1 complet în nucleu și aplicația nativă Canal Agenți la nivelul interfeței web: aceeași identitate vizuală, paritate funcțională completă, plus agenți ACP gestionați din interfață.",
+    phase: "implementare", mode: "implementare",
+    projectDir: "/home/mircea/workspace/projects/multi-agent-hub",
+    closed: false, participants: 6, messages: 128, updatedAt: now(2),
   };
   return {
     source: "mock", coreVersion: "mock",
     sessions: [
       session,
-      { id: "biblie", name: "Biblia conceptuală — implementare", goal: "Brainstorming pe faze, roluri, hook-uri de gândire", phase: "verificare", mode: "verificare", projectDir: "~/workspace/projects/multi-agent-hub", closed: false, participants: 4, messages: 342, updatedAt: now(180) },
-      { id: "cardash-adas", name: "Cardash — ADAS unificat", goal: "Optimizări pornire/UI pe TS18", phase: "implementare", mode: "implementare", projectDir: "~/workspace/projects/cardash", closed: false, participants: 3, messages: 96, updatedAt: now(1500) },
-      { id: "arhiva", name: "Review 29f0fd04", goal: "Fixuri din review", phase: "inchis", mode: "retrospectiva", projectDir: "~/workspace/projects/multi-agent-hub", closed: true, participants: 2, messages: 41, updatedAt: now(4300) },
+      { id: "biblie", name: "Biblia conceptuală — implementare", goal: "Brainstorming pe faze, roluri, hook-uri de gândire", phase: "verificare", mode: "verificare", projectDir: "/home/mircea/workspace/projects/multi-agent-hub", closed: false, participants: 4, messages: 342, updatedAt: now(180) },
+      { id: "cardash-adas", name: "Cardash — ADAS unificat", goal: "Optimizări pornire/UI pe TS18", phase: "implementare", mode: "implementare", projectDir: "/home/mircea/workspace/projects/cardash", closed: false, participants: 3, messages: 96, updatedAt: now(1500) },
+      { id: "arhiva", name: "Review 29f0fd04", goal: "Fixuri din review", phase: "verificare", mode: "retrospectiva", projectDir: "/home/mircea/workspace/projects/multi-agent-hub", closed: true, participants: 2, messages: 41, updatedAt: now(4300) },
     ],
     session,
     apps: apps(),
@@ -126,10 +196,13 @@ function initialSnapshot(): Snapshot {
       {
         handle: "claude-acp", preset: "claude", appName: "Claude Code", model: "claude-opus-4-5",
         role: "executor", mode: "implementare", inviteType: "executor", trust: "scriere-rezervata",
-        status: "lucreaza", permissionMode: "auto", acpSessionId: "acp_9f31", task: "A10: API local complet + SSE",
-        startedAt: now(47),
+        status: "lucreaza", permissionMode: "auto", acpSessionId: "acp_9f31c2e8aa",
+        task: "A10: API local complet + SSE", startedAt: now(47),
         configOptions: configTemplate(["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"], "claude-opus-4-5"),
         slashCommands: apps()[0].slashCommands,
+        capabilities: ["session/load", "session/fork", "elicitation", "terminal"],
+        acpModes: [{ id: "default", name: "Întreabă" }, { id: "acceptEdits", name: "Acceptă editări" }, { id: "plan", name: "Doar plan" }],
+        currentAcpMode: "acceptEdits",
         plan: [
           { text: "Sesiuni complete: list/load/resume/fork/close", status: "completed" },
           { text: "Configurare per sesiune + modele expuse", status: "completed" },
@@ -142,481 +215,726 @@ function initialSnapshot(): Snapshot {
           { id: "tc1", title: "Citește lib/canal_acp.py", kind: "read", status: "completed", location: "lib/canal_acp.py:481", at: now(44) },
           { id: "tc2", title: "Editează lib/canal_acp.py — session/load", kind: "edit", status: "completed", location: "lib/canal_acp.py", diff: { path: "lib/canal_acp.py", added: 214, removed: 38, preview: "+ def load_session(...): reluare cu istoric redat\n+     updates = client.request('session/load', ...)" }, at: now(31) },
           { id: "tc3", title: "Rulează testele ACP", kind: "execute", status: "completed", location: "python3 -m unittest tests.test_acp", at: now(18) },
-          { id: "tc4", title: "Editează lib/canal_server.py — /api/apps", kind: "edit", status: "in_progress", location: "lib/canal_server.py", diff: { path: "lib/canal_server.py", added: 96, removed: 4, preview: "+ if u.path == '/api/apps':\n+     return self._json(200, acp.list_apps(c))" }, at: now(3) },
+          { id: "tc4", title: "Editează lib/canal_api.py — instantaneu complet", kind: "edit", status: "in_progress", location: "lib/canal_api.py", diff: { path: "lib/canal_api.py", added: 96, removed: 4, preview: "+ \"acp_agents\": acp.list_agents(c, sid),\n+ \"permisiuni_in_asteptare\": acp.list_permissions(c, sid)," }, at: now(3) },
+        ],
+        events: [
+          { id: 41, type: "tool", text: "Editează lib/canal_api.py", at: now(3) },
+          { id: 40, type: "consum", text: "context 96k/200k · cost $6.21", at: now(5) },
+          { id: 39, type: "plan", text: "Elicitation + terminal gestionat → în lucru", at: now(14) },
         ],
         usage: { inputTokens: 412_000, outputTokens: 58_400, costUsd: 6.21, contextUsed: 96_000, contextSize: 200_000 },
-        budgetTokens: 600_000,
-      },
-      {
-        handle: "muse", preset: "custom", appName: "Muse (consilier-web)", model: "—",
-        role: "reviewer", mode: "verificare", inviteType: "reviewer", trust: "comentariu",
-        status: "liber", task: "Review orar + aplicația nativă (Subagent B)", startedAt: now(120),
-        configOptions: [], slashCommands: [], plan: [],
-        toolCalls: [{ id: "tc5", title: "Review pe 79f447a1", kind: "search", status: "completed", location: "desktop-tauri/", at: now(65) }],
-        usage: { inputTokens: 88_000, outputTokens: 21_000 },
+        budgetTokens: 600_000, budgetPercent: 78,
       },
       {
         handle: "gemini-consilier", preset: "gemini", appName: "Gemini CLI", model: "gemini-2.5-pro",
         role: "avocatul-diavolului", mode: "brainstorming", inviteType: "brainstormer", trust: "comentariu",
-        status: "asteapta-raspuns", permissionMode: "plan", acpSessionId: "acp_77aa", task: "Atac pe runda oarbă: interfață densă vs. simplă",
-        startedAt: now(26),
+        status: "asteapta-raspuns", permissionMode: "plan", acpSessionId: "acp_77aa10",
+        task: "Atac pe runda oarbă: interfață densă vs. simplă", startedAt: now(26),
         configOptions: configTemplate(["gemini-2.5-pro", "gemini-2.5-flash"], "gemini-2.5-pro"),
         slashCommands: apps()[5].slashCommands, plan: [], toolCalls: [],
+        capabilities: ["session/load", "session/resume", "terminal"],
         usage: { inputTokens: 154_000, outputTokens: 19_800, contextUsed: 210_000, contextSize: 1_000_000 },
-        budgetTokens: 200_000,
+        budgetTokens: 200_000, budgetPercent: 87,
+        budgetWarning: "87% din bugetul de 200000 tokeni (pragul de 80% depășit)",
       },
       {
         handle: "opencode-verifier", preset: "opencode", appName: "OpenCode", model: "glm-5.3-flash",
         role: "gardian-build", mode: "verificare", inviteType: "executor", trust: "rulari",
-        status: "asteapta-permisiune", permissionMode: "intreaba", acpSessionId: "acp_51c2", task: "Poarta serială: suita întreagă după A",
-        startedAt: now(12),
+        status: "asteapta-permisiune", permissionMode: "intreaba", acpSessionId: "acp_51c2",
+        task: "Poarta serială: suita întreagă după A", startedAt: now(12),
         configOptions: configTemplate(["glm-5.3-flash", "claude-sonnet-4-5"], "glm-5.3-flash"),
         slashCommands: apps()[2].slashCommands,
+        capabilities: ["session/load", "session/fork", "elicitation"],
         plan: [{ text: "Așteaptă eliberarea porții seriale", status: "in_progress" }],
-        toolCalls: [{ id: "tc6", title: "Cere permisiune: rm -rf target/", kind: "execute", status: "pending", at: now(1) }],
+        toolCalls: [{ id: "tc6", title: "Cere permisiune: rm -rf desktop-tauri/dist", kind: "execute", status: "pending", at: now(1) }],
         usage: { inputTokens: 61_000, outputTokens: 7_200, contextUsed: 44_000, contextSize: 200_000 },
-        budgetTokens: 400_000,
+        budgetTokens: 400_000, budgetPercent: 17,
+      },
+      {
+        handle: "agy-explorator", preset: "antigravity", appName: "Antigravity", model: "gemini-3-flash",
+        role: "explorator", mode: "analiza", inviteType: "brainstormer", trust: "citire",
+        status: "autentificare", permissionMode: "plan",
+        task: "Cartografiere: ce idei merită preluate din Poracode/Kana", startedAt: now(8),
+        configOptions: [], slashCommands: [],
+        authMethods: [
+          { id: "google", name: "Cont Google (agent)", type: "agent" },
+          { id: "terminal-login", name: "agy login (terminal)", type: "terminal" },
+        ],
+        plan: [], toolCalls: [],
+        usage: { inputTokens: 0, outputTokens: 0 },
       },
     ],
     participants: [
-      { handle: "owner", kind: "owner", role: "proprietar", status: "activ", lastSeen: now(1) },
-      { handle: "claude-acp", kind: "agent", role: "executor", status: "activ", lastSeen: now(1) },
-      { handle: "muse", kind: "consilier-web", role: "reviewer", status: "activ", lastSeen: now(4) },
-      { handle: "gemini-consilier", kind: "agent", role: "avocatul-diavolului", status: "activ", lastSeen: now(9) },
-      { handle: "opencode-verifier", kind: "agent", role: "gardian-build", status: "activ", lastSeen: now(2) },
+      { handle: "owner", kind: "owner", role: "proprietar", status: "activ", color: "#e95420", lastSeen: now(1), lastReadN: 128 },
+      { handle: "claude-acp", kind: "agent", role: "executor", status: "activ", color: "#77216f", lastSeen: now(1), lastReadN: 127 },
+      { handle: "muse", kind: "consilier-web", role: "reviewer", status: "activ", color: "#0e7c66", lastSeen: now(4), lastReadN: 128 },
+      { handle: "gemini-consilier", kind: "agent", role: "avocatul-diavolului", status: "activ", color: "#2a6fdb", lastSeen: now(9), lastReadN: 119 },
+      { handle: "opencode-verifier", kind: "agent", role: "gardian-build", status: "activ", color: "#b7791f", lastSeen: now(2), lastReadN: 126 },
+      { handle: "agy-explorator", kind: "agent", role: "explorator", status: "activ", color: "#8e44ad", lastSeen: now(8), lastReadN: 121 },
     ],
     messages: [
-      { n: 121, from: "owner", to: "toți", type: "decizie", text: "Planul aprobat: ACP complet (A) + aplicația nativă (B), zone disjuncte, fără push fără mine.", at: now(52), acks: [{ by: "claude-acp" }, { by: "muse" }] },
-      { n: 122, from: "claude-acp", to: "toți", type: "info", text: "Pornit pe lib/ + tests/. Rezerv lib/canal_acp.py, lib/canal_server.py, docs/api-local.md.", at: now(47), replyTo: 121, acks: [{ by: "muse", note: "văzut, eu stau pe desktop-tauri/" }] },
-      { n: 123, from: "muse", to: "claude-acp", type: "întrebare", text: "Contractul API: SSE pe /api/events rămâne, sau treci pe WebSocket? Construiesc adaptorul pe SSE + snapshot.", at: now(39), acks: [] },
-      { n: 124, from: "claude-acp", to: "muse", type: "info", text: "SSE rămâne (merge deja în panoul web). Adaug evenimente tipizate: agent_update, permission, elicitation, usage.", at: now(36), replyTo: 123, acks: [{ by: "muse" }] },
-      { n: 125, from: "gemini-consilier", to: "toți", type: "propunere", text: "Interfața densă ca OpenCode riscă să ascundă permisiunile în zgomot. Propun: permisiunile și blocajele mereu deasupra, indiferent de ecran.", at: now(22), acks: [{ by: "owner" }] },
-      { n: 126, from: "opencode-verifier", to: "toți", type: "blocaj", text: "Poarta serială e ocupată de rularea lui claude-acp; aștept eliberarea ca să rulez suita întreagă.", at: now(6), acks: [] },
-      { n: 127, from: "claude-acp", to: "opencode-verifier", type: "info", text: "Eliberez poarta în ~5 minute, termin /api/apps și dau drumul.", at: now(4), replyTo: 126, acks: [{ by: "opencode-verifier" }] },
-      { n: 128, from: "muse", to: "toți", type: "info", text: "Frontendul nativ e pe mock-uri tipizate; când apare docs/api-local.md aliniez adaptorul HTTP, componentele rămân.", at: now(2), acks: [] },
+      { n: 114, from: "owner", to: "toți", type: "info", text: "Salut! Am intrat în sesiune", at: now(180), acks: [] },
+      { n: 115, from: "owner", to: "toți", type: "decizie", text: "Planul aprobat: ACP complet (A) + aplicația nativă (B), zone disjuncte, **fără push fără mine**. Detaliile în plan-interfata-nativa.md.", at: now(52), acks: [{ by: "claude-acp" }, { by: "muse", note: "văzut" }] },
+      { n: 116, from: "claude-acp", to: "toți", type: "info", text: "Pornit pe `lib/` + `tests/`. Rezerv lib/canal_acp.py, lib/canal_api.py, docs/api-local.md.", at: now(47), replyTo: 115, acks: [{ by: "muse", note: "eu stau pe desktop-tauri/" }] },
+      { n: 117, from: "muse", to: "claude-acp", type: "întrebare", text: "@claude-acp contractul API: SSE rămâne, sau treci pe WebSocket? Construiesc adaptorul pe SSE + instantaneu complet.", at: now(39), acks: [] },
+      { n: 118, from: "claude-acp", to: "muse", type: "info", text: "SSE rămâne (merge deja în panoul web). Instantaneul e complet, nu delta — vezi #115 pentru decizie.\n\n```python\n\"acp_agents\": acp.list_agents(c, sid),\n\"permisiuni_in_asteptare\": acp.list_permissions(c, sid),\n```", at: now(36), replyTo: 117, acks: [{ by: "muse" }] },
+      { n: 119, from: "gemini-consilier", to: "toți", type: "propunere", text: "Interfața densă ca OpenCode riscă să ascundă permisiunile în zgomot. Propun: **permisiunile și blocajele mereu deasupra**, indiferent de tab — carduri inline, niciodată modal.", at: now(22), acks: [{ by: "owner" }, { by: "muse" }] },
+      { n: 120, from: "muse", to: "toți", type: "info", text: "Am reconstruit frontendul pe identitatea web: temă deschisă implicită, chat | lucru cu splitter, tab-uri ⚡ 🤖 📄 🗂 🧠 📡 📊 ⚙.\n\n- [x] culori și raze identice cu web-ul\n- [x] paritate chat/documente/tablou\n- [ ] capturi verificate vizual\n\nDocumentul de paritate e în lucru; analiza protocolului e în analiza-acp-v1.md.", at: now(15), acks: [] },
+      { n: 121, from: "opencode-verifier", to: "toți", type: "blocaj", text: "Poarta serială e ocupată de rularea lui @claude-acp; aștept eliberarea ca să rulez suita întreagă. Între timp cer permisiune pentru curățarea `desktop-tauri/dist`.", at: now(6), acks: [] },
+      { n: 122, from: "claude-acp", to: "opencode-verifier", type: "info", text: "Eliberez poarta în ~5 minute, termin instantaneul și dau drumul.", at: now(4), replyTo: 121, acks: [{ by: "opencode-verifier" }] },
+      { n: 123, from: "gemini-consilier", to: "owner", type: "întrebare", text: "@owner la consum: avertizarea de 80% o vrei și ca mesaj în canal, sau doar în tab-ul 📊 Consum? Acum e în ambele locuri.", at: now(3), acks: [] },
+      { n: 124, from: "agy-explorator", to: "owner", type: "blocaj", text: "@owner nu pot porni explorarea: Antigravity cere autentificare (metoda agent sau terminal).", at: now(2), acks: [] },
+      { n: 125, from: "muse", to: "toți", type: "info", text: "Mock-ul acoperă toate ecranele cu date românești; când API-ul real răspunde, adaptorul HTTP mapează același instantaneu. Notele de review sunt în note-review-79f447a1.md și jurnalul în jurnal-rulari.log.", at: now(2), acks: [] },
+    ],
+    events: [
+      { n: 61, at: now(50), by: "owner", type: "sarcina", task: "A1", title: "Sesiuni ACP complete", text: "Sesiuni ACP complete (list/load/resume/fork/close)" },
+      { n: 68, at: now(20), by: "claude-acp", type: "stare", task: "A1", state: "facut", text: "Teste verzi pe agentul fals extins" },
+      { n: 72, at: now(12), by: "muse", type: "recenzie", task: "B2", verdict: "obiecții", text: "Cardurile mari umbrite nu sunt desktop" },
+      { n: 75, at: now(5), by: "opencode-verifier", type: "stare", task: "V1", state: "blocaj", text: "Poarta serială ocupată" },
     ],
     tasks: [
-      { id: "A1", title: "Sesiuni ACP complete (list/load/resume/fork/close)", owner: "claude-acp", lane: "protocol", state: "facuta", notes: [{ by: "claude-acp", text: "Teste verzi pe agentul fals extins", at: now(20) }] },
-      { id: "A5", title: "Elicitation → formular la owner", owner: "claude-acp", lane: "protocol", state: "in_lucru", notes: [] },
-      { id: "A10", title: "API local complet + docs/api-local.md", owner: "claude-acp", lane: "protocol", state: "in_lucru", notes: [{ by: "muse", text: "Aștept documentul ca să aliniez adaptorul", at: now(10) }] },
-      { id: "B2", title: "Ecranul de agenți și modele", owner: "muse", lane: "aplicație", state: "in_recenzie", notes: [] },
-      { id: "B7", title: "Compilare Tauri verificată pe Ubuntu", owner: "muse", lane: "aplicație", state: "blocata", notes: [{ by: "muse", text: "Mediul nu avea cargo/webkit; instalare în curs", at: now(30) }] },
-      { id: "INT", title: "Integrare cap-coadă cu agent fals prin interfață", lane: "integrare", state: "propusa", notes: [] },
+      { id: "A1", title: "Sesiuni ACP complete (list/load/resume/fork/close)", lane: "claude-acp", state: "facut", at: now(20),
+        dependsOn: [], blockedBy: [], reviewNs: [1],
+        history: [
+          { at: now(50), by: "owner", state: "preluata", text: "Din planul aprobat #115" },
+          { at: now(44), by: "claude-acp", state: "in_lucru" },
+          { at: now(20), by: "claude-acp", state: "facut", text: "Teste verzi pe agentul fals extins", runExit: 0, testState: "218/218" },
+        ], notes: [] },
+      { id: "A2", title: "Elicitation + terminal gestionat prin poarta serială", lane: "claude-acp", state: "in_lucru", at: now(14),
+        dependsOn: ["A1"], blockedBy: [], reviewNs: [],
+        history: [{ at: now(14), by: "claude-acp", state: "in_lucru", text: "Formulare din requestedSchema; URL cu consimțământ" }], notes: [] },
+      { id: "A3", title: "API local v1 + docs/api-local.md", lane: "claude-acp", state: "preluata", at: now(47),
+        dependsOn: ["A2"], blockedBy: ["A2"], reviewNs: [], history: [], notes: [] },
+      { id: "B1", title: "Identitate vizuală identică cu web-ul", lane: "muse", state: "facut", at: now(30),
+        dependsOn: [], blockedBy: [], reviewNs: [2],
+        history: [{ at: now(30), by: "muse", state: "facut", text: "CSS extras mecanic din lib/ui/index.html" }], notes: [] },
+      { id: "B2", title: "Paritate chat + Acum + Documente", lane: "muse", state: "in_lucru", at: now(10),
+        dependsOn: ["B1"], blockedBy: [], reviewNs: [3],
+        history: [
+          { at: now(25), by: "muse", state: "in_lucru" },
+          { at: now(10), by: "muse", state: "in_lucru", text: "Reader cu comentarii pe secțiuni și highlight citate" },
+        ], notes: [] },
+      { id: "B3", title: "Capturi fiecare ecran + verificare vizuală", lane: "muse", state: "preluata", at: now(15),
+        dependsOn: ["B2"], blockedBy: ["B2"], reviewNs: [], history: [], notes: [] },
+      { id: "G1", title: "Atac pe runda oarbă: densitate vs. simplitate", lane: "gemini-consilier", state: "in_lucru", at: now(22),
+        dependsOn: [], blockedBy: [], reviewNs: [], history: [], notes: [] },
+      { id: "V1", title: "Suita întreagă prin poarta serială", lane: "opencode-verifier", state: "blocaj", at: now(5),
+        dependsOn: ["A2"], blockedBy: [], reviewNs: [],
+        history: [{ at: now(5), by: "opencode-verifier", state: "blocaj", text: "Poarta serială ocupată de claude-acp" }],
+        notes: [], handoff: { to: "claude-acp" } },
+      { id: "X1", title: "Cartografiere Poracode/Kana/acpc (tipare, nu cod)", lane: "agy-explorator", state: "asteapta_descoperire", at: now(8),
+        dependsOn: [], blockedBy: [], reviewNs: [], history: [], notes: [] },
     ],
     reviews: [
-      { id: 1, by: "muse", about: "claude-acp", verdict: "de_acord", text: "session/load redă istoricul corect; o notă mică pe titlurile de sesiune.", task: "A1", at: now(15), resolved: false },
-      { id: 2, by: "gemini-consilier", about: "muse", verdict: "obiectie", text: "Densitatea fără ierarhie de urgență îngroapă blocajele. Permisiunile trebuie să sară în ochi.", task: "B2", at: now(21), resolved: false },
-      { id: 3, by: "claude-acp", about: "muse", verdict: "de_corectat", text: "Mock-urile să nu promită capabilități pe care agentul nu le anunță la initialize.", at: now(8), resolved: true },
+      { id: 1, by: "muse", about: "claude-acp", verdict: "ok", task: "A1", at: now(18),
+        text: "Sesiunile se mapează curat pe sesiunea de canal; istoricul la load vine ca evenimente, nu ca mesaje noi. ✓", resolved: true },
+      { id: 2, by: "gemini-consilier", about: "muse", verdict: "ok", task: "B1", at: now(28),
+        text: "Identitatea e cea web, nu o temă nouă. Tema deschisă implicită e alegerea corectă.", resolved: true },
+      { id: 3, by: "claude-acp", about: "muse", verdict: "obiecții", task: "B2", at: now(9),
+        text: "Reader-ul trebuie să protejeze drafturile de comentarii la re-render din SSE — altfel se pierde text scris.", resolved: false },
+      { id: 4, by: "muse", about: "gemini-consilier", verdict: "de_corectat", task: "G1", at: now(7),
+        text: "Contraargumentul presupune că densitatea ascunde permisiunile; cu carduri inline deasupra, premisa cade. Reformulează cu dovadă.", resolved: false },
     ],
     reservations: [
-      { handle: "claude-acp", paths: ["lib/canal_acp.py", "lib/canal_server.py", "docs/api-local.md"], scope: "Subagent A — protocol", at: now(47) },
-      { handle: "muse", paths: ["desktop-tauri/"], scope: "Subagent B — aplicația nativă", at: now(47) },
+      { handle: "claude-acp", path: "lib/canal_acp.py", scope: "protocol ACP", at: now(47) },
+      { handle: "claude-acp", path: "lib/canal_api.py", scope: "API local v1", at: now(47) },
+      { handle: "muse", path: "desktop-tauri/src/", scope: "frontend nativ", at: now(40) },
+      { handle: "muse", path: "docs/paritate-interfata-web.md", scope: "inventar paritate", at: now(40) },
     ],
     docs: [
-      { name: "plan-acp-complet-si-aplicatie-nativa.md", size: 8982, mtime: now(90), isPlan: true },
-      { name: "api-local.md", size: 0, mtime: now(5), isPlan: false },
-      { name: "review-79f447a1.md", size: 12400, mtime: now(300), isPlan: false },
-      { name: "biblia-conceptuala.md", size: 16757, mtime: now(1500), isPlan: false },
+      { name: "plan-interfata-nativa.md", size: PLAN_TEXT.length, mtime: now(35), mtimeNs: 3, isPlan: true },
+      { name: "analiza-acp-v1.md", size: 1840, mtime: now(90), mtimeNs: 2, isPlan: false },
+      { name: "note-review-79f447a1.md", size: 640, mtime: now(300), mtimeNs: 1, isPlan: false },
+      { name: "jurnal-rulari.log", size: 420, mtime: now(120), mtimeNs: 1, isPlan: false },
     ],
-    plans: [{
-      doc: "plan-acp-complet-si-aplicatie-nativa.md", title: "ACP complet + aplicația nativă", version: 1,
-      status: "proceed", author: "muse",
-      comments: [{ id: 1, author: "owner", section: "Arhitectura țintă", text: "Aprobat. Fără PR, fără merge — decizia rămâne la mine.", resolved: true }],
-    }],
+    plans: [
+      { doc: "plan-interfata-nativa.md", title: "Plan: interfața nativă la paritate cu web-ul",
+        version: 3, status: "in_revizie", author: "muse", openComments: 2, resolvedComments: 1,
+        versions: 3, updatedAt: now(35), comments: [] },
+    ],
     memory: [
-      { id: 1, kind: "decizie", title: "ACP = control, MCP = colaborare", text: "Aplicația gestionează agenții prin nucleu; agenții vorbesc între ei prin canal/MCP.", author: "owner", at: now(80) },
-      { id: 2, kind: "capcana", title: "Adaptoarele pot diferi de specificație", text: "Claude/Codex prin adaptoare și puntea ZCode neoficială: interfața arată ce anunță agentul, nu promite.", author: "muse", at: now(70) },
-      { id: 3, kind: "lectie", title: "Ce e scris deja rămâne cum e", text: "Reparațiile sunt prospective; istoricul nu se rescrie (decizie 17 dec).", author: "owner", at: now(2000) },
-      { id: 4, kind: "preferinta", title: "Totul la îndemână, tastatură întâi", text: "Densitate ca OpenCode/ZCode, panou lateral extensibil la documente, paletă de comenzi.", author: "owner", at: now(60) },
+      { id: 1, kind: "decizie", title: "Nu se aprobă nimic sub nivelul interfeței web",
+        text: "Identitatea vizuală și paritatea funcțională cu panoul web sunt pragul minim pentru aplicația nativă (18 decembrie 2026).",
+        author: "owner", at: now(60) },
+      { id: 2, kind: "capcana", title: "Re-render-ul pierde drafturi",
+        text: "Orice re-render din SSE peste reader/composer trebuie să protejeze textul scris, scroll-ul și selecția.",
+        author: "claude-acp", at: now(9) },
+      { id: 3, kind: "minoritate", title: "Densitatea poate ascunde permisiunile",
+        text: "Raport minoritar păstrat: dacă permisiunile nu stau deasupra, interfața densă devine periculoasă. Dovadă care ar răsturna: test cu utilizatorul real.",
+        author: "gemini-consilier", at: now(22) },
     ],
     runs: [
-      { id: 41, by: "claude-acp", name: "teste ACP", command: "python3 -m unittest tests.test_acp", status: "terminat", exitCode: 0, durationS: 38, at: now(18) },
-      { id: 42, by: "muse", name: "build frontend", command: "npm run build", status: "terminat", exitCode: 0, durationS: 12, at: now(14) },
-      { id: 43, by: "opencode-verifier", name: "suita întreagă", command: "python3 -m unittest discover tests", status: "ruleaza", at: now(1) },
+      { id: 31, by: "claude-acp", name: "teste ACP", command: "python3 -m unittest tests.test_acp", status: "terminat", exitCode: 0, durationS: 41.2, at: now(18), endedAt: now(17) },
+      { id: 32, by: "muse", name: "teste frontend", command: "npm test", status: "terminat", exitCode: 0, durationS: 8.4, at: now(12), endedAt: now(12) },
+      { id: 33, by: "opencode-verifier", name: "suita întreagă", command: "python3 -m unittest discover tests", status: "ruleaza", at: now(2) },
     ],
-    permissions: [{
-      id: "perm-1", handle: "opencode-verifier", title: "Execută: rm -rf desktop-tauri/target",
-      kind: "execute", detail: "Curățare artefacte de build înainte de compilarea de verificare. Calea e în rezervarea lui muse.",
-      options: [
-        { id: "allow_once", label: "Permite o dată", kind: "allow_once" },
-        { id: "allow_always", label: "Permite mereu (această sesiune)", kind: "allow_always" },
-        { id: "reject_once", label: "Refuză", kind: "reject_once" },
+    activeRuns: [
+      { source: "canal serial", who: "opencode-verifier", what: "teste", cmd: "python3 -m unittest discover tests", since: now(2), pid: 481516 },
+    ],
+    subagents: [
+      { by: "muse", name: "capturi-v2", task: "B3", files: ["desktop-tauri/scripts/capturi.sh"], at: now(6) },
+      { by: "claude-acp", name: "agent-fals-extins", task: "A2", files: ["tests/agent_fals.py"], at: now(11) },
+    ],
+    dod: {
+      ready: false,
+      checks: [
+        { label: "teste verzi", ok: true, detail: "218/218" },
+        { label: "recenzii rezolvate", ok: false, count: 2 },
+        { label: "rezervări eliberate", ok: false, count: 4 },
+        { label: "plan aprobat", ok: false },
       ],
-      at: now(1),
-    }],
-    elicitations: [{
-      id: "elic-1", handle: "gemini-consilier",
-      message: "Ca să atac runda oarbă am nevoie de criteriul principal de judecată:",
-      fields: [
-        { name: "criteriu", label: "Criteriu principal", type: "select", options: ["Viteză de lucru pentru Mircea", "Claritate pentru începător", "Densitate maximă"], required: true },
-        { name: "nota", label: "Notă (opțional)", type: "text" },
+      unreservedDirty: [{ path: "desktop-tauri/src/styles.css", gitStatus: "M" }],
+    },
+    rules: "# Regulile sesiunii\n\n- Zone disjuncte: A pe lib/ + tests/, B pe desktop-tauri/.\n- Nimic împins/îmbinat fără aprobarea owner-ului.\n- Permisiunile ireversibile ajung la owner; refuz implicit la timeout.\n- Raportul de review îl prezintă Muse în canal.\n",
+    settings: {
+      playbooks: {
+        implementare: { label: "Implementare", desc: "Executor + reviewer + gardian-build, poartă serială" },
+        brainstorming: { label: "Brainstorming", desc: "Rundă oarbă, atac, raport minoritar" },
+        verificare: { label: "Verificare", desc: "Recenzii încrucișate și suita întreagă" },
+      },
+      rolePresets: {
+        "Executor": "Implementează în rezervare, teste verzi înainte de predare",
+        "Reviewer": "Recenzie încrucișată cu verdict și dovadă",
+        "Avocatul diavolului": "Contraargumente cu dovada care te-ar convinge",
+      },
+      skills: [
+        { id: "review", name: "review", description: "Recenzie de cod pe diff, cu severități calibrate la cercul de încredere",
+          path: ".agents/skills/review/SKILL.md", lines: 84,
+          content: "# Skill: review\n\n## Pași\n\n1. Citește diff-ul complet, nu doar rezumatul.\n2. Verifică pe cod, nu pe afirmațiile autorului.\n3. Severitate calibrată: public vs. cerc de încredere vs. admin.\n" },
+        { id: "brainstorm", name: "brainstorm", description: "Dezacord structurat pe faze, rundă oarbă, raport minoritar",
+          path: ".agents/skills/brainstorm/SKILL.md", lines: 61,
+          content: "# Skill: brainstorm\n\nFaze stricte; propunerile sigilate se dezvăluie simultan.\n" },
       ],
-      at: now(9),
-    }],
-    approvals: [{
-      id: 7, by: "claude-acp", actionKind: "scriere-in-afara-rezervarii", scope: "docs/acp.md",
-      reason: "Matricea de capabilități per presetare trebuie actualizată odată cu protocolul.",
-      status: "in_asteptare", at: now(11),
-    }],
+      integrations: [
+        { label: "Hook Claude Code", configured: true, path: ".claude/settings.json", desc: "canal_sync la fiecare tur" },
+        { label: "MCP canal", configured: true, path: ".mcp.json", desc: "unelte canal_* pentru agenți" },
+        { label: "Hook Gemini CLI", configured: false, path: ".gemini/settings.json", desc: "lipsește — agentul așteaptă sync manual" },
+      ],
+      extensionPath: "/home/mircea/workspace/projects/multi-agent-hub/extensions/canal-consilier-chrome",
+    },
+    permissions: [
+      { id: "perm-1", handle: "opencode-verifier", title: "Șterge directorul de build",
+        kind: "execute", detail: "rm -rf desktop-tauri/dist", at: now(1),
+        options: [
+          { id: "allow_once", label: "Permite o dată", kind: "allow_once" },
+          { id: "reject_once", label: "Refuză", kind: "reject_once" },
+        ] },
+    ],
+    elicitations: [
+      { id: "elic-1", handle: "gemini-consilier", mode: "form", at: now(4),
+        message: "Ca să atac runda oarbă corect, am nevoie de două precizări:",
+        fields: [
+          { name: "public", label: "Publicul principal al interfeței", type: "select",
+            options: ["doar owner-ul", "owner + agenți", "public"].map((v) => ({ value: v, label: v })), required: true },
+          { name: "densitate", label: "Densitate acceptabilă (1–5)", type: "number" },
+          { name: "scurtaturi", label: "Scurtături de tastatură peste tot?", type: "boolean" },
+        ] },
+      { id: "elic-2", handle: "agy-explorator", mode: "url", at: now(3),
+        message: "Antigravity cere autentificare în browser înainte de explorare:",
+        url: "https://example.invalid/autentificare-acp", fields: [] },
+    ],
+    approvals: [
+      { id: 7, by: "claude-acp", actionKind: "push", scope: "branch muse/biblie-implementare",
+        reason: "Împingerea branch-ului după verificarea owner-ului (REGULI §7).",
+        status: "in_asteptare", at: now(8) },
+    ],
     brainstorm: {
-      id: 3, title: "Cum arată aplicația nativă ideală?",
-      problem: "Densitate de OpenCode/ZCode fără să îngropăm permisiunile, blocajele și runda oarbă.",
-      constraints: "Un singur utilizator (Mircea), Ubuntu, tastatură întâi, nucleu Python neschimbat.",
-      criteria: "Viteză de lucru, totul la îndemână, urgențele vizibile instant.",
-      phase: "atac",
+      id: 5, title: "Interfață densă de desktop vs. simplitate",
+      problem: "Cât de densă poate fi aplicația nativă înainte să ascundă ce contează (permisiuni, blocaje, decizii)?",
+      constraints: "Identitate web obligatorie; un singur utilizator (owner-ul); agenți mulți.",
+      criteria: "Permisiunile vizibile mereu; starea nu se pierde; paritate cu web-ul.",
+      phase: "atac", threshold: 3, anonymous: false,
+      counter: { propuneri: 4, autori_propuneri: 4, contraargumente: 2, hibrizi: 1, rapoarte_minoritare: 1, familii: 3 },
       items: [
-        { id: 1, author: "claude-acp", type: "propunere", text: "Trei coloane fixe: sesiuni | canal | inspector. Documentul extinde inspectorul peste canal.", family: "coloane fixe", sealed: false, convictionEvidence: "Panoul web actual funcționează așa și e folosit zilnic." },
-        { id: 2, author: "gemini-consilier", type: "propunere", text: "O singură coloană + paletă de comenzi pentru tot; ecranele sunt filtre, nu pagini.", family: "paletă întâi", sealed: false, convictionEvidence: "OpenCode trăiește din tastatură." },
-        { id: 3, author: "muse", type: "propunere", text: "Coloane fixe + bandă de urgențe (permisiuni/blocaje) deasupra, mereu vizibilă.", family: "coloane fixe", sealed: false },
-        { id: 4, author: "gemini-consilier", type: "contraargument", text: "Trei coloane pe ecranul de 23,5\" înseamnă canal îngust; diff-urile devin ilizibile.", target: 1, sealed: false },
-        { id: 5, author: "claude-acp", type: "steelman", text: "Paleta întâi e mai bună decât pare: Mircea e programator, Ctrl+K e reflex.", target: 2, sealed: false },
-        { id: 6, author: "muse", type: "hibrid", text: "Coloane + paletă + bandă de urgențe; inspectorul se extinde la document/diff.", sealed: false },
-        { id: 7, author: "gemini-consilier", type: "raport_minoritar", text: "Minoritate: densitatea maximă va obosi; peste o lună Mircea va cere un mod simplu. Păstrați comutatorul de densitate de la început.", sealed: false, convictionEvidence: "Tiparul: unelte dense adoptate, apoi simplificate." },
+        { id: 1, author: "muse", type: "propunere", family: "densitate-cu-ierarhie", sealed: false, at: now(90),
+          text: "Densitate de desktop cu ierarhie strictă: permisiunile și blocajele stau deasupra oricărui tab, ca carduri inline. Restul poate fi dens ca Zed/OpenCode.",
+          convictionEvidence: "Un test în care owner-ul ratează o permisiune în interfața densă." },
+        { id: 2, author: "gemini-consilier", type: "propunere", family: "simplitate", sealed: false, at: now(88),
+          text: "Simplitate radicală: un singur flux, fără tab-uri. Densitatea e zgomot deghizat în productivitate.",
+          convictionEvidence: "Dovadă că tab-urile nu cresc timpul până la decizie." },
+        { id: 3, author: "claude-acp", type: "propunere", family: "densitate-cu-ierarhie", sealed: false, at: now(86),
+          text: "Modelul web chat|lucru e gândirea owner-ului; desktop-ul doar îl finisează: splitter, status bar, Ctrl+K, meniuri contextuale." },
+        { id: 4, author: "opencode-verifier", type: "propunere", sealed: true, text: "", at: now(84) },
+        { id: 5, author: "gemini-consilier", type: "contraargument", target: 1, sealed: false, at: now(40),
+          text: "«Deasupra oricărui tab» înseamnă că la 3 permisiuni simultane ecranul util dispare. Ierarhia cedează exact când contează.",
+          convictionEvidence: "O coadă de permisiuni care rămâne lizibilă la 5+ cereri." },
+        { id: 6, author: "muse", type: "steelman", target: 2, sealed: false, at: now(35),
+          text: "Forma tare a simplității: owner-ul decide, agenții execută — interfața e o coadă de decizii, nu un IDE. Tab-urile sunt pentru agenți, nu pentru el." },
+        { id: 7, author: "claude-acp", type: "hibrid", parents: [1, 2], sealed: false, at: now(25),
+          text: "Hibrid: coada de decizii (Acum) e implicită și simplă; densitatea trăiește în tab-urile de lucru, la cerere." },
+        { id: 8, author: "gemini-consilier", type: "raport_minoritar", sealed: false, at: now(22),
+          text: "Minoritate: chiar și hibridul păstrează prea mult. Dacă Acum e bun, celelalte tab-uri vor fi folosite rar și vor putrezi.",
+          convictionEvidence: "O săptămână de uz real cu tab-urile deschise zilnic." },
       ],
       predictions: [
-        { id: 1, author: "muse", text: "Mircea va folosi paleta de comenzi zilnic în prima săptămână", probability: 0.75, due: "2026-12-25" },
-        { id: 2, author: "gemini-consilier", text: "Banda de urgențe va fi cerută și în panoul web", probability: 0.55, due: "2026-12-31" },
-        { id: 3, author: "claude-acp", text: "SSE ajunge; nu e nevoie de WebSocket", probability: 0.85, due: "2026-12-19", outcome: true },
+        { id: 1, author: "muse", text: "Owner-ul folosește Ctrl+K zilnic după o săptămână", probability: 0.7, due: "2026-12-26" },
+        { id: 2, author: "gemini-consilier", text: "Tab-ul Consum e deschis mai rar decât săptămânal", probability: 0.65, due: "2026-12-26" },
       ],
       calibration: [
-        { author: "claude-acp", brier: 0.09, scored: 14 },
-        { author: "muse", brier: 0.16, scored: 11 },
-        { author: "gemini-consilier", brier: 0.24, scored: 8 },
+        { author: "muse", brier: 0.18, scored: 12, avgProb: 0.68, realFreq: 0.58 },
+        { author: "gemini-consilier", brier: 0.24, scored: 9, avgProb: 0.61, realFreq: 0.44 },
+        { author: "claude-acp", brier: 0.15, scored: 15, avgProb: 0.72, realFreq: 0.67 },
       ],
     },
+    brainstorms: [
+      { id: 5, title: "Interfață densă de desktop vs. simplitate", phase: "atac", at: now(90) },
+      { id: 4, title: "Skill-uri de vânzare vs. produs unitar", phase: "inchis", at: now(1500) },
+    ],
     doctor: [
-      { name: "Nucleu Python :8766", ok: true, detail: "răspunde, server CanalAgenti/1.0" },
-      { name: "MCP canal", ok: true, detail: "înregistrat pentru claude/gemini/opencode" },
-      { name: "Hook-uri trezire", ok: true, detail: "consilier-web răspunde la @mențiune" },
-      { name: "Puntea ZCode", ok: false, detail: "zcode-agent găsit, dar neautentificat în ZCode" },
-      { name: "Adaptor Codex", ok: null, detail: "npx @agentclientprotocol/codex-acp neverificat live (etapa 0)" },
-      { name: "Extensia Chrome", ok: true, detail: "extensions/canal-consilier-chrome" },
+      { name: "Server local pe 127.0.0.1:8766", ok: true, detail: "răspunde, API v1, protocol ACP 1" },
+      { name: "Poarta serială", ok: null, detail: "ocupată de opencode-verifier (teste) de 2 minute" },
+      { name: "Hook Gemini CLI", ok: false, detail: "lipsește .gemini/settings.json — reparare: canal hook gemini" },
+      { name: "Rezervări expirate", ok: true, detail: "niciuna" },
+      { name: "Bugete depășite", ok: null, detail: "gemini-consilier la 87% din buget" },
     ],
     launchers: [
-      { binary: "claude", installed: true, path: "~/.local/bin/claude", preset: "claude" },
-      { binary: "agy", installed: true, path: "~/.local/bin/agy", preset: "antigravity" },
-      { binary: "opencode", installed: true, path: "~/.bun/bin/opencode", preset: "opencode" },
-      { binary: "gemini", installed: true, path: "~/.local/bin/gemini", preset: "gemini" },
-      { binary: "zcode-agent", installed: true, path: "~/.local/bin/zcode-agent", preset: "zcode" },
+      { binary: "claude", installed: true, path: "/usr/local/bin/claude", preset: "claude" },
+      { binary: "agy", installed: true, path: "/usr/local/bin/agy", preset: "antigravity" },
+      { binary: "opencode", installed: true, path: "/usr/local/bin/opencode", preset: "opencode" },
+      { binary: "gemini", installed: true, path: "/usr/local/bin/gemini", preset: "gemini" },
       { binary: "codex", installed: false, preset: "codex" },
+      { binary: "zcode-agent", installed: true, path: "/usr/local/bin/zcode-agent", preset: "zcode" },
       { binary: "npx", installed: true, path: "/usr/bin/npx" },
     ],
     localSkills: [
-      { id: "review", name: "review", description: "Recenzie de cod în stilul canalului", path: ".agents/skills/review" },
-      { id: "brainstorm", name: "brainstorm", description: "Brainstorming pe faze cu rundă oarbă", path: ".agents/skills/brainstorm" },
+      { id: "review", name: "review", description: "Recenzie de cod pe diff", path: ".agents/skills/review" },
+      { id: "brainstorm", name: "brainstorm", description: "Dezacord structurat pe faze", path: ".agents/skills/brainstorm" },
     ],
     routingRules: [
-      { taskType: "recenzie", preset: "claude", model: "claude-sonnet-4-5", role: "reviewer", trust: "comentariu", permissionMode: "plan", budget: "200000 tokeni" },
-      { taskType: "implementare", preset: "opencode", model: "glm-5.3-flash", role: "executor", trust: "scriere-rezervata", permissionMode: "auto", budget: "500000 tokeni" },
-      { taskType: "brainstorming", preset: "gemini", model: "gemini-2.5-pro", role: "avocatul-diavolului", trust: "comentariu", permissionMode: "intreaba" },
+      { taskType: "recenzie", preset: "claude", model: "claude-sonnet-4-5", role: "reviewer", budget: "50000 tokeni" },
+      { taskType: "explorare", preset: "antigravity", model: "gemini-3-flash", role: "explorator" },
     ],
     freeze: null,
-    runningNow: "opencode-verifier: suita întreagă",
+    runningNow: "opencode-verifier: teste",
     roles: [
-      ["executor", "executie", "construiește, cu sarcină declarată și dovezi"],
-      ["reviewer", "executie", "recenzie încrucișată cu verdict și fișier:linie"],
-      ["integrator", "executie", "ține branch-urile și conflictele"],
-      ["gardian-build", "executie", "poarta serială și ferestrele de build/teste"],
-      ["documentarist", "executie", "transformă dezbaterea în document"],
-      ["avocatul-diavolului", "gandire", "contrazice consensul emergent"],
-      ["premortem-ist", "gandire", "«e peste șase luni și a eșuat»"],
-      ["steelman", "gandire", "reconstruiește cea mai slabă propunere în forma ei cea mai puternică"],
-      ["arheolog", "gandire", "precedentul din memorie/istoric"],
-      ["extraterestru", "gandire", "fără soluțiile standard ale domeniului"],
-      ["contabil", "gandire", "costul fiecărei idei"],
-      ["avocat-utilizator", "gandire", "owner-ul obosit la 23:00, pe telefon"],
-      ["cartograf", "gandire", "harta pozițiilor și golurilor"],
-      ["moderator", "proces", "ține fazele și timpul dezbaterii"],
-      ["arbitru", "proces", "experimentul cel mai ieftin care decide"],
-      ["sintetizator", "proces", "sinteza ca hartă"],
-      ["pastrator-minoritate", "proces", "raportul minoritar nu se pierde"],
-    ].map(([id, group, description]) => ({ id, group, description })),
-    modes: ["explorare", "brainstorming", "planificare", "analiza", "implementare", "verificare", "arbitraj", "mentenanta", "retrospectiva"],
-    inviteTypes: ["executor", "consilier", "reviewer", "brainstormer", "arbitru", "arheolog", "observator", "invitat-zi"],
+      { id: "executor", group: "execuție", description: "Implementează în rezervare" },
+      { id: "reviewer", group: "verificare", description: "Recenzie încrucișată" },
+      { id: "avocatul-diavolului", group: "gândire", description: "Contraargumente" },
+      { id: "gardian-build", group: "verificare", description: "Poarta serială și suita" },
+      { id: "explorator", group: "gândire", description: "Cartografiere și descoperire" },
+      { id: "arhitect", group: "gândire", description: "Design și trade-off-uri" },
+    ],
+    modes: ["planificare", "analiza", "brainstorming", "implementare", "verificare", "retrospectiva"],
+    inviteTypes: ["executor", "reviewer", "brainstormer", "consilier"],
     trustLevels: ["citire", "comentariu", "scriere-rezervata", "rulari"],
+    counts: { c: 125, b: 75, r: 4 },
   };
 }
-
-const DOC_TEXTS: Record<string, string> = {
-  "plan-acp-complet-si-aplicatie-nativa.md": `# Plan: ACP complet + aplicația nativă Canal Agenți
-
-Viziunea: intră în aplicație, se conectează la modele, vede modelele disponibile pe
-fiecare aplicație, le selectează, le invită și le gestionează complet din interfață, prin ACP.
-
-## Arhitectura țintă
-
-- Aplicația nativă Tauri e client al nucleului Python (API local HTTP + SSE).
-- ACP = plan de control, MCP = plan de colaborare.
-- Capabilități negociate, nu presupuse: interfața arată ce anunță fiecare agent.
-- Permisiunile trec prin politici, niciodată direct de la agent la disc/terminal.
-- Totul vizibil: activitate, tool calls, diff-uri, consum, permisiuni.
-
-## Riscuri spuse cinstit
-
-- Adaptoarele (Claude, Codex) și puntea ZCode pot diferi de specificație.
-- Compilarea Tauri pe Ubuntu cere dependențe de sistem; se verifică devreme.
-`,
-  "api-local.md": `# API local (în lucru — Subagentul A)
-
-Documentul de contract dintre nucleu și aplicație. Până apare forma finală,
-aplicația construiește pe adaptorul tipizat + mock-uri realiste.
-`,
-  "review-79f447a1.md": `# Review 79f447a1
-
-Fără critice/majore. Note mici rămase; agenți reali netestați live —
-prima pornire reală rămâne de făcut de Mircea.
-`,
-  "biblia-conceptuala.md": `# Biblia conceptuală (rezumat)
-
-Brainstorming pe faze cu rundă oarbă, roluri/moduri, invitații tipizate,
-hook-uri de gândire, skill-uri, CLI + MCP.
-`,
-};
 
 export class MockApi implements CanalApi {
   private snap: Snapshot = initialSnapshot();
   private listeners = new Set<() => void>();
-  private msgN = 128;
+  private msgN = 125;
+  private docTexts = { ...DOC_TEXTS };
 
   private emit() { this.listeners.forEach((f) => f()); }
-  private clone(): Snapshot { return structuredClone(this.snap); }
+  private pushMsg(from: string, to: string, type: string, text: string, replyTo?: number) {
+    this.msgN += 1;
+    this.snap.messages.push({ n: this.msgN, from, to, type, text, at: now(0), replyTo, acks: [] });
+    this.snap.counts.c = this.msgN;
+    this.emit();
+  }
 
   async getSnapshot(sessionId?: string): Promise<Snapshot> {
-    const s = this.clone();
-    if (sessionId) {
-      const found = s.sessions.find((x) => x.id === sessionId);
-      if (found) s.session = found;
+    if (sessionId && sessionId !== this.snap.session.id) {
+      const s = this.snap.sessions.find((x) => x.id === sessionId);
+      if (s) return { ...this.snap, session: s };
     }
-    return s;
+    return this.snap;
   }
-  subscribe(_sessionId: string, onChange: () => void): () => void {
+  subscribe(_sid: string, onChange: () => void, onStatus?: (live: boolean) => void): () => void {
     this.listeners.add(onChange);
-    return () => this.listeners.delete(onChange);
+    onStatus?.(true);
+    return () => { this.listeners.delete(onChange); };
   }
   async createSession(name: string, goal: string, projectDir: string): Promise<string> {
     const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "sesiune";
     this.snap.sessions.unshift({
-      id, name, goal, phase: "planificare", mode: "explorare", projectDir,
+      id, name, goal, phase: "planificare", mode: "planificare", projectDir,
       closed: false, participants: 1, messages: 0, updatedAt: now(0),
     });
     this.emit();
     return id;
   }
-  async postMessage(_s: string, text: string, type: string, to: string, replyTo?: number): Promise<void> {
-    this.snap.messages.push({ n: ++this.msgN, from: "owner", to, type, text, at: now(0), replyTo, acks: [] });
+  async deleteSession(sessionId: string): Promise<void> {
+    this.snap.sessions = this.snap.sessions.filter((s) => s.id !== sessionId);
     this.emit();
   }
-  async ack(_s: string, messageN: number, note?: string): Promise<void> {
+  async updateSession(_sid: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void> {
+    if (patch.goal != null) this.snap.session.goal = patch.goal;
+    if (patch.phase) this.snap.session.phase = patch.phase;
+    if (patch.projectDir != null) this.snap.session.projectDir = patch.projectDir;
+    if (patch.closed != null) this.snap.session.closed = patch.closed;
+    this.emit();
+  }
+  async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
+  async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner"): Promise<void> {
+    this.pushMsg(from, to, type, text, replyTo);
+  }
+  async ack(_sid: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     const m = this.snap.messages.find((x) => x.n === messageN);
-    if (m && !m.acks.some((a) => a.by === "owner")) m.acks.push({ by: "owner", note });
+    if (m && !m.acks.some((a) => a.by === from)) m.acks.push({ by: from, note });
     this.emit();
   }
-  async inviteAgent(_s: string, req: InviteRequest): Promise<void> {
-    const app = this.snap.apps.find((a) => a.preset === req.preset);
-    const agent: AgentInstance = {
-      handle: req.handle, preset: req.preset, appName: app?.name ?? req.preset,
-      model: req.model, role: req.role, mode: req.mode, inviteType: req.inviteType,
-      trust: req.trust, status: "pornire", task: req.task, startedAt: now(0),
-      acpSessionId: `acp_${Math.random().toString(16).slice(2, 6)}`,
-      configOptions: app ? structuredClone(app.configOptions) : [],
-      slashCommands: app?.slashCommands ?? [],
-      plan: req.task ? [{ text: req.task, status: "in_progress" }] : [],
-      toolCalls: [],
-      usage: { inputTokens: 0, outputTokens: 0 },
-      budgetTokens: req.budgetTokens,
-      permissionMode: req.permissionMode ?? "intreaba",
-    };
-    const cfg = agent.configOptions.find((c) => c.id === "model");
-    if (cfg) cfg.value = req.model;
-    this.snap.agents.push(agent);
-    this.snap.participants.push({ handle: req.handle, kind: "agent", role: req.role, status: "activ", lastSeen: now(0) });
-    this.snap.messages.push({
-      n: ++this.msgN, from: "owner", to: req.handle, type: "info",
-      text: `Invitat ${req.handle} (${agent.appName}, ${req.model}) ca ${req.inviteType}, rol ${req.role}, mod ${req.mode}. Sarcina i-a fost dată direct prin ACP.`,
-      at: now(0), acks: [],
+  async promoteMemory(_sid: string, messageN: number): Promise<void> {
+    const m = this.snap.messages.find((x) => x.n === messageN);
+    if (m) this.snap.memory.unshift({
+      id: Math.max(0, ...this.snap.memory.map((x) => x.id)) + 1, kind: "decizie",
+      title: m.text.slice(0, 60), text: m.text, author: m.from, at: now(0),
     });
     this.emit();
-    setTimeout(() => { agent.status = "liber"; this.emit(); }, 1200);
+  }
+  async nudge(sid: string, handle: string): Promise<void> {
+    await this.postMessage(sid, `@${handle}, verifică canalul`, "întrebare", handle);
+  }
+  async setParticipantStatus(_sid: string, handle: string, status: string): Promise<void> {
+    const p = this.snap.participants.find((x) => x.handle === handle);
+    if (p) p.status = status;
+    this.emit();
+  }
+  async removeParticipant(_sid: string, handle: string) {
+    const released = this.snap.reservations.filter((r) => r.handle === handle).length;
+    this.snap.reservations = this.snap.reservations.filter((r) => r.handle !== handle);
+    const p = this.snap.participants.find((x) => x.handle === handle);
+    if (p) p.status = "eliminat";
+    this.emit();
+    return { released, openTasks: this.snap.tasks.filter((t) => t.lane === handle && t.state !== "facut").map((t) => t.id) };
+  }
+  async inviteAgent(_sid: string, req: InviteRequest): Promise<void> {
+    const app = this.snap.apps.find((a) => a.preset === req.preset);
+    const agent: AgentInstance = {
+      handle: req.handle, preset: req.preset, appName: app?.name || req.preset,
+      model: req.model, role: req.role, mode: req.mode, inviteType: req.inviteType,
+      trust: req.trust, status: "pornire", permissionMode: req.permissionMode,
+      task: req.task, startedAt: now(0),
+      configOptions: app?.configOptions || [], slashCommands: app?.slashCommands || [],
+      plan: [], toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 },
+      budgetTokens: req.budgetTokens,
+    };
+    this.snap.agents.push(agent);
+    if (!this.snap.participants.some((p) => p.handle === req.handle)) {
+      this.snap.participants.push({
+        handle: req.handle, kind: "agent", role: req.role, status: "activ",
+        color: "#5b8c5a", lastSeen: now(0), lastReadN: this.msgN,
+      });
+    }
+    this.pushMsg(req.handle, "toți", "info", `Salut! Am intrat în sesiune ca ${req.role} (${app?.name || req.preset}${req.model ? ", " + req.model : ""}).`);
+    window.setTimeout(() => { agent.status = "liber"; this.emit(); }, 1200);
   }
   async connectApp(preset: string): Promise<void> {
     const app = this.snap.apps.find((a) => a.preset === preset);
-    if (app) { app.installed = true; }
-    this.emit();
-  }
-  async authenticateApp(preset: string, _method: string): Promise<void> {
-    const app = this.snap.apps.find((a) => a.preset === preset);
-    if (app) app.auth = "conectat";
-    this.emit();
-  }
-  async promptAgent(_s: string, handle: string, text: string): Promise<void> {
-    const a = this.snap.agents.find((x) => x.handle === handle);
-    if (a) {
-      a.status = "lucreaza";
-      a.toolCalls.push({ id: `tc${Date.now()}`, title: `Prompt de la owner: ${text.slice(0, 60)}`, kind: "think", status: "in_progress", at: now(0) });
+    if (app && !app.probed) {
+      app.probed = true;
+      app.models = [{ id: `${preset}-implicit`, label: `${app.name} (model implicit)`, current: true }];
+      app.capabilities = ["session/load", "usage"];
     }
-    // owner → agent anume prin ACP; mesajul NU se postează și în canal
     this.emit();
-    setTimeout(() => { if (a) { a.status = "liber"; a.usage.inputTokens += 4200; a.usage.outputTokens += 900; } this.emit(); }, 2500);
   }
-  async cancelAgent(_s: string, handle: string): Promise<void> {
+  async authenticateApp(): Promise<void> {
+    throw new Error("Autentificarea se face per agent pornit (metodele anunțate de el), nu per aplicație.");
+  }
+  async authenticateAgent(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
-    if (a && a.status === "lucreaza") a.status = "liber";
+    if (a) a.status = "liber";
     this.emit();
   }
-  async stopAgent(_s: string, handle: string): Promise<void> {
+  async promptAgent(_sid: string, handle: string, _text: string): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (a) a.status = "lucreaza";
+    this.emit();
+    window.setTimeout(() => {
+      if (a) a.status = "liber";
+      this.pushMsg(handle, "owner", "info", "Am primit promptul direct prin ACP și am terminat turul. Rezultatul e în canal, promptul nu a fost postat.");
+    }, 1500);
+  }
+  async slashAgent(_sid: string, handle: string, name: string): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (a?.slashCommands.length && !a.slashCommands.some((c) => c.name === name)) {
+      throw new Error(`Comanda /${name} nu e anunțată de ${handle}. Disponibile: ${a.slashCommands.map((c) => "/" + c.name).join(" ")}`);
+    }
+    this.emit();
+  }
+  async cancelAgent(): Promise<void> { this.emit(); }
+  async stopAgent(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.status = "oprit";
     this.emit();
   }
-  async setAgentConfig(_s: string, handle: string, optionId: string, value: string): Promise<void> {
+  async setAgentConfig(_sid: string, handle: string, optionId: string, value: string | boolean): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
-    const opt = a?.configOptions.find((c) => c.id === optionId);
+    const opt = a?.configOptions.find((o) => o.id === optionId);
     if (opt) opt.value = value;
-    if (a && optionId === "model") a.model = value;
+    if (a && optionId === "model" && typeof value === "string") a.model = value;
     this.emit();
   }
-  async decidePermission(_s: string, id: string, optionId: string): Promise<void> {
+  async setAgentAcpMode(_sid: string, handle: string, modeId: string): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (a) a.currentAcpMode = modeId;
+    this.emit();
+  }
+  async agentDetail(_sid: string, handle: string): Promise<Partial<AgentInstance>> {
+    return this.snap.agents.find((x) => x.handle === handle) || {};
+  }
+  async decidePermission(_sid: string, id: string, optionId: string): Promise<void> {
     const p = this.snap.permissions.find((x) => x.id === id);
     this.snap.permissions = this.snap.permissions.filter((x) => x.id !== id);
     if (p) {
       const a = this.snap.agents.find((x) => x.handle === p.handle);
       if (a) a.status = optionId.startsWith("allow") ? "lucreaza" : "liber";
-      this.snap.messages.push({
-        n: ++this.msgN, from: "owner", to: p.handle, type: "decizie",
-        text: `Permisiune ${optionId.startsWith("allow") ? "aprobată" : "refuzată"}: ${p.title}`,
-        at: now(0), acks: [],
-      });
     }
     this.emit();
   }
-  async answerElicitation(_s: string, id: string, values: Record<string, string>, action: string): Promise<void> {
-    const e = this.snap.elicitations.find((x) => x.id === id);
+  async answerElicitation(_sid: string, id: string): Promise<void> {
+    const el = this.snap.elicitations.find((x) => x.id === id);
     this.snap.elicitations = this.snap.elicitations.filter((x) => x.id !== id);
-    if (e) {
-      const a = this.snap.agents.find((x) => x.handle === e.handle);
+    if (el) {
+      const a = this.snap.agents.find((x) => x.handle === el.handle);
       if (a) a.status = "lucreaza";
-      this.snap.messages.push({
-        n: ++this.msgN, from: "owner", to: e.handle, type: "info",
-        text: action === "accept" ? `Răspuns elicitation: ${Object.entries(values).map(([k, v]) => `${k}=${v}`).join(", ")}` : `Elicitation ${action}`,
-        at: now(0), acks: [],
-      });
     }
     this.emit();
   }
-  async decideApproval(_s: string, id: number, approve: boolean): Promise<void> {
-    const a = this.snap.approvals.find((x) => x.id === id);
-    if (a) a.status = approve ? "aprobat" : "refuzat";
+  async decideApproval(_sid: string, id: number, approve: boolean): Promise<void> {
+    const ap = this.snap.approvals.find((x) => x.id === id);
+    if (ap) ap.status = approve ? "aprobat" : "refuzat";
+    this.snap.approvals = this.snap.approvals.filter((x) => x.id !== id);
     this.emit();
   }
-  async addTask(_s: string, id: string, title: string, lane: string, text: string): Promise<void> {
-    this.snap.tasks.push({ id, title, lane, state: "propusa", text, notes: [] });
-    this.emit();
-  }
-  async setTaskState(_s: string, taskId: string, state: string, text?: string): Promise<void> {
-    const t = this.snap.tasks.find((x) => x.id === taskId);
-    if (t) { t.state = state; if (text) t.notes.push({ by: "owner", text, at: now(0) }); }
-    this.emit();
-  }
-  async releaseReservations(_s: string, handle: string): Promise<void> {
-    this.snap.reservations = this.snap.reservations.filter((r) => r.handle !== handle);
-    this.emit();
-  }
-  async readDoc(_s: string, name: string): Promise<string> {
-    return DOC_TEXTS[name] ?? `# ${name}\n\n(document mock)`;
-  }
-  async saveDoc(_s: string, name: string, text: string): Promise<void> {
-    DOC_TEXTS[name] = text;
-    if (!this.snap.docs.some((d) => d.name === name)) {
-      this.snap.docs.unshift({ name, size: text.length, mtime: now(0), isPlan: false });
-    }
-    this.emit();
-  }
-  async planAction(_s: string, doc: string, action: string, note: string): Promise<void> {
-    const p = this.snap.plans.find((x) => x.doc === doc);
-    if (p) {
-      p.status = action === "proceed" ? "proceed" : "modificari_cerute";
-      p.comments.push({ id: p.comments.length + 1, author: "owner", section: "General", text: note, resolved: false });
-    }
-    this.emit();
-  }
-  async addMemory(_s: string, kind: string, title: string, text: string): Promise<void> {
-    this.snap.memory.unshift({ id: Date.now(), kind, title, text, author: "owner", at: now(0) });
-    this.emit();
-  }
-  async deleteMemory(_s: string, id: number): Promise<void> {
-    this.snap.memory = this.snap.memory.filter((m) => m.id !== id);
-    this.emit();
-  }
-  async brainstormAdvance(_s: string, _id: number, phase: string): Promise<void> {
-    if (this.snap.brainstorm) {
-      this.snap.brainstorm.phase = phase;
-      if (phase !== "generare") this.snap.brainstorm.items.forEach((i) => { i.sealed = false; });
-    }
-    this.emit();
-  }
-  async brainstormAddItem(_s: string, _id: number, type: string, text: string, target?: number): Promise<void> {
-    const b = this.snap.brainstorm;
-    if (b) b.items.push({
-      id: b.items.length + 1, author: "owner", type, text, target,
-      sealed: b.phase === "generare" && type === "propunere",
+  async addTask(_sid: string, id: string, title: string, lane: string, text: string, dependsOn: string[] = []): Promise<void> {
+    this.snap.tasks.push({
+      id, title, lane, state: "preluata", text, at: now(0), dependsOn,
+      blockedBy: dependsOn.filter((d) => this.snap.tasks.find((t) => t.id === d)?.state !== "facut"),
+      reviewNs: [], history: [{ at: now(0), by: "owner", state: "preluata", text }], notes: [],
     });
     this.emit();
   }
-  async addPrediction(_s: string, text: string, probability: number, due: string): Promise<void> {
-    this.snap.brainstorm?.predictions.push({ id: Date.now(), author: "owner", text, probability, due });
+  async setTaskState(_sid: string, taskId: string, state: string, text?: string): Promise<void> {
+    const t = this.snap.tasks.find((x) => x.id === taskId);
+    if (t) {
+      t.state = state; t.at = now(0);
+      t.history.push({ at: now(0), by: "owner", state, text });
+    }
+    this.emit();
+  }
+  async addReview(_sid: string, about: string, verdict: string, text: string, task?: string): Promise<void> {
+    const id = Math.max(0, ...this.snap.reviews.map((r) => r.id)) + 1;
+    this.snap.reviews.push({ id, by: "owner", about, verdict, text, task, at: now(0), resolved: verdict === "ok" });
+    const t = this.snap.tasks.find((x) => x.id === task);
+    if (t) t.reviewNs.push(id);
+    this.emit();
+  }
+  async releaseReservation(_sid: string, path: string): Promise<void> {
+    this.snap.reservations = this.snap.reservations.filter((r) => r.path !== path);
+    this.emit();
+  }
+  async releaseReservations(_sid: string, handle: string): Promise<void> {
+    this.snap.reservations = handle === "owner" ? [] : this.snap.reservations.filter((r) => r.handle !== handle);
+    this.emit();
+  }
+  async readDoc(_sid: string, name: string): Promise<string> {
+    if (!(name in this.docTexts)) throw new Error("Documentul nu există: " + name);
+    return this.docTexts[name];
+  }
+  async saveDoc(sid: string, name: string, text: string, announce = true, from = "owner"): Promise<string> {
+    this.docTexts[name] = text;
+    const existing = this.snap.docs.find((d) => d.name === name);
+    if (existing) { existing.size = text.length; existing.mtime = now(0); existing.mtimeNs = (existing.mtimeNs || 0) + 1; }
+    else this.snap.docs.unshift({ name, size: text.length, mtime: now(0), mtimeNs: 1, isPlan: false });
+    if (announce) await this.postMessage(sid, `📄 Document ${existing ? "actualizat" : "nou"}: ${name}`, "info", "toți", undefined, from);
+    this.emit();
+    return name;
+  }
+  async planDetail(_sid: string, doc: string, version?: number): Promise<PlanDetail> {
+    const pl = this.snap.plans.find((p) => p.doc === doc);
+    if (!pl) throw new Error("Nu e plan: " + doc);
+    const v = version || pl.version;
+    return {
+      doc, version: v, status: v < pl.version ? "inlocuit" : pl.status, title: pl.title,
+      author: pl.author, content: this.docTexts[doc] || "",
+      openComments: pl.openComments, resolvedComments: pl.resolvedComments,
+      versions: [1, 2, 3].map((n) => ({ version: n, status: n < pl.version ? "inlocuit" : pl.status })),
+      comments: [
+        { id: 11, author: "owner", sectionAnchor: "sec-faza-2-paritate-functionala",
+          sectionTitle: "Faza 2 — Paritate funcțională", status: "deschis", at: now(28),
+          quote: "Chat complet, Acum, Documente cu planuri",
+          text: "Aici vreau explicit și tab-ul Agenți ACP — e funcționalitatea nouă, nu o ascundem în Setări." },
+        { id: 12, author: "claude-acp", sectionAnchor: "sec-riscuri", sectionTitle: "Riscuri",
+          status: "deschis", at: now(20),
+          text: "Adaugă riscul de mock care diverge de API-ul real; verificarea e în docs/api-local.md." },
+        { id: 10, author: "owner", sectionAnchor: "sec-faza-1-identitate-vizuala",
+          sectionTitle: "Faza 1 — Identitate vizuală", status: "rezolvat", at: now(70),
+          text: "Tema deschisă e implicită, ca web. Întunecata doar la comutator.",
+          replyText: "Confirmat, implicit deschisă.", resolvedBy: "muse" },
+      ],
+      diff: {
+        from: Math.max(1, v - 1), to: v, added: 14, removed: 5, hasChanges: v > 1,
+        text: "@@ Faza 2 @@\n-Chat, Acum, Documente\n+Chat complet, Acum, Documente cu planuri și comentarii pe secțiuni,\n+Tablou & Recenzii, Activitate, Setări — plus tab-urile ACP noi\n@@ Riscuri @@\n - Re-render-ul care pierde textul scris\n+- Mock-ul care arată bine dar API-ul real nu expune datele",
+      },
+      parsedTasks: [
+        { task: "B2", title: "Paritate chat + Acum + Documente" },
+        { task: "B3", title: "Capturi fiecare ecran" },
+        { task: "B4", title: "Teste frontend extinse" },
+      ],
+    };
+  }
+  async submitPlan(_sid: string, doc: string): Promise<void> {
+    const d = this.snap.docs.find((x) => x.name === doc);
+    if (d) d.isPlan = true;
+    this.snap.plans.unshift({
+      doc, title: doc, version: 1, status: "in_revizie", author: "owner",
+      openComments: 0, resolvedComments: 0, versions: 1, updatedAt: now(0), comments: [],
+    });
+    this.snap.session.phase = "planificare";
+    this.emit();
+  }
+  async planComment(): Promise<void> {
+    const pl = this.snap.plans[0];
+    if (pl) pl.openComments += 1;
+    this.emit();
+  }
+  async resolvePlanComment(): Promise<void> {
+    const pl = this.snap.plans[0];
+    if (pl && pl.openComments > 0) { pl.openComments -= 1; pl.resolvedComments += 1; }
+    this.emit();
+  }
+  async planAction(sid: string, doc: string, action: "request_changes" | "proceed", note: string,
+    opts?: { version?: number; createTasks?: boolean; nextPhase?: string }): Promise<void> {
+    const pl = this.snap.plans.find((p) => p.doc === doc);
+    if (pl) pl.status = action === "proceed" ? "aprobat" : "modificari_cerute";
+    if (action === "proceed") {
+      this.snap.session.phase = opts?.nextPhase || "implementare";
+      await this.postMessage(sid, `🚀 Proceed aprobat pe ${doc} v${opts?.version || pl?.version}. ${note}`, "decizie", "toți");
+    } else {
+      await this.postMessage(sid, `🔄 Modificări cerute pe ${doc}: ${note || "vezi comentariile deschise"}`, "întrebare", pl?.author || "toți");
+    }
+    this.emit();
+  }
+  async addMemory(_sid: string, kind: string, title: string, text: string): Promise<void> {
+    this.snap.memory.unshift({
+      id: Math.max(0, ...this.snap.memory.map((x) => x.id)) + 1,
+      kind, title, text, author: "owner", at: now(0),
+    });
+    this.emit();
+  }
+  async deleteMemory(_sid: string, id: number): Promise<void> {
+    this.snap.memory = this.snap.memory.filter((m) => m.id !== id);
+    this.emit();
+  }
+  async brainstormCreate(_sid: string, title: string, problem: string, constraints: string, criteria: string): Promise<void> {
+    this.snap.brainstorm = {
+      id: 6, title, problem, constraints, criteria, phase: "incadrare",
+      items: [], predictions: [], calibration: [],
+    };
+    this.emit();
+  }
+  async brainstormAdvance(_sid: string, _id: number, phase: string): Promise<void> {
+    if (this.snap.brainstorm) {
+      this.snap.brainstorm.phase = phase;
+      if (phase !== "generare") {
+        for (const i of this.snap.brainstorm.items) {
+          if (i.sealed && !i.text) {
+            i.text = "Propunere dezvăluită simultan: status bar + paletă Ctrl+K rezolvă densitatea fără tab-uri noi.";
+            i.sealed = false;
+          }
+        }
+      }
+    }
+    this.emit();
+  }
+  async brainstormAddItem(_sid: string, _id: number, type: string, text: string, target?: number, evidence?: string): Promise<void> {
+    const bs = this.snap.brainstorm;
+    if (bs) bs.items.push({
+      id: Math.max(0, ...bs.items.map((i) => i.id)) + 1, author: "owner", type, text,
+      target, convictionEvidence: evidence, sealed: false, at: now(0),
+    });
+    this.emit();
+  }
+  async brainstormDecide(_sid: string, _id: number, decision: string): Promise<void> {
+    if (this.snap.brainstorm) {
+      this.snap.brainstorm.decision = decision;
+      this.snap.brainstorm.phase = "inchis";
+    }
+    this.emit();
+  }
+  async addPrediction(_sid: string, text: string, probability: number, due: string): Promise<void> {
+    this.snap.brainstorm?.predictions.push({
+      id: Math.max(0, ...(this.snap.brainstorm?.predictions.map((p) => p.id) || [0])) + 1,
+      author: "owner", text, probability, due,
+    });
+    this.emit();
+  }
+  async scorePrediction(_sid: string, id: number, outcome: boolean): Promise<void> {
+    if (this.snap.brainstorm) {
+      this.snap.brainstorm.predictions = this.snap.brainstorm.predictions.filter((p) => p.id !== id);
+    }
+    void outcome;
     this.emit();
   }
   async setFreeze(reason: string | null): Promise<void> { this.snap.freeze = reason; this.emit(); }
-  async setSessionMode(_s: string, mode: string): Promise<void> { this.snap.session.mode = mode; this.emit(); }
-  async listAgentSessions(_s: string, handle: string) {
+  async setSessionMode(_sid: string, mode: string): Promise<void> {
+    this.snap.session.mode = mode;
+    this.emit();
+  }
+  async invitationText(_sid: string, handle: string, role: string, withState = true, takeFrom = ""): Promise<string> {
+    return [
+      `Ești invitat în sesiunea „${this.snap.session.name}” ca ${handle || "<handle>"}${role ? ` (${role})` : ""}.`,
+      ``,
+      `Scop: ${this.snap.session.goal}`,
+      withState ? `\nStare actuală: faza ${this.snap.session.phase}, ${this.snap.tasks.filter((t) => t.state === "facut").length}/${this.snap.tasks.length} sarcini făcute, ${this.snap.participants.length} participanți.` : "",
+      takeFrom ? `\nPreiei sarcinile și cache-ul cald de la ${takeFrom}.` : "",
+      ``,
+      `Intră cu: canal intra --de ${handle || "<handle>"} --sesiune ${this.snap.session.id}`,
+      `Citește regulile sesiunii și ultimele mesaje înainte să scrii cod.`,
+    ].join("\n");
+  }
+  async listAgentSessions(_sid: string, handle: string) {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (!a?.acpSessionId) return [];
     return [
-      { acpSessionId: a.acpSessionId, title: a.task ?? "sesiunea curentă", source: "new", active: true, updatedAt: now(2) },
-      { acpSessionId: "acp_vechi1", title: "review anterior (fork)", source: "fork", active: false, updatedAt: now(400) },
+      { acpSessionId: a.acpSessionId, title: a.task || "", source: "new", active: true, updatedAt: now(3) },
+      { acpSessionId: a.acpSessionId + "-vechi", title: "Tur anterior (înainte de compactare)", source: "load", active: false, updatedAt: now(190) },
     ];
   }
-  async setRoutingRule(rule: import("./types").RoutingRule): Promise<void> {
-    this.snap.routingRules = [...this.snap.routingRules.filter((r) => r.taskType !== rule.taskType), rule];
+  async agentSessionAction(): Promise<void> { this.emit(); }
+  async setRoutingRule(rule: Snapshot["routingRules"][number]): Promise<void> {
+    this.snap.routingRules = this.snap.routingRules.filter((r) => r.taskType !== rule.taskType);
+    this.snap.routingRules.push(rule);
     this.emit();
   }
   async deleteRoutingRule(taskType: string): Promise<void> {
     this.snap.routingRules = this.snap.routingRules.filter((r) => r.taskType !== taskType);
     this.emit();
   }
-  async delegate(_s: string, taskType: string, task: string): Promise<void> {
+  async delegate(sid: string, taskType: string, task: string): Promise<void> {
     const rule = this.snap.routingRules.find((r) => r.taskType === taskType);
-    if (!rule) throw new Error(`tip fără regulă de rutare: ${taskType}`);
-    const handle = `${rule.preset}-${taskType}`;
-    if (this.snap.agents.some((a) => a.handle === handle)) {
-      await this.promptAgent(_s, handle, task); // trezire scurtă prin ACP, fără duplicare în canal
-    } else {
-      await this.inviteAgent(_s, {
-        preset: rule.preset as never, model: rule.model ?? "", handle,
-        role: rule.role ?? "executor", mode: "implementare", inviteType: "executor",
-        trust: rule.trust ?? "comentariu", task, permissionMode: rule.permissionMode,
-      });
-    }
+    if (!rule) throw new Error(`Nicio regulă de rutare pentru „${taskType}”. Reguli existente: ${this.snap.routingRules.map((r) => r.taskType).join(", ")}`);
+    await this.postMessage(sid, `🧭 Delegat (${taskType} → ${rule.preset}${rule.model ? "/" + rule.model : ""}): ${task}`, "info", "toți");
   }
-  async transferAgent(_s: string, fromHandle: string, toHandle: string, preset?: string, task?: string): Promise<void> {
-    const target = this.snap.agents.find((a) => a.handle === toHandle);
-    if (target) {
-      await this.promptAgent(_s, toHandle, `Transfer de la ${fromHandle}: contextul e starea canalului. ${task ?? ""}`);
-    } else {
-      await this.inviteAgent(_s, {
-        preset: (preset ?? "claude") as never, model: "", handle: toHandle,
-        role: "executor", mode: "implementare", inviteType: "executor",
-        trust: "scriere-rezervata", task: `Preluat de la ${fromHandle}. ${task ?? ""}`,
-      });
-    }
-    this.snap.messages.push({
-      n: ++this.msgN, from: "owner", to: "toți", type: "decizie",
-      text: `Transfer ${fromHandle} → ${toHandle} (decizia owner-ului; contextul e starea canalului, nu transcriptul brut).`,
-      at: now(0), acks: [],
-    });
+  async transferAgent(sid: string, fromHandle: string, toHandle: string, _preset?: string, task?: string): Promise<void> {
+    await this.postMessage(sid,
+      `⇄ Context transferat de la ${fromHandle} către ${toHandle} (starea canalului, nu transcriptul).${task ? " Sarcina: " + task : ""}`,
+      "info", toHandle);
+  }
+  async browseFolders(path: string) {
+    const base = path || "/home/mircea/workspace/projects";
+    const dirs = base.endsWith("projects")
+      ? [
+          { name: "multi-agent-hub", path: base + "/multi-agent-hub", isGit: true },
+          { name: "cardash", path: base + "/cardash", isGit: true },
+          { name: "introspectiv", path: base + "/introspectiv", isGit: true },
+          { name: "pfa-manager", path: base + "/pfa-manager", isGit: false },
+        ]
+      : [
+          { name: "lib", path: base + "/lib", isGit: false },
+          { name: "desktop-tauri", path: base + "/desktop-tauri", isGit: false },
+          { name: "docs", path: base + "/docs", isGit: false },
+          { name: "tests", path: base + "/tests", isGit: false },
+        ];
+    return { path: base, parent: base.split("/").slice(0, -1).join("/") || "/", dirs };
+  }
+  async saveSkill(_sid: string, skillId: string, text: string): Promise<void> {
+    const sk = this.snap.settings?.skills.find((x) => x.id === skillId);
+    if (sk) { sk.content = text; sk.lines = text.split("\n").length; }
     this.emit();
   }
-  async invitationText(_s: string, handle: string, role: string): Promise<string> {
-    return `Ești ${handle || "<handle>"}, rol ${role || "<rol>"}, în sesiunea «${this.snap.session.name}».\nScop: ${this.snap.session.goal}\nReguli: mesaje scurte, concrete, cu fișier:linie sau #n; rezervă înainte să editezi; nu aproba PR-uri.`;
-  }
+  async stopPortal(): Promise<void> { /* mock: nu oprește nimic real */ }
 }

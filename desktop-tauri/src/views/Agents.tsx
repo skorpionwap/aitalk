@@ -1,420 +1,444 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import type { Snapshot } from "../api/types";
-import { Avatar, Badge, Bar, Empty, Field, SectionTitle, StatusDot, STATUS_LABEL } from "../components/ui";
-import { fmtNum, fmtTime } from "../lib/format";
-import { budgetFraction, budgetLevel, usageTotal, PERMISSION_MODES, type AgentSessionInfo, type AppInfo, type PermissionMode, type Preset } from "../api/types";
+import type { AgentInstance, AgentSessionInfo } from "../api/types";
+import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
+import { Avatar, STATUS_LABEL, colorOf } from "../components/ui";
+import { InviteAgentDialog, TransferDialog } from "../components/Dialogs";
+import { PermissionCards } from "./Acum";
+import { rel } from "../lib/md";
 
-const APP_LABEL: Record<string, string> = {
-  claude: "Claude Code", antigravity: "Antigravity", opencode: "OpenCode",
-  zcode: "ZCode", codex: "Codex", gemini: "Gemini CLI",
-};
+/* 🤖 Agenți ACP — aplicații și modelele descoperite (sondare explicită, cinstit
+   „necunoscut până la sondare”), invitare cu model+rol+mod+tip+încredere+buget,
+   gestionare completă: prompt direct ACP marcat ca nepostat în canal, comenzi slash,
+   config, mod ACP, anulare, oprire, transfer, sesiuni ACP, autentificare,
+   permisiuni/elicitation inline, rutare/delegare per tip de sarcină. */
 
-/** Ecranul inimă: aplicațiile detectate, modelele lor, invitarea și gestionarea agenților. */
-export function AgentsView({ snap, api, sid, act }: ViewProps) {
-  const [selPreset, setSelPreset] = React.useState<Preset>("claude");
-  const [selModel, setSelModel] = React.useState<string>("");
-  const [handle, setHandle] = React.useState("");
-  const [role, setRole] = React.useState("executor");
-  const [mode, setMode] = React.useState(snap.session.mode || "implementare");
-  const [inviteType, setInviteType] = React.useState("executor");
-  const [trust, setTrust] = React.useState("scriere-rezervata");
-  const [budget, setBudget] = React.useState("");
-  const [task, setTask] = React.useState("");
-  const [selAgent, setSelAgent] = React.useState<string>("");
-  const [prompt, setPrompt] = React.useState("");
-  const [inviteText, setInviteText] = React.useState("");
-  const [permMode, setPermMode] = React.useState<PermissionMode>("intreaba");
-  const [history, setHistory] = React.useState<AgentSessionInfo[]>([]);
+const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
+  : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
-  const app: AppInfo | undefined = snap.apps.find((a) => a.preset === selPreset) ?? snap.apps[0];
-  const agent = snap.agents.find((a) => a.handle === selAgent) ?? snap.agents[0];
-  React.useEffect(() => {
-    if (agent) api.listAgentSessions(sid, agent.handle).then(setHistory).catch(() => setHistory([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent?.handle]);
-
-  const pickApp = (a: AppInfo) => {
-    setSelPreset(a.preset);
-    setSelModel(a.models.find((m) => m.current)?.id ?? a.models[0]?.id ?? "");
-    if (!handle) setHandle(`${a.preset}-${role}`);
-  };
-
-  const invite = () => act(async () => {
-    if (!app) throw new Error("Nicio aplicație selectată");
-    const h = handle.trim() || `${app.preset}-${role}`;
-    await api.inviteAgent(sid, {
-      preset: app.preset, model: selModel, handle: h, role, mode, inviteType, trust,
-      budgetTokens: budget ? Number(budget) : undefined, task, permissionMode: permMode,
-    });
-    setSelAgent(h); setTask("");
-  }, "Agent invitat — pornește prin ACP, invitația tipizată e primul prompt");
+export function AgentsView({ ctx }: { ctx: ViewProps }) {
+  const { snap } = ctx;
+  const [selected, setSelected] = React.useState<string | null>(
+    () => new URLSearchParams(location.search).get("agent"));
+  const sel = snap.agents.find((a) => a.handle === selected) || snap.agents[0] || null;
 
   return (
     <div>
-      <h2 className="view-title">Agenți și modele</h2>
-      <p className="view-sub">
-        Aplicațiile descoperite automat pe acest calculator, modelele anunțate de fiecare
-        prin ACP, invitare și gestionare completă din interfață. Ce nu e sondat încă e arătat
-        ca atare — modelele nu se inventează.
-      </p>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <button className="btn sm" onClick={() => void act(async () => {
-          for (const a of snap.apps.filter((x) => x.installed && !x.probed)) await api.connectApp(a.preset);
-        }, "Sondare terminată pentru aplicațiile instalate")}>
-          Sondează toate aplicațiile instalate
-        </button>
-        <span className="faint small">{snap.apps.filter((a) => a.installed).length}/{snap.apps.length} instalate · {snap.apps.filter((a) => a.probed).length} sondate</span>
-      </div>
+      <PermissionCards ctx={ctx} />
 
-      <div className="grid grid-apps">
-        {snap.apps.map((a) => (
-          <div key={a.preset} className={`card app-card ${app?.preset === a.preset ? "selected" : ""}`}
-            onClick={() => pickApp(a)}>
-            <div className="app-head">
-              <span className="name">{APP_LABEL[a.preset] ?? a.name}</span>
-              {a.version && <span className="faint small">{a.version}</span>}
-              <span className="grow" />
-              {!a.installed && <Badge tone="bad">neinstalat</Badge>}
-              {a.installed && !a.probed && <Badge tone="warn">nesondat</Badge>}
-              {a.probed && a.auth === "conectat" && <Badge tone="ok">conectat</Badge>}
-              {a.probed && a.auth === "neautentificat" && <Badge tone="warn">neautentificat</Badge>}
-            </div>
-            <div className="dim small">{a.description}</div>
-            <div className="mono faint truncate" title={a.command}>{a.command}</div>
-
-            {a.probed ? (
-              <div className="models" role="radiogroup" aria-label={`Modele ${a.name}`}>
-                {a.models.length === 0 && <span className="faint small">Agentul nu anunță opțiuni de model — se folosește modelul implicit al uneltei.</span>}
-                {a.models.map((m) => (
-                  <button key={m.id} role="radio" aria-checked={app?.preset === a.preset && selModel === m.id}
-                    className={`model-row ${app?.preset === a.preset && selModel === m.id ? "sel" : ""}`}
-                    onClick={(e) => { e.stopPropagation(); pickApp(a); setSelModel(m.id); }}>
-                    <span className="radio" />
-                    <span className="grow truncate">{m.label}</span>
-                    {m.context && <span className="faint small">{m.context}</span>}
-                    {m.current && <Badge tone="info">curent</Badge>}
-                    {m.note && <span className="faint small">{m.note}</span>}
-                  </button>
-                ))}
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h3><span>🧩 Aplicații ACP descoperite ({snap.apps.length})</span>
+          <button className="btn sm pri" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>
+            + Invită agent ACP</button></h3>
+        <div className="agent-grid">
+          {snap.apps.map((app) => (
+            <div key={app.preset} className="item" style={{ marginBottom: 0 }}>
+              <div className="itmain">
+                <div className="ithead">
+                  <b>{app.name}</b>
+                  <span className={`vb ${app.installed ? "ok" : "bad"}`}>{app.installed ? "✔ instalat" : "✗ lipsă din PATH"}</span>
+                  {app.version && <span className="vb">{app.version}</span>}
+                  <span className="vb">{app.probed ? "sondat" : "nesondat"}</span>
+                </div>
+                <div style={{ fontSize: 13, color: "var(--dim)" }}>{app.description}</div>
+                <div style={{ fontSize: 12.5, margin: "3px 0" }}><code className="cmd">{app.command}</code></div>
+                {app.probed ? (
+                  <>
+                    <div style={{ fontSize: 13 }}>
+                      <b>Modele:</b>{" "}
+                      {app.models.length
+                        ? app.models.map((m) => (
+                            <span key={m.id} className={`vb${m.current ? " ok" : ""}`} style={{ marginRight: 4 }}
+                              title={m.note || m.id}>{m.label}{m.context ? ` · ${m.context}` : ""}</span>
+                          ))
+                        : <span style={{ color: "var(--dim)" }}>niciunul anunțat — modelul implicit al uneltei</span>}
+                    </div>
+                    {app.capabilities.length > 0 && (
+                      <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 3 }}>
+                        Capabilități: {app.capabilities.join(" · ")}</div>
+                    )}
+                    {app.slashCommands.length > 0 && (
+                      <div style={{ fontSize: 12.5, color: "var(--dim)" }}>
+                        Slash: {app.slashCommands.map((c) => "/" + c.name).join(" ")}</div>
+                    )}
+                    {app.authMethods.length > 0 && (
+                      <div style={{ fontSize: 12.5, color: "var(--dim)" }}>
+                        Autentificare: {app.authMethods.join(", ")}</div>
+                    )}
+                  </>
+                ) : (
+                  <div style={{ fontSize: 13, color: "var(--dim)" }}>
+                    Modele și capabilități necunoscute până la sondare/pornire — nu inventăm liste.</div>
+                )}
+                <div className="itact">
+                  <button className="btn sm" disabled={!app.installed}
+                    title="Pornește procesul doar pentru initialize + descoperire; nu se trimite niciun prompt, nu se consumă modelul"
+                    onClick={() => ctx.act(() => ctx.api.connectApp(app.preset),
+                      `Sondare ${app.name} încheiată.`)}>🔎 Sondează</button>
+                  <button className="btn sm pri" disabled={!app.installed}
+                    onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} preset0={app.preset} />)}>
+                    + Invită cu {app.name}</button>
+                </div>
               </div>
-            ) : (
-              <p className="faint small" style={{ margin: "8px 0" }}>
-                Modele necunoscute până la sondare/pornire. Sondarea pornește procesul doar
-                pentru <span className="mono">initialize</span> — fără prompt, fără consum de model.
-              </p>
-            )}
-
-            {a.capabilities.length > 0 && (
-              <div className="row" style={{ gap: 4 }}>
-                {a.capabilities.map((c) => <Badge key={c}>{c}</Badge>)}
-              </div>
-            )}
-            <div className="row" style={{ marginTop: 8 }}>
-              <button className="btn sm" disabled={!a.installed}
-                onClick={(e) => { e.stopPropagation(); void act(() => api.connectApp(a.preset), `${APP_LABEL[a.preset] ?? a.name} sondat — modelele anunțate sunt acum vizibile`); }}>
-                {a.probed ? "↻ Sondează din nou" : "Conectează / sondează"}
-              </button>
-              {a.authMethods.length > 0 && <span className="faint small">autentificare: {a.authMethods.join(", ")}</span>}
             </div>
-          </div>
-        ))}
-        {snap.apps.length === 0 && <Empty>Nucleul nu a expus încă presetările ACP (/api/v1/acp/presetari).</Empty>}
+          ))}
+        </div>
       </div>
 
-      <SectionTitle>Invită un agent în sesiune</SectionTitle>
-      <div className="card">
-        <div className="invite-form">
-          <Field label="Aplicație">
-            <select value={app?.preset ?? ""} onChange={(e) => { const a = snap.apps.find((x) => x.preset === e.target.value); if (a) pickApp(a); }}>
-              {snap.apps.map((a) => <option key={a.preset} value={a.preset}>{APP_LABEL[a.preset] ?? a.name}{a.installed ? "" : " (neinstalat)"}</option>)}
-            </select>
-          </Field>
-          <Field label="Model">
-            <select value={selModel} onChange={(e) => setSelModel(e.target.value)}>
-              <option value="">{app?.probed ? "(implicitul uneltei)" : "(necunoscut — nesondat)"}</option>
-              {app?.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Handle">
-            <input type="text" value={handle} placeholder={`${selPreset}-${role}`} onChange={(e) => setHandle(e.target.value)} />
-          </Field>
-          <Field label="Tip de invitație">
-            <select value={inviteType} onChange={(e) => setInviteType(e.target.value)}>
-              {snap.inviteTypes.map((t) => <option key={t}>{t}</option>)}
-            </select>
-          </Field>
-          <Field label="Rol">
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
-              {snap.roles.map((r) => <option key={r.id} value={r.id} title={r.description}>{r.id}</option>)}
-            </select>
-          </Field>
-          <Field label="Mod de lucru">
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              {snap.modes.map((m) => <option key={m}>{m}</option>)}
-            </select>
-          </Field>
-          <Field label="Încredere (contract)">
-            <select value={trust} onChange={(e) => setTrust(e.target.value)}>
-              {snap.trustLevels.map((t) => <option key={t}>{t}</option>)}
-            </select>
-          </Field>
-          <Field label="Mod de permisiune">
-            <select value={permMode} onChange={(e) => setPermMode(e.target.value as PermissionMode)}
-              title={PERMISSION_MODES.find((m) => m.id === permMode)?.hint}>
-              {PERMISSION_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Buget (tokeni, opțional)">
-            <input type="number" value={budget} placeholder="ex. 500000" onChange={(e) => setBudget(e.target.value)} />
-          </Field>
-          <div className="wide">
-            <Field label="Sarcina (primul prompt, după invitația tipizată)">
-              <textarea rows={2} value={task} onChange={(e) => setTask(e.target.value)}
-                placeholder="Ex.: implementează A5 (elicitation) în lib/, cu teste; rezervă fișierele înainte să editezi" />
-            </Field>
-          </div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h3><span>🤖 Agenți ACP în sesiune ({snap.agents.length})</span>
+          <span className="vb">{snap.agents.filter((a) => ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length} activi</span></h3>
+        {!snap.agents.length && (
+          <div style={{ color: "var(--dim)", fontSize: 14 }}>
+            Niciun agent ACP pornit în sesiunea asta. Invită unul de mai sus — primește invitația tipizată ca prim prompt,
+            cu contractul, rolul și modul alese.</div>
+        )}
+        <div className="agent-grid">
+          {snap.agents.map((a) => {
+            const frac = budgetFraction(a);
+            const lvl = budgetLevel(a);
+            return (
+              <div key={a.handle} className="item" style={{
+                marginBottom: 0, cursor: "pointer",
+                borderColor: sel?.handle === a.handle ? "var(--a)" : undefined,
+              }}
+                onClick={() => setSelected(a.handle)}
+                onContextMenu={(e) => ctx.ctxMenu(e, a.handle, [
+                  { label: "Gestionează", icon: "🔎", fn: () => setSelected(a.handle) },
+                  { label: "Anulează turul curent", icon: "⏹", fn: () => ctx.act(() => ctx.api.cancelAgent(ctx.sid, a.handle), "Anulare cerută.") },
+                  { label: "⇄ Transferă contextul", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />) },
+                  "---",
+                  { label: "Oprește agentul", icon: "⏻", danger: true, fn: () => ctx.act(() => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`) },
+                ])}>
+                <Avatar handle={a.handle} color={colorOf(snap, a.handle)} />
+                <div className="itmain">
+                  <div className="ithead">
+                    <b style={{ color: colorOf(snap, a.handle) }}>{a.handle}</b>
+                    <span className={`vb ${a.status === "eroare" || a.status === "mort" ? "bad"
+                      : a.status.startsWith("asteapta") || a.status === "autentificare" ? "warn"
+                      : a.status === "oprit" ? "" : "ok"}`}>{STATUS_LABEL[a.status]}</span>
+                    <span className="vb">{a.appName}</span>
+                    {a.model && <span className="vb">{a.model}</span>}
+                  </div>
+                  <div style={{ fontSize: 13, color: "var(--dim)" }}>
+                    {a.role && <>rol <b>{a.role}</b> · </>}{a.mode && <>mod {a.mode} · </>}
+                    {a.inviteType && <>{a.inviteType} · </>}
+                    permisiuni {PERMISSION_MODES.find((p) => p.id === a.permissionMode)?.label || a.permissionMode || "Întreabă"}
+                    {a.startedAt && <> · pornit {rel(a.startedAt)}</>}
+                  </div>
+                  {a.task && <div className="ittxt" style={{ fontSize: 13.5 }}>{a.task}</div>}
+                  <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 3 }}>
+                    consum {fmtTok(a.usage.inputTokens + a.usage.outputTokens)} tokeni
+                    {a.usage.contextSize ? ` · context ${fmtTok(a.usage.contextUsed || 0)}/${fmtTok(a.usage.contextSize)}` : ""}
+                    {a.usage.costUsd != null ? ` · $${a.usage.costUsd.toFixed(2)}` : ""}
+                    {a.budgetTokens ? ` · buget ${fmtTok(a.budgetTokens)}` : ""}
+                  </div>
+                  {frac !== null && (
+                    <div className="usage-bar" title={`${Math.round(frac * 100)}% din buget`}>
+                      <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
+                        style={{ width: `${Math.min(100, frac * 100)}%` }} />
+                    </div>
+                  )}
+                  {a.budgetWarning && <div style={{ fontSize: 12.5, color: "var(--warn)", fontWeight: 600 }}>⚠ {a.budgetWarning}</div>}
+                </div>
+              </div>
+            );
+          })}
         </div>
-        <div className="row" style={{ marginTop: 10 }}>
-          <button className="btn primary" onClick={invite} disabled={!app?.installed}>
-            Invită {handle.trim() || `${selPreset}-${role}`}{selModel ? ` · ${selModel}` : ""}
-          </button>
-          <button className="btn" onClick={() => void act(async () => {
-            setInviteText(await api.invitationText(sid, handle.trim() || `${selPreset}-${role}`, role));
-          })}>Vezi textul invitației</button>
-          <span className="faint small">Permisiunile trec prin contract + mod + rezervări; ireversibilul ajunge la tine.</span>
-        </div>
-        {inviteText && <pre className="diff" style={{ marginTop: 10, maxHeight: 220, overflowY: "auto" }}>{inviteText}</pre>}
       </div>
 
-      <RoutingSection snap={snap} api={api} sid={sid} act={act} />
+      {sel && <AgentManage ctx={ctx} agent={sel} key={sel.handle} />}
 
-      <SectionTitle right={<span className="faint small">{snap.agents.length} agenți în sesiune</span>}>
-        Agenții sesiunii
-      </SectionTitle>
-      {snap.agents.length === 0 ? <Empty>Niciun agent ACP pornit în sesiunea asta. Invită unul mai sus.</Empty> : (
-        <div className="card" style={{ padding: 0, overflowX: "auto" }}>
-          <table>
-            <thead><tr>
-              <th>Agent</th><th>Aplicație · model</th><th>Rol / mod</th><th>Stare</th>
-              <th>Sarcina</th><th>Consum / buget</th><th>Acțiuni</th>
-            </tr></thead>
-            <tbody>
-              {snap.agents.map((a) => {
-                const frac = budgetFraction(a);
-                return (
-                  <tr key={a.handle} className={`clickable ${agent?.handle === a.handle ? "sel" : ""}`}
-                    onClick={() => setSelAgent(a.handle)}>
-                    <td><span className="row" style={{ gap: 6 }}><Avatar handle={a.handle} /><strong>{a.handle}</strong></span></td>
-                    <td><div>{a.appName}</div><div className="faint small mono">{a.model || "model implicit"}</div></td>
-                    <td><div>{a.role}</div><div className="faint small">{a.mode} · {a.inviteType}</div>
-                      {a.permissionMode && <Badge tone={a.permissionMode === "deplin" ? "bad" : a.permissionMode === "plan" ? "info" : "neutral"}>
-                        {PERMISSION_MODES.find((m) => m.id === a.permissionMode)?.label}</Badge>}</td>
-                    <td><span className="row" style={{ gap: 6 }}><StatusDot status={a.status} />{STATUS_LABEL[a.status]}</span>
-                      {a.acpSessionId && <div className="faint small mono">{a.acpSessionId}</div>}</td>
-                    <td className="dim" style={{ maxWidth: 260 }}><span className="truncate" style={{ display: "block" }}>{a.task ?? "—"}</span></td>
-                    <td>
-                      <div className="mono small">{fmtNum(usageTotal(a.usage))} tok{a.usage.costUsd != null ? ` · $${a.usage.costUsd.toFixed(2)}` : ""}</div>
-                      {frac !== null && <span className="row" style={{ gap: 5 }}><Bar fraction={frac} />
-                        <span className={budgetLevel(a) === "ok" ? "faint small" : "small"} style={{ color: budgetLevel(a) === "depasit" ? "var(--bad)" : budgetLevel(a) === "atentie" ? "var(--warn)" : undefined }}>
-                          {Math.round(frac * 100)}%</span></span>}
-                    </td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <span className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
-                        <button className="btn sm" title="Anulează turul curent (session/cancel)"
-                          onClick={() => void act(() => api.cancelAgent(sid, a.handle), `Tur anulat pentru ${a.handle}`)}>Anulează</button>
-                        <button className="btn sm danger" title="Închide sesiunea ACP și oprește supervizorul"
-                          onClick={() => void act(() => api.stopAgent(sid, a.handle), `${a.handle} oprit`)}>Oprește</button>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      <RoutingCard ctx={ctx} />
+    </div>
+  );
+}
+
+function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
+  const { snap, sid } = ctx;
+  const [prompt, setPrompt] = React.useState("");
+  const [slash, setSlash] = React.useState("");
+  const [detail, setDetail] = React.useState<Partial<AgentInstance> | null>(null);
+  const [sessions, setSessions] = React.useState<AgentSessionInfo[] | null>(null);
+
+  React.useEffect(() => {
+    let live = true;
+    ctx.api.agentDetail(sid, agent.handle).then((d) => { if (live) setDetail(d); }).catch(() => {});
+    ctx.api.listAgentSessions(sid, agent.handle).then((s) => { if (live) setSessions(s); }).catch(() => setSessions([]));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.handle, sid, snap.counts.c]);
+
+  const a: AgentInstance = { ...agent, ...(detail || {}),
+    plan: detail?.plan?.length ? detail.plan : agent.plan,
+    toolCalls: detail?.toolCalls?.length ? detail.toolCalls : agent.toolCalls,
+    events: detail?.events?.length ? detail.events : agent.events };
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <h3><span>🎛 Gestionare — {a.handle}</span>
+        <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+          <button className="btn sm" title="session/cancel pe turul curent"
+            onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, a.handle), "Anulare cerută.")}>⏹ Anulează turul</button>
+          <button className="btn sm" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />)}>⇄ Transfer</button>
+          <button className="btn sm bad" title="Închide sesiunea ACP și oprește supervizorul"
+            onClick={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit.`)}>⏻ Oprește</button>
+        </span></h3>
+
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+        <span className="vb">{a.appName}</span>
+        {a.model && <span className="vb">model {a.model}</span>}
+        {a.acpSessionId && <span className="vb" title={a.acpSessionId}>sesiune ACP {a.acpSessionId.slice(0, 12)}…</span>}
+        {(a.capabilities || []).map((c) => <span key={c} className="vb">{c}</span>)}
+      </div>
+
+      {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
+        <div className="perm-card">
+          <b>🔑 Autentificare necesară</b>
+          <div style={{ fontSize: 13.5, color: "var(--dim)", margin: "4px 0" }}>
+            Login-ul e al uneltei; niciun secret nu trece prin canal/API. Metodele de tip terminal se rulează manual.</div>
+          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+            {a.authMethods!.map((m) => (
+              <button key={m.id} className="btn sm pri" disabled={m.type === "terminal"}
+                title={m.type === "terminal" ? "Metodă terminal — ruleaz-o manual în unealtă" : ""}
+                onClick={() => ctx.act(() => ctx.api.authenticateAgent(sid, a.handle, m.id), "Autentificare pornită.")}>
+                {m.name}{m.type === "terminal" ? " (terminal)" : ""}</button>
+            ))}
+          </div>
         </div>
       )}
 
-      {agent && (
-        <>
-          <SectionTitle>Gestionare: {agent.handle}</SectionTitle>
-          <div className="grid grid-2">
-            <div className="card">
-              <div className="row">
-                <Avatar handle={agent.handle} size={28} />
-                <div className="grow">
-                  <strong>{agent.handle}</strong> <span className="dim">· {agent.appName} · {agent.model || "model implicit"}</span>
-                  <div className="faint small">
-                    pornit {fmtTime(agent.startedAt)} · încredere {agent.trust || "—"} ·
-                    context {agent.usage.contextUsed != null ? `${fmtNum(agent.usage.contextUsed)}/${fmtNum(agent.usage.contextSize ?? 0)}` : "necunoscut"}
-                  </div>
-                </div>
-                <StatusDot status={agent.status} /><span>{STATUS_LABEL[agent.status]}</span>
-              </div>
+      {a.plan.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", textTransform: "uppercase", marginBottom: 4 }}>Planul agentului</div>
+          {a.plan.map((s, i) => (
+            <div key={i} style={{ fontSize: 14, color: s.status === "completed" ? "var(--dim)" : "var(--txt)" }}>
+              {s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐"} {s.text}
+            </div>
+          ))}
+        </div>
+      )}
 
-              {agent.configOptions.length > 0 && (
-                <div className="invite-form" style={{ marginTop: 10 }}>
-                  {agent.configOptions.map((opt) => (
-                    <Field key={opt.id} label={opt.label}>
-                      <select value={opt.value} aria-label={`${opt.label} pentru ${agent.handle}`}
-                        onChange={(e) => void act(() => api.setAgentConfig(sid, agent.handle, opt.id, e.target.value),
-                          `${opt.label} → ${e.target.value}`)}>
-                        {opt.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
-                    </Field>
-                  ))}
-                </div>
+      {a.thought && (
+        <div style={{ marginBottom: 10, fontSize: 13.5, color: "var(--dim)", fontStyle: "italic" }}>
+          💭 {a.thought}</div>
+      )}
+
+      {a.toolCalls.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", textTransform: "uppercase", marginBottom: 4 }}>
+            Tool calls recente</div>
+          {a.toolCalls.slice(-8).map((tc) => (
+            <div key={tc.id} className="toolcall">
+              <span className={`vb ${tc.status === "completed" ? "ok" : tc.status === "failed" ? "bad" : "warn"}`}>
+                {tc.status === "completed" ? "✔" : tc.status === "failed" ? "✖" : "⏳"}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <b>{tc.title}</b> <span style={{ color: "var(--dim)" }}>{tc.kind}</span>
+                {tc.location && <> · <code className="cmd">{tc.location}</code></>}
+                {tc.diff && (
+                  <div className="diff-preview">
+                    <b>{tc.diff.path}</b> <span style={{ color: "var(--ok)" }}>+{tc.diff.added}</span>{" "}
+                    <span style={{ color: "var(--bad)" }}>-{tc.diff.removed}</span>
+                    {"\n"}{tc.diff.preview}
+                  </div>
+                )}
+              </div>
+              <time style={{ fontSize: 12, color: "var(--dim2)" }}>{rel(tc.at)}</time>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+          {a.configOptions.map((opt) => (
+            <label key={opt.id} style={{ fontSize: 13.5, color: "var(--dim)", display: "flex", gap: 6, alignItems: "center" }}>
+              {opt.label}:
+              {opt.type === "boolean" ? (
+                <input type="checkbox" checked={opt.value === true} onChange={(e) => ctx.act(
+                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
+                  `${opt.label} → ${e.target.checked ? "da" : "nu"}`)} />
+              ) : (
+                <select value={String(opt.value)} onChange={(e) => ctx.act(
+                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
+                  `${opt.label} → ${e.target.value}`)}>
+                  {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
+                    <optgroup key={g} label={g}>
+                      {opt.options.filter((o) => o.group === g).map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>))}
+                    </optgroup>
+                  ) : opt.options.filter((o) => !o.group).map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>)))}
+                </select>
               )}
+            </label>
+          ))}
+          {(a.acpModes?.length || 0) > 0 && (
+            <label style={{ fontSize: 13.5, color: "var(--dim)", display: "flex", gap: 6, alignItems: "center" }}>
+              Mod ACP:
+              <select value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
+                () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}`)}>
+                {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
 
-              <div style={{ marginTop: 10 }}>
-                <Field label={`Prompt direct prin ACP pentru ${agent.handle} (nu se postează în canal)`}>
-                  <textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Owner → agent anume, prin ACP. Echipa vede rezultatul în canal, nu o copie a mesajului. Ctrl+Enter trimite"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && prompt.trim()) {
-                        void act(() => api.promptAgent(sid, agent.handle, prompt), "Prompt trimis");
-                        setPrompt("");
-                      }
-                    }} />
-                </Field>
-                <div className="row" style={{ marginTop: 6 }}>
-                  <button className="btn primary" disabled={!prompt.trim()}
-                    onClick={() => { void act(() => api.promptAgent(sid, agent.handle, prompt), "Prompt trimis"); setPrompt(""); }}>
-                    Trimite prompt
-                  </button>
-                  {agent.slashCommands.map((c) => (
-                    <button key={c.name} className="chip" title={c.description}
-                      onClick={() => setPrompt(`/${c.name}${c.inputHint ? " " : ""}`)}>/{c.name}</button>
-                  ))}
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        <div style={{ flex: 1, minWidth: 260 }}>
+          <div style={{ fontSize: 12.5, color: "var(--warn)", fontWeight: 600, marginBottom: 3 }}>
+            ⚠ Prompt direct ACP — NU se postează în canal; răspunsul agentului ajunge în canal ca mesaj.</div>
+          <textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
+            placeholder={`Prompt direct către ${a.handle}… (Ctrl+Enter trimite)`}
+            style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && prompt.trim()) {
+                e.preventDefault();
+                ctx.act(async () => { await ctx.api.promptAgent(sid, a.handle, prompt.trim()); setPrompt(""); },
+                  "Prompt trimis prin ACP (nepostat în canal).");
+              }
+            }} />
+        </div>
+        <button className="btn pri" disabled={!prompt.trim()}
+          onClick={() => ctx.act(async () => { await ctx.api.promptAgent(sid, a.handle, prompt.trim()); setPrompt(""); },
+            "Prompt trimis prin ACP (nepostat în canal).")}>Trimite prin ACP</button>
+      </div>
+
+      <div className="row">
+        <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Comandă slash:</label>
+        <input className="inp" placeholder="/compact, /review …" value={slash}
+          onChange={(e) => setSlash(e.target.value)} style={{ flex: 1, minWidth: 160 }}
+          list={`slash-${a.handle}`} />
+        <datalist id={`slash-${a.handle}`}>
+          {a.slashCommands.map((c) => <option key={c.name} value={"/" + c.name}>{c.description}</option>)}
+        </datalist>
+        <button className="btn sm" disabled={!slash.trim()} onClick={() => {
+          const m = slash.trim().replace(/^\//, "").match(/^(\S+)\s*(.*)$/);
+          if (!m) return;
+          ctx.act(async () => { await ctx.api.slashAgent(sid, a.handle, m[1], m[2]); setSlash(""); },
+            `/${m[1]} trimisă.`);
+        }}>Rulează</button>
+        {a.slashCommands.length > 0 && (
+          <span style={{ fontSize: 12.5, color: "var(--dim)" }}>
+            anunțate: {a.slashCommands.map((c) => "/" + c.name).join(" ")}</span>
+        )}
+      </div>
+
+      {sessions && sessions.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", textTransform: "uppercase", marginBottom: 4 }}>
+            Sesiunile ACP ale agentului (mapate pe sesiunea de canal)</div>
+          {sessions.map((s) => (
+            <div key={s.acpSessionId} className="item" style={{ padding: "6px 10px" }}>
+              <div className="itmain">
+                <div className="ithead">
+                  <code className="cmd">{s.acpSessionId.slice(0, 16)}…</code>
+                  {s.active && <span className="vb ok">activă</span>}
+                  <span className="vb">{s.source}</span>
+                  {s.title && <span>{s.title}</span>}
+                  <time>{rel(s.updatedAt)}</time>
                 </div>
               </div>
-              <TransferBox snap={snap} agent={agent} api={api} sid={sid} act={act} />
+              <div style={{ display: "flex", gap: 4 }}>
+                <button className="btn sm" title="session/load — istoricul se reia ca evenimente"
+                  onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "incarca", s.acpSessionId), "Încărcare cerută.")}>Încarcă</button>
+                <button className="btn sm" title="session/resume — fără reluarea istoricului"
+                  onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "reia", s.acpSessionId), "Reluare cerută.")}>Reia</button>
+                <button className="btn sm" title="session/fork"
+                  onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "bifurca", s.acpSessionId), "Bifurcare cerută.")}>Bifurcă</button>
+                <button className="btn sm" title="session/close"
+                  onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "inchide", s.acpSessionId), "Închidere cerută.")}>Închide</button>
+              </div>
             </div>
+          ))}
+          <button className="btn sm" onClick={() => ctx.act(
+            () => ctx.api.agentSessionAction(sid, a.handle, "noua"), "Sesiune ACP nouă cerută.")}>
+            + Sesiune ACP nouă</button>
+        </div>
+      )}
 
-            <div className="card">
-              <strong>Planul agentului</strong>
-              {agent.plan.length === 0 && <p className="faint small">Niciun plan anunțat încă (plan update ACP).</p>}
-              {agent.plan.map((p, i) => (
-                <div key={i} className={`plan-step ${p.status}`}>
-                  <span>{p.status === "completed" ? "✓" : p.status === "in_progress" ? "▶" : "○"}</span>{p.text}
-                </div>
-              ))}
-              {agent.thought && <div className="thought">{agent.thought}</div>}
-              <strong style={{ display: "block", marginTop: 10 }}>Istoricul conversațiilor ACP</strong>
-              {history.length === 0 && <p className="faint small">Nicio sesiune ACP înregistrată încă.</p>}
-              {history.map((h) => (
-                <div key={h.acpSessionId} className="row small" style={{ marginTop: 4 }}>
-                  <span className="mono faint">{h.acpSessionId}</span>
-                  <span className="grow truncate">{h.title || "(fără titlu)"}</span>
-                  <Badge>{h.source}</Badge>
-                  {h.active && <Badge tone="ok">activă</Badge>}
-                  <span className="faint">{fmtTime(h.updatedAt)}</span>
-                </div>
-              ))}
-              <strong style={{ display: "block", marginTop: 10 }}>Activitate recentă</strong>
-              {agent.toolCalls.length === 0 && <p className="faint small">Niciun tool call încă.</p>}
-              {agent.toolCalls.slice(-5).reverse().map((t) => (
-                <div key={t.id} className="toolcall">
-                  <div className="row">
-                    <Badge tone={t.status === "completed" ? "ok" : t.status === "failed" ? "bad" : "info"}>{t.kind}</Badge>
-                    <span className="grow">{t.title}</span>
-                    <span className="faint small">{fmtTime(t.at)}</span>
-                  </div>
-                  {t.location && <div className="mono faint">{t.location}</div>}
-                  {t.diff && <div className="diff"><span className="add">+{t.diff.added}</span> <span className="del">−{t.diff.removed}</span> {t.diff.path}{"\n"}{t.diff.preview}</div>}
-                </div>
-              ))}
+      {(a.events?.length || 0) > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", textTransform: "uppercase", marginBottom: 4 }}>
+            Evenimente recente ale agentului</div>
+          {a.events!.slice(0, 8).map((ev) => (
+            <div key={ev.id} style={{ fontSize: 13, color: "var(--dim)", padding: "2px 0" }}>
+              <span className="vb">{ev.type}</span> {ev.text} <time style={{ color: "var(--dim2)" }}>{rel(ev.at)}</time>
             </div>
-          </div>
-        </>
+          ))}
+        </div>
       )}
     </div>
   );
 }
 
-function TransferBox({ snap, agent, api, sid, act }: Pick<ViewProps, "snap" | "api" | "sid" | "act"> & { agent: Snapshot["agents"][number] }) {
-  const [to, setTo] = React.useState("");
-  const [preset, setPreset] = React.useState("claude");
+function RoutingCard({ ctx }: { ctx: ViewProps }) {
+  const { snap } = ctx;
+  const [taskType, setTaskType] = React.useState("");
+  const [preset, setPreset] = React.useState(snap.apps[0]?.preset || "claude");
+  const [model, setModel] = React.useState("");
+  const [role, setRole] = React.useState("");
+  const [budget, setBudget] = React.useState("");
+  const [delegateType, setDelegateType] = React.useState("");
+  const [delegateTask, setDelegateTask] = React.useState("");
+  const app = snap.apps.find((x) => x.preset === preset);
   return (
-    <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-      <strong className="small">Transfer către alt agent (fork / quota relay)</strong>
-      <p className="faint small" style={{ margin: "3px 0 7px" }}>
-        Contextul predat e starea canalului, nu transcriptul brut. Niciodată automat la
-        limită de cotă — supervizorul propune prin blocaj, tu decizi.
-      </p>
+    <div className="card">
+      <h3><span>🧭 Rutare / delegare per tip de sarcină</span>
+        <span className="vb">{snap.routingRules.length} reguli</span></h3>
+      {snap.routingRules.map((r) => (
+        <div key={r.taskType} className="item">
+          <div className="itmain">
+            <div className="ithead"><b>{r.taskType}</b><span className="vb">{r.preset}</span>
+              {r.model && <span className="vb">{r.model}</span>}
+              {r.role && <span className="vb">rol {r.role}</span>}
+              {r.budget && <span className="vb">buget {r.budget}</span>}</div>
+          </div>
+          <button className="btn sm" onClick={() => { setDelegateType(r.taskType); }}>Delegă…</button>
+          <button className="btn sm bad" title="Șterge regula"
+            onClick={() => ctx.act(() => ctx.api.deleteRoutingRule(r.taskType), "Regulă ștearsă.")}>✕</button>
+        </div>
+      ))}
+      {!snap.routingRules.length && (
+        <div style={{ color: "var(--dim)", fontSize: 13.5, marginBottom: 8 }}>
+          Nicio regulă încă. O regulă spune: sarcinile de tipul X merg la aplicația/modelul/rolul Y.</div>
+      )}
       <div className="row">
-        <input type="text" placeholder="handle țintă (existent sau nou)" value={to}
-          onChange={(e) => setTo(e.target.value)} className="grow" />
-        <select value={preset} onChange={(e) => setPreset(e.target.value)} aria-label="Aplicația țintei noi">
-          {snap.apps.map((a) => <option key={a.preset} value={a.preset}>{a.name}</option>)}
+        <input className="inp" placeholder="tip sarcină (ex. recenzie)" value={taskType}
+          onChange={(e) => setTaskType(e.target.value)} style={{ width: 170 }} />
+        <select value={preset} onChange={(e) => setPreset(e.target.value as never)}>
+          {snap.apps.map((x) => <option key={x.preset} value={x.preset}>{x.name}</option>)}
         </select>
-        <button className="btn sm" disabled={!to.trim()}
-          onClick={() => void act(() => api.transferAgent(sid, agent.handle, to.trim(), preset),
-            `Transfer ${agent.handle} → ${to.trim()}`)}>
-          Transferă
-        </button>
+        <select value={model} onChange={(e) => setModel(e.target.value)}>
+          <option value="">model implicit</option>
+          {(app?.models || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </select>
+        <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <option value="">fără rol</option>
+          {snap.roles.map((r) => <option key={r.id} value={r.id}>{r.id}</option>)}
+        </select>
+        <input className="inp" placeholder="buget (ex. 50000 tokeni)" value={budget}
+          onChange={(e) => setBudget(e.target.value)} style={{ width: 170 }} />
+        <button className="btn sm pri" disabled={!taskType.trim()} onClick={() => ctx.act(async () => {
+          await ctx.api.setRoutingRule({
+            taskType: taskType.trim(), preset, model: model || undefined,
+            role: role || undefined, budget: budget || undefined,
+          });
+          setTaskType("");
+        }, "Regulă salvată.")}>Salvează regula</button>
+      </div>
+      <div className="row">
+        <input className="inp" placeholder="tip sarcină de delegat" value={delegateType}
+          onChange={(e) => setDelegateType(e.target.value)} style={{ width: 190 }} />
+        <input className="inp" placeholder="sarcina concretă…" value={delegateTask}
+          onChange={(e) => setDelegateTask(e.target.value)} style={{ flex: 1 }} />
+        <button className="btn sm pri" disabled={!delegateType.trim() || !delegateTask.trim()}
+          onClick={() => ctx.act(async () => {
+            await ctx.api.delegate(ctx.sid, delegateType.trim(), delegateTask.trim());
+            setDelegateTask("");
+          }, "Delegat — agentul potrivit pornește sau primește prompt.")}>Delegă</button>
       </div>
     </div>
-  );
-}
-
-function RoutingSection({ snap, api, sid, act }: Pick<ViewProps, "snap" | "api" | "sid" | "act">) {
-  const [taskType, setTaskType] = React.useState("");
-  const [preset, setPreset] = React.useState("claude");
-  const [role, setRole] = React.useState("executor");
-  const [perm, setPerm] = React.useState<PermissionMode>("intreaba");
-  const [delegateTask, setDelegateTask] = React.useState("");
-  return (
-    <>
-      <SectionTitle>Rutare per tip de sarcină</SectionTitle>
-      <div className="card">
-        {snap.routingRules.length === 0 && <p className="faint small">Nicio regulă încă. O regulă spune: tipul ăsta de sarcină merge la aplicația/modelul/rolul ăsta.</p>}
-        {snap.routingRules.map((r) => (
-          <div key={r.taskType} className="row" style={{ padding: "3px 0" }}>
-            <Badge tone="accent">{r.taskType}</Badge>
-            <span>→ <strong>{r.preset}</strong>{r.model ? <span className="mono dim"> · {r.model}</span> : null}</span>
-            <span className="dim small">{r.role ?? ""} · {r.trust ?? ""} · {r.permissionMode ?? ""}{r.budget ? ` · ${r.budget}` : ""}</span>
-            <span className="grow" />
-            <button className="btn sm" disabled={!delegateTask.trim()}
-              onClick={() => void act(() => api.delegate(sid, r.taskType, delegateTask), `Delegat: ${r.taskType}`)}>
-              Deleagă sarcina de mai jos
-            </button>
-            <button className="icon-btn" title="Șterge regula"
-              onClick={() => void act(() => api.deleteRoutingRule(r.taskType), "Regulă ștearsă")}>🗑</button>
-          </div>
-        ))}
-        <div className="invite-form" style={{ marginTop: 10 }}>
-          <Field label="Sarcina de delegat (merge direct prin ACP la agentul rutat)">
-            <input type="text" value={delegateTask} placeholder="ex. recenzie pe diff-ul curent"
-              onChange={(e) => setDelegateTask(e.target.value)} />
-          </Field>
-          <Field label="Tip sarcină (regulă nouă)">
-            <input type="text" value={taskType} placeholder="ex. recenzie" onChange={(e) => setTaskType(e.target.value)} />
-          </Field>
-          <Field label="Aplicație">
-            <select value={preset} onChange={(e) => setPreset(e.target.value)}>
-              {snap.apps.map((a) => <option key={a.preset} value={a.preset}>{a.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Rol">
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
-              {snap.roles.map((r) => <option key={r.id}>{r.id}</option>)}
-            </select>
-          </Field>
-          <Field label="Mod de permisiune">
-            <select value={perm} onChange={(e) => setPerm(e.target.value as PermissionMode)}>
-              {PERMISSION_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          </Field>
-        </div>
-        <button className="btn sm" style={{ marginTop: 9 }} disabled={!taskType.trim()}
-          onClick={() => void act(() => api.setRoutingRule({ taskType: taskType.trim(), preset, role, permissionMode: perm }), "Regulă de rutare salvată")}>
-          Salvează regula
-        </button>
-        <span className="faint small" style={{ marginLeft: 8 }}>
-          Delegarea pornește agentul potrivit sau îi dă prompt scurt prin ACP dacă rulează deja.
-        </span>
-      </div>
-    </>
   );
 }

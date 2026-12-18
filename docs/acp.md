@@ -190,10 +190,17 @@ ZCode; starea verificată în documentație:
 
 Din MCP: unealta `canal_acp` (`porneste | opreste | lista | prompt | slash | anuleaza |
 config | mod_acp | modele | comenzi | sesiuni | sesiune | consum | stare | transfera |
-deleaga | rutare`), cu aceleași gărzi: `owner` nu se pornește, eliminatul nu se
-reactivează, **nu-ți poți ridica permisiunile pornind/transferând/delegând un agent**.
-Autentificarea, deciziile de permisiune/elicitation, sondarea și regulile de rutare
-sunt ale owner-ului (CLI/API/aplicație), nu prin MCP.
+deleaga | rutare`), cu gărzi aplicate (reparate după review-ul pe `5a1acfb9`):
+`owner` nu se pornește, eliminatul nu se reactivează, **nu-ți poți ridica permisiunile
+pornind/transferând/delegând un agent** — nici nivelul de încredere, nici modul de
+permisiune (`deplin` îl acordă doar owner-ul, prin CLI/UI/API; la delegare se verifică
+încrederea și modul din **regula de rutare**, nu cele cerute de apelant). **Controlul
+(prompt/slash/config/mod_acp/sesiune inclusiv ștergere/opreste/anuleaza) e doar pe
+agenții porniți de tine** (`pornit_de`) sau cu drept explicit (perechea de verificare
+din contractul agentului); owner-ul controlează prin CLI/UI/API, nu prin MCP, și
+identitatea `owner` declarată prin MCP nu dă privilegii. Autentificarea, deciziile de
+permisiune/elicitation, sondarea și regulile de rutare sunt ale owner-ului
+(CLI/API/aplicație), nu prin MCP.
 
 API-ul local complet (contractul cu aplicația nativă) e în `docs/api-local.md`:
 HTTP JSON pe `127.0.0.1:8766`, `/api/v1/…` + SSE `event: state` cu instantaneu
@@ -214,7 +221,9 @@ Fiecare `session/request_permission` (și fiecare `terminal/create`, și scriere
    în toate modurile de permisiune. Cererea apare în canal cu id; owner-ul răspunde
    `canal acp aproba --id N` / `canal acp refuza --id N` sau din aplicație. Fără decizie
    în `--timeout-permisiune` secunde (implicit 120): **refuz implicit**. Acordul e mereu
-   `allow_once` (fallback `allow_always` doar dacă agentul nu oferă altceva).
+   `allow_once` — **niciodată `allow_always`, nici ca fallback**: dacă agentul oferă
+   doar `allow_always`, cererea nu se aprobă și canalul spune clar de ce (o aprobare
+   per operație nu devine acord pentru restul sesiunii).
 2. **Modul de permisiune impus** la invitare (`--mod-permisiune`):
    `plan` = strict citire (scrierea/rularea refuzate); `intreaba` = scrierea/rularea
    cer owner-ul, citirea trece; `auto` = politicile de mai jos (implicit);
@@ -233,7 +242,12 @@ Aceleași gărzi sunt impuse și în restul canalului (închid mediul din review
 (`guard_edit`), iar brainstormingul nu mai e citibil/accesibil cross-sesiune după id.
 
 `fs/read_text_file` / `fs/write_text_file`: căi doar în workspace-ul agentului
-(`--cwd`, implicit proiectul sesiunii), scrierea trece prin aceeași evaluare.
+(`--cwd`, implicit proiectul sesiunii), verificate cu `realpath` (un symlink spre
+exterior e respins la citire, scriere și cwd de terminal). Citirea și scrierea trec
+prin aceeași evaluare de permisiune (contract + mod); citirea e limitată la 1 MB per
+cerere (felii cu `line`/`limit`), iar fișierele sensibile (`.env*`, chei private,
+`.ssh`/`.aws`/`.gnupg`, credențiale) se citesc doar în modul `deplin` acordat de
+owner — un agent `plan` sau cu încredere mică nu citește secrete din workspace.
 
 ## Idei evaluate din aplicațiile ACP existente (18 decembrie 2026)
 

@@ -69,14 +69,28 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    # origin-uri de încredere pe lângă același host: extensia Chrome și aplicația
-    # nativă Tauri (webview-ul ei nu e pe 127.0.0.1:8766)
-    ORIGINURI_PERMISE = ("tauri://localhost", "http://tauri.localhost",
-                         "https://tauri.localhost")
+    # Origin-uri de încredere pe lângă același host, RESTRÂNSE PE RUTE (review
+    # 5a1acfb9): extensia Chrome (orice id — e neîmpachetată, id-ul variază) are
+    # acces doar la rutele ei de consilier; aplicația Tauri (webview-ul ei nu e
+    # pe 127.0.0.1:8766) doar la API-ul v1. O extensie/aplicație străină nu mai
+    # ajunge la ștergere de sesiune, reguli, înghețare, decizii sau agenți ACP.
+    ORIGINURI_TAURI = ("tauri://localhost", "http://tauri.localhost",
+                       "https://tauri.localhost")
+    RUTE_EXTENSIE = ("/api/sessions", "/api/state", "/api/join", "/api/post")
+
+    def _cale(self):
+        return urllib.parse.urlsplit(getattr(self, "path", "") or "").path
+
+    def _origin_permis(self, origin, cale):
+        if origin.startswith("chrome-extension://"):
+            return cale in self.RUTE_EXTENSIE
+        if origin in self.ORIGINURI_TAURI:
+            return cale.startswith("/api/v1/")
+        return False
 
     def _cors(self):
         origin = self.headers.get("Origin") or ""
-        if origin.startswith("chrome-extension://") or origin in self.ORIGINURI_PERMISE:
+        if self._origin_permis(origin, self._cale()):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -93,16 +107,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _trusted(self):
-        # Decizie explicită a owner-ului («fără parole»): server personal pe 127.0.0.1 fără token-uri/parole locale;
-        # protecția se bazează pe loopback + validare Host/Origin și Content-Type: application/json la POST.
+        # Decizie explicită a owner-ului («fără parole»): server personal pe 127.0.0.1
+        # fără token/parolă locală. Protecția: loopback + Host allowlist + Origin
+        # restrâns pe rute (vezi _origin_permis) + Content-Type application/json la
+        # POST + declarația explicită de:"owner" pe rutele sensibile. Rămâne încredere
+        # locală: un proces local (inclusiv un agent cu shell, același utilizator)
+        # poate apela API-ul fără Origin — politicile sunt coordonare, nu sandbox.
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
         if host not in HOSTS:
             return False
         origin = self.headers.get("Origin")
         return (origin is None
                 or origin == "http://" + (self.headers.get("Host") or "")
-                or origin.startswith("chrome-extension://")
-                or origin in self.ORIGINURI_PERMISE)
+                or self._origin_permis(origin, self._cale()))
 
     def do_OPTIONS(self):
         if not self._trusted():
@@ -114,16 +131,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _sse(self, c, sid, q):
         """Flux SSE: instantaneul complet la conectare și la fiecare schimbare."""
+        def _int_q(cheie, implicit):
+            try:
+                return int(q[cheie]) if q.get(cheie) not in (None, "") else implicit
+            except (TypeError, ValueError):
+                raise core.CanalError(f"parametrul «{cheie}» trebuie să fie număr întreg")
+        cm, cb, cr, cv = _int_q("c", 0), _int_q("b", 0), _int_q("r", -1), _int_q("v", None)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
         self._cors()
         self.end_headers()
-        cm = int(q.get("c", 0))
-        cb = int(q.get("b", 0))
-        cr = int(q.get("r", -1))
-        cv = int(q["v"]) if "v" in q and q["v"] != "" else None
         dsig = _docs_sig(sid)
         ping_at = time.time() + 15.0
         try:
@@ -266,7 +285,10 @@ class Handler(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
-            if self.path in ("/api/opreste", "/api/v1/opreste"):
+            if self._cale() in ("/api/opreste", "/api/v1/opreste"):
+                if d.get("de") != "owner":
+                    return self._json(403, {"error": "oprirea nucleului cere declarația "
+                                                     "explicită de: \"owner\""})
                 self._json(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
@@ -294,6 +316,8 @@ class Handler(BaseHTTPRequestHandler):
                     _notify()
                     return self._json(200, {"id": sid})
                 if self.path == "/api/session/delete":
+                    if d.get("de") != "owner":
+                        raise core.CanalError("ștergerea sesiunii cere declarația explicită de: \"owner\"")
                     del_sid = (d.get("s") or "").strip()
                     if not del_sid:
                         raise core.CanalError("lipsește id-ul sesiunii «s»")
@@ -303,10 +327,15 @@ class Handler(BaseHTTPRequestHandler):
                     _notify()
                     return self._json(200, r)
                 if self.path == "/api/skill":
+                    if d.get("de") != "owner":
+                        raise core.CanalError("salvarea unui skill cere declarația explicită de: \"owner\"")
                     r = next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
                     _notify()
                     return self._json(200, r)
                 sid = core.resolve_session(c, d.get("s"))
+                if self.path in ("/api/session/update", "/api/participant", "/api/freeze",
+                                 "/api/rules") and d.get("de") != "owner":
+                    raise core.CanalError("operația cere declarația explicită de: \"owner\"")
                 if self.path == "/api/session/update":
                     if "goal" in d and d.get("goal") is not None:
                         core.update_session(c, sid, goal=d.get("goal"))
@@ -419,15 +448,19 @@ class Handler(BaseHTTPRequestHandler):
                         title=d.get("title"), author=d.get("de") or "owner"
                     )
                 elif self.path == "/api/memory/delete":
-                    r = {"ok": next_mod.delete_memory(c, d.get("id"), author=d.get("de") or "owner")}
+                    if d.get("de") != "owner":
+                        raise core.CanalError("ștergerea din memorie cere declarația explicită de: \"owner\"")
+                    r = {"ok": next_mod.delete_memory(c, d.get("id"), author="owner")}
                 elif self.path == "/api/approval/request":
                     r = next_mod.request_approval(
                         c, sid, d.get("de"), d.get("action_kind") or "altele",
                         d.get("scope"), d.get("reason") or ""
                     )
                 elif self.path == "/api/approval/decide":
+                    if d.get("de") != "owner":
+                        raise core.CanalError("decizia unui acord cere declarația explicită de: \"owner\"")
                     r = next_mod.decide_approval(
-                        c, sid, d.get("id"), author=d.get("de") or "owner",
+                        c, sid, d.get("id"), author="owner",
                         approve=bool(d.get("approve", True)), note=d.get("nota") or d.get("note") or ""
                     )
                 else:

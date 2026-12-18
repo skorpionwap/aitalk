@@ -34,6 +34,24 @@ def _bool(v):
     return v in (True, 1, "1", "true", "da")
 
 
+def _cere_owner(d, actiune):
+    """Rutele sensibile cer declarația EXPLICITĂ `de: "owner"` în corp — lipsa ei
+    nu mai înseamnă owner implicit. (Identitatea rămâne declarație a clientului
+    local de încredere; vezi docs/api-local.md, «Model de încredere».)"""
+    if (d or {}).get("de") != "owner":
+        raise core.CanalError(
+            f"{actiune} cere declarația explicită de: \"owner\" în corpul cererii")
+    return "owner"
+
+
+def _cere_de(d, actiune):
+    """Controlul/pornirea agenților ACP cere `de` explicit (nu owner implicit)."""
+    de = (d or {}).get("de")
+    if not de:
+        raise core.CanalError(f"{actiune} cere «de» explicit în corpul cererii")
+    return de
+
+
 def participants_view(c, sid):
     roluri = {r["handle"]: r["rol"] for r in gandire.active_roles(c, sid)}
     contracte = {x["handle"]: x for x in gandire.list_contracts(c, sid)}
@@ -95,7 +113,9 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "permisiuni_in_asteptare": acp.list_permissions(c, sid),
         "elicitari_in_asteptare": acp.list_elicitations(c, sid),
         "brainstorming": gandire.list_brainstorms(c, sid),
-        "brainstorming_activ": (gandire.brainstorm_state(c, bs_activ["id"], pentru="owner", sid=sid)
+        # runda oarbă rămâne sigilată în snapshot pentru ORICE client (pentru=None):
+        # propunerile sigilate apar doar ca existență, fără text/autor la anonim
+        "brainstorming_activ": (gandire.brainstorm_state(c, bs_activ["id"], pentru=None, sid=sid)
                                 if bs_activ else None),
         "predictii_deschise": gandire.list_predictions(c, sid, doar_deschise=True),
         "calibrare": gandire.calibration(c, sid),
@@ -168,6 +188,7 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["inghetare"] and method == "GET":
         return 200, {"freeze": core.get_freeze(c)}
     if seg == ["inghetare"] and method == "POST":
+        _cere_owner(d, "înghețarea build-urilor")
         core.set_freeze(c, d.get("motiv"))
         return 200, {"freeze": core.get_freeze(c)}
     if seg == ["rulari"] and method == "GET":
@@ -238,6 +259,7 @@ def handle(c, method, path, query, body, port=8766):
         return 200, snapshot(c, sid, _int(q.get("c")), _int(q.get("b")),
                              _int(q.get("r"), -1), cv)
     if rest == ["actualizeaza"] and method == "POST":
+        _cere_owner(d, "actualizarea sesiunii")
         if d.get("goal") is not None:
             core.update_session(c, sid, goal=d.get("goal"))
         if d.get("project_dir") is not None:
@@ -253,9 +275,11 @@ def handle(c, method, path, query, body, port=8766):
             core.close_session(c, sid, reopen=not _bool(d.get("closed")))
         return 200, {"ok": True, "session": session_view(c, sid)}
     if rest == ["inchide"] and method == "POST":
+        _cere_owner(d, "închiderea/redeschiderea sesiunii")
         core.close_session(c, sid, reopen=_bool(d.get("redeschide")))
         return 200, {"ok": True}
     if rest == ["sterge"] and method == "POST":
+        _cere_owner(d, "ștergerea sesiunii")
         core.delete_session(c, sid)
         try:
             import canal_identitate as ident
@@ -266,6 +290,7 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["reguli"] and method == "GET":
         return 200, {"rules": core.get_session(c, sid)["rules"]}
     if rest == ["reguli"] and method == "POST":
+        _cere_owner(d, "schimbarea regulilor sesiunii")
         core.set_rules(c, sid, str(d.get("text") or ""))
         return 200, {"ok": True}
     if rest == ["mod"] and method == "POST":
@@ -293,10 +318,15 @@ def handle(c, method, path, query, body, port=8766):
                                   "reactivarea o face owner-ul")
         return 201, {"handle": core.join(c, sid, handle_nou, role=d.get("role") or "")}
     if len(rest) == 3 and rest[0] == "participanti" and rest[2] == "stare" and method == "POST":
+        _cere_owner(d, "schimbarea stării unui participant")
         core.set_participant_status(c, sid, rest[1], d.get("status"))
         return 200, {"ok": True}
     if len(rest) == 3 and rest[0] == "participanti" and rest[2] == "iesire" and method == "POST":
-        r = core.leave(c, sid, rest[1], by=d.get("de") or "owner")
+        de_iesire = _cere_de(d, "ieșirea din sesiune")
+        if de_iesire not in ("owner", rest[1]):
+            raise core.CanalError("ieșirea o face participantul însuși sau owner-ul "
+                                  "(de: \"owner\")")
+        r = core.leave(c, sid, rest[1], by=de_iesire)
         try:
             import canal_identitate as ident
             ident.unbind(r["de"], sid)
@@ -406,7 +436,7 @@ def handle(c, method, path, query, body, port=8766):
                                               options=d.get("optiuni"))
     if len(rest) == 3 and rest[0] == "acorduri" and rest[2] == "decide" and method == "POST":
         return 200, next_mod.decide_approval(c, sid, _int(rest[1]),
-                                             author=d.get("de") or "owner",
+                                             author=_cere_owner(d, "decizia unui acord"),
                                              approve=_bool(d.get("aproba")),
                                              note=d.get("nota") or "")
 
@@ -474,7 +504,7 @@ def handle(c, method, path, query, body, port=8766):
             title=d.get("titlu"), author=d.get("de") or "owner")
     if len(rest) == 3 and rest[0] == "memorie" and rest[2] == "sterge" and method == "POST":
         return 200, {"ok": next_mod.delete_memory(c, _int(rest[1]),
-                                                  author=d.get("de") or "owner")}
+                                                  author=_cere_owner(d, "ștergerea din memorie"))}
 
     # ── consum / rulări / doctor / documente ──
     if rest == ["consum"] and method == "GET":
@@ -512,7 +542,7 @@ def _acp(c, sid, rest, method, q, d):
         return 200, acp.list_agents(c, sid)
     if rest == ["agenti"] and method == "POST":
         r = acp.start_agent(
-            c, sid, d.get("de") or "owner", d.get("pe"),
+            c, sid, _cere_de(d, "pornirea unui agent ACP"), d.get("pe"),
             preset=d.get("preset") or "claude", comanda=d.get("comanda"),
             tip=d.get("tip") or "executor", rol=d.get("rol"), mod=d.get("mod"),
             incredere=d.get("incredere"), sarcina=d.get("sarcina") or "",
@@ -522,7 +552,8 @@ def _acp(c, sid, rest, method, q, d):
             mod_permisiune=d.get("mod_permisiune") or "auto")
         return 201, r
     if rest == ["delegare"] and method == "POST":
-        return 201, acp.delegate_task(c, sid, d.get("de") or "owner", d.get("tip_sarcina"),
+        return 201, acp.delegate_task(c, sid, _cere_de(d, "delegarea unei sarcini"),
+                                      d.get("tip_sarcina"),
                                       d.get("sarcina") or "", handle=d.get("pe"),
                                       tip=d.get("tip") or "executor")
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
@@ -531,7 +562,7 @@ def _acp(c, sid, rest, method, q, d):
         raise _RutaNecunoscuta("/acp/" + "/".join(rest))
     handle_agent = rest[1]
     sub = rest[2:]
-    de = d.get("de") or "owner"
+    de = d.get("de")
     asteapta = d.get("asteapta") or 0
     if not sub and method == "GET":
         agent = acp.get_agent(c, sid, handle_agent)
@@ -557,6 +588,11 @@ def _acp(c, sid, rest, method, q, d):
         return 200, acp.list_acp_sessions(c, sid, handle_agent)
     if method != "POST":
         raise _RutaNecunoscuta("/acp/agenti/" + "/".join(rest[1:]))
+    de = _cere_de(d, "controlul unui agent ACP")
+    if sub != ["transfer"]:
+        # prompt/slash/anuleaza/opreste/config/mod-acp/optiuni/sesiuni-acp/auth:
+        # owner-ul sau proprietarul agentului (pornit_de/pereche), nu oricine
+        acp.verifica_control(c, sid, de, handle_agent)
     if sub == ["prompt"]:
         return _command_response(acp.prompt_agent(
             c, sid, de, handle_agent, text=d.get("text"), continut=d.get("continut"),
@@ -622,7 +658,13 @@ def _brainstorm(c, sid, rest, method, q, d):
     gandire.check_brainstorm_session(c, bid, sid)
     sub = rest[1:]
     if not sub and method == "GET":
-        return 200, gandire.brainstorm_state(c, bid, pentru=q.get("pentru") or "owner", sid=sid)
+        pentru = q.get("pentru") or None
+        if pentru not in (None, "owner"):
+            # prin API nu te poți da drept autorul unei propuneri sigilate ca s-o
+            # citești în runda oarbă; vederea owner păstrează sigilatele ascunse
+            raise core.CanalError("prin API, brainstormingul se citește fără «pentru» "
+                                  "sau cu pentru=owner (runda oarbă rămâne sigilată)")
+        return 200, gandire.brainstorm_state(c, bid, pentru=pentru, sid=sid)
     if sub == ["hook-uri"] and method == "GET":
         return 200, gandire.thinking_hooks(c, sid, bid=bid)
     if method != "POST" or len(sub) != 1:

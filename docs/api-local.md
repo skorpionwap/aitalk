@@ -9,19 +9,47 @@ rămân neatinse; API-ul nou trăiește sub `/api/v1/…`.*
 ## Principii
 
 1. **HTTP JSON pe loopback.** Serverul ascultă doar pe `127.0.0.1`. Fără token/parolă
-   locală (decizia explicită a owner-ului: server personal); protecția e loopback +
-   validarea `Host`/`Origin` + `Content-Type: application/json` la POST.
-2. **Origin-uri acceptate:** fără `Origin` (curl, aplicație nativă prin HTTP direct),
-   același host, `chrome-extension://…` (extensia existentă) și origin-urile Tauri
-   `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`.
-   Pentru origin-urile din lista de mai sus se răspunde cu CORS
-   (`Access-Control-Allow-Origin` = origin-ul cererii, metode `GET, POST, OPTIONS`,
-   header `Content-Type`).
-3. **Actorul e explicit.** Orice scriere poartă `de` (handle-ul participantului).
-   Operațiile rezervate owner-ului (decizia permisiunilor/acordurilor, autentificarea
-   ACP, sondarea presetărilor) cer `de: "owner"` și refuză altfel. Nu există sesiune
-   de autentificare a API-ului: `de` e declarația clientului local de încredere,
-   exact ca la CLI (`--de`).
+   locală (decizia explicită a owner-ului: server personal — un token într-un fișier
+   0600 nu ar opri oricum un agent cu shell ca același utilizator, care îl poate citi;
+   vezi «Model de încredere» mai jos). Protecția e loopback + validarea `Host` +
+   `Origin` restrâns pe rute + `Content-Type: application/json` la POST + declarația
+   explicită `de: "owner"` pe rutele sensibile.
+2. **Origin-uri acceptate, restrânse pe rute** (reparat după review-ul pe `5a1acfb9`):
+   fără `Origin` (curl, proces local), același host (panoul web),
+   `chrome-extension://…` **doar** pe rutele extensiei consilier
+   (`GET /api/sessions`, `GET /api/state`, `POST /api/join`, `POST /api/post`) și
+   origin-urile Tauri (`tauri://localhost`, `http://tauri.localhost`,
+   `https://tauri.localhost`) **doar** pe `/api/v1/…`. O extensie sau o aplicație
+   străină nu ajunge la ștergere de sesiune, reguli, înghețare, decizii sau agenți ACP.
+   CORS se răspunde doar pentru combinațiile permise mai sus.
+3. **Actorul e explicit, iar pe rutele sensibile declarația e obligatorie.** Nu mai
+   există `de` implicit `"owner"` pe: `POST /api/v1/inghetare`,
+   `POST …/sesiuni/{s}/sterge|reguli|actualizeaza|inchide`,
+   `POST …/participanti/{handle}/stare`, `POST …/acorduri/{id}/decide`,
+   `POST …/memorie/{id}/sterge`, `POST /api/v1/opreste` (și vechile
+   `/api/session/delete`, `/api/session/update`, `/api/participant`, `/api/freeze`,
+   `/api/rules`, `/api/skill`, `/api/memory/delete`, `/api/approval/decide`,
+   `/api/opreste`) — toate cer `de: "owner"` în corp, altfel `400`/`403`.
+   Pornirea/delegarea/controlul agenților ACP cer `de` explicit (nu implicit);
+   controlul (prompt/slash/config/mod-acp/sesiuni-acp/opreste/anuleaza/autentifica…)
+   e doar al owner-ului sau al celui care a pornit agentul (sau perechea din
+   contract). Ieșirea din sesiune cere `de` = participantul însuși sau `"owner"`.
+   Nu există sesiune de autentificare a API-ului: `de` e declarația clientului local
+   de încredere, exact ca la CLI (`--de`).
+
+## Model de încredere (onest)
+
+API-ul e pentru clientul local al owner-ului (aplicația nativă, panoul web, extensia
+consilier pe rutele ei). **Ce rămâne încredere locală:** un proces local fără `Origin`
+(inclusiv un agent ACP cu shell/fetch, ca același utilizator) poate apela API-ul și
+declara `de: "owner"` — la fel cum poate citi baza SQLite direct. Politicile canalului
+(contract, mod, rezervări, proprietate, `allow_once`) sunt coordonare între agenți
+cooperanți, nu un sandbox contra unui agent ostil cu shell. Ce am închis: site-urile
+și extensiile/aplicațiile străine din browser (Origin pe rute), acțiunile sensibile
+fără declarație explicită, escaladarea prin MCP/API a unui agent cu contract slab
+(încredere + `deplin` verificate la pornire/transfer/delegare) și citirea rundei
+oarbe sigilate prin snapshot/API (sigilatele apar doar ca existență; `?pentru=` prin
+API acceptă doar lipsa sau `owner`, vederea căruia păstrează sigilatele ascunse).
 4. **Aceeași stare, aceleași gărzi.** API-ul cheamă aceleași funcții ca CLI-ul și
    MCP-ul (contracte, moduri, rezervări, gărzi de postare/rezervare). Nimic nu
    ocolește politicile: permisiunile ACP trec prin contract + mod + rezervări,
@@ -94,10 +122,11 @@ presetari_acp: [{nume, comanda, descriere, aliasuri}]}`
 → `{playbooks, role_presets, skills, integrations, extension_path}` (ca vechiul
 `/api/settings`).
 
-### `POST /api/v1/opreste`
-Oprește serverul local (același comportament ca `/api/opreste`). → `{"ok": true}`
+### `POST /api/v1/opreste` `{de: "owner"}`
+Oprește serverul local (același comportament ca `/api/opreste`; query-ul e ignorat,
+ex. `?x=1` merge). Fără declarația explicită `de: "owner"` → `403`. → `{"ok": true}`
 
-### `GET /api/v1/inghetare` · `POST /api/v1/inghetare` `{motiv}` (gol = dezgheață)
+### `GET /api/v1/inghetare` · `POST /api/v1/inghetare` `{de: "owner", motiv}` (gol = dezgheață)
 → `{"freeze": "motiv sau ''"}` — înghețarea build-urilor (poarta serială).
 
 ## Sesiuni de canal
@@ -115,17 +144,17 @@ Owner-ul e participant automat.
 participants: […], roluri: […], contracte: […], counts: {c, b, r}, version}`
 
 ### `POST /api/v1/sesiuni/{s}/actualizeaza`
-Corp (orice subset): `{goal, project_dir, phase, mod, de, motiv, playbook, closed}`.
+Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir, phase, mod, motiv, playbook, closed}`.
 `phase` ∈ `planificare|analiza|implementare|verificare`; `mod` = modul de lucru
 (vezi mai jos, cere `de`); `closed: true|false` închide/redeschide.
 → `{"ok": true, "session": {…}}`
 
-### `POST /api/v1/sesiuni/{s}/inchide` `{redeschide?: bool}` → `{"ok": true}`
-### `POST /api/v1/sesiuni/{s}/sterge` — șterge definitiv sesiunea și datele ei.
+### `POST /api/v1/sesiuni/{s}/inchide` `{de: "owner", redeschide?: bool}` → `{"ok": true}`
+### `POST /api/v1/sesiuni/{s}/sterge` `{de: "owner"}` — șterge definitiv sesiunea și datele ei.
 → `{"ok": true, "deleted": "{s}"}`
 
 ### `GET /api/v1/sesiuni/{s}/reguli` → `{"rules": "…"}`
-### `POST /api/v1/sesiuni/{s}/reguli` `{text}` → `{"ok": true}`
+### `POST /api/v1/sesiuni/{s}/reguli` `{de: "owner", text}` → `{"ok": true}`
 
 ### Modul de lucru și faza
 - `POST /api/v1/sesiuni/{s}/mod` `{de, mod, motiv?}` → `{de_la, la, avertisment}`.
@@ -140,7 +169,7 @@ Corp (orice subset): `{goal, project_dir, phase, mod, de, motiv, playbook, close
 - `POST /api/v1/sesiuni/{s}/participanti` `{handle, role?}` → `{"handle": "…"}`
   (intrare în sesiune; reactivarea unui eliminat o face doar owner-ul prin CLI/UI —
   aici handle-ul eliminat primește eroare dacă `de` nu e owner).
-- `POST /api/v1/sesiuni/{s}/participanti/{handle}/stare` `{status: activ|inactiv|eliminat}`
+- `POST /api/v1/sesiuni/{s}/participanti/{handle}/stare` `{de: "owner", status: activ|inactiv|eliminat}`
   → `{"ok": true}` (eliminarea eliberează rezervările).
 - `POST /api/v1/sesiuni/{s}/participanti/{handle}/iesire` `{de}` →
   `{de, rezervari_eliberate, sarcini_deschise}` (doar el însuși sau owner-ul).
@@ -400,7 +429,9 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
   `[{id, handle, titlu, detalii, status: asteapta|aprobata|refuzata|expirata,
   decis_de, ts, decis_la}]` (implicit doar `asteapta`).
 - `POST /api/v1/sesiuni/{s}/permisiuni/{id}/decide` `{de: "owner", aproba: bool}` →
-  `{id, status, handle}`. Doar owner-ul; acordul e mereu `allow_once`.
+  `{id, status, handle}`. Doar owner-ul; acordul e mereu `allow_once`, niciodată
+  `allow_always` (nici ca fallback — dacă agentul oferă doar `allow_always`, cererea
+  nu se aprobă și canalul spune clar de ce).
   Fără decizie în timeout: refuz implicit, `status: "expirata"`.
 
 ## Elicitation în așteptare
@@ -433,12 +464,14 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 - `POST /api/v1/sesiuni/{s}/brainstorming`
   `{de, titlu, problema?, constrangeri?, criterii?, buget?, prag?, anonim?}` →
   brainstormingul + `memento` (precedentul din memorie)
-- `GET /api/v1/sesiuni/{s}/brainstorming/{id}?pentru=H` →
+- `GET /api/v1/sesiuni/{s}/brainstorming/{id}` (opțional `?pentru=owner`) →
   `{…, itemi: [{id, tip, autor, text, parinti, tinta, dovada_convingere, sigilat,
   familie, ts}], contor: {propuneri, autori_propuneri, contraargumente, hibrizi,
   rapoarte_minoritare, pozitii_schimbate, familii}}`
-  Propunerile sigilate ale altora apar fără text (și fără autor, la anonim)
-  până la dezvăluirea simultană — `pentru` e handle-ul care privește.
+  Propunerile sigilate apar fără text (și fără autor, la anonim) până la
+  dezvăluirea simultană, inclusiv în `brainstorming_activ` din snapshot.
+  Prin API nu te poți da drept autor (`?pentru=<autor>` → eroare) ca să citești
+  o propunere sigilată; autorul își vede propunerea prin MCP/CLI, ca el însuși.
 - `POST …/brainstorming/{id}/faza` `{de, la}` → `{id, faza, dezvaluite}`
   (fazele se succed strict: incadrare → generare → cartografiere → atac →
   polenizare → sinteza → decizie → inchis)

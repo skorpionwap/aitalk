@@ -233,7 +233,7 @@ class PlanTestCase(unittest.TestCase):
             self.assertEqual(state_obj["plans"][0]["status"], "aprobat")
 
             # Faza planificare acceptata explicit prin /api/session/update
-            st, body = req("/api/session/update", {"s": self.sid, "phase": "planificare"})
+            st, body = req("/api/session/update", {"s": self.sid, "de": "owner", "phase": "planificare"})
             self.assertEqual(st, 200, body)
         finally:
             httpd.shutdown()

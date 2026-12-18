@@ -1271,6 +1271,12 @@ def cmd_acp(a):
     if not a.pe:
         sys.exit("lipsește --pe HANDLE")
     asteapta = a.asteapta or 0
+    if a.act in ("prompt", "slash", "anuleaza", "opreste", "config", "mod-acp",
+                 "sesiune-noua", "incarca", "reia", "bifurca", "inchide-sesiune",
+                 "sterge-sesiune", "titlu", "optiuni", "autentifica",
+                 "deconecteaza", "auth-stare"):
+        # control doar owner/proprietar/pereche, ca prin MCP/API
+        acp.verifica_control(c, sid, de, a.pe)
     if a.act == "prompt":
         continut = None
         if a.imagine or a.audio or a.context or a.link:
