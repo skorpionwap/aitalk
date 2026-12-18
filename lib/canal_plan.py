@@ -498,6 +498,14 @@ def request_changes(c, sid, doc_name, author="owner", version=None, summary=None
         ).fetchall()
         if not open_cm and not summary:
             raise core.CanalError("adaugă cel puțin un comentariu pe secțiuni sau o notă înainte să ceri modificări")
+        # destinatarul mesajului de după commit, validat ÎNAINTE de aplicare: dacă autorul planului a fost
+        # eliminat între timp, core.post ar eșua după COMMIT — stare aplicată + eroare înșelătoare
+        dest = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                         (sid, row["author"])).fetchone()
+        if not dest or dest["status"] == "eliminat":
+            raise core.CanalError(
+                f"autorul planului «{row['author']}» nu mai e participant activ — "
+                "modificările nu au fost aplicate; reactivează-l sau cere altcuiva ajustarea")
         c.execute(
             "UPDATE plans SET status='modificari_cerute', updated_at=? WHERE id=? AND status<>'aprobat'",
             (ts, row["id"])

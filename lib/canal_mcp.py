@@ -228,8 +228,6 @@ def _handle(c, a, sid):
     if not me:
         raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
     me = core.check_handle(me)
-    if not me:
-        raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
     if me == "owner":
         bound = ident.lookup(ident.client_id(), sid)
         if bound and bound != "owner":
@@ -248,9 +246,12 @@ def _int(v, default, lo, hi):
 
 
 def _numar(v, nume):
-    """Id numeric din argumente: invalid → CanalError (ajunge ca isError), nu -32603 (#239.11)."""
+    """Id numeric din argumente: invalid → CanalError (ajunge ca isError), nu -32603 (#239.11).
+    Bool nu e număr aici (True nu înseamnă mesajul #1), iar float-ul neîntreg nu se trunchiază tăcut."""
     if v in (None, ""):
         raise core.CanalError(f"lipsește «{nume}»")
+    if isinstance(v, bool) or (isinstance(v, float) and not v.is_integer()):
+        raise core.CanalError(f"«{nume}» trebuie să fie un număr întreg, nu {v!r}")
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -332,7 +333,7 @@ def tool_post(c, a):
     rl = a.get("raspuns_la")
     text = a.get("text") if a.get("handle") else ident.semneaza(ident.client_id(), me, a.get("text"), sid)
     r = core.post(c, sid, me, text, a.get("catre") or core.CATRE_TOȚI,
-                  a.get("tip") or "info", int(rl) if rl not in (None, "") else None)
+                  a.get("tip") or "info", _numar(rl, "raspuns_la") if rl not in (None, "") else None)
     return {"ok": True, "sesiune": sid, "de": me, **r}
 
 
@@ -367,11 +368,17 @@ def tool_board(c, a):
 
 
 def tool_intra(c, a):
-    """Înregistrare în sesiune din clienți fără shell (workspace extern, MCP-only): join + legarea identității."""
+    """Înregistrare în sesiune din clienți fără shell (workspace extern, MCP-only): join + legarea identității.
+    Fără gardă pe handle, un client MCP fără identitate legată se putea înregistra ca «owner» (și aproba
+    Proceed) sau putea reactiva un participant eliminat, semnând în locul lui. Owner-ul intră prin CLI/UI,
+    iar reactivarea unui eliminat rămâne decizia owner-ului (CLI/UI), nu a unui client MCP neautentificat."""
     sid = resolve_sid(c, a)
     h = core.check_handle(a.get("handle") or "")
-    if not h:
-        raise core.CanalError("lipsește «handle» (canal_intra cere handle-ul cu care vrei să vorbești)")
+    if h == "owner":
+        raise core.CanalError("«owner» nu se poate înregistra prin canal_intra — owner-ul intră prin CLI/UI")
+    existent = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, h)).fetchone()
+    if existent and existent["status"] == "eliminat":
+        raise core.CanalError(f"handle-ul «{h}» a fost eliminat din sesiune — reactivarea o face owner-ul (CLI/UI), nu canal_intra")
     h = core.join(c, sid, h, role=a.get("rol") or "")
     cid = ident.client_id()
     if not cid:

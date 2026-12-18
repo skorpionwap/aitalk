@@ -473,7 +473,7 @@ class Hook(Baza):
                 "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo al meu"}]}]}
         cli._scrie_hookuri(vezi, comenzi)
         self.assertEqual(vezi["Stop"], [{"hooks": [{"type": "command", "command": comenzi["Stop"]}]}])  # cea veche nu rămâne alături
-        self.assertEqual(vezi["PreToolUse"][0]["matcher"], "Edit|Write")
+        self.assertEqual(vezi["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit")
         self.assertEqual(vezi["UserPromptSubmit"], [{"hooks": [{"type": "command", "command": "echo al meu"}]}])  # nu se atinge altceva
         copie = json.loads(json.dumps(vezi))
         cli._scrie_hookuri(vezi, comenzi)

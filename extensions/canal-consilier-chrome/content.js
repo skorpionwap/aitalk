@@ -46,9 +46,12 @@ function queryAllDeep(selector, root = document, out = []) {
 }
 
 function findInput(ad) {
-  const preferred = queryAllDeep(ad.input).filter(isVisible);
+  // candidații imbricați (ex. textarea într-un wrapper contenteditable) contează o dată: rămâne cel mai interior.
+  // Dacă rămân mai multe căsuțe vizibile distincte, păstrăm alegerea dovedită live (ultima), nu ghicim selectori noi.
+  const innermost = list => list.filter(el => !list.some(other => other !== el && el.contains(other)));
+  const preferred = innermost(queryAllDeep(ad.input).filter(isVisible));
   if (preferred.length) return preferred[preferred.length - 1];
-  const fallback = queryAllDeep('div[contenteditable="true"], [role="textbox"], textarea').filter(isVisible);
+  const fallback = innermost(queryAllDeep('div[contenteditable="true"], [role="textbox"], textarea').filter(isVisible));
   return fallback.length ? fallback[fallback.length - 1] : null;
 }
 
@@ -106,6 +109,10 @@ async function askWebAi(prompt) {
   const prevLastText = prev.text;
 
   setPromptText(inp, prompt);
+  const landed = (inp.value !== undefined ? inp.value : inp.textContent || '').trim();
+  if (landed.length < 20) {
+    throw new Error(`Promptul nu a aterizat în căsuța de text pe ${location.hostname} — nu trimit nimic.`);
+  }
 
   let sendBtn = null;
   for (let i = 0; i < 10; i++) {

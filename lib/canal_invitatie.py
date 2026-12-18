@@ -74,27 +74,32 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     # iar fără sesiune CLI-ul alege tăcut cea mai activă dintre cele deschise (pot fi mai multe).
     q = chr(34)  # ghilimelele nu pot apărea în interiorul expresiilor unui f-string pe Python < 3.12
 
-    def C(sub, *rest):
-        return " ".join([cmd, sub, "--sesiune", sid] + list(rest))
+    # handle-ul și sesiunea intră în comenzi shell lipite de owner: quotate, ca un handle cu spații sau
+    # metacaractere să nu rupă comanda (sau să execute altceva); handle-urile obișnuite rămân nequotate
+    who_q = shlex.quote(who)
+    sid_q = shlex.quote(sid)
 
-    c_intra = C("intra", "--de", who, "--rol", shlex.quote(role or "ce faci tu aici"))
-    c_prinde = C("prinde", "--de", who)
+    def C(sub, *rest):
+        return " ".join([cmd, sub, "--sesiune", sid_q] + list(rest))
+
+    c_intra = C("intra", "--de", who_q, "--rol", shlex.quote(role or "ce faci tu aici"))
+    c_prinde = C("prinde", "--de", who_q)
     snapshot = _snapshot_section(c, sid, preia_de=preia_de) if cu_stare else ""
-    c_citeste = C("citeste", "--ultimele", "10", "--de", who)
-    c_post = C("post", "--de", who, "--catre toti --tip info --text - <<'MSG'")
-    c_asteapta = C("asteapta", "--de", who, "--timeout", "0")
-    c_hook = C("hook", "--de", who)
-    c_sarcina = C("tablou", "sarcina", "--de", who, "--task ID --titlu", q + "…" + q)
-    c_stare = C("tablou", "stare", "--de", who, "--task ID --stare in_lucru")
-    c_nota = C("tablou", "nota", "--de", who, "--task ID --text", q + "făcut X, lipsește Y" + q)
-    c_predare = C("tablou", "predare", "--de", who, "--task ID --despre ALT --text", q + "…" + q)
-    c_recenzie = C("tablou", "recenzie", "--de", who, "--despre ALT-HANDLE --verdict ok --text", q + "…" + q)
-    c_ack = C("ack", "--de", who, "--mesaj", "N")
-    c_verifica = C("verifica", "--de", who)
-    c_raport = C("raport", "--de", who)
-    c_rezerva = C("rezerva", "cale/fisier", "--de", who, "--scop", q + "…" + q)
-    c_elibereaza = C("elibereaza", "--de", who)
-    c_serial = C("serial", "--de", who, "build", "--", "./gradlew test")
+    c_citeste = C("citeste", "--ultimele", "10", "--de", who_q)
+    c_post = C("post", "--de", who_q, "--catre toti --tip info --text - <<'MSG'")
+    c_asteapta = C("asteapta", "--de", who_q, "--timeout", "0")
+    c_hook = C("hook", "--de", who_q)
+    c_sarcina = C("tablou", "sarcina", "--de", who_q, "--task ID --titlu", q + "…" + q)
+    c_stare = C("tablou", "stare", "--de", who_q, "--task ID --stare in_lucru")
+    c_nota = C("tablou", "nota", "--de", who_q, "--task ID --text", q + "făcut X, lipsește Y" + q)
+    c_predare = C("tablou", "predare", "--de", who_q, "--task ID --despre ALT --text", q + "…" + q)
+    c_recenzie = C("tablou", "recenzie", "--de", who_q, "--despre ALT-HANDLE --verdict ok --text", q + "…" + q)
+    c_ack = C("ack", "--de", who_q, "--mesaj", "N")
+    c_verifica = C("verifica", "--de", who_q)
+    c_raport = C("raport", "--de", who_q)
+    c_rezerva = C("rezerva", "cale/fisier", "--de", who_q, "--scop", q + "…" + q)
+    c_elibereaza = C("elibereaza", "--de", who_q)
+    c_serial = C("serial", "--de", who_q, "build", "--", "./gradlew test")
     return f"""# Invitație în canalul de comunicare — sesiunea «{s['name']}»
 
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.
@@ -142,7 +147,7 @@ MSG
 
 ## Cum îți setezi trigger-ul (important)
 Rulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; alt agent:
-buclă `while true; do {cmd} asteapta --sesiune {sid} --de {who} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
+buclă `while true; do {cmd} asteapta --sesiune {sid_q} --de {who_q} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
 Cursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.
 La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.
 > **Dacă lucrezi din alt workspace cu sandbox pe shell** (comenzile `canal ...` sunt blocate): folosește uneltele MCP **`canal_sync`** / **`canal_asteapta`** (alături de `canal_post`, `canal_board`, `canal_reserve`).

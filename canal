@@ -632,17 +632,63 @@ def _al_nostru(cmd):
     return bool(re.search(r"""canal["']?\s+hook\b|check_rezerva\.sh""", cmd or ""))
 
 
+def _fara_hookurile_noastre(grup):
+    """Un grup de hook-uri fără comenzile noastre; None dacă grupul era doar al nostru. Grupurile străine —
+    inclusiv cele atipice (nu-s dict, `hooks` nu e listă) — se păstrează ca atare, iar dintr-un grup mixt
+    (hook propriu + hook de portal) se scoate doar hook-ul nostru, nu tot grupul."""
+    if not isinstance(grup, dict):
+        return grup
+    hooks = grup.get("hooks")
+    if not isinstance(hooks, list):
+        return None if _al_nostru(grup.get("command")) else grup
+    ramase = [h for h in hooks if not (isinstance(h, dict) and _al_nostru(h.get("command")))]
+    if len(ramase) == len(hooks):
+        return grup
+    if not ramase:
+        return None
+    curatat = dict(grup)
+    curatat["hooks"] = ramase
+    return curatat
+
+
 def _scrie_hookuri(events, comenzi, matchers=None):
     """Pune hook-urile noastre în tabela de evenimente a clientului, scoțând întâi ce am mai scris noi acolo
-    (altfel cele vechi ar rămâne alături de cele noi). Idempotent: a doua rulare lasă config-ul neschimbat."""
+    (altfel cele vechi ar rămâne alături de cele noi). Idempotent: a doua rulare lasă config-ul neschimbat.
+    Structurile atipice dar valide (eveniment-dict în loc de listă, grupuri străine de altă formă) nu dau
+    traceback și nu se pierd: se păstrează lângă grupul nostru."""
+    if not isinstance(events, dict):
+        events = {}
     matchers = matchers if matchers is not None else {"PreToolUse": "Edit|Write|MultiEdit|NotebookEdit"}
     for ev, cmd in comenzi.items():
-        grupuri = [g for g in events.get(ev, []) if not any(_al_nostru(h.get("command")) for h in g.get("hooks", []))]
+        brute = events.get(ev, [])
+        if isinstance(brute, dict):
+            brute = [brute]
+        elif not isinstance(brute, list):
+            brute = [brute] if brute not in (None, "") else []
+        grupuri = []
+        for g in brute:
+            curatat = _fara_hookurile_noastre(g)
+            if curatat is not None:
+                grupuri.append(curatat)
         nou = {"hooks": [{"type": "command", "command": cmd}]}
         if ev in matchers:
             nou = {"matcher": matchers[ev], **nou}
         grupuri.append(nou)
         events[ev] = grupuri
+    return events
+
+
+def _cere_dict(cfg, cheie, cale):
+    """Containerul `cfg[cheie]` ca dict, creat dacă lipsește. Dacă există dar nu e obiect (config atipic),
+    oprim cu mesaj prietenos în loc de traceback — și fără să atingem fișierul, ca să nu pierdem ce era acolo."""
+    v = cfg.get(cheie)
+    if v is None:
+        v = {}
+        cfg[cheie] = v
+    if not isinstance(v, dict):
+        sys.exit(f"eroare: în {cale}, «{cheie}» nu e un obiect JSON (e {type(v).__name__}) — "
+                 "repară structura sau mută fișierul deoparte, apoi reia instalarea")
+    return v
 
 
 def _citeste_config(cale):
@@ -690,11 +736,11 @@ def cmd_instalare(a):
         cfg = _citeste_config(cfg_path)
         if a.client == "claude":
             # schema Claude Code: hook-urile stau direct sub «hooks», fără events/enabled; MCP separat în .mcp.json / ~/.claude.json
-            _scrie_hookuri(cfg.setdefault("hooks", {}), comenzi)
+            _scrie_hookuri(_cere_dict(cfg, "hooks", cfg_path), comenzi)
             mcp = _citeste_config(mcp_path)
             # serverul MCP e al portalului: se rescrie (fără CANAL_DE, căci un fișier partajat nu poate duce
             # identitatea unei singure sesiuni de agent; handle-ul vine din `handle` sau din identitatea legată)
-            mcp.setdefault("mcpServers", {})["canal"] = mcp_srv
+            _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
             if a.scrie:
                 _scrie_json(cfg_path, cfg)
                 _scrie_json(mcp_path, mcp)
@@ -704,10 +750,10 @@ def cmd_instalare(a):
                 print(f"# și în {mcp_path}:\n{json.dumps({'mcpServers': {'canal': mcp_srv}}, ensure_ascii=False, indent=2)}")
         else:
             # schema ZCode: hooks.events.<Eveniment>, cu hooks.enabled; MCP în același fișier
-            hooks = cfg.setdefault("hooks", {})
-            _scrie_hookuri(hooks.setdefault("events", {}), comenzi)
+            hooks = _cere_dict(cfg, "hooks", cfg_path)
+            _scrie_hookuri(_cere_dict(hooks, "events", cfg_path), comenzi)
             hooks["enabled"] = True
-            cfg.setdefault("mcp", {}).setdefault("servers", {})["canal"] = mcp_srv  # rescris: e al portalului
+            _cere_dict(_cere_dict(cfg, "mcp", cfg_path), "servers", cfg_path)["canal"] = mcp_srv  # rescris: e al portalului
             text = json.dumps(cfg, ensure_ascii=False, indent=2)
             if a.scrie:
                 _scrie_json(cfg_path, cfg)
@@ -731,11 +777,11 @@ def cmd_instalare(a):
         }
         agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|edit_file|write_file|replace_file_content|multi_replace_file_content", "Stop": ".*"}
         agy_cfg = _citeste_config(hooks_path)
-        _scrie_hookuri(agy_cfg.setdefault("hooks", {}), agy_cmds, matchers=agy_matchers)
+        _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
         if a.scrie:
             _scrie_json(hooks_path, agy_cfg)
             mcp = _citeste_config(mcp_path)
-            mcp.setdefault("mcpServers", {})["canal"] = mcp_srv
+            _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
             _scrie_json(mcp_path, mcp)
             print(f"ok: {hooks_path} (hook-uri Antigravity) și {mcp_path} (server MCP «canal»)")
         else:
@@ -760,13 +806,11 @@ def cmd_instalare(a):
             if "//" in text_vechi or "/*" in text_vechi:
                 # opencode.jsonc suportă comentarii, dar rescrierea o face JSON curat: originalul rămâne în .bak
                 print(f"# notă: comentariile din {cfg_path} se pierd la rescriere (originalul rămâne în {cfg_path}.bak)")
-        cfg.setdefault("mcp", {})["canal"] = srv  # rescris: e al portalului
+        _cere_dict(cfg, "mcp", cfg_path)["canal"] = srv  # rescris: e al portalului
         plugin = doctor.plugin_opencode(root)
         if a.scrie:
-            os.makedirs(os.path.dirname(plugin_path), exist_ok=True)
             _scrie_json(cfg_path, cfg)
-            with open(plugin_path, "w", encoding="utf-8") as f:
-                f.write(plugin)
+            _scrie_text(plugin_path, plugin)
             print(f"ok: {cfg_path} (server MCP «canal») și {plugin_path} (refuzul rezervărilor)")
         else:
             print(f"# adaugă în {cfg_path} (sau rulează din nou cu --scrie):\n{json.dumps({'mcp': cfg['mcp']}, ensure_ascii=False, indent=2)}")
@@ -777,26 +821,34 @@ def cmd_instalare(a):
         sys.exit(f"client necunoscut: {a.client!r} (zcode | claude | antigravity | opencode)")
 
 
-def _scrie_json(path, obj):
-    parent = os.path.dirname(path)
+def _scrie_text(path, text):
+    """Scrie text atomic (tmp unic + fsync + os.replace), cu backup `.bak` și păstrarea permisiunilor.
+    Dacă `path` e symlink (ex. settings.json legat la dotfiles), scrie PRIN ținta lui, ca legătura să nu
+    fie înlocuită tăcut de un fișier obișnuit."""
+    tinta = os.path.realpath(path) if os.path.islink(path) else path
+    parent = os.path.dirname(tinta) or "."
     os.makedirs(parent, exist_ok=True)
     mod_vechi = None
-    if os.path.isfile(path):
-        shutil.copy2(path, path + ".bak")
-        mod_vechi = os.stat(path).st_mode  # păstrăm permisiunile: mkstemp creează cu 0600
+    if os.path.isfile(tinta):
+        shutil.copy2(tinta, tinta + ".bak")
+        mod_vechi = os.stat(tinta).st_mode  # păstrăm permisiunile: mkstemp creează cu 0600
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp.", dir=parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, path)
+        os.replace(tmp_path, tinta)
         if mod_vechi is not None:
-            os.chmod(path, mod_vechi)
+            os.chmod(tinta, mod_vechi)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
+
+
+def _scrie_json(path, obj):
+    _scrie_text(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
 
 
 def cmd_doctor(a):

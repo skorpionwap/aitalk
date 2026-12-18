@@ -219,7 +219,9 @@ class Core(unittest.TestCase):
 class Cli(unittest.TestCase):
     def run_cli(self, *args, inp=None, ok=True):
         env = dict(os.environ, CANAL_DATA=os.path.join(TMP, "cli"))
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), *args], input=inp, capture_output=True, text=True, env=env, timeout=60)
+        # input="" implicit: cu input=None subprocesul moștenește stdin-ul testului, iar `canal hook`
+        # (care citește payload-ul de pe stdin) atârnă până la timeout când stdin-ul e deschis
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), *args], input=inp or "", capture_output=True, text=True, env=env, timeout=60)
         if ok:
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return r

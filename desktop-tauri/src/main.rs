@@ -34,11 +34,23 @@ fn is_canal_server() -> bool {
     {
         return false;
     }
+    // citim în buclă până la sfârșitul header-elor: o singură citire de 512 octeți putea prinde
+    // header-ul fragmentat (CanalAgenti dincolo de prima bucată) și dădea fals negativ
+    let mut data: Vec<u8> = Vec::new();
     let mut buf = [0u8; 512];
-    let Ok(n) = stream.read(&mut buf) else {
-        return false;
-    };
-    let head = String::from_utf8_lossy(&buf[..n]);
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                data.extend_from_slice(&buf[..n]);
+                if data.windows(4).any(|w| w == b"\r\n\r\n".as_slice()) || data.len() >= 8192 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let head = String::from_utf8_lossy(&data);
     head.starts_with("HTTP/1.") && head.contains("CanalAgenti")
 }
 

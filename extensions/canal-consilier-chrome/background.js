@@ -6,7 +6,14 @@ const DEFAULTS = {
   autoReply: true,
   lastMsgN: 0,
   lastMsgBySession: {},
+  // coada de livrare: încercări per mesaj, mesaje terminate (răspunse sau dead-letter) și dead-letterele,
+  // ca un mesaj „otrăvit” să nu blocheze la nesfârșit mesajele de după el
+  attemptsBySession: {},
+  doneBySession: {},
+  deadLetters: [],
 };
+
+const MAX_ATTEMPTS = 3;
 
 let busy = false;
 
@@ -128,19 +135,39 @@ async function askAndReply(cfg, state, targetMsg) {
   return pj;
 }
 
+
+async function fetchState(cfg) {
+  const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!r.ok) return null;
+  return await r.json();
+}
+
+function alreadyAnswered(state, target, handle) {
+  // răspunsul e deja în canal (postarea a reușit, dar salvarea cursorului a eșuat): nu întreba din nou
+  return (state.messages || []).some(m => m.de === handle && +m.raspuns_la === +target.n);
+}
+
+async function persistQueue(patch) {
+  // best-effort: dacă salvarea eșuează, starea din memorie + deduplicarea pe raspuns_la țin coada corectă
+  try {
+    await chrome.storage.local.set(patch);
+  } catch (e) {
+    console.warn('[canal-consilier] salvare coadă eșuată:', e.message);
+  }
+}
+
 async function pollOnce() {
   if (busy) return;
   busy = true;
   try {
     const cfg = await getCfg();
     if (!cfg.sessionId || cfg.autoReply === false) return;
-    const r = await fetch(`${cfg.serverUrl}/api/state?s=${encodeURIComponent(cfg.sessionId)}&c=0&b=0&r=-1&t=0`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!r.ok) return;
-    const state = await r.json();
-    const msgs = state.messages || [];
+    const state0 = await fetchState(cfg);
+    if (!state0) return;
+    const msgs = state0.messages || [];
     const maxN = msgs.length ? Math.max(...msgs.map(m => +m.n)) : 0;
     const bySess = cfg.lastMsgBySession || {};
     if (!(cfg.sessionId in bySess)) {
@@ -149,20 +176,64 @@ async function pollOnce() {
       return;
     }
     const prevN = bySess[cfg.sessionId];
+    // trezire DOAR la @mențiune explicită în text (decizia owner-ului); catre=handle fără @ nu trezește
     const fresh = msgs.filter(m => +m.n > prevN && isAddressedToMe(m, cfg.handle));
-    if (fresh.length) {
-      for (const target of fresh) {
-        await askAndReply(cfg, state, target);
-        bySess[cfg.sessionId] = Math.max(bySess[cfg.sessionId] || 0, +target.n);
-        await chrome.storage.local.set({lastMsgBySession: bySess});
-      }
-      if (maxN > bySess[cfg.sessionId]) {
+    if (!fresh.length) {
+      if (maxN > prevN) {
         bySess[cfg.sessionId] = maxN;
-        await chrome.storage.local.set({lastMsgBySession: bySess});
+        await persistQueue({lastMsgBySession: bySess});
       }
-    } else if (maxN > prevN) {
+      return;
+    }
+    const attemptsAll = cfg.attemptsBySession || {};
+    const doneAll = cfg.doneBySession || {};
+    const attempts = attemptsAll[cfg.sessionId] || {};
+    const done = new Set((doneAll[cfg.sessionId] || []).map(Number));
+    const dead = cfg.deadLetters || [];
+    const saveQueue = () => {
+      attemptsAll[cfg.sessionId] = attempts;
+      doneAll[cfg.sessionId] = [...done];
+      return persistQueue({attemptsBySession: attemptsAll, doneBySession: doneAll, deadLetters: dead.slice(-20)});
+    };
+    for (const target of fresh) {
+      const n = +target.n;
+      if (done.has(n)) continue;
+      // context proaspăt per mesaj, nu cel de la începutul poll-ului pentru tot lotul
+      const state = await fetchState(cfg).catch(() => null);
+      if (!state) break; // portalul nu răspunde: reluăm la poll-ul următor, fără să ardem o încercare a mesajului
+      if (alreadyAnswered(state, target, cfg.handle)) {
+        done.add(n);
+        delete attempts[n];
+        await saveQueue();
+        continue;
+      }
+      try {
+        await askAndReply(cfg, state, target);
+        done.add(n);
+        delete attempts[n];
+      } catch (e) {
+        attempts[n] = (attempts[n] || 0) + 1;
+        if (attempts[n] >= MAX_ATTEMPTS) {
+          // dead-letter: mesajul nu mai blochează coada, dar nici nu dispare tăcut — rămâne în deadLetters + status
+          dead.push({session: cfg.sessionId, n, error: e.message, ts: Date.now()});
+          done.add(n);
+          delete attempts[n];
+          await persistQueue({lastStatus: `Mesajul #${n} a eșuat de ${MAX_ATTEMPTS} ori și a fost sărit (dead-letter): ${e.message}`});
+        } else {
+          await persistQueue({lastStatus: `Eroare la mesajul #${n} (încercarea ${attempts[n]}/${MAX_ATTEMPTS}): ${e.message}`});
+        }
+        // continuăm cu mesajele următoare: unul otrăvit nu le mai blochează pe celelalte
+      }
+      await saveQueue();
+    }
+    if (fresh.every(m => done.has(+m.n)) && maxN > bySess[cfg.sessionId]) {
       bySess[cfg.sessionId] = maxN;
-      await chrome.storage.local.set({lastMsgBySession: bySess});
+      for (const n of [...done]) if (n <= maxN) done.delete(n);
+      for (const n of Object.keys(attempts)) if (+n <= maxN) delete attempts[n];
+      attemptsAll[cfg.sessionId] = attempts;
+      doneAll[cfg.sessionId] = [...done];
+      await persistQueue({lastMsgBySession: bySess, attemptsBySession: attemptsAll,
+                          doneBySession: doneAll, deadLetters: dead.slice(-20)});
     }
   } catch (e) {
     console.warn('[canal-consilier]', e.message);

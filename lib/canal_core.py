@@ -5,6 +5,7 @@ Totul trăiește într-o bază SQLite locală (WAL): sesiuni persistente, partic
 Mesajele și evenimentele sunt append-only (nu se editează; se răspunde cu un mesaj nou).
 """
 import datetime
+import tempfile
 import json
 import os
 import re
@@ -537,7 +538,6 @@ def _board_write(c, sid, tip, data):
             c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
     return {"n": n, "ts": ts}
-    return {"n": n, "ts": ts}
 
 
 def board_events(c, sid, after=0):
@@ -932,6 +932,8 @@ def list_docs(sid):
     d = docs_dir(sid)
     out = []
     for n in sorted(os.listdir(d)):
+        if n.startswith(".tmp."):
+            continue  # tmp de scriere atomică rămas după un crash: nu e document
         p = os.path.join(d, n)
         if not os.path.isfile(p):
             continue
@@ -951,10 +953,18 @@ def save_doc(c, sid, name, content):
     if len(raw) > DOC_MAX:
         raise CanalError("document prea mare (max 2 MB)")
     d = docs_dir(sid)
-    tmp = os.path.join(d, f".tmp.{name}")  # scriere atomică, la fel ca _scrie_json din CLI
-    with open(tmp, "wb") as f:
-        f.write(raw)
-    os.replace(tmp, os.path.join(d, name))
+    # tmp cu nume unic: salvările concurente ale aceluiași document nu se mai calcă pe același .tmp.<name>
+    fd, tmp = tempfile.mkstemp(prefix=f".tmp.{name}.", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(d, name))
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     bump(c)
     return name
 
@@ -978,5 +988,16 @@ def add_doc(sid, src, name=None):
     if os.path.getsize(src) > DOC_MAX:
         raise CanalError("fișier prea mare (max 2 MB)")
     import shutil
-    shutil.copyfile(src, os.path.join(docs_dir(sid), name))
+    d = docs_dir(sid)
+    fd, tmp = tempfile.mkstemp(prefix=f".tmp.{name}.", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as dst, open(src, "rb") as fsrc:
+            shutil.copyfileobj(fsrc, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(tmp, os.path.join(d, name))
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     return name
