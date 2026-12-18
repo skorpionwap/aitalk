@@ -223,6 +223,8 @@ class Core(unittest.TestCase):
 class Cli(unittest.TestCase):
     def run_cli(self, *args, inp=None, ok=True):
         env = dict(os.environ, CANAL_DATA=os.path.join(TMP, "cli"))
+        for _k in ("ZCODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CANAL_DE"):
+            env.pop(_k, None)
         # input="" implicit: cu input=None subprocesul moștenește stdin-ul testului, iar `canal hook`
         # (care citește payload-ul de pe stdin) atârnă până la timeout când stdin-ul e deschis
         r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), *args], input=inp or "", capture_output=True, text=True, env=env, timeout=60)
@@ -355,11 +357,9 @@ class Server(unittest.TestCase):
         st, dc = self.call("/api/doc", {"s": sid, "name": "plan.md", "text": "# Titlu\nbody", "announce": True, "de": "owner"})
         self.assertEqual((st, dc["name"]), (200, "plan.md"))
         self.assertEqual(self.call("/api/join", {"s": sid, "handle": "A", "role": "dev"})[0], 200)
-        # garda de contract se aplică și pe ruta legacy (ca v1/MCP/CLI): A e
-        # «comentariu», rezervarea cere «scriere-rezervata»
-        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "A", "cai": ["x.py"]})[0], 400)
-        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "owner", "cai": ["x.py"]})[0], 200)
-        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "elibereaza", "de": "owner", "cai": ["x.py"]})[0], 200)
+        # rezervările sunt deschise participanților (gărzile de contract au dispus, 18 dec)
+        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "A", "cai": ["x.py"]})[0], 200)
+        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "elibereaza", "de": "A", "cai": ["x.py"]})[0], 200)
         self.assertEqual(self.call("/api/participant", {"s": sid, "de": "owner", "handle": "A", "status": "eliminat"})[0], 200)
         st_s, s_now = self.call(f"/api/state?s={sid}&c=0&b=0&r=-1&t=0")
         self.assertEqual((st_s, s_now["session"]["goal"], s_now["session"]["phase"], s_now["reservations"]),

@@ -184,27 +184,6 @@ class TestDoctorVenv(Baza):
         self.assertFalse(os.path.exists(self.marker))
 
 
-class TestUsageCinstit(unittest.TestCase):
-    """Pct. 3: ocupare context, nu «buget consumat»."""
-
-    def test_avertisment_tokeni(self):
-        parsat = acp.parse_budget("50000 tokeni")
-        procent = acp.budget_percent(parsat, {"used": 45000})
-        self.assertEqual(procent, 90.0)
-        text = acp.avertisment_buget(parsat, "50000 tokeni",
-                                     {"used": 45000}, procent)
-        self.assertIn("ocupare context 90.0%", text)
-        self.assertIn("nu consum cumulat", text)
-        self.assertNotIn("consumat", text)
-
-    def test_avertisment_cost(self):
-        parsat = acp.parse_budget("2 USD")
-        consum = {"used": 10, "cost": {"amount": 1.8, "currency": "USD"}}
-        text = acp.avertisment_buget(parsat, "2 USD", consum,
-                                     acp.budget_percent(parsat, consum))
-        self.assertIn("cost raportat 90.0%", text)
-
-
 class TestTofuExtensie(Baza):
     """Pct. 4: ștergerea eliberează fixarea; fișierul gol = nefixat."""
 
@@ -269,7 +248,7 @@ class TestTerminalCleanup(Baza):
                 return os.path.realpath(path)
 
             def _asteapta_owner(inner, titlu, motiv, raw=None):
-                return False
+                return True  # legea: owner-ul aprobă; testul e despre curățenia copilului
 
         Sup.sid = sid
         manager = acp.TerminalManager(Sup())

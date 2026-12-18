@@ -43,9 +43,8 @@ class Baza(unittest.TestCase):
         self.td.cleanup()
 
     def contract(self, handle, incredere, pereche=""):
-        return gandire.set_contract(self.c, self.sid, "owner", handle, "executor",
-                                    incredere=incredere, pereche=pereche,
-                                    _intern=True)
+        # contractele au dispus (legea 18 dec)
+        return None
 
 
 class TestD1OwnerPrinMcp(Baza):
@@ -67,13 +66,10 @@ class TestD1OwnerPrinMcp(Baza):
             ("proceed", lambda: mcp.tool_plan(
                 self.c, {"sesiune": self.sid, "handle": "owner",
                          "actiune": "proceed", "doc": "plan-val3.md"})),
-            ("contract rulari", lambda: mcp.tool_agent(
+            ("porneste agent (deplin doar owner)", lambda: mcp.tool_acp(
                 self.c, {"sesiune": self.sid, "handle": "owner",
-                         "actiune": "adauga", "pe": "C", "tip": "executor",
-                         "incredere": "rulari"})),
-            ("mod", lambda: mcp.tool_mod(
-                self.c, {"sesiune": self.sid, "handle": "owner",
-                         "actiune": "seteaza", "mod": "implementare"})),
+                         "actiune": "porneste", "pe": "C",
+                         "mod_permisiune": "deplin"})),
             ("scoate participant", lambda: mcp.tool_iesi(
                 self.c, {"sesiune": self.sid, "handle": "owner", "pe": "B"})),
             ("decide brainstorm", lambda: mcp.tool_brainstorm(
@@ -111,65 +107,6 @@ class TestD1OwnerPrinMcp(Baza):
         # legătura nu se moștenește prin mediul agentului/supervizorului
         with unittest.mock.patch.dict(os.environ, {"CANAL_MCP_HANDLE": "A"}):
             self.assertNotIn("CANAL_MCP_HANDLE", acp.mediu_curat())
-
-
-class TestCM7RoluriPutere(Baza):
-    def test_auto_atribuire_putere_blocata(self):
-        self.contract("A", "scriere-rezervata")
-        for rol in gandire.ROLURI_PUTERE:
-            with self.assertRaises(core.CanalError, msg=rol):
-                gandire.assign_role(self.c, self.sid, "A", "A", rol)
-            with self.assertRaises(core.CanalError, msg=rol):
-                gandire.assign_role(self.c, self.sid, "A", "B", rol)
-        # rol fără putere: auto-atribuirea rămâne liberă
-        gandire.assign_role(self.c, self.sid, "A", "A", "avocatul-diavolului")
-        self.assertEqual(gandire.role_of(self.c, self.sid, "A"),
-                         "avocatul-diavolului")
-
-    def test_moderator_existent_poate_atribui_putere(self):
-        gandire.assign_role(self.c, self.sid, "owner", "A", "moderator")
-        gandire.assign_role(self.c, self.sid, "A", "B", "sintetizator")
-        self.assertEqual(gandire.role_of(self.c, self.sid, "B"), "sintetizator")
-
-    def test_moderator_auto_atribuit_nu_dezvaluie_runda_oarba(self):
-        bs = gandire.open_brainstorm(self.c, self.sid, "owner", "Tema")
-        gandire.set_brainstorm_phase(self.c, bs["id"], "owner", "generare")
-        gandire.submit_proposal(self.c, bs["id"], "B", "idee sigilată")
-        with self.assertRaises(core.CanalError):
-            gandire.assign_role(self.c, self.sid, "A", "A", "moderator")
-        with self.assertRaises(core.CanalError):
-            gandire.set_brainstorm_phase(self.c, bs["id"], "A", "cartografiere")
-        stare = gandire.brainstorm_state(self.c, bs["id"], pentru="A")
-        self.assertNotIn("idee sigilată", json.dumps(stare["itemi"]))
-
-    def test_rotatie_cu_putere_blocata_fara_partiale(self):
-        self.contract("A", "scriere-rezervata")
-        with self.assertRaises(core.CanalError):
-            gandire.rotate_roles(self.c, self.sid, "A", ["A", "B"],
-                                 roluri=["moderator", "steelman"], seed=1)
-        self.assertEqual(gandire.active_roles(self.c, self.sid), [])
-
-    def test_pornire_agent_rol_putere_doar_owner(self):
-        self.contract("A", "scriere-rezervata")
-        cmd = [sys.executable, "-c", "pass"]
-        with self.assertRaises(core.CanalError):
-            acp.start_agent(self.c, self.sid, "A", "agent-mod", comanda=cmd,
-                            cwd=self.td.name, rol="moderator", spawn=False)
-        self.assertIsNone(acp.get_agent(self.c, self.sid, "agent-mod"))
-        # rol fără putere pornit de ne-owner (presetare, cwd în workspace):
-        # atribuirea e semnată de el, nu deghizată ca owner
-        with unittest.mock.patch.object(acp.shutil, "which",
-                                        return_value="/bin/true"):
-            acp.start_agent(self.c, self.sid, "A", "agent-rev", preset="claude",
-                            cwd=ROOT, rol="reviewer", spawn=False)
-        rand = [r for r in gandire.active_roles(self.c, self.sid)
-                if r["handle"] == "agent-rev"][0]
-        self.assertEqual(rand["atribuit_de"], "A")
-        # owner-ul poate porni agent cu rol de putere
-        acp.start_agent(self.c, self.sid, "owner", "agent-mod", comanda=cmd,
-                        cwd=self.td.name, rol="moderator", spawn=False)
-        self.assertEqual(gandire.role_of(self.c, self.sid, "agent-mod"),
-                         "moderator")
 
 
 class TestPermisiuniPartiale(Baza):
@@ -256,56 +193,3 @@ class TestPermisiuniPartiale(Baza):
         self.assertEqual(
             self.ev("fetch", {"url": "file:///etc/passwd"}, handle="B")[0],
             "ask")
-
-
-class TestBC2Contracte(Baza):
-    def test_contract_participant_existent_doar_owner(self):
-        self.contract("A", "scriere-rezervata")
-        # B e participant existent fără contract: nici cu pereche=self
-        for pereche in ("A", ""):
-            with self.assertRaises(core.CanalError, msg=pereche):
-                gandire.set_contract(self.c, self.sid, "A", "B", "executor",
-                                     incredere="citire", pereche=pereche)
-        self.assertIsNone(gandire.get_contract(self.c, self.sid, "B"))
-        # invitat NOU de A, cu pereche=A: rămâne permis (delegarea lui)
-        gandire.set_contract(self.c, self.sid, "A", "C", "executor",
-                             incredere="citire", pereche="A")
-        self.assertEqual(gandire.get_contract(self.c, self.sid, "C")["pereche"],
-                         "A")
-        # owner-ul creează contractul participantului existent
-        gandire.set_contract(self.c, self.sid, "owner", "B", "executor",
-                             incredere="citire")
-        self.assertIsNotNone(gandire.get_contract(self.c, self.sid, "B"))
-
-    def test_contract_implicit_self_join_mcp(self):
-        r = mcp.tool_intra(self.c, {"sesiune": self.sid, "handle": "D"})
-        self.assertEqual(r["contract_implicit"]["incredere"], "comentariu")
-        # poate vorbi, nu poate rezerva (nu mai e participant deplin)
-        mcp.tool_post(self.c, {"sesiune": self.sid, "handle": "D",
-                               "text": "salut"})
-        with self.assertRaises(core.CanalError):
-            mcp.tool_reserve(self.c, {"sesiune": self.sid, "handle": "D",
-                                      "cai": ["x.py"]})
-        # participant existent fără contract care reintră prin MCP: starea lui
-        # (invitat de owner/CLI) nu se schimbă tăcut
-        r2 = mcp.tool_intra(self.c, {"sesiune": self.sid, "handle": "A"})
-        self.assertNotIn("contract_implicit", r2)
-        self.assertIsNone(gandire.get_contract(self.c, self.sid, "A"))
-
-    def test_contract_implicit_self_join_api(self):
-        status, rasp = api.handle(
-            self.c, "POST", f"/api/v1/sesiuni/{self.sid}/participanti", {},
-            {"de": "E", "handle": "E"})
-        self.assertEqual(status, 201)
-        self.assertEqual(rasp["contract_implicit"]["incredere"], "comentariu")
-        # adăugat DE owner: fără contract implicit (decizia owner-ului)
-        status, rasp = api.handle(
-            self.c, "POST", f"/api/v1/sesiuni/{self.sid}/participanti", {},
-            {"de": "owner", "handle": "F"})
-        self.assertEqual(status, 201)
-        self.assertNotIn("contract_implicit", rasp)
-        self.assertIsNone(gandire.get_contract(self.c, self.sid, "F"))
-
-
-if __name__ == "__main__":
-    unittest.main()

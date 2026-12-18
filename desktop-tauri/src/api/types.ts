@@ -48,11 +48,11 @@ export interface AgentEvent { id: number; type: string; text: string; at: string
 
 export interface AgentInstance {
   handle: string; preset: Preset; appName: string; model: string;
-  role: string; mode: string; inviteType: string; trust: string;
+  role: string; cwd?: string;
   status: AgentStatus; acpSessionId?: string; task?: string; startedAt?: string;
   configOptions: ConfigOption[]; slashCommands: SlashCommand[];
   plan: PlanStep[]; toolCalls: ToolCall[]; thought?: string;
-  usage: Usage; budgetTokens?: number; budgetPercent?: number; budgetWarning?: string;
+  usage: Usage; budgetPercent?: number; budgetWarning?: string;
   permissionMode?: PermissionMode;
   capabilities?: string[];
   authMethods?: { id: string; name: string; type?: string }[];
@@ -229,12 +229,12 @@ export interface Snapshot {
   source: "real" | "mock"; coreVersion?: string;
 }
 
-export type PermissionMode = "intreaba" | "plan" | "auto" | "deplin";
+/** Legea permisiunilor (decizie owner, 18 dec 2026): doar două stări.
+ *  «deplin» = lege — acces absolut, fără nicio întrebare; altfel owner-ul decide totul. */
+export type PermissionMode = "intreaba" | "deplin";
 export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string }[] = [
-  { id: "intreaba", label: "Întreabă", hint: "fiecare scriere/rulare cere aprobare" },
-  { id: "plan", label: "Plan (doar citire)", hint: "read-only impus de politicile canalului" },
-  { id: "auto", label: "Auto", hint: "editările în rezervare trec, ireversibilul întreabă" },
-  { id: "deplin", label: "Acces deplin", hint: "politica canalului rămâne poarta finală" },
+  { id: "intreaba", label: "Întreabă", hint: "owner-ul aprobă fiecare operație, în chat" },
+  { id: "deplin", label: "Acces deplin", hint: "lege: nicio aprobare, fără excepții" },
 ];
 
 export interface AgentSessionInfo {
@@ -242,9 +242,10 @@ export interface AgentSessionInfo {
 }
 
 export interface InviteRequest {
+  /** Legea permisiunilor (18 dec): „deplin” = lege (îl acordă doar owner-ul),
+   *  „intreaba” = owner-ul decide fiecare operație în chat. */
   permissionMode?: PermissionMode; preset: Preset; model: string; handle: string;
-  role: string; mode: string; inviteType: string; trust: string;
-  budgetTokens?: number; task: string;
+  role: string; cwd?: string; task: string;
 }
 
 export interface FolderEntry { name: string; path: string; isGit: boolean }
@@ -297,16 +298,10 @@ export interface CanalApi {
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
   brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void>;
   brainstormDecide(sessionId: string, brainstormId: number, decision: string, reason?: string): Promise<void>;
-  addPrediction(sessionId: string, text: string, probability: number, due: string): Promise<void>;
-  scorePrediction(sessionId: string, id: number, outcome: boolean): Promise<void>;
   setFreeze(reason: string | null): Promise<void>;
-  setSessionMode(sessionId: string, mode: string): Promise<void>;
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean, takeFrom?: string): Promise<string>;
   listAgentSessions(sessionId: string, handle: string): Promise<AgentSessionInfo[]>;
   agentSessionAction(sessionId: string, handle: string, action: string, acpSessionId?: string): Promise<void>;
-  setRoutingRule(rule: RoutingRule): Promise<void>;
-  deleteRoutingRule(taskType: string): Promise<void>;
-  delegate(sessionId: string, taskType: string, task: string): Promise<void>;
   transferAgent(sessionId: string, fromHandle: string, toHandle: string, preset?: string, task?: string): Promise<void>;
   browseFolders(path: string): Promise<FolderListing>;
   saveSkill(sessionId: string, skillId: string, text: string): Promise<void>;

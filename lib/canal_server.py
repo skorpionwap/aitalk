@@ -451,12 +451,7 @@ class Handler(BaseHTTPRequestHandler):
                     core.set_freeze(c, d.get("reason"))
                     r = {"freeze": core.get_freeze(c)}
                 elif cale == "/api/doc":
-                    # aceeași gardă ca v1/MCP (pct. 14): de explicit + încredere
-                    # ≥ «comentariu», validate ÎNAINTE de scriere — înainte, un
-                    # announce fără de scria documentul și abia apoi dădea eroare
                     de_doc = core._actor(c, sid, _de_explicit(d))
-                    if de_doc != "owner" and not gandire.trust_allows(c, sid, de_doc, "comentariu"):
-                        raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
                     name = core.save_doc(c, sid, d.get("name"), d.get("text"))
                     if d.get("announce"):
                         core.post(c, sid, de_doc, f"📄 am atașat documentul `{name}`", tip="info")
@@ -491,7 +486,6 @@ class Handler(BaseHTTPRequestHandler):
                         r = {"eliberate": core.release(c, sid, _de_explicit(d), d.get("cai"))}
                     elif act == "rezerva":
                         de_rez = _de_explicit(d)
-                        gandire.guard_reserve(c, sid, de_rez, d.get("cai") or [])
                         r = {"rezervate": core.reserve(c, sid, de_rez, d.get("cai") or [], d.get("scop") or "")}
                     else:
                         raise core.CanalError("acțiune necunoscută (rezerva | elibereaza)")
@@ -504,14 +498,6 @@ class Handler(BaseHTTPRequestHandler):
                     if existent and existent["status"] == "eliminat":
                         raise core.CanalError(f"handle-ul «{h_join}» a fost eliminat — reactivarea o face owner-ul")
                     r = {"handle": core.join(c, sid, h_join, role=d.get("role") or "")}
-                    if not existent:
-                        # self-join pe ruta legacy = același contract implicit
-                        # minim «comentariu» ca API v1/MCP (val 2c): fără el,
-                        # extensia intra cu drepturi depline din lipsa contractului
-                        implicit = gandire.contract_implicit(c, sid, h_join,
-                                                             sursa="/api/join")
-                        if implicit:
-                            r["contract_implicit"] = implicit
                 elif cale == "/api/leave":
                     de_leave = _de_explicit(d)
                     if de_leave not in ("owner", d.get("handle")):

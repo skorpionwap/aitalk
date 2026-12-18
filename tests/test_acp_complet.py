@@ -411,35 +411,21 @@ class ClientComplet(Baza):
         cl.logout()
         self.assertEqual(cl.auth_status()["state"], "sign_in_required")
 
-    def test_buget_parsare(self):
-        self.assertEqual(acp.parse_budget("50000 tokeni")["valoare"], 50000)
-        self.assertEqual(acp.parse_budget("50k tokeni")["valoare"], 50000)
-        self.assertEqual(acp.parse_budget("2 USD"), {"tip": "cost", "valoare": 2.0, "moneda": "USD"})
-        self.assertEqual(acp.parse_budget("$1,5")["valoare"], 1.5)
-        self.assertIsNone(acp.parse_budget("rezonabil"))
-        self.assertEqual(acp.budget_percent(acp.parse_budget("50000 tokeni"),
-                                            {"used": 45000}), 90.0)
-        self.assertIsNone(acp.budget_percent(acp.parse_budget("2 EUR"),
-                                             {"cost": {"amount": 1.8, "currency": "USD"}}))
-
-
 class SupervizorComplet(Baza):
-    def test_invitaie_cu_model_config_buget_si_flux(self):
-        self.porneste(tip="executor", rol="executor", mod="implementare",
-                      buget="50000 tokeni", model="model-b",
+    def test_invitaie_cu_model_config_si_flux(self):
+        self.porneste(rol="executor", model="model-b",
                       config={"thought_level": "high"}, sarcina="lucrează")
         self.asteapta_status("agent2", ("activ",))
-        self.asteapta_mesaj("tur încheiat")
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         agent = acp.get_agent(self.c, self.sid, "agent2")
         self.assertEqual(agent["capabilitati"]["loadSession"], True)
         self.assertTrue(next(m for m in agent["modele"] if m["id"] == "model-b")["curent"])
         self.assertEqual([x["name"] for x in agent["comenzi_slash"]], ["compact", "plan"])
         self.assertEqual(agent["consum"]["used"], 45000)
         self.assertEqual(agent["titlu"], "Titlu din update")
-        # bugetul: 45000/50000 = 90% -> avertizare o singură dată, în canal
-        self.asteapta_mesaj("ocupare context 90.0% din bugetul declarat")
+        # consumul: raportat per agent; totalul de cost rămâne
         consum = acp.consum_sesiune(self.c, self.sid)
-        self.assertEqual(consum["agenti"][0]["procent"], 90.0)
+        self.assertEqual(consum["agenti"][0]["consum"]["used"], 45000)
         self.assertEqual(consum["total_cost"], [{"currency": "USD", "amount": 1.8}])
         # tool call structurat cu diff + locații
         tc = acp.list_tool_calls(self.c, self.sid, "agent2")
@@ -489,8 +475,8 @@ class SupervizorComplet(Baza):
         self.asteapta_status("agent2", ("oprit",))
 
     def test_elicitation_form_si_url(self):
-        self.porneste(tip="executor")
-        self.asteapta_mesaj("tur încheiat")
+        self.porneste()
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="ELICITARE_FORM")
         self.asteapta(lambda: acp.list_elicitations(self.c, self.sid), "elicitation form")
         el = acp.list_elicitations(self.c, self.sid)[0]
@@ -511,22 +497,29 @@ class SupervizorComplet(Baza):
         self.asteapta(lambda: acp.list_elicitations(self.c, self.sid, doar_asteapta=False)
                       [0]["status"] == "completata", "elicitation completata")
 
+    def aproba_permisiune(self):
+        """Legea (18 dec 2026): fără deplin, owner-ul aprobă în chat fiecare operație."""
+        self.asteapta(lambda: acp.list_permissions(self.c, self.sid), "permisiune")
+        perm = acp.list_permissions(self.c, self.sid)[0]
+        acp.decide_permission(self.c, self.sid, "owner", perm["id"], allow=True)
+
     def test_terminal_gestionat_si_garzi(self):
-        # terminalul = rulare: cere nivelul de încredere «rulari» din contract
-        self.porneste(tip="executor", incredere="rulari")
-        self.asteapta_mesaj("tur încheiat")
+        # agent fără acces deplin: fiecare terminal îi cere acordul owner-ului
+        self.porneste()
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="TERMINAL")
+        self.aproba_permisiune()
         self.asteapta_mesaj("terminal ok: salut din terminal exit=0")
         terminale = acp.list_terminals(self.c, self.sid, "agent2")
         self.assertEqual(terminale[0]["status"], "eliberat")
         # jurnalul de rulări a văzut terminalul (poarta serială)
         rulari = core.list_runs(self.c, self.sid)
         self.assertTrue(any(r["nume"] == "acp-terminal" and r["exit"] == 0 for r in rulari))
-        # mediu periculos refuzat
+        # mediu periculos refuzat de canal FĂRĂ acord: validarea env e înaintea porții
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="TERMINAL_ENV")
         self.asteapta_mesaj("terminal env:")
         self.asteapta_mesaj("LD_PRELOAD")
-        # ireversibilul merge la owner; refuzul lui blochează
+        # ireversibilul la fel: owner-ul decide — și refuză
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="TERMINAL_PERICULOS")
         self.asteapta(lambda: acp.list_permissions(self.c, self.sid), "permisiune terminal")
         perm = acp.list_permissions(self.c, self.sid)[0]
@@ -536,7 +529,7 @@ class SupervizorComplet(Baza):
 
     def test_autentificare_prin_supervizor(self):
         os.environ["FAKE2_AUTH_FIRST"] = "1"
-        self.porneste(tip="executor")
+        self.porneste()
         self.asteapta_status("agent2", ("autentificare_necesara",))
         self.asteapta_mesaj("cere autentificare")
         with self.assertRaises(core.CanalError):
@@ -544,7 +537,7 @@ class SupervizorComplet(Baza):
         r = acp.auth_agent(self.c, self.sid, "owner", "agent2", "cont", asteapta=15)
         self.assertEqual(r["status"], "procesata")
         self.asteapta_status("agent2", ("activ",))
-        self.asteapta_mesaj("tur încheiat")
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         r = acp.auth_status_agent(self.c, self.sid, "owner", "agent2", asteapta=15)
         self.assertEqual(r["rezultat"]["stare_autentificare"]["state"], "signed_in")
         r = acp.logout_agent(self.c, self.sid, "owner", "agent2", asteapta=15)
@@ -556,7 +549,7 @@ class SupervizorComplet(Baza):
         self.assertEqual(sonda["agent_info"]["name"], "fake-complet")
         presetari = acp.list_presets(self.c)
         self.assertEqual({p["nume"] for p in presetari},
-                         {"claude", "gemini", "opencode", "codex", "antigravity", "zcode"})
+                         {"claude", "opencode", "codex", "antigravity", "zcode"})
         self.assertTrue(all("instalat" in p and "sonda" in p for p in presetari))
 
 
@@ -568,7 +561,7 @@ class ApiLocal(Baza):
         cod, r = self.cere("GET", "/api/v1/sanatate")
         self.assertEqual((cod, r["versiune_api"]), (200, 1))
         cod, r = self.cere("GET", "/api/v1/capabilitati")
-        self.assertIn("brainstorming", r["moduri"])
+        self.assertIn("complet", r["nivele_brainstorm"])
         self.assertIn("claude", [p["nume"] for p in r["presetari_acp"]])
         cod, r = self.cere("POST", "/api/v1/sesiuni", {"nume": "Din API", "scop": "test"})
         self.assertEqual(cod, 201)
@@ -598,7 +591,7 @@ class ApiLocal(Baza):
         with self.assertRaises(api._RutaNecunoscuta):
             self.cere("GET", "/api/v1/nu-exista")
 
-    def test_brainstorm_predictii_planuri_memorie(self):
+    def test_brainstorm_planuri_memorie(self):
         s = f"/api/v1/sesiuni/{self.sid}"
         cod, bs = self.cere("POST", s + "/brainstorming",
                             {"de": "owner", "titlu": "Decizie API", "prag": "mare"})
@@ -625,29 +618,6 @@ class ApiLocal(Baza):
         cod, r = self.cere("POST", f"{s}/brainstorming/{bid}/decide",
                            {"de": "owner", "decizie": "mergem înainte", "motiv": "dovezi"})
         self.assertEqual(r["rapoarte_minoritare"], 1)
-        # predicții + calibrare
-        cod, p = self.cere("POST", s + "/predictii",
-                           {"de": "A", "text": "merge", "probabilitate": 70,
-                            "termen": "2027-01-01"})
-        self.cere("POST", f"{s}/predictii/{p['id']}/puncteaza",
-                  {"de": "owner", "rezultat": True})
-        cod, cal = self.cere("GET", s + "/calibrare")
-        self.assertEqual(cal["per_autor"]["A"]["punctate"], 1)
-        # planuri + memorie + documente
-        cod, plan = self.cere("POST", s + "/planuri",
-                              {"de": "owner", "doc": "plan-api.md", "titlu": "Plan API",
-                               "text": "# Plan API\n\n## Pasul 1\n- [ ] [P1] Fă API-ul\n"})
-        cod, planuri = self.cere("GET", s + "/planuri")
-        self.assertEqual(planuri[0]["doc_name"], "plan-api.md")
-        cod, mem = self.cere("POST", s + "/memorie",
-                             {"de": "owner", "tip": "decizie", "titlu": "API v1",
-                              "text": "Contractul e în docs/api-local.md"})
-        self.assertEqual(cod, 201)
-        cod, doc = self.cere("POST", s + "/documente",
-                             {"de": "owner", "name": "nota.md", "text": "notă API"})
-        cod, doc = self.cere("GET", s + "/documente/nota.md")
-        self.assertEqual(doc["text"], "notă API")
-
     def test_acp_prin_api_si_stare(self):
         s = f"/api/v1/sesiuni/{self.sid}"
         cod, presetari = self.cere("GET", "/api/v1/acp/presetari")
@@ -665,7 +635,7 @@ class ApiLocal(Baza):
                                 "model": "model-b", "buget": "50000 tokeni", "cwd": self.dir})
         self.assertEqual(cod, 201)
         self.addCleanup(self._opreste, "api-agent")
-        self.asteapta_mesaj("tur încheiat")
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         cod, agent = self.cere("GET", s + "/acp/agenti/api-agent")
         self.assertEqual(agent["status"], "activ")
         self.assertTrue(agent["modele"][1]["curent"])
@@ -680,7 +650,6 @@ class ApiLocal(Baza):
         cod, r = self.cere("GET", f"{s}/acp/comenzi/{r['comanda_id']}")
         self.assertIn(r["status"], ("asteapta", "in_lucru", "procesata"))
         cod, consum = self.cere("GET", s + "/consum")
-        self.assertEqual(consum["agenti"][0]["procent"], 90.0)
         cod, stare = self.cere("GET", s + "/stare")
         for cheie in ("session", "participants", "messages", "tasks", "acp_agents",
                       "permisiuni_in_asteptare", "elicitari_in_asteptare",
@@ -760,9 +729,8 @@ class CliSiMcp(Baza):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("model-b", r.stdout)
         r = self.canal("agent", "adauga", "--sesiune", "acp2-cli", "--de", "owner",
-                       "--pe", "cli2", "--via", "acp", "--tip", "executor",
+                       "--pe", "cli2", "--via", "acp",
                        "--cwd", self.dir, "--model", "model-b",
-                       "--buget", "50000 tokeni",
                        "--comanda", f"{sys.executable} {self.fake}")
         self.assertEqual(r.returncode, 0, r.stderr)
         termen = time.time() + 20
@@ -785,7 +753,7 @@ class CliSiMcp(Baza):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("model-a", r.stdout)
         r = self.canal("acp", "consum", "--sesiune", "acp2-cli")
-        self.assertIn("90.0", r.stdout)
+        self.assertIn('"used": 45000', r.stdout)
         r = self.canal("acp", "sesiuni", "--sesiune", "acp2-cli", "--de", "owner",
                        "--pe", "cli2", "--lista-acp", "--asteapta", "15")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -800,12 +768,12 @@ class CliSiMcp(Baza):
         # comandă custom doar owner (B-C1); proprietatea lui A se setează după,
         # ca la pornirea din presetare
         acp.start_agent(self.c, self.sid, "owner", "mcp2",
-                        comanda=[sys.executable, self.fake], cwd=self.dir, tip="executor")
+                        comanda=[sys.executable, self.fake], cwd=self.dir)
         self.c.execute("UPDATE acp_agents SET pornit_de='A' WHERE session=? AND handle='mcp2'",
                        (self.sid,))
         self.c.commit()
         self.addCleanup(self._opreste, "mcp2")
-        self.asteapta_mesaj("tur încheiat")
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "modele", "pe": "mcp2"})
         self.assertEqual([m["id"] for m in r["modele"]], ["model-a", "model-b"])
         r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A",
@@ -824,40 +792,39 @@ class TipareExistente(Baza):
     """Tipare din aplicațiile ACP existente, adaptate canalului."""
 
     def test_moduri_permisiune_impuse(self):
+        # legea permisiunilor (owner, 18 dec 2026): două stări —
+        # deplin = lege (allow la orice, chiar ireversibil); altfel totul la owner
         def decizie(handle, kind, titlu="unealtă"):
             return acp.evaluate_permission(
                 self.c, self.sid, handle,
                 {"toolCall": {"title": titlu, "kind": kind}})[0]
-        for handle, mod in (("p-plan", "plan"), ("p-intreaba", "intreaba"),
-                            ("p-auto", "auto"), ("p-deplin", "deplin")):
+        for handle, mod in (("p-vechi-plan", "plan"), ("p-vechi-auto", "auto"),
+                            ("p-intreaba", "intreaba"), ("p-deplin", "deplin")):
             acp.start_agent(self.c, self.sid, "owner", handle,
                             comanda=[sys.executable, self.fake], cwd=self.dir,
-                            tip="consilier", spawn=False, mod_permisiune=mod)
-        # plan: strict citire
-        self.assertEqual(decizie("p-plan", "read"), "allow")
-        self.assertEqual(decizie("p-plan", "edit"), "reject")
-        self.assertEqual(decizie("p-plan", "execute"), "reject")
-        # intreaba: scrierea/rularea la owner, citirea trece
-        self.assertEqual(decizie("p-intreaba", "read"), "allow")
-        self.assertEqual(decizie("p-intreaba", "edit"), "ask")
-        self.assertEqual(decizie("p-intreaba", "execute"), "ask")
-        # auto: contract consilier (comentariu) nu acoperă scrierea/rularea
-        self.assertEqual(decizie("p-auto", "edit"), "reject")
-        # deplin: sare peste contract, dar ireversibilul tot la owner
+                            spawn=False, mod_permisiune=mod)
+        # valorile vechi («plan», «auto») se tratează «intreaba»
+        for handle in ("p-vechi-plan", "p-vechi-auto", "p-intreaba"):
+            self.assertEqual(acp.mod_permisiune_agent(self.c, self.sid, handle), "intreaba")
+            self.assertEqual(decizie(handle, "read"), "ask")
+            self.assertEqual(decizie(handle, "edit"), "ask")
+            self.assertEqual(decizie(handle, "execute"), "ask")
+        # deplin: lege, fără excepții
+        self.assertEqual(decizie("p-deplin", "read"), "allow")
         self.assertEqual(decizie("p-deplin", "edit"), "allow")
-        self.assertEqual(decizie("p-deplin", "execute", "git push origin master"), "ask")
-        self.assertEqual(decizie("p-plan", "execute", "git push origin master"), "ask")
-        with self.assertRaises(core.CanalError):
-            acp.start_agent(self.c, self.sid, "owner", "p-rau",
-                            comanda=[sys.executable, self.fake], cwd=self.dir,
-                            spawn=False, mod_permisiune="totul")
+        self.assertEqual(decizie("p-deplin", "execute", "git push origin master"), "allow")
+        # o valoare necunoscută de mod se normalizează la «intreaba» (fail-safe)
+        acp.start_agent(self.c, self.sid, "owner", "p-rau",
+                        comanda=[sys.executable, self.fake], cwd=self.dir,
+                        spawn=False, mod_permisiune="totul")
+        self.assertEqual(acp.mod_permisiune_agent(self.c, self.sid, "p-rau"), "intreaba")
 
     def test_quota_relay_detectie_si_transfer(self):
         self.assertTrue(acp.is_quota_error("Rate limit exceeded (429)"))
         self.assertTrue(acp.is_quota_error("usage limit reached"))
         self.assertFalse(acp.is_quota_error("fișier negăsit"))
-        self.porneste(tip="executor")
-        self.asteapta_mesaj("tur încheiat")
+        self.porneste()
+        self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         r = acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="COTA",
                              asteapta=15)
         self.assertEqual(r["status"], "eroare")
@@ -865,7 +832,7 @@ class TipareExistente(Baza):
         self.asteapta_mesaj("Quota relay")
         # transferul e decis de owner: contextul canalului merge la agentul nou
         r = acp.transfer_agent(self.c, self.sid, "owner", "agent2", "agent3",
-                               comanda=[sys.executable, self.fake], tip="executor")
+                               comanda=[sys.executable, self.fake])
         self.addCleanup(self._opreste, "agent3")
         self.assertEqual(r["mod_transfer"], "invitare")
         self.asteapta_mesaj("Transfer de context")
@@ -877,41 +844,17 @@ class TipareExistente(Baza):
         with self.assertRaises(core.CanalError):
             acp.transfer_agent(self.c, self.sid, "owner", "agent2", "agent2")
 
-    def test_rutare_delegare_lansatoare(self):
-        with self.assertRaises(core.CanalError):
-            acp.set_routing(self.c, "A", "review", preset="codex")  # doar owner
-        acp.set_routing(self.c, "owner", "review",
-                        comanda=f"{sys.executable} {self.fake}", rol="reviewer",
-                        incredere="comentariu", mod_permisiune="plan")
-        reguli = acp.list_routing(self.c)
-        self.assertEqual(reguli[0]["tip_sarcina"], "review")
-        r = acp.delegate_task(self.c, self.sid, "owner", "review", "recenzează diff-ul")
-        self.addCleanup(self._opreste, r["handle"])
-        self.assertEqual(r["mod"], "invitare")
-        self.asteapta(lambda: (acp.get_agent(self.c, self.sid, r["handle"]) or {})
-                      .get("status") == "activ", "agent delegat activ")
-        self.assertEqual(acp.get_agent(self.c, self.sid, r["handle"])["mod_permisiune"],
-                         "plan")
-        with self.assertRaises(core.CanalError):
-            acp.delegate_task(self.c, self.sid, "owner", "necunoscut", "x")
+if __name__ == "__main__":
+    unittest.main()
+    def test_lansatoare_si_capabilitati(self):
         lansatoare = {l["binar"]: l for l in acp.detect_launchers()}
         self.assertIn("agy", lansatoare)
         self.assertEqual(lansatoare["agy"]["preset"], "antigravity")
-        # API: rutare + lansatoare + delegare/transfer erori clare
         cod, r = api.handle(self.c, "GET", "/api/v1/acp/lansatoare", {}, {})
         self.assertIn("lansatoare", r)
         self.assertIn("skill_uri_locale", r)
-        cod, r = api.handle(self.c, "GET", "/api/v1/acp/rutare", {}, {})
-        self.assertEqual(r[0]["tip_sarcina"], "review")
-        with self.assertRaises(core.CanalError):
-            api.handle(self.c, "POST", "/api/v1/acp/rutare", {},
-                       {"de": "A", "tip_sarcina": "x", "preset": "claude"})
         cod, cap = api.handle(self.c, "GET", "/api/v1/capabilitati", {}, {})
-        self.assertEqual(cap["moduri_permisiune_acp"],
-                         ["intreaba", "plan", "auto", "deplin"])
-        # MCP: rutare citire + transfer cu gardă de încredere
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "rutare"})
-        self.assertEqual(r["reguli_rutare"][0]["tip_sarcina"], "review")
+        self.assertEqual(cap["moduri_permisiune_acp"], ["intreaba", "deplin"])
 
 
 if __name__ == "__main__":

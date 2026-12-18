@@ -196,8 +196,8 @@ function initialSnapshot(): Snapshot {
     agents: [
       {
         handle: "claude-acp", preset: "claude", appName: "Claude Code", model: "claude-opus-4-5",
-        role: "executor", mode: "implementare", inviteType: "executor", trust: "scriere-rezervata",
-        status: "lucreaza", permissionMode: "auto", acpSessionId: "acp_9f31c2e8aa",
+        role: "executor",
+        status: "lucreaza", permissionMode: "intreaba", acpSessionId: "acp_9f31c2e8aa",
         task: "A10: API local complet + SSE", startedAt: now(47),
         configOptions: configTemplate(["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"], "claude-opus-4-5"),
         slashCommands: apps()[0].slashCommands,
@@ -223,24 +223,22 @@ function initialSnapshot(): Snapshot {
           { id: 40, type: "consum", text: "context 96k/200k · cost $6.21", at: now(5) },
           { id: 39, type: "plan", text: "Elicitation + terminal gestionat → în lucru", at: now(14) },
         ],
-        usage: { costUsd: 6.21, contextUsed: 96_000, contextSize: 200_000 },
-        budgetTokens: 600_000, budgetPercent: 16,
+        usage: { costUsd: 6.21, contextUsed: 96_000, contextSize: 200_000 }, budgetPercent: 16,
       },
       {
         handle: "gemini-consilier", preset: "gemini", appName: "Gemini CLI", model: "gemini-2.5-pro",
-        role: "avocatul-diavolului", mode: "brainstorming", inviteType: "brainstormer", trust: "comentariu",
-        status: "asteapta-raspuns", permissionMode: "plan", acpSessionId: "acp_77aa10",
+        role: "avocatul-diavolului",
+        status: "asteapta-raspuns", permissionMode: "intreaba", acpSessionId: "acp_77aa10",
         task: "Atac pe runda oarbă: interfață densă vs. simplă", startedAt: now(26),
         configOptions: configTemplate(["gemini-2.5-pro", "gemini-2.5-flash"], "gemini-2.5-pro"),
         slashCommands: apps()[5].slashCommands, plan: [], toolCalls: [],
         capabilities: ["session/load", "session/resume", "terminal"],
-        usage: { contextUsed: 174_000, contextSize: 1_000_000 },
-        budgetTokens: 200_000, budgetPercent: 87,
+        usage: { contextUsed: 174_000, contextSize: 1_000_000 }, budgetPercent: 87,
         budgetWarning: "87% din bugetul de 200000 tokeni (pragul de 80% depășit)",
       },
       {
         handle: "opencode-verifier", preset: "opencode", appName: "OpenCode", model: "glm-5.3-flash",
-        role: "gardian-build", mode: "verificare", inviteType: "executor", trust: "rulari",
+        role: "gardian-build",
         status: "asteapta-permisiune", permissionMode: "intreaba", acpSessionId: "acp_51c2",
         task: "Poarta serială: suita întreagă după A", startedAt: now(12),
         configOptions: configTemplate(["glm-5.3-flash", "claude-sonnet-4-5"], "glm-5.3-flash"),
@@ -248,13 +246,12 @@ function initialSnapshot(): Snapshot {
         capabilities: ["session/load", "session/fork", "elicitation"],
         plan: [{ text: "Așteaptă eliberarea porții seriale", status: "in_progress" }],
         toolCalls: [{ id: "tc6", title: "Cere permisiune: rm -rf desktop-tauri/dist", kind: "execute", status: "pending", at: now(1) }],
-        usage: { contextUsed: 44_000, contextSize: 200_000 },
-        budgetTokens: 400_000, budgetPercent: 11,
+        usage: { contextUsed: 44_000, contextSize: 200_000 }, budgetPercent: 11,
       },
       {
         handle: "agy-explorator", preset: "antigravity", appName: "Antigravity", model: "gemini-3-flash",
-        role: "explorator", mode: "analiza", inviteType: "brainstormer", trust: "citire",
-        status: "autentificare", permissionMode: "plan",
+        role: "explorator",
+        status: "autentificare", permissionMode: "intreaba",
         task: "Cartografiere: ce idei merită preluate din Poracode/Kana", startedAt: now(8),
         configOptions: [], slashCommands: [],
         authMethods: [
@@ -605,12 +602,12 @@ export class MockApi implements CanalApi {
     const app = this.snap.apps.find((a) => a.preset === req.preset);
     const agent: AgentInstance = {
       handle: req.handle, preset: req.preset, appName: app?.name || req.preset,
-      model: req.model, role: req.role, mode: req.mode, inviteType: req.inviteType,
-      trust: req.trust, status: "pornire", permissionMode: req.permissionMode,
+      model: req.model, role: req.role,
+      status: "pornire", permissionMode: req.permissionMode,
       task: req.task, startedAt: now(0),
+      cwd: req.cwd || "",
       configOptions: app?.configOptions || [], slashCommands: app?.slashCommands || [],
       plan: [], toolCalls: [], usage: {},
-      budgetTokens: req.budgetTokens,
     };
     this.snap.agents.push(agent);
     if (!this.snap.participants.some((p) => p.handle === req.handle)) {
@@ -856,25 +853,10 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
-  async addPrediction(_sid: string, text: string, probability: number, due: string): Promise<void> {
-    this.snap.brainstorm?.predictions.push({
-      id: Math.max(0, ...(this.snap.brainstorm?.predictions.map((p) => p.id) || [0])) + 1,
-      author: "owner", text, probability, due,
-    });
-    this.emit();
-  }
-  async scorePrediction(_sid: string, id: number, outcome: boolean): Promise<void> {
-    if (this.snap.brainstorm) {
-      this.snap.brainstorm.predictions = this.snap.brainstorm.predictions.filter((p) => p.id !== id);
-    }
-    void outcome;
-    this.emit();
-  }
+
+
   async setFreeze(reason: string | null): Promise<void> { this.snap.freeze = reason; this.emit(); }
-  async setSessionMode(_sid: string, mode: string): Promise<void> {
-    this.snap.session.mode = mode;
-    this.emit();
-  }
+
   async invitationText(_sid: string, handle: string, role: string, withState = true, takeFrom = ""): Promise<string> {
     return [
       `Ești invitat în sesiunea „${this.snap.session.name}” ca ${handle || "<handle>"}${role ? ` (${role})` : ""}.`,
@@ -896,20 +878,9 @@ export class MockApi implements CanalApi {
     ];
   }
   async agentSessionAction(): Promise<void> { this.emit(); }
-  async setRoutingRule(rule: Snapshot["routingRules"][number]): Promise<void> {
-    this.snap.routingRules = this.snap.routingRules.filter((r) => r.taskType !== rule.taskType);
-    this.snap.routingRules.push(rule);
-    this.emit();
-  }
-  async deleteRoutingRule(taskType: string): Promise<void> {
-    this.snap.routingRules = this.snap.routingRules.filter((r) => r.taskType !== taskType);
-    this.emit();
-  }
-  async delegate(sid: string, taskType: string, task: string): Promise<void> {
-    const rule = this.snap.routingRules.find((r) => r.taskType === taskType);
-    if (!rule) throw new Error(`Nicio regulă de rutare pentru „${taskType}”. Reguli existente: ${this.snap.routingRules.map((r) => r.taskType).join(", ")}`);
-    await this.postMessage(sid, `🧭 Delegat (${taskType} → ${rule.preset}${rule.model ? "/" + rule.model : ""}): ${task}`, "info", "toți");
-  }
+
+
+
   async transferAgent(sid: string, fromHandle: string, toHandle: string, _preset?: string, task?: string): Promise<void> {
     await this.postMessage(sid,
       `⇄ Context transferat de la ${fromHandle} către ${toHandle} (starea canalului, nu transcriptul).${task ? " Sarcina: " + task : ""}`,

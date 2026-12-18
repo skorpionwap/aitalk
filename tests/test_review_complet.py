@@ -54,7 +54,6 @@ class TestMcpBoundaries(unittest.TestCase):
         core.update_session(self.c, self.sid, project_dir=self.proj)
         core.join(self.c, self.sid, "A", role="dev")
         core.join(self.c, self.sid, "obs", role="cititor")
-        gandire.set_contract(self.c, self.sid, "owner", "obs", "observator")
 
     def tearDown(self):
         self.c.close()
@@ -132,12 +131,7 @@ class TestMcpBoundaries(unittest.TestCase):
                     "doc": "plan.md", "titlu": "Plan", "fisier": bad,
                 })
 
-        with self.assertRaises(core.CanalError):
-            mcp.tool_plan(self.c, {
-                "sesiune": self.sid, "handle": "obs", "actiune": "depune",
-                "doc": "plan.md", "titlu": "Plan", "fisier": ok_f,
-            })
-
+        # gărzile de contract au dispus: orice participant poate depune un plan valid
         res = mcp.tool_plan(self.c, {
             "sesiune": self.sid, "handle": "A", "actiune": "depune",
             "doc": "plan.md", "titlu": "Plan", "fisier": ok_f,
@@ -470,7 +464,6 @@ class TestExternalProjectDir(unittest.TestCase):
         with open(self.py_path, "w", encoding="utf-8") as f:
             f.write("print('hi')\n")
 
-        gandire.set_mode(self.c, self.sid, "owner", "planificare")
         plan_mod.submit_plan(self.c, self.sid, "A", "plan.md", "Plan", doc_file=self.md_path, enter_planning=True)
 
     def tearDown(self):
@@ -484,31 +477,24 @@ class TestExternalProjectDir(unittest.TestCase):
         shutil.rmtree(self.ext_dir, ignore_errors=True)
 
     def test_external_project_planning_doc_vs_code_boundaries(self):
-        # guard_reserve
-        gandire.guard_reserve(self.c, self.sid, "A", [self.md_path])
-        with self.assertRaises(core.CanalError):
-            gandire.guard_reserve(self.c, self.sid, "A", [self.py_path])
-
-        # core.reserve
+        # core.reserve: coliziunile de rezervare rămân
         self.assertEqual(core.reserve(self.c, self.sid, "A", [self.md_path], "plan"), 1)
         with self.assertRaises(core.CanalError):
             core.reserve(self.c, self.sid, "A", [self.py_path], "cod")
 
-        # guard_edit
-        self.assertEqual(gandire.guard_edit(self.c, self.sid, "A", self.md_path), "")
-        self.assertNotEqual(gandire.guard_edit(self.c, self.sid, "A", self.py_path), "")
-
-        # evaluate_permission
+        # evaluate_permission — legea (18 dec 2026): fără deplin, owner-ul decide
+        # totul; documentul de plan și codul nu mai sunt tratate diferit la poartă
         dec_md, _ = acp.evaluate_permission(
             self.c, self.sid, "A",
             {"toolCall": {"kind": "edit", "title": "editează", "locations": [{"path": self.md_path}]}},
         )
-        self.assertEqual(dec_md, "allow")
-        dec_py, _ = acp.evaluate_permission(
+        self.assertEqual(dec_md, "ask")
+        dec_py, motiv_py = acp.evaluate_permission(
             self.c, self.sid, "A",
             {"toolCall": {"kind": "edit", "title": "editează", "locations": [{"path": self.py_path}]}},
         )
-        self.assertEqual(dec_py, "reject")
+        self.assertEqual(dec_py, "ask")
+        self.assertIn("deplin", motiv_py)
 
         # canal hook
         env = dict(os.environ, CANAL_DATA=self.tmp)
@@ -572,19 +558,28 @@ class TestAcpAndPlanFixes(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_evaluate_permission_blocks_custom_canal_port(self):
+        # legea permisiunilor (18 dec 2026): clasificarea URL (rețea, portul
+        # canalului) nu mai e poartă — fără deplin totul la owner, cu deplin totul trece
         os.environ["CANAL_PORT"] = "9876"
-        dec_ok, _ = acp.evaluate_permission(
-            self.c, self.sid, "A",
-            {"toolCall": {"kind": "fetch", "title": "fetch local", "rawInput": {"url": "http://127.0.0.1:3000/ok"}, "locations": []}},
-        )
-        self.assertEqual(dec_ok, "allow")
-        for url in ("http://127.0.0.1:9876/api/v1/stare", "http://localhost:9876/api/state"):
+        urluri = ("http://127.0.0.1:3000/ok", "http://127.0.0.1:9876/api/v1/stare",
+                  "http://localhost:9876/api/state")
+        for url in urluri:
             dec, motiv = acp.evaluate_permission(
                 self.c, self.sid, "A",
                 {"toolCall": {"kind": "fetch", "title": url, "rawInput": {"url": url}, "locations": []}},
             )
             self.assertEqual(dec, "ask", url)
-            self.assertIn("API-ul canalului", motiv)
+            self.assertIn("deplin", motiv)
+        acp.ensure_schema(self.c)
+        self.c.execute(
+            "INSERT INTO acp_agents(session,handle,mod_permisiune,ts,actualizat) "
+            "VALUES(?,?,'deplin',?,?)", (self.sid, "A", core.now(), core.now()))
+        for url in urluri:
+            dec, _ = acp.evaluate_permission(
+                self.c, self.sid, "A",
+                {"toolCall": {"kind": "fetch", "title": url, "rawInput": {"url": url}, "locations": []}},
+            )
+            self.assertEqual(dec, "allow", url)
 
     def test_acp_client_close_terminates_promptly(self):
         cl = acp.AcpClient([sys.executable, "-c", "import time; time.sleep(30)"], self.tmp)

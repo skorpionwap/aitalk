@@ -176,15 +176,12 @@ const STATUS_MAP: Record<string, AgentStatus> = {
 export function mapAgent(a: Json, consum?: Json): AgentInstance {
   const c = (consum?.consum ?? a.consum ?? null) as Json | null;
   const cost = (c?.cost ?? null) as Json | null;
-  const contract = (a.contract ?? null) as Json | null;
-  const bugetParsat = (consum?.buget_parsat ?? null) as Json | null;
   const moduri = (a.moduri_acp ?? null) as Json | null;
   return {
     handle: str(a.handle), preset: str(a.preset, "custom") as AgentInstance["preset"],
     appName: str((a.agent_info as Json)?.title ?? (a.agent_info as Json)?.name ?? a.preset),
     model: str(arr(a.modele).find((m) => m.curent)?.id ?? ""),
-    role: str(a.rol_activ ?? a.rol), mode: str(a.mod),
-    inviteType: str(a.tip), trust: str(contract?.incredere),
+    role: str(a.rol), cwd: a.cwd ? str(a.cwd) : undefined,
     status: STATUS_MAP[str(a.status)] ?? "liber",
     acpSessionId: a.acp_session_id ? str(a.acp_session_id) : undefined,
     task: a.sarcina ? str(a.sarcina) : undefined,
@@ -202,7 +199,6 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
       contextUsed: c && typeof c.used === "number" ? c.used : undefined,
       contextSize: c && typeof c.size === "number" ? c.size : undefined,
     },
-    budgetTokens: bugetParsat && str(bugetParsat.tip) === "tokeni" ? num(bugetParsat.valoare) : undefined,
     budgetPercent: typeof consum?.procent === "number" ? consum.procent : undefined,
     budgetWarning: consum?.avertisment ? str(consum.avertisment) : undefined,
     permissionMode: a.mod_permisiune ? str(a.mod_permisiune) as AgentInstance["permissionMode"] : undefined,
@@ -262,29 +258,26 @@ export class HttpApi implements CanalApi {
     const slowFresh = !opts?.light || !this.slowCache || this.slowCache.sid !== sid
       || Date.now() - this.slowCache.at > 20_000;
     const slow = slowFresh ? null : this.slowCache!.data;
-    const [stare, presetari, consum, doctor, brainstormList, predictii, calibrare, lansatoare, rutare, setari, reguli] =
+    const [stare, presetari, consum, doctor, brainstormList, lansatoare, setari, reguli] =
       await Promise.all([
         getJson(`${S}/stare`) as Promise<Json>,
         slow ? Promise.resolve(slow.presetari) : getJsonOrNull("/api/v1/acp/presetari"),
         getJsonOrNull(`${S}/consum`) as Promise<Json | null>,
         (slow ? Promise.resolve(slow.doctor) : getJsonOrNull(`${S}/doctor?de=owner`)) as Promise<Json | null>,
         getJsonOrNull(`${S}/brainstorming`),
-        getJsonOrNull(`${S}/predictii`),
-        getJsonOrNull(`${S}/calibrare`) as Promise<Json | null>,
         (slow ? Promise.resolve(slow.lansatoare) : getJsonOrNull(`/api/v1/acp/lansatoare?s=${enc(sid)}`)) as Promise<Json | null>,
-        slow ? Promise.resolve(slow.rutare) : getJsonOrNull("/api/v1/acp/rutare"),
         (slow ? Promise.resolve(slow.setari) : getJsonOrNull(`/api/v1/setari?s=${enc(sid)}`)) as Promise<Json | null>,
         (slow ? Promise.resolve(slow.reguli) : getJsonOrNull(`${S}/reguli`)) as Promise<Json | null>,
       ]);
     if (slowFresh) {
-      this.slowCache = { at: Date.now(), sid, data: { presetari, doctor, lansatoare, rutare, setari, reguli } };
+      this.slowCache = { at: Date.now(), sid, data: { presetari, doctor, lansatoare, setari, reguli } };
     }
     this.lastMeta = { sid, sig: HttpApi.metaSig(sid, stare) };
     if (!this.caps) this.caps = (await getJsonOrNull("/api/v1/capabilitati")) as Json | null;
     const warnings: string[] = [];
     const parti: [string, unknown][] = [["presetări", presetari], ["consum", consum],
-      ["doctor", doctor], ["brainstorming", brainstormList], ["predicții", predictii],
-      ["lansatoare", lansatoare], ["rutare", rutare], ["setări", setari], ["reguli", reguli],
+      ["doctor", doctor], ["brainstorming", brainstormList],
+      ["lansatoare", lansatoare], ["setări", setari], ["reguli", reguli],
       ["capabilități", this.caps]];
     for (const [nume, v] of parti) if (v == null) warnings.push(nume);
     const caps = this.caps ?? {};
@@ -308,7 +301,7 @@ export class HttpApi implements CanalApi {
     if (bsActive?.id) {
       const b = bsActive.itemi ? bsActive
         : ((await getJsonOrNull(`${S}/brainstorming/${num(bsActive.id)}?pentru=owner`)) as Json | null) ?? bsActive;
-      const perAutor = ((st.calibrare as Json)?.per_autor ?? calibrare?.per_autor ?? {}) as Json;
+      const perAutor = ((st.calibrare as Json)?.per_autor ?? {}) as Json;
       brainstorm = {
         id: num(b.id), title: str(b.titlu), problem: str(b.problema),
         constraints: str(b.constrangeri), criteria: str(b.criterii), phase: str(b.faza),
@@ -325,7 +318,7 @@ export class HttpApi implements CanalApi {
           convictionEvidence: i.dovada_convingere ? str(i.dovada_convingere) : undefined,
           at: i.ts ? str(i.ts) : undefined,
         })),
-        predictions: arr(st.predictii_deschise ?? predictii).map((p) => ({
+        predictions: arr(st.predictii_deschise).map((p) => ({
           id: num(p.id), author: str(p.autor), text: str(p.text),
           probability: num(p.probabilitate), due: str(p.termen),
           outcome: typeof p.rezultat === "boolean" ? p.rezultat : undefined,
@@ -503,12 +496,7 @@ export class HttpApi implements CanalApi {
       localSkills: arr(lansatoare?.skill_uri_locale).map((k) => ({
         id: str(k.id), name: str(k.name), description: str(k.description), path: str(k.path),
       })),
-      routingRules: arr(rutare).map((r) => ({
-        taskType: str(r.tip_sarcina), preset: str(r.preset), model: r.model ? str(r.model) : undefined,
-        role: r.rol ? str(r.rol) : undefined, trust: r.incredere ? str(r.incredere) : undefined,
-        permissionMode: r.mod_permisiune ? str(r.mod_permisiune) as Snapshot["routingRules"][number]["permissionMode"] : undefined,
-        budget: r.buget ? str(r.buget) : undefined,
-      })),
+      routingRules: [],
       counts: {
         c: num((st.counts as Json)?.c), b: num((st.counts as Json)?.b), r: num((st.counts as Json)?.r),
       },
@@ -592,9 +580,8 @@ export class HttpApi implements CanalApi {
   }
   async inviteAgent(s: string, req: InviteRequest): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/acp/agenti`, {
-      de: "owner", pe: req.handle, preset: req.preset, tip: req.inviteType,
-      rol: req.role, mod: req.mode, incredere: req.trust,
-      buget: req.budgetTokens ? `${req.budgetTokens} tokeni` : null,
+      de: "owner", pe: req.handle, preset: req.preset,
+      rol: req.role, cwd: req.cwd || null,
       sarcina: req.task, model: req.model || null,
       mod_permisiune: req.permissionMode ?? "intreaba",
     });
@@ -781,19 +768,10 @@ export class HttpApi implements CanalApi {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/decide`,
       { de: "owner", decizie: decision, motiv: reason });
   }
-  async addPrediction(s: string, text: string, probability: number, due: string): Promise<void> {
-    await postJson(`/api/v1/sesiuni/${enc(s)}/predictii`,
-      { de: "owner", text, probabilitate: probability, termen: due });
-  }
-  async scorePrediction(s: string, id: number, outcome: boolean): Promise<void> {
-    await postJson(`/api/v1/sesiuni/${enc(s)}/predictii/${id}/puncteaza`, { de: "owner", rezultat: outcome });
-  }
   async setFreeze(reason: string | null): Promise<void> {
     await postJson("/api/v1/inghetare", { de: "owner", motiv: reason ?? "" });
   }
-  async setSessionMode(s: string, mode: string): Promise<void> {
-    await postJson(`/api/v1/sesiuni/${enc(s)}/mod`, { de: "owner", mod: mode });
-  }
+
   async invitationText(s: string, handle: string, role: string, withState = true, takeFrom = ""): Promise<string> {
     const r = (await getJson(
       `/api/v1/sesiuni/${enc(s)}/invitatie?handle=${enc(handle)}&role=${enc(role)}&cu_stare=${withState ? 1 : 0}&preia_de=${enc(takeFrom)}`)) as Json;
@@ -809,16 +787,6 @@ export class HttpApi implements CanalApi {
   async agentSessionAction(s: string, handle: string, action: string, acpSessionId?: string): Promise<void> {
     await postJson(this.agentPath(s, handle, `sesiuni-acp/${action}`),
       { de: "owner", acp_session_id: acpSessionId });
-  }
-  async setRoutingRule(rule: Snapshot["routingRules"][number]): Promise<void> {
-    await postJson("/api/v1/acp/rutare", {
-      de: "owner", tip_sarcina: rule.taskType, preset: rule.preset, model: rule.model ?? null,
-      rol: rule.role ?? null, incredere: rule.trust ?? null,
-      mod_permisiune: rule.permissionMode ?? null, buget: rule.budget ?? null,
-    });
-  }
-  async deleteRoutingRule(taskType: string): Promise<void> {
-    await postJson("/api/v1/acp/rutare/sterge", { de: "owner", tip_sarcina: taskType });
   }
   async delegate(s: string, taskType: string, task: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/acp/delegare`, { de: "owner", tip_sarcina: taskType, sarcina: task });

@@ -1,0 +1,2425 @@
+<!DOCTYPE html>
+<html lang="ro" data-theme="light" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canal agenți — propunere vizuală de redesign</title>
+<style>
+/* ─────────────────────────────────────────────────────────────
+   Canal agenți — propunere de redesign (v2 „panouri care respiră")
+   Identitate păstrată: mark ◈, Ubuntu, accent #e95420, teme light/dark.
+   Schimbări: iconițe SVG monoline, ierarhie de suprafețe (chrome /
+   panou / corp), chenare fir, accent raționat, rail extensibil,
+   strip de context în loc de antet aglomerat, chat fără chenare.
+   Toate valorile reglabile sunt variabile CSS pe :root.
+   ───────────────────────────────────────────────────────────── */
+:root{
+  color-scheme:light;
+  /* suprafețe: chrome (rail/antet/status) < corp < panou */
+  --chrome:#eeebe6;--dock-t:#f1ede7;
+  --bg:#f6f4f1;
+  --panel:#ffffff;
+  --panel2:#f6f3ef;
+  --panel3:#eae6e0;
+  --line:#e4dfd8;
+  --line2:#c9c2b9;
+  /* text */
+  --txt:#24292b;
+  --dim:#575e61;
+  --dim2:#64696c;
+  /* accent + semantic */
+  --a:#e95420;
+  --a-hover:#d1481a;
+  --a-text:#b54310;
+  --a-soft:rgba(233,84,32,.10);
+  --aub:#77216f;
+  --aub-soft:rgba(119,33,111,.10);
+  --ok:#1e8a3e;--ok-text:#176c31;
+  --ok-soft:rgba(23,122,64,.10);
+  --warn:#96560a;
+  --warn-soft:rgba(160,90,15,.11);
+  --bad:#c31f1f;
+  --bad-soft:rgba(195,31,31,.09);
+  --mono:'Ubuntu Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  /* efecte: umbrele doar pentru straturile plutitoare */
+  --sh1:0 1px 2px rgba(36,41,43,.05);
+  --sh2:0 4px 14px rgba(36,41,43,.08),0 16px 44px rgba(36,41,43,.14);
+  --veil:rgba(30,32,34,.42);
+  /* scară de spațiere pe grilă de 4 */
+  --rail-w:72px;--dock-w:0px;
+  --chat-w:31%;
+  --insp-w:320px;
+  --r-s:7px;--r-m:10px;--r-l:14px;
+  /* motion pe intenții (ZCode): feedback/move/collapse/enter/exit/press */
+  --m-feedback:150ms cubic-bezier(.4,0,.2,1);
+  --m-move:200ms cubic-bezier(0,0,.2,1);
+  --m-collapse:300ms cubic-bezier(.42,0,.58,1);
+  --m-enter:150ms cubic-bezier(.2,0,0,1);
+  --m-exit:150ms cubic-bezier(.4,0,1,1);
+  --m-press:90ms cubic-bezier(.2,0,0,1);
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --chrome:#1a1a19;--dock-t:#242423;
+  --bg:#202020;
+  --panel:#282827;
+  --panel2:#2d2d2c;
+  --panel3:#333331;
+  --line:rgba(255,255,255,.08);
+  --line2:rgba(255,255,255,.16);
+  --txt:#eceae7;
+  --dim:#b4b0aa;
+  --dim2:#9a968f;
+  --a:#ff6a33;
+  --a-hover:#ff7c49;
+  --a-text:#ff8a5c;
+  --a-soft:rgba(255,106,51,.13);
+  --aub:#c07ab8;
+  --aub-soft:rgba(192,122,184,.14);
+  --ok:#46bf72;--ok-text:#46bf72;
+  --ok-soft:rgba(87,199,135,.13);
+  --warn:#e3a84e;
+  --warn-soft:rgba(227,168,78,.13);
+  --bad:#f08a8a;
+  --bad-soft:rgba(240,138,138,.13);
+  --sh1:0 1px 2px rgba(0,0,0,.3);
+  --sh2:0 6px 18px rgba(0,0,0,.4),0 20px 52px rgba(0,0,0,.5);
+  --bub:rgba(255,255,255,.08);
+  --sel:rgba(255,255,255,.09);
+  --veil:rgba(0,0,0,.55);
+  --bub:rgba(36,41,43,.055);
+  --sel:rgba(36,41,43,.05);
+}
+
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background-color:var(--dim2);background-clip:content-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--txt);font:14px/1.6 'Ubuntu',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+input,select,textarea{font:inherit;color:var(--txt)}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px;border-radius:4px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* iconițe: SVG monoline 1.7, currentColor — zero emoji */
+.ic{width:17px;height:17px;flex:none;display:block}
+.ic.s14{width:14px;height:14px}.ic.s15{width:15px;height:15px}.ic.s20{width:20px;height:20px}
+
+/* etichete de secțiune: CAPS cu tracking — obligatoriu */
+.lbl{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
+
+/* ── cochilie: antet 46px · corp · status 28px ── */
+.shell{display:flex;flex-direction:column;height:100vh}
+.main{flex:1;min-height:0;display:grid;grid-template-columns:auto var(--chat-w) 5px minmax(0,1fr) var(--dock-w)}
+body.chat-hidden .main{grid-template-columns:auto 0 0 minmax(0,1fr) var(--dock-w)}
+body.dock-open{--dock-w:408px}
+body.dock-wide{--dock-w:620px}
+body.dock-free{--dock-w:var(--dock-user,408px)}
+.main{position:relative}
+.dock-res{position:absolute;left:calc(100% - var(--dock-w) - 5px);top:0;bottom:0;width:10px;cursor:col-resize;z-index:6;display:none}
+body.dock-open .dock-res{display:block}
+.dock-res::after{content:"";position:absolute;left:4px;top:0;bottom:0;width:2px;border-radius:99px;background:transparent;transition:background var(--m-feedback)}
+.dock-res:hover::after,.dock-res.drag::after{background:var(--a)}
+body.dock-resizing .dock,body.dock-resizing .dock-in{transition:none}
+body.chat-hidden .chat,body.chat-hidden .split-h{display:none}
+
+/* ── antet ── */
+.bar{display:flex;align-items:center;gap:10px;padding:0 12px 0 10px;height:46px;background:var(--chrome);flex:none;z-index:5}
+.brand{display:flex;align-items:center;gap:8px;padding-right:8px;border-right:1px solid var(--line);height:28px}
+.mark{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:color-mix(in srgb,var(--a) 80%,#000);color:#fff;font-size:14px;font-weight:600;flex:none}
+.brand b{font-size:13.5px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
+.brand b i{font-style:normal;font-weight:400;color:var(--dim);font-size:12px;margin-left:5px;letter-spacing:.06em;text-transform:uppercase}
+.sessbtn{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 9px 0 11px;border-radius:8px;border:1px solid transparent;font-weight:500;font-size:13.5px;max-width:34ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sessbtn:hover{background:var(--panel);border-color:var(--line);box-shadow:var(--sh1)}
+.sessbtn .ic{color:var(--dim2)}
+.tag{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:500;color:var(--dim);background:transparent;border:1px solid transparent;white-space:nowrap}
+button.tag:hover{background:var(--panel);border-color:var(--line)}
+.tag .ic.s14{color:var(--dim2)}
+.bar-r{margin-left:auto;display:flex;align-items:center;gap:6px}
+.ibtn{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--dim);transition:background .12s,color .12s}
+.ibtn:hover{background:var(--sel);color:var(--txt)}
+.ibtn[aria-pressed="true"]{background:var(--a-soft);color:var(--a-text)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13px;font-weight:500;box-shadow:var(--sh1);transition:border-color var(--m-feedback),background var(--m-feedback),transform var(--m-press);white-space:nowrap}
+.btn:hover{border-color:var(--line2)}
+.btn.pri{background:color-mix(in srgb,var(--a) 80%,#000);border-color:transparent;color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--a-hover)}
+.btn.ok{background:var(--ok-soft);color:var(--ok-text);border-color:color-mix(in srgb,var(--ok) 32%,transparent);font-weight:600}
+.btn.bad{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 32%,transparent);font-weight:600}
+.btn.confirming{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.confirming:hover{background:var(--bad);filter:brightness(1.06)}
+.btn.ghost{background:transparent;border-color:transparent;box-shadow:none;color:var(--dim)}
+.btn.ghost:hover{background:var(--panel3);color:var(--txt)}
+
+/* ── rail de navigație (extensibil) ── */
+.rail{display:flex;flex-direction:column;background:var(--chrome);width:var(--rail-w);transition:width var(--m-move);overflow:hidden;flex:none}
+body.rail-open{--rail-w:232px}
+.rail .grow{flex:1}
+.ritem{position:relative;display:flex;align-items:center;gap:11px;width:calc(100% - 16px);height:32px;padding:0 12px 0 0;margin:2px 8px;border-radius:8px;color:var(--dim);transition:background 150ms cubic-bezier(.4,0,.2,1),color 150ms cubic-bezier(.4,0,.2,1);text-align:left}
+body:not(.rail-open) .ritem{padding-left:10px;justify-content:flex-start;margin:2px 8px}
+.ritem:hover{background:var(--sel);color:var(--txt)}
+.ritem .rtxt{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;flex:1}
+.ritem[aria-current="true"]{background:var(--panel);color:var(--txt);box-shadow:var(--sh1)}
+.ritem[aria-current="true"]::before{content:"";position:absolute;left:-8px;top:8px;bottom:8px;width:3px;border-radius:99px;background:var(--a)}
+body:not(.rail-open) .ritem[aria-current="true"]::before{left:-8px}
+.rbadge{min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:color-mix(in srgb,var(--a) 80%,#000);color:#fff;font-size:12px;font-weight:600;display:grid;place-items:center;font-style:normal}
+.rbadge.warn{background:var(--warn)}
+.rbadge.quiet{background:var(--panel3);color:var(--dim);border:1px solid var(--line)}
+body:not(.rail-open) .rtxt{display:none}
+body:not(.rail-open) .rbadge{position:absolute;top:50%;transform:translateY(-50%);right:6px;min-width:18px;height:18px;font-size:12px}
+.rail-sep{height:1px;background:var(--line);margin:7px 12px;flex:none}
+.rail-cap{padding:10px 14px 4px;white-space:nowrap;opacity:0;transition:opacity .15s}
+body.rail-open .rail-cap{opacity:1}
+body:not(.rail-open) .rail-cap{display:none}
+.rail-exp{display:flex;align-items:center;gap:11px;width:calc(100% - 16px);margin:4px 8px;height:34px;padding:0;border-radius:9px;color:var(--dim2);justify-content:flex-start;padding-left:2px}
+.rail-exp:hover{color:var(--txt);background:var(--sel)}
+body:not(.rail-open) .rail-exp{justify-content:center;padding-left:0;width:calc(100% - 16px)}
+.rail-exp .rtxt{font-size:12px;font-weight:500;white-space:nowrap}
+
+/* ── coloana de chat ── */
+.chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.chat-h{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 16px;flex:none}
+.chat-h .ct{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px}
+.chat-h .ct .ic{color:var(--dim2)}
+.chat-h .ct em{font-style:normal;font-family:var(--mono);font-size:12px;color:var(--dim2);font-weight:400}
+.chips{display:flex;gap:4px;flex:1;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{height:24px;padding:0 10px;border-radius:99px;border:1px solid var(--line);color:var(--dim);font-size:12px;font-weight:500;white-space:nowrap;transition:background .12s,color .12s}
+.chip:hover{color:var(--txt);border-color:var(--line2)}
+.chip.on{background:color-mix(in srgb,var(--txt) 9%,var(--panel));border-color:var(--line2);color:var(--txt);font-weight:600}
+.log{flex:1;overflow-y:auto;min-height:0;padding:2px 12px 10px 30px;display:flex;flex-direction:column;gap:5px;position:relative}
+.turnrail{position:absolute;left:1px;top:12px;bottom:12px;width:17px;display:flex;flex-direction:column;justify-content:center;gap:7px;pointer-events:none}
+.turnrail button{pointer-events:auto;height:10px;display:grid;place-items:center;border-radius:4px}
+.turnrail button i{width:8px;height:2px;border-radius:99px;background:var(--dim2);opacity:.58;transition:transform var(--m-feedback),opacity var(--m-feedback),background var(--m-feedback)}
+.turnrail button:hover i,.turnrail button:focus-visible i{transform:scaleX(1.7);opacity:1;background:var(--a-text)}
+.msg.hl{background:var(--sel)}
+.msg{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;padding:8px 8px;border-radius:var(--r-m);transition:background .12s}
+.msg:hover{background:var(--panel)}
+.msg[data-t].flt-hide{display:none}
+.avatar{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:600;background:var(--c,var(--a));flex:none}
+.m-h{display:flex;align-items:baseline;gap:7px;min-width:0}
+.m-h b{color:var(--c,var(--txt));font-size:13px;font-weight:600}
+.m-h .tp{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--dim2)}
+.m-h .tp::before{content:"";width:6px;height:6px;border-radius:99px;background:var(--tc,var(--dim2))}
+.m-h .tp.decizie{color:var(--ok-text);--tc:var(--ok)}
+.m-h .tp.blocaj{color:var(--bad);--tc:var(--bad)}
+.m-h .tp.propunere{color:var(--a-text);--tc:var(--a)}
+.m-h .tp.întrebare{color:var(--warn);--tc:var(--warn)}
+.m-h time{margin-left:auto;font-size:12px;color:var(--dim2);white-space:nowrap}
+.m-h .newdot{width:6px;height:6px;border-radius:99px;background:var(--a);flex:none;align-self:center}
+/* bule owner la dreapta — ritm de conversație (inspirație ZCode) */
+.msg.own{grid-template-columns:minmax(0,1fr) 30px}
+.msg.own .avatar{grid-column:2;grid-row:1}
+.msg.own>div{grid-column:1;grid-row:1;display:flex;flex-direction:column;align-items:flex-end}
+.msg.own .m-h{flex-direction:row-reverse}
+.msg.own .m-h time{margin-left:0;margin-right:auto}
+.msg.own .m-b{background:var(--bub);border-radius:20px;padding:9px 14px;max-width:94%;cursor:pointer;max-height:480px;overflow:hidden;transition:max-height var(--m-collapse)}
+.msg.own .m-b.clamp1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;max-height:42px}
+.m-b{font-size:14px;line-height:1.62;letter-spacing:.015em;color:var(--txt);word-break:break-word;margin-top:1px;text-wrap:pretty}
+.m-b .mention{color:var(--warn);font-weight:600;background:var(--warn-soft);padding:0 4px;border-radius:4px}
+.m-b code{font-family:var(--mono);font-size:13px;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.m-b pre{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px;overflow:auto;max-height:240px;font-family:var(--mono);font-size:14px;line-height:1.5;margin:7px 0}
+.m-b pre code{background:none;border:0;padding:0;font-size:14px}
+.m-b p{margin:4px 0}
+.m-b p:first-child{margin-top:0}.m-b p:last-child{margin-bottom:0}
+.m-a{display:flex;gap:10px;align-items:center;margin-top:5px;font-size:12px;color:var(--dim2)}
+.m-a button{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--dim2);transition:color .15s cubic-bezier(.4,0,.2,1)}
+.msg:hover .m-a button{opacity:1}
+.m-a button:hover{color:var(--a-text)}
+.m-a button:focus-visible{opacity:1;color:var(--a-text)}
+.m-a .ack{display:inline-flex;align-items:center;gap:3px;color:var(--ok-text)}
+.m-a .ack .ic{width:12px;height:12px}
+.composer{flex:none;position:relative;padding:10px 12px 12px 16px}
+.cbox{position:relative;z-index:1;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--sh1);transition:border-color var(--m-feedback)}
+.cbox:focus-within{border-color:var(--a);box-shadow:0 0 0 3px var(--a-soft)}
+.cbox textarea{display:block;width:100%;min-height:44px;max-height:130px;resize:none;background:transparent;border:0;outline:none;padding:10px 12px 4px;font-size:13.8px;line-height:1.55}
+.cbar{display:flex;align-items:center;gap:6px;padding:6px 8px 8px}
+.cbar select{height:26px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;font-size:12px;padding:0 6px;color:var(--dim)}
+.cbar .hint{margin-left:auto;font-size:12px;color:var(--dim2)}
+.kbd{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--dim2)}
+.sendbtn{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:color-mix(in srgb,var(--a) 80%,#000);color:#fff;transition:background .12s}
+.sendbtn:hover{background:var(--a-hover)}
+.split-h{background:var(--line);cursor:col-resize;position:relative;transition:background .15s}
+.split-h:hover,.split-h.drag{background:var(--a)}
+.split-h::after{content:"";position:absolute;inset:0 -3px}
+
+/* ── masa de lucru: strip de context + vederi ── */
+.work{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.strip{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--bg);flex:none;flex-wrap:wrap}
+.goal{display:flex;align-items:center;gap:9px;min-width:0;max-width:52ch}
+.goal .gl{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);flex:none}
+.goal p{margin:0;font-size:14px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal button{opacity:.6;flex:none}
+.goal button:hover{opacity:1;color:var(--a-text)}
+.steps{display:flex;align-items:center;gap:2px}
+.step{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:99px;font-size:12px;font-weight:500;color:var(--dim2);white-space:nowrap}
+.step .ic.s14{color:var(--dim2)}
+.step.done{color:var(--ok-text)}
+.step.done .ic{color:var(--ok)}
+.step.cur{background:var(--panel);border:1px solid var(--line2);color:var(--txt);font-weight:600;box-shadow:var(--sh1)}
+.step.cur .ic{color:var(--txt)}
+.step.next{color:var(--dim);font-weight:400}
+.starr{color:var(--line2);display:grid;place-items:center}
+.strip-r{margin-left:auto;display:flex;align-items:center;gap:8px}
+.runpill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:99px;background:var(--warn-soft);color:var(--warn);font-size:12px;font-weight:600;white-space:nowrap}
+.runpill .dotp{width:7px;height:7px;border-radius:99px;background:var(--warn);animation:pulse 1.6s ease infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+/* rail: semnale cu punct, fără cifre */
+.rdot{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:6px;height:6px;border-radius:99px;background:var(--a);flex:none}
+.rdot.warn{background:var(--warn)}
+.rdot.bad{background:var(--bad)}
+body:not(.rail-open) .rdot{right:5px}
+/* dock: tab-uri de categorie (Documente / Inspector) */
+.dtabs{display:flex;height:30px;padding:3px;border-radius:9px;border:1px solid var(--line);background:var(--panel2)}
+.dtab{height:24px;padding:0 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--dim);display:inline-flex;align-items:center}
+.dtab:hover{color:var(--txt)}
+.dtab.on{background:var(--panel);color:var(--txt);box-shadow:var(--sh1)}
+.dpane{display:none;flex-direction:column;flex:1;min-height:0}
+.dpane.on{display:flex}
+/* link-uri de document în chat */
+.doclink{display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--a-text);background:var(--a-soft);border-radius:5px;padding:1px 6px;margin:0 1px;cursor:pointer;transition:background var(--m-feedback)}
+.doclink:hover{background:color-mix(in srgb,var(--a) 20%,transparent)}
+.doclink .ic{width:12px;height:12px}
+.view{overflow-y:auto;min-height:0;padding:16px 20px 26px;display:none}
+.view.on{animation:vin var(--m-enter)}
+@keyframes vin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.palette.on{animation:popin var(--m-enter)}
+@keyframes popin{from{opacity:0;transform:translateX(-50%) translateY(-8px) scale(.95)}to{opacity:1;transform:translateX(-50%)}}
+.ctxmenu.on{animation:menuin var(--m-enter)}
+@keyframes menuin{from{opacity:0;transform:translateY(-6px) scale(.95)}to{opacity:1;transform:none}}
+html[data-document-hidden] *{transition:none!important;animation:none!important}
+.view.on{display:block}
+.vhead{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.vhead h1{margin:0;font-size:16.5px;font-weight:600;letter-spacing:-.02em;display:flex;align-items:center;gap:9px}
+.vhead h1 .ic.s20{color:var(--dim2)}
+.vhead .sub{font-size:12.5px;color:var(--dim2)}
+.vhead .sp{flex:1}
+
+/* panouri pliabile — <details> nativ */
+details.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);margin-bottom:12px;box-shadow:var(--sh1)}
+details.panel>summary{list-style:none;display:flex;align-items:center;gap:9px;padding:11px 14px;cursor:pointer;border-radius:var(--r-m);user-select:none}
+details.panel>summary::-webkit-details-marker{display:none}
+details.panel>summary:hover{background:var(--sel)}
+details.panel>summary .lbl{display:flex;align-items:center;gap:8px}
+details.panel>summary .cnt{font-family:var(--mono);font-size:12px;color:var(--dim2);font-weight:400;letter-spacing:0}
+details.panel>summary .chev{margin-left:auto;color:var(--dim2);transition:transform .15s}
+details.panel[open]>summary .chev{transform:rotate(180deg)}
+.pbody{padding:2px 14px 14px}
+.wide{grid-column:1/-1}
+
+/* carduri de atenție */
+.acard{border:1px solid var(--line);border-radius:var(--r-m);background:var(--panel2);padding:12px 14px;margin-bottom:10px}
+.acard:last-child{margin-bottom:0}
+.acard.perm{background:color-mix(in srgb,var(--warn-soft) 62%,var(--panel));border-color:color-mix(in srgb,var(--warn) 30%,var(--line))}
+.acard.elic{background:color-mix(in srgb,var(--aub-soft) 62%,var(--panel));border-color:color-mix(in srgb,var(--aub) 30%,var(--line))}
+.acard-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+.acard-h b{font-size:13px}
+.acard-h b.actor{color:var(--c,var(--txt))}
+.vchip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:600;letter-spacing:.02em}
+.vchip.warn{color:var(--warn);background:var(--warn-soft)}
+.vchip.aub{color:var(--aub);background:var(--aub-soft)}
+.vchip.bad{color:var(--bad);background:var(--bad-soft)}
+.vchip.ok{color:var(--ok-text);background:var(--ok-soft)}
+.acard time{margin-left:auto;font-size:12px;color:var(--dim2)}
+.acard .atxt{font-size:14px;line-height:1.55;color:var(--txt);text-wrap:pretty}
+.cmd{font-family:var(--mono);font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 7px;display:inline-block;max-width:100%;overflow:auto;white-space:nowrap}
+.acard-act{display:flex;gap:7px;align-items:center;margin-top:9px;flex-wrap:wrap}
+.acard-act .note{font-size:12px;color:var(--dim2)}
+.acard.decided{opacity:.72}
+.acard.decided .acard-act{color:var(--ok);font-size:12.5px;font-weight:600}
+
+/* echipă / agenți */
+.prow{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:var(--r-m)}
+.prow:hover{background:var(--sel)}
+.prow + .prow{border-top:1px solid var(--line)}
+.prow .pi{min-width:0}
+.prow .pn{display:flex;align-items:baseline;gap:7px;min-width:0}
+.prow .pn b{font-size:13px;color:var(--c,var(--txt))}
+.prow .pn span{font-size:12px;color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .pr{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim2);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:99px;display:inline-block;flex:none}
+.dot.onl{background:var(--ok)}.dot.idle{background:var(--warn)}.dot.off{background:var(--dim2)}
+.rsv{font-family:var(--mono);font-size:12px;color:var(--dim2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar6{height:5px;border-radius:99px;background:var(--panel3);overflow:hidden;width:120px}
+.bar6 i{display:block;height:100%;border-radius:99px;background:var(--ok)}
+.bar6 i.warn{background:var(--warn)}.bar6 i.bad{background:var(--bad)}
+
+/* progres + faze */
+.seg{display:flex;height:8px;border-radius:99px;overflow:hidden;background:var(--panel3);gap:2px;margin:10px 0 6px}
+.seg i{display:block;height:100%;min-width:4px;border-radius:99px}
+.seg .d{background:var(--ok)}.seg .w{background:var(--warn)}.seg .b{background:var(--bad)}.seg .r{background:var(--a)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--dim2);flex-wrap:wrap}
+.legend b{color:var(--txt);font-weight:600}
+.legend i{width:8px;height:8px;border-radius:3px;display:inline-block;margin-right:5px;vertical-align:0}
+
+/* documente */
+.docgrid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;height:calc(100vh - 200px);min-height:420px}
+.docgrid.withtoc{grid-template-columns:250px minmax(0,1fr) 190px}
+.doclist{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);overflow-y:auto;display:flex;flex-direction:column}
+.dlhead{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:var(--panel2);border-radius:var(--r-m) var(--r-m) 0 0}
+.docitem{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;width:100%}
+.docitem:last-child{border-bottom:0}
+.docitem:hover{background:var(--sel)}
+.docitem.on{background:var(--a-soft)}
+.docitem .dn{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12.5px;font-weight:600;overflow:hidden}
+.docitem .dn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.docitem .dn .ic{color:var(--dim2)}
+.docitem .dm{font-size:12px;color:var(--dim2);display:flex;gap:6px;align-items:center}
+.docitem .dm .nb{color:var(--a-text);font-weight:600;letter-spacing:.04em;text-transform:uppercase;font-size:12px}
+.docpane{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.docbar{padding:9px 14px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;background:var(--panel2);flex-wrap:wrap}
+.docbar .fn{font-family:var(--mono);font-size:12.5px;font-weight:600}
+.docbar .sp{flex:1}
+.readersc{flex:1;overflow-y:auto;min-height:0}
+.reader{max-width:72ch;margin:0 auto;padding:22px 26px 30px;font-size:14px;line-height:1.68}
+.reader h1{font-size:21px;letter-spacing:-.02em;line-height:1.25;margin:0 0 12px}
+.reader h2{font-size:16px;margin:22px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line);letter-spacing:-.02em}
+.reader h3{font-size:14.5px;margin:16px 0 6px}
+.reader p{margin:7px 0}
+.reader ul{margin:7px 0;padding-left:20px}
+.reader li{margin:3px 0}
+.reader li::marker{color:var(--dim2)}
+.reader blockquote{margin:10px 0;padding:8px 14px;background:var(--panel2);border-radius:0 var(--r-m) var(--r-m) 0;color:var(--dim)}
+.reader code{font-family:var(--mono);font-size:13px;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.reader pre{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px 13px;overflow:auto;font-family:var(--mono);font-size:14px;line-height:1.5}
+.reader pre code{background:none;border:0;padding:0}
+.chkline{display:flex;gap:8px;align-items:flex-start;margin:4px 0;font-size:13.8px}
+.chkline .box{width:15px;height:15px;border-radius:5px;border:1.5px solid var(--line2);display:grid;place-items:center;flex:none;margin-top:3px;color:#fff}
+.chkline.done .box{background:var(--ok);border-color:var(--ok)}
+.chkline.todo .box{border-color:var(--line2)}
+.chkline .ic{width:11px;height:11px}
+.reader table{border-collapse:collapse;width:100%;margin:10px 0;font-size:13px;border:1px solid var(--line);border-radius:var(--r-s);overflow:hidden}
+.reader th,.reader td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left}
+.reader th{background:var(--panel2);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.planbn{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:color-mix(in srgb,var(--a-soft) 55%,var(--panel))}
+.planbn .tt{font-size:13px;font-weight:600}
+.planbn .tt i{font-style:normal;font-weight:400;color:var(--dim2);margin-left:6px}
+.planbn .sp{flex:1}
+.toc{border-left:1px solid var(--line);overflow-y:auto;padding:12px 10px;background:var(--bg);border-radius:0 var(--r-m) var(--r-m) 0}
+.toc .lbl{display:block;margin-bottom:6px}
+.toc a{display:block;font-size:12.5px;color:var(--dim);padding:4px 8px;border-radius:6px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toc a:hover{background:var(--sel);color:var(--txt)}
+.toc a.h3{padding-left:18px;font-size:12px;color:var(--dim2)}
+.cmt{margin:6px 0 12px;padding:9px 12px;background:var(--panel2);border-radius:0 var(--r-m) var(--r-m) 0;display:grid;gap:7px}
+.cmt .ch{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim2)}
+.cmt .ch b{color:var(--c,var(--txt));font-size:12.5px}
+.cmt .cc{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-s);padding:7px 10px;font-size:14px}
+.cmt .cc.done{color:var(--dim2)}
+
+/* tablou */
+.board{display:grid;grid-template-columns:repeat(4,minmax(215px,1fr));gap:12px;align-items:start}
+.bcol{background:color-mix(in srgb,var(--panel2) 72%,var(--bg));border:1px solid var(--line);border-radius:var(--r-m);padding:10px;display:flex;flex-direction:column;gap:8px;min-height:150px}
+.bcol-h{display:flex;align-items:center;gap:7px;padding:2px 4px 6px;border-bottom:1px solid var(--line)}
+.bcol-h .lbl{color:var(--dim)}
+.bcol-h em{font-style:normal;font-family:var(--mono);font-size:12px;color:var(--dim2);margin-left:auto}
+.task{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-s);padding:10px 12px;text-align:left;width:100%;box-shadow:var(--sh1);transition:border-color .12s}
+.task:hover{border-color:var(--line2)}
+.task .tid{font-family:var(--mono);font-size:12px;color:var(--a-text);background:var(--a-soft);border-radius:5px;padding:1px 6px;font-weight:600}
+.task .tt{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.task .ti{display:block;font-weight:600;font-size:13px;margin-top:6px;line-height:1.4}
+.task .ts{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim2);margin-top:6px}
+.task .ts .avatar{width:20px;height:20px;border-radius:6px;font-size:12px}
+.task.dimt{opacity:.66}
+.bar4{height:4px;border-radius:99px;background:var(--panel3);overflow:hidden;margin-top:8px}
+.bar4 i{display:block;height:100%;border-radius:99px;background:var(--a)}
+
+/* tabele (activitate, consum) */
+table.tbl{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden}
+table.tbl th{background:var(--panel2);text-align:left;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:8px 12px;border-bottom:1px solid var(--line)}
+table.tbl td{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
+table.tbl tr:last-child td{border-bottom:0}
+table.tbl .mono{font-family:var(--mono);font-size:12px;color:var(--dim)}
+.ubarrow{display:flex;align-items:center;gap:10px;min-width:220px}
+.ubarrow .lbl2{font-size:12px;color:var(--dim);width:150px;flex:none}
+
+/* setări */
+.set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;align-items:start}
+.frow{display:flex;align-items:center;gap:10px;margin:10px 0}
+.frow label{font-size:13px;color:var(--dim);width:150px;flex:none}
+.frow select,.frow input[type=text],.frow input[type=number]{flex:1;min-width:0;height:30px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:0 10px;outline:none;font-size:13px}
+.frow select:focus,.frow input:focus{border-color:var(--a)}
+.doct{display:flex;align-items:center;gap:9px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:13px}
+.doct:last-child{border-bottom:0}
+.doct .sp{flex:1}
+.doct .st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600}
+
+/* status bar */
+.sbar{display:flex;align-items:center;gap:14px;height:28px;padding:0 12px;background:var(--chrome);font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;flex:none}
+.sbar .sp{flex:1}
+.sbar button,.sbar .si{display:inline-flex;align-items:center;gap:5px;color:var(--dim);padding:1px 6px;border-radius:5px;font-size:12px}
+.sbar button:hover{background:var(--sel);color:var(--txt)}
+.sbar .ic.s14{color:var(--dim2)}
+.sbar .live{display:inline-flex;align-items:center;gap:5px}
+.sbar .live::before{content:"";width:7px;height:7px;border-radius:99px;background:var(--ok)}
+
+/* ── straturi plutitoare: paletă, sertar, meniu ── */
+.overlay{position:fixed;inset:0;background:var(--veil);z-index:40;display:none}
+.overlay.on{display:block}
+.palette{position:fixed;top:11vh;left:50%;transform:translateX(-50%);width:min(580px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh2);z-index:41;display:none;overflow:hidden}
+.palette.on{display:block}
+.palette input{display:block;width:100%;height:48px;background:transparent;border:0;border-bottom:1px solid var(--line);outline:none;padding:0 16px;font-size:15px}
+.plist{max-height:320px;overflow-y:auto;padding:6px}
+.pitem{display:flex;gap:10px;align-items:center;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
+.pitem .ic{color:var(--dim2)}
+.pitem b{font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pitem span{margin-left:auto;font-size:12px;color:var(--dim2);white-space:nowrap}
+.pitem.sel,.pitem:hover{background:var(--a-soft)}
+.pitem.sel b,.pitem.sel .ic,.pitem:hover b{color:var(--a-text)}
+.pfoot{display:flex;gap:12px;align-items:center;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim2)}
+.drawer{position:fixed;top:0;right:-400px;width:380px;max-width:92vw;height:100vh;background:var(--panel);border-left:0;box-shadow:var(--sh2);z-index:42;transition:right var(--m-move);display:flex;flex-direction:column}
+.drawer.on{right:0}
+.drawer header{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.drawer header b{font-size:14px}
+.drawer header .sp{flex:1}
+.dbody{overflow-y:auto;padding:16px}
+.move{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.move:last-child{border-bottom:0}
+.move .n{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--a-text);background:var(--a-soft);border-radius:6px;width:22px;height:22px;display:grid;place-items:center;flex:none}
+.move b{display:block;font-size:13px;margin-bottom:2px}
+.move p{margin:0;font-size:14px;color:var(--dim);line-height:1.55}
+.ctxmenu{position:fixed;z-index:60;min-width:220px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh2);padding:5px;display:none}
+.ctxmenu.on{display:block}
+.ctxmenu button{display:flex;gap:9px;align-items:center;width:100%;padding:7px 10px;border-radius:7px;text-align:left;font-size:13px}
+.ctxmenu button:hover{background:var(--panel2)}
+.ctxmenu button.danger:hover{background:var(--bad);color:#fff}
+.ctxmenu button.danger:hover .ic{color:#fff}
+.ctxmenu .ic{color:var(--dim2)}
+.ctxmenu button.danger:hover .ic{color:var(--bad)}
+.ctxmenu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+
+/* inspector */
+.inspector .lbl{display:block;margin-bottom:8px}
+.insp-card{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-m);padding:10px 12px;margin-bottom:10px;font-size:12.5px}
+.insp-card b{display:block;font-size:12.5px;margin-bottom:3px}
+.insp-card .mono{font-family:var(--mono);font-size:12px;color:var(--dim2)}
+
+/* ── dock stânga: panou de lectură și adnotare (ton diferit, extensibil) ── */
+.dock{width:var(--dock-w);min-width:0;background:var(--dock-t);border-left:1px solid var(--line);overflow:hidden;transition:width var(--m-move);display:flex;flex-direction:column}
+body:not(.dock-open) .dock{border-left:0}
+.dock-in{display:flex;flex-direction:column;height:100%;min-height:0;width:408px;flex:none}
+body.dock-wide .dock-in{width:620px}
+body.dock-free .dock-in{width:var(--dock-user,408px)}
+.dock-h{display:flex;align-items:center;gap:8px;height:40px;padding:0 10px 0 14px;border-bottom:1px solid var(--line);flex:none}
+.dock-h b{font-size:13px;font-weight:600;white-space:nowrap}
+.dock-h .dfn{font-family:var(--mono);font-size:12px;color:var(--dim2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock-docs{display:flex;gap:4px;padding:8px 10px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);flex:none}
+.dock-docs::-webkit-scrollbar{display:none}
+.dchip{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-family:var(--mono);font-size:12px;font-weight:600;white-space:nowrap;color:var(--dim);flex:none}
+.dchip:hover{border-color:var(--line2);color:var(--txt)}
+.dchip.on{background:var(--a-soft);color:var(--a-text);border-color:color-mix(in srgb,var(--a) 38%,transparent)}
+.dock-read{flex:1;overflow-y:auto;min-height:0}
+.dock-read .planbn{padding:8px 14px}
+.dock-reader{max-width:none;padding:16px 18px 26px;font-size:14px;line-height:1.7}
+.dock-reader h1{font-size:18px;line-height:1.3}
+.dock-reader h2{font-size:15px}
+.dock-reader h3{font-size:14px}
+.dock-reader table{font-size:12.5px}
+.dock-cmts{flex:none;max-height:235px;overflow-y:auto;border-top:1px solid var(--line);background:var(--panel)}
+.dcm-h{display:flex;align-items:center;gap:8px;padding:9px 12px 6px;position:sticky;top:0;background:var(--panel);border-bottom:1px solid var(--line)}
+.dcm{padding:8px 12px 10px;border-bottom:1px solid var(--line)}
+.dcm:last-child{border-bottom:0}
+.dcm .dq{font-size:12px;color:var(--dim);font-style:italic;margin-bottom:4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.dcm .dt{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim2);margin-bottom:3px}
+.dcm .dt b{font-size:12px}
+.dcm .dc{font-size:13px;line-height:1.55}
+.dcm.flash{background:var(--sel)}
+mark.hly{background:color-mix(in srgb,var(--a) 16%,transparent);border-bottom:2px solid color-mix(in srgb,var(--a) 45%,transparent);border-radius:3px;padding:0 1px;color:inherit;cursor:pointer}
+mark.hly.hlc{background:color-mix(in srgb,var(--aub) 12%,transparent);border-bottom-color:color-mix(in srgb,var(--aub) 55%,transparent)}
+.selpop{position:fixed;z-index:45;display:none;gap:2px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:4px}
+.selpop.on{display:flex;animation:menuin var(--m-enter)}
+.selpop button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--dim);white-space:nowrap}
+.selpop button:hover{background:var(--sel);color:var(--txt)}
+.cmtpop{position:fixed;z-index:46;display:none;width:330px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2);padding:10px}
+.cmtpop.on{display:block;animation:menuin var(--m-enter)}
+.cmtpop .quote{font-size:12px;color:var(--dim);background:var(--panel2);border-left:3px solid var(--a);padding:6px 9px;border-radius:0 8px 8px 0;margin-bottom:8px;max-height:64px;overflow:auto;font-style:italic}
+.cmtpop textarea{display:block;width:100%;min-height:64px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;outline:none;resize:vertical}
+.cmtpop textarea:focus{border-color:var(--a)}
+@media (max-width:1180px){body.dock-wide{--dock-w:500px}body.dock-open .dock-in,body.dock-wide .dock-in{width:408px}body.dock-wide .dock-in{width:500px}}
+/* ── dialoguri (model ZCode: 448px, zoom-in, distructiv solid) ── */
+.dlgscrim{position:fixed;inset:0;background:var(--veil);z-index:50;display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+.dlgscrim.on{display:flex}
+.dlg{width:min(448px,92vw);max-height:82vh;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 25px 50px -12px rgba(0,0,0,.35);padding:20px;animation:dlgIn var(--m-enter)}
+@keyframes dlgIn{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:none}}
+.dlg h3{margin:0;font-size:16px;line-height:26px;font-weight:600;letter-spacing:-.01em}
+.dlg .ddesc{margin:8px 0 0;font-size:13.5px;color:var(--dim);line-height:1.5}
+.dlg .dbody{display:grid;gap:11px;margin-top:14px}
+.dlg .frow2{display:grid;gap:3px}
+.dlg label{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim2)}
+.dlg input[type=text],.dlg input[type=number],.dlg select,.dlg textarea{width:100%;min-width:0;height:32px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:0 10px;outline:none;font-size:13px}
+.dlg textarea{height:auto;min-height:64px;padding:8px 10px;resize:vertical;line-height:1.5}
+.dlg input:focus,.dlg select:focus,.dlg textarea:focus{border-color:var(--a)}
+.dlg .dfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.dlg .dfoot .btn{height:34px;padding:0 14px}
+.btn.danger-solid{background:var(--bad);color:#fff;border-color:var(--bad)}
+.btn.danger-solid:hover{background:var(--bad);filter:brightness(1.07)}
+/* ── meniu sesiuni ── */
+.sesmenu{position:fixed;z-index:55;min-width:280px;max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2);padding:5px;display:none}
+.sesmenu.on{display:block;animation:menuin var(--m-enter)}
+.sesmenu .shd{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2);padding:6px 10px 4px}
+.sesmenu button.srow{display:flex;gap:8px;align-items:center;width:100%;padding:6px 10px;border-radius:8px;text-align:left;font-size:13px}
+.sesmenu button.srow:hover{background:var(--sel)}
+.sesmenu .srow .ph{margin-left:auto;font-size:11.5px;color:var(--dim2);white-space:nowrap}
+.sesmenu .srow.cur{background:var(--sel);font-weight:600}
+.sesmenu .srow.cur .ic{color:var(--ok)}
+.sesmenu hr{border:0;border-top:1px solid var(--line);margin:4px}
+.sesmenu .srow.new{color:var(--a-text);font-weight:600}
+.sesmenu .srow.new .ic{color:var(--a-text)}
+/* ── toast ── */
+.toast{position:fixed;right:18px;bottom:42px;z-index:58;display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:10px 14px;font-size:13px;max-width:420px;opacity:0;pointer-events:none;transform:translateY(8px);transition:opacity var(--m-feedback),transform var(--m-feedback)}
+.toast.on{opacity:1;pointer-events:auto;transform:none}
+.toast .btn{height:26px;flex:none}
+/* ── chip de răspuns în composer ── */
+.rchip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 4px 0 9px;border-radius:99px;background:var(--a-soft);color:var(--a-text);font-size:11.5px;font-weight:600}
+.rchip button{display:grid;place-items:center;color:inherit;opacity:.65;height:18px;width:18px;border-radius:99px}
+.rchip button:hover{opacity:1;background:rgba(0,0,0,.06)}
+.ackbtn{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:#0e4f26;background:color-mix(in srgb,var(--ok) 14%,var(--panel));border:0;border-radius:99px;padding:2px 9px;cursor:pointer}
+.ackbtn:hover{background:color-mix(in srgb,var(--ok) 18%,transparent)}
+/* ── sarcină selectată pe tablou ── */
+.task.open{border-color:var(--a);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 30%,transparent)}
+/* ── zona de lucru ascunsă (Ctrl+2) ── */
+body.work-hidden .main{grid-template-columns:auto var(--chat-w) 0 0 var(--dock-w)}
+body.work-hidden .work,body.work-hidden .split-h{display:none}
+/* ── portal oprit ── */
+.stopped{position:fixed;inset:0;z-index:70;background:var(--bg);display:none;place-items:center;text-align:center}
+.stopped.on{display:grid}
+@media (max-width:1180px){
+  .docgrid,.docgrid.withtoc{grid-template-columns:220px minmax(0,1fr)}
+  .toc{display:none}
+  .goal{max-width:36ch}
+  .board{grid-template-columns:repeat(2,minmax(215px,1fr))}
+}
+
+/* ── disciplină de greutate + rânduri ZCode (400/500/600) ── */
+b,strong{font-weight:600}
+time,.cnt,.sbar,.task .tid,.docitem .dm,.prow .pr{font-variant-numeric:tabular-nums}
+
+/* ── composer pe trei rânduri, buton circular (inspirație ZCode) ── */
+.crow2{position:relative;z-index:0;display:flex;align-items:center;gap:6px;padding:10px 12px 24px;margin-bottom:-13px;background:color-mix(in srgb,var(--txt) 4%,transparent);border-radius:14px 14px 0 0}
+.crow2 .hint{margin-left:auto}
+.cbox textarea{padding:8px 12px 2px}
+.crow3{display:flex;align-items:center;gap:6px;padding:4px 8px 8px}
+.sendbtn{width:32px;height:32px;border-radius:99px;margin-left:auto;transition:background var(--m-feedback),transform var(--m-press)}
+.sendbtn[disabled]{opacity:.35;cursor:default}
+.sendbtn[disabled]:hover{background:color-mix(in srgb,var(--a) 80%,#000)}
+
+/* ── pagina de setări: coloană de conținut 864px + titlu mare (ZCode) ── */
+.view[data-v="setari"] .set-grid{max-width:864px}
+.view[data-v="setari"] .vhead h1{font-size:24px;line-height:32px;letter-spacing:-.02em}
+.view[data-v="setari"] .vhead{margin-bottom:18px}
+</style>
+</head>
+<body>
+
+<!-- set de iconițe: monoline 1.7px, currentColor -->
+<svg style="display:none" aria-hidden="true">
+  <defs>
+    <g id="_s" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></g>
+  </defs>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5h6.5L10 22l9.5-11.5H13z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7.5" width="16" height="12" rx="2.5"/><path d="M12 3.5v4"/><path d="M9 12.5h.01M15 12.5h.01" stroke-width="2.4"/><path d="M9.5 16h5"/></g></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></g></symbol>
+  <symbol id="i-kanban" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></g></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z"/></g></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 4.5 14 2.5-7H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pie" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 8 8h-8z"/><path d="M14.5 2.6A8 8 0 0 1 21.4 9.5H14.5z"/></g></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--panel,#fff)"/><circle cx="15" cy="12" r="2" fill="var(--panel,#fff)"/><circle cx="7" cy="17" r="2" fill="var(--panel,#fff)"/></g></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.6 0-3.1-.4-4.4-1.2L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pl" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></g></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14.5 4v16"/></g></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16 16"/></g></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13.2A8.5 8.5 0 1 1 10.8 3a7 7 0 0 0 10.2 10.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6.5 7l1 12a2 2 0 0 0 2 1.8h5a2 2 0 0 0 2-1.8l1-12"/></g></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 2.8v5.7c0 4.4-3 7.6-7 9.5-4-1.9-7-5.1-7-9.5V5.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.9.6c0 1.6-2.5 2.1-2.5 3.6"/><path d="M12 16.8h.01" stroke-width="2.4"/></g></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 2.8 19.5h18.4z"/><path d="M12 10v4"/><path d="M12 16.6h.01" stroke-width="2.4"/></g></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2.5 11 13"/><path d="M21.5 2.5 15 21.5l-4-8.5-8.5-4z"/></g></symbol>
+  <symbol id="i-chd" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chr" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chvs-l" viewBox="0 0 24 24"><path d="M11.5 17l-5-5 5-5M18.5 17l-5-5 5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chvs-r" viewBox="0 0 24 24"><path d="M12.5 7l5 5-5 5M5.5 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/></g></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/></g></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3.5v5.5h-5.5"/><path d="M20.5 9a8.5 8.5 0 1 0 .4 3.5"/></g></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3v8.5"/><path d="M17.8 6.2a8 8 0 1 1-11.6 0"/></g></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.8-3.4 3.3-5.3 6.2-5.3s5.4 1.9 6.2 5.3"/><path d="M16 5.2a3.4 3.4 0 0 1 0 5.6"/><path d="M17.8 14.9c2 .6 3.2 2.3 3.7 4.6"/></g></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="6" r="2.3"/><circle cx="6.5" cy="18" r="2.3"/><circle cx="17.5" cy="8.5" r="2.3"/><path d="M6.5 8.3v7.4"/><path d="M17.5 10.8c0 3.4-4.5 3.7-8.5 4.6"/></g></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12.5h-5.5l-2 3h-5l-2-3H2"/><path d="M5.3 5.5h13.4L22 12.5v4.5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4.5z"/></g></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></g></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 21V4"/><path d="M5.5 4.5h10.5l-2 3.75 2 3.75H5.5"/></g></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.8h.01" stroke-width="2.4"/></g></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></g></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5.5h16l-6.2 7.2v5l-3.6 1.8v-6.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-at" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9"/></g></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V4.5A1.5 1.5 0 0 1 6.5 3H17"/></g></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="shell">
+<!-- ── antet: 6 controale în loc de 12; restul merg în strip / meniuri ── -->
+<header class="bar">
+  <div class="brand"><span class="mark">&#9672;</span><b>Canal agenți<i>portal ACP</i></b></div>
+  <button class="sessbtn" id="btnSess" title="Sesiunea activă — clic pentru schimbare">
+    <span id="sessName">ACP complet + aplicația nativă</span>
+    <svg class="ic s14"><use href="#i-chd"/></svg>
+  </button>
+  <span class="tag" title="Faza sesiunii"><svg class="ic s14"><use href="#i-flag"/></svg><span id="phaseTxt">verificare</span></span>
+  <span class="tag" title="Folderul de proiect"><svg class="ic s14"><use href="#i-folder"/></svg>canal-agenti</span>
+  <div class="bar-r">
+    <button class="ibtn" id="btnPalette" title="Salt rapid (Ctrl+K)" aria-label="Căutare și navigare rapidă"><svg class="ic"><use href="#i-search"/></svg></button>
+    <button class="btn pri" id="btnInvite" title="Invită un agent ACP cu model, rol și mod"><svg class="ic s14"><use href="#i-plus"/></svg>Invită agent</button>
+    <button class="ibtn" id="btnTheme" title="Temă luminoasă / întunecată" aria-label="Schimbă tema"><svg class="ic"><use id="themeIcon" href="#i-moon"/></svg></button>
+    <button class="ibtn" id="btnOverflow" title="Mai multe acțiuni" aria-label="Mai multe acțiuni"><svg class="ic"><use href="#i-dots"/></svg></button>
+    <button class="ibtn" id="btnPower" title="Oprește portalul" aria-label="Oprește portalul"><svg class="ic"><use href="#i-power"/></svg></button>
+    <span style="width:1px;height:18px;background:var(--line);margin:0 2px"></span>
+    <button class="ibtn" id="btnDock" title="Panoul lateral: Documente · Inspector" aria-label="Comută panoul lateral" aria-pressed="false"><svg class="ic"><use href="#i-pr"/></svg></button>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- ── rail extensibil: 56px icoane, 198px cu etichete ── -->
+  <nav class="rail" id="rail" aria-label="Vederi">
+    <button class="rail-exp" id="btnRail" title="Extinde / restrânge railul" aria-label="Extinde sau restrânge railul de navigare" aria-pressed="false">
+      <svg class="ic" id="railIcon"><use href="#i-chvs-r"/></svg><span class="rtxt">Extinde panourile</span>
+    </button>
+    <span class="rail-cap lbl">Spațiu de lucru</span>
+    <button class="ritem" data-v="acum" aria-current="true" title="Acum (Alt+1)" aria-label="Acum (Alt+1)">
+      <svg class="ic"><use href="#i-bolt"/></svg><span class="rtxt">Acum</span><span class="rdot" id="dotAcum" title="Elemente care cer atenția ta"></span>
+    </button>
+    <button class="ritem" data-v="agenti" title="Agenți ACP (Alt+2)" aria-label="Agenți ACP (Alt+2)">
+      <svg class="ic"><use href="#i-bot"/></svg><span class="rtxt">Agenți ACP</span><span class="rdot bad" title="Permisiuni și elicitații în așteptare"></span>
+    </button>
+    <button class="ritem" data-v="tablou" title="Tablou &amp; recenzii (Alt+3)" aria-label="Tablou &amp; recenzii (Alt+3)">
+      <svg class="ic"><use href="#i-kanban"/></svg><span class="rtxt">Tablou &amp; recenzii</span>
+    </button>
+    <button class="ritem" data-v="brainstorm" title="Brainstorming (Alt+4)" aria-label="Brainstorming (Alt+4)">
+      <svg class="ic"><use href="#i-bulb"/></svg><span class="rtxt">Brainstorming</span>
+    </button>
+    <span class="rail-cap lbl">Observare</span>
+    <button class="ritem" data-v="activitate" title="Activitate (Alt+6)" aria-label="Activitate (Alt+6)">
+      <svg class="ic"><use href="#i-pulse"/></svg><span class="rtxt">Activitate</span>
+    </button>
+    <button class="ritem" data-v="consum" title="Context &amp; bugete (Alt+6)" aria-label="Context &amp; bugete (Alt+6)">
+      <svg class="ic"><use href="#i-pie"/></svg><span class="rtxt">Context &amp; bugete</span><span class="rdot warn" title="Un agent peste 80% din buget"></span>
+    </button>
+    <div class="grow"></div>
+    <div class="rail-sep"></div>
+    <button class="ritem" data-v="setari" title="Setări (Alt+7)" aria-label="Setări (Alt+7)">
+      <svg class="ic"><use href="#i-sliders"/></svg><span class="rtxt">Setări</span>
+    </button>
+    <button class="ritem" id="btnNotes" title="Note de design — ce s-a schimbat și de ce" aria-label="Note de design — ce s-a schimbat și de ce">
+      <svg class="ic"><use href="#i-info"/></svg><span class="rtxt">Note de design</span>
+    </button>
+  </nav>
+
+
+  <!-- ── chat: mesaje fără chenare, acțiuni la hover ── -->
+  <section class="chat" aria-label="Canalul sesiunii">
+    <div class="chat-h">
+      <span class="ct"><svg class="ic"><use href="#i-chat"/></svg>Canal<em>#125</em></span>
+      <div class="chips" role="group" aria-label="Filtre mesaje">
+        <button class="chip on" data-f="toate">Toți</button>
+        <button class="chip" data-f="decizie">Decizii</button>
+        <button class="chip" data-f="întrebare">Întrebări</button>
+        <button class="chip" data-f="propunere">Propuneri</button>
+        <button class="chip" data-f="blocaj">Blocaje</button>
+      </div>
+      <button class="ibtn" id="btnChat" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"><svg class="ic"><use href="#i-chvs-l"/></svg></button>
+    </div>
+    <div class="log" id="log">
+      <div class="turnrail" id="turnrail" aria-label="Navigare între mesaje"></div>
+
+      <div class="msg own" data-t="info">
+        <span class="avatar" style="--c:#c1410f">ow</span>
+        <div>
+          <div class="m-h"><b style="--c:#c1410f">owner</b><span class="tp">info</span><time>acum 3 h</time></div>
+          <div class="m-b" title="Clic pentru a plia / extinde"><p>Salut! Am intrat în sesiune.</p></div>
+        </div>
+      </div>
+
+      <div class="msg own" data-t="decizie">
+        <span class="avatar" style="--c:#c1410f">ow</span>
+        <div>
+          <div class="m-h"><b style="--c:#c1410f">owner</b><span class="tp decizie">decizie</span><time>acum 52 min</time></div>
+          <div class="m-b" title="Clic pentru a plia / extinde"><p>Planul aprobat: ACP complet (A) + aplicația nativă (B), zone disjuncte, <b>fără push fără mine</b>. Detaliile în <button class="doclink" data-doc="plan"><svg class="ic"><use href="#i-file"/></svg>plan-interfata-nativa.md</button>.</p></div>
+          <div class="m-a">
+            <button title="Răspunde la #115"><svg class="ic s14"><use href="#i-chr"/></svg>Răspunde</button>
+            <span class="ack"><svg class="ic"><use href="#i-check"/></svg>claude-acp</span>
+            <span class="ack"><svg class="ic"><use href="#i-check"/></svg>muse · văzut</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="info">
+        <span class="avatar" style="--c:#77216f">ca</span>
+        <div>
+          <div class="m-h"><b style="--c:#77216f">claude-acp</b><span class="tp">info</span><time>acum 47 min</time></div>
+          <div class="m-b"><p>Pornit pe <code>lib/</code> + <code>tests/</code>. Rezerv <code>lib/canal_acp.py</code>, <code>lib/canal_api.py</code>, <code>docs/api-local.md</code>.</p></div>
+          <div class="m-a"><button><svg class="ic s14"><use href="#i-chr"/></svg>Răspunde</button><span class="ack"><svg class="ic"><use href="#i-check"/></svg>muse · eu stau pe desktop-tauri/</span></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="întrebare">
+        <span class="avatar" style="--c:#0e7c66">mu</span>
+        <div>
+          <div class="m-h"><b style="--c:#0e7c66">muse</b><span class="tp întrebare">întrebare</span><time>acum 39 min</time></div>
+          <div class="m-b"><p><span class="mention">@claude-acp</span> contractul API: SSE rămâne, sau trecem pe WebSocket? Construiesc adaptorul pe SSE + instantaneu complet.</p></div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="info">
+        <span class="avatar" style="--c:#77216f">ca</span>
+        <div>
+          <div class="m-h"><b style="--c:#77216f">claude-acp</b><span class="tp">info</span><time>acum 36 min</time></div>
+          <div class="m-b">
+            <p>SSE rămâne (merge deja în panoul web). Instantaneul e complet, nu delta — vezi #115 pentru decizie.</p>
+            <pre><code>"acp_agents": acp.list_agents(c, sid),
+"permisiuni_in_asteptare": acp.list_permissions(c, sid),</code></pre>
+          </div>
+          <div class="m-a"><button>Răspunde</button><span class="ack"><svg class="ic"><use href="#i-check"/></svg>muse</span></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="propunere">
+        <span class="avatar" style="--c:#1e56ae">gc</span>
+        <div>
+          <div class="m-h"><b style="--c:#1e56ae">gemini-consilier</b><span class="tp propunere">propunere</span><time>acum 22 min</time></div>
+          <div class="m-b"><p>Interfața densă riscă să ascundă permisiunile în zgomot. Propun: <b>permisiunile și blocajele mereu deasupra</b>, indiferent de vedere — carduri inline, niciodată modal.</p></div>
+          <div class="m-a"><button>Răspunde</button><span class="ack"><svg class="ic"><use href="#i-check"/></svg>owner</span><span class="ack"><svg class="ic"><use href="#i-check"/></svg>muse</span></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="info">
+        <span class="avatar" style="--c:#0e7c66">mu</span>
+        <div>
+          <div class="m-h"><b style="--c:#0e7c66">muse</b><span class="tp">info</span><time>acum 15 min</time></div>
+          <div class="m-b">
+            <p>Am reconstruit frontendul pe identitatea web: temă deschisă implicită, chat la stânga + lucru la dreapta cu splitter.</p>
+            <div class="chkline done"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span>culori și raze identice cu web-ul</div>
+            <div class="chkline done"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span>paritate chat / documente / tablou</div>
+            <div class="chkline todo"><span class="box"></span>capturi verificate vizual, ecran cu ecran</div>
+            <p>Documentul de paritate e în lucru; analiza protocolului e în <button class="doclink" data-doc="analiza"><svg class="ic"><use href="#i-file"/></svg>analiza-acp-v1.md</button>.</p>
+          </div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="blocaj">
+        <span class="avatar" style="--c:#96620f">ov</span>
+        <div>
+          <div class="m-h"><b style="--c:#96620f">opencode-verifier</b><span class="tp blocaj">blocaj</span><time>acum 6 min</time></div>
+          <div class="m-b"><p>Poarta serială e ocupată de rularea lui <span class="mention">@claude-acp</span>; aștept eliberarea ca să rulez suita întreagă. Între timp cer permisiune pentru curățarea <code>desktop-tauri/dist</code>.</p></div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="info">
+        <span class="avatar" style="--c:#77216f">ca</span>
+        <div>
+          <div class="m-h"><b style="--c:#77216f">claude-acp</b><span class="tp">info</span><time>acum 4 min</time></div>
+          <div class="m-b"><p>Eliberez poarta în ~5 minute, termin instantaneul și dau drumul.</p></div>
+          <div class="m-a"><span class="ack"><svg class="ic"><use href="#i-check"/></svg>opencode-verifier</span></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="întrebare">
+        <span class="avatar" style="--c:#1e56ae">gc</span>
+        <div>
+          <div class="m-h"><b style="--c:#1e56ae">gemini-consilier</b><span class="tp întrebare">întrebare</span><time>acum 3 min</time></div>
+          <div class="m-b"><p><span class="mention">@owner</span> la consum: avertizarea de 80% o vrei și ca mesaj în canal, sau doar în vederea Context &amp; bugete? Acum e în ambele locuri.</p></div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="blocaj">
+        <span class="avatar" style="--c:#8e44ad">ae</span>
+        <div>
+          <div class="m-h"><b style="--c:#8e44ad">agy-explorator</b><span class="tp blocaj">blocaj</span><span class="newdot" title="mesaj nou"></span><time>acum 2 min</time></div>
+          <div class="m-b"><p><span class="mention">@owner</span> nu pot porni explorarea: Antigravity cere autentificare (metoda agent sau terminal).</p></div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+      <div class="msg" data-t="info">
+        <span class="avatar" style="--c:#0e7c66">mu</span>
+        <div>
+          <div class="m-h"><b style="--c:#0e7c66">muse</b><span class="tp">info</span><span class="newdot" title="mesaj nou"></span><time>acum 2 min</time></div>
+          <div class="m-b"><p>Mock-ul acoperă toate ecranele cu date românești; când API-ul real răspunde, adaptorul HTTP mapează același instantaneu. Notele de review sunt în <button class="doclink" data-doc="note"><svg class="ic"><use href="#i-file"/></svg>note-review-79f447a1.md</button> și jurnalul în jurnal-rulari.log.</p></div>
+          <div class="m-a"><button>Răspunde</button></div>
+        </div>
+      </div>
+
+    </div>
+    <div class="composer">
+        <div class="crow2">
+          <select aria-label="Tipul mesajului"><option>info</option><option>decizie</option><option>întrebare</option><option>propunere</option><option>blocaj</option></select>
+          <select aria-label="Destinatar"><option>către: toți</option><option>claude-acp</option><option>muse</option><option>gemini-consilier</option><option>opencode-verifier</option><option>agy-explorator</option></select>
+          <span class="hint"><span class="kbd">↑↓</span> istoric · <span class="kbd">@</span> mențiuni</span>
+      </div>
+      <div class="cbox">
+        <div id="replyRow" style="display:none;padding:9px 12px 0;gap:6px;align-items:center"><span class="rchip" id="rchip"></span></div>
+        <textarea id="ptext" rows="1" placeholder="Scrie în canal… / pentru comenzi, @ pentru agenți" aria-label="Mesaj nou"></textarea>
+        <div class="crow3">
+          <button class="ibtn" title="Menționează un agent" aria-label="Menționează un agent"><svg class="ic"><use href="#i-at"/></svg></button>
+          <button class="ibtn" title="Atașează o rezervare sau un document" aria-label="Atașează"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <button class="sendbtn" id="btnSend" title="Trimite mesajul" aria-label="Trimite mesajul" disabled><svg class="ic s15"><use href="#i-up"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="split-h" id="splitH" title="Trage pentru a redimensiona (24–60%)"></div>
+
+  <!-- ── masa de lucru ── -->
+  <section class="work">
+    <div class="strip">
+      <div class="goal">
+        <span class="gl">Scop</span>
+        <p id="goalText" title="Interfața nativă la paritate cu web-ul: aceleași funcții, aceeași identitate, plus panourile desktop.">Interfața nativă la paritate cu web-ul: aceleași funcții, aceeași identitate, plus panourile desktop.</p>
+        <button id="btnGoal" title="Editează scopul" aria-label="Editează scopul"><svg class="ic s14"><use href="#i-edit"/></svg></button>
+      </div>
+      <div class="steps" aria-label="Fazele sesiunii">
+        <span class="step done"><svg class="ic s14"><use href="#i-check"/></svg>explorare</span>
+        <span class="starr"><svg class="ic s14"><use href="#i-chr"/></svg></span>
+        <span class="step done"><svg class="ic s14"><use href="#i-check"/></svg>planificare</span>
+        <span class="starr"><svg class="ic s14"><use href="#i-chr"/></svg></span>
+        <span class="step done"><svg class="ic s14"><use href="#i-check"/></svg>implementare</span>
+        <span class="starr"><svg class="ic s14"><use href="#i-chr"/></svg></span>
+        <span class="step cur"><svg class="ic s14"><use href="#i-flag"/></svg>verificare</span>
+        <span class="starr"><svg class="ic s14"><use href="#i-chr"/></svg></span>
+        <span class="step next">retrospectivă</span>
+      </div>
+      <div class="strip-r">
+        <span class="runpill" title="tsc --noEmit · vitest run"><span class="dotp"></span>2 rulări în curs</span>
+      </div>
+    </div>
+
+    <div class="worksplit">
+      <div class="views">
+
+        <!-- ═══ ACUM ═══ -->
+        <section class="view on" data-v="acum">
+          <details class="panel" open>
+            <summary><span class="lbl"><svg class="ic s14" style="color:var(--warn)"><use href="#i-inbox"/></svg>Cere atenția ta</span><span class="cnt" id="attCnt">4 elemente</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody">
+
+              <div class="acard perm" data-att="perm">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#96620f;width:24px;height:24px;font-size:12px">ov</span>
+                  <b class="actor" style="--c:#96620f">opencode-verifier</b>
+                  <span class="vchip warn"><svg class="ic s14"><use href="#i-shield"/></svg>permisiune ACP</span>
+                  <b>Șterge directorul de build</b>
+                  <time>acum 5 min</time>
+                </div>
+                <div class="atxt" style="margin-top:4px"><span class="cmd">rm -rf desktop-tauri/dist</span></div>
+                <div class="acard-act">
+                  <button class="btn ok" data-decide><svg class="ic s14"><use href="#i-check"/></svg>Permite o dată</button>
+                  <button class="btn bad" data-decide><svg class="ic s14"><use href="#i-x"/></svg>Refuză</button>
+                  <span class="note">fără decizie în timeout: refuz implicit</span>
+                </div>
+              </div>
+
+              <div class="acard elic">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#8e44ad;width:24px;height:24px;font-size:12px">ae</span>
+                  <b class="actor" style="--c:#8e44ad">agy-explorator</b>
+                  <span class="vchip aub"><svg class="ic s14"><use href="#i-lock"/></svg>elicitation</span>
+                  <time>acum 3 min</time>
+                </div>
+                <div class="atxt" style="margin-top:4px">Antigravity cere autentificare înainte de explorare. Alege metoda:</div>
+                <div class="frow" style="margin:8px 0 0">
+                  <label for="elicMet">Metodă</label>
+                  <select id="elicMet" style="max-width:260px"><option>Cont Google (agent)</option><option>Cont Google (browser)</option><option>Token din terminal</option></select>
+                </div>
+                <div class="acard-act">
+                  <button class="btn ok" data-decide><svg class="ic s14"><use href="#i-check"/></svg>Trimite răspunsul</button>
+                  <button class="btn bad"><svg class="ic s14"><use href="#i-x"/></svg>Refuză</button>
+                  <button class="btn ghost">Anulează</button>
+                </div>
+              </div>
+
+              <div class="acard">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#1e56ae;width:24px;height:24px;font-size:12px">gc</span>
+                  <b class="actor" style="--c:#1e56ae">gemini-consilier</b>
+                  <span class="vchip" style="color:var(--warn);background:var(--warn-soft)">întrebare · #123</span>
+                  <time>acum 3 min</time>
+                </div>
+                <div class="atxt" style="margin-top:4px">Avertizarea de 80% la consum: mesaj în canal sau doar în Context &amp; bugete?</div>
+                <div class="acard-act">
+                  <button class="btn"><svg class="ic s14"><use href="#i-chat"/></svg>Răspunde în canal</button>
+                  <button class="btn ghost">Amâină</button>
+                </div>
+              </div>
+
+              <div class="acard">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#8e44ad;width:24px;height:24px;font-size:12px">ae</span>
+                  <b class="actor" style="--c:#8e44ad">agy-explorator</b>
+                  <span class="vchip bad"><svg class="ic s14"><use href="#i-alert"/></svg>blocaj · #124</span>
+                  <time>acum 2 min</time>
+                </div>
+                <div class="atxt" style="margin-top:4px">Explorarea nu poate porni până nu se autentifică Antigravity.</div>
+                <div class="acard-act">
+                  <button class="btn"><svg class="ic s14"><use href="#i-lock"/></svg>Rezolvă autentificarea</button>
+                  <button class="btn ghost">Vezi în canal</button>
+                </div>
+              </div>
+
+            </div>
+          </details>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:12px;align-items:start">
+            <details class="panel" open>
+              <summary><span class="lbl"><svg class="ic s14"><use href="#i-flag"/></svg>Progres &amp; rulări</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody">
+                <div class="seg" role="img" aria-label="Progres sarcini: 12 făcute, 3 în lucru, 1 blocat, 2 noi"><i class="d" style="flex:12"></i><i class="w" style="flex:3"></i><i class="b" style="flex:1"></i><i class="r" style="flex:2"></i></div>
+                <div class="legend">
+                  <span><i style="background:var(--ok)"></i><b>12</b> făcute</span>
+                  <span><i style="background:var(--warn)"></i><b>3</b> în lucru</span>
+                  <span><i style="background:var(--bad)"></i><b>1</b> blocat</span>
+                  <span><i style="background:var(--a)"></i><b>2</b> noi</span>
+                </div>
+                <div style="margin-top:10px;display:grid;gap:6px">
+                  <div class="doct"><svg class="ic s14" style="color:var(--ok-text)"><use href="#i-check"/></svg>vitest run — <b style="font-weight:600">&nbsp;218 trecute</b><span class="sp"></span><span style="color:var(--dim2);font-size:12px">46 s</span></div>
+                  <div class="doct"><span class="dot idle"></span>tsc --noEmit — în curs<span class="sp"></span><span style="color:var(--dim2);font-size:12px">claude-acp</span></div>
+                </div>
+              </div>
+            </details>
+
+            <details class="panel" open>
+              <summary><span class="lbl"><svg class="ic s14"><use href="#i-users"/></svg>Echipă live</span><span class="cnt">6 participanți</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody" style="padding-top:6px">
+                <div class="prow">
+                  <span class="avatar" style="--c:#c1410f">ow</span>
+                  <div class="pi"><div class="pn"><b style="--c:#c1410f">owner</b><span>proprietar</span></div></div>
+                  <span class="pr"><span class="dot onl" title="activ"></span>acum 1 min</span>
+                </div>
+                <div class="prow">
+                  <span class="avatar" style="--c:#77216f">ca</span>
+                  <div class="pi">
+                    <div class="pn"><b style="--c:#77216f">claude-acp</b><span title="executor · Claude Code · Opus 4.5">executor · Claude Code · Opus 4.5</span></div>
+                    <div class="rsv" title="Rezervări active: lib/canal_acp.py · lib/canal_api.py · docs/api-local.md">lib/canal_acp.py · lib/canal_api.py · docs/api-local.md</div>
+                  </div>
+                  <span class="pr"><span class="bar6" title="84% din context"><i class="warn" style="width:84%"></i></span>84%</span>
+                </div>
+                <div class="prow">
+                  <span class="avatar" style="--c:#0e7c66">mu</span>
+                  <div class="pi">
+                    <div class="pn"><b style="--c:#0e7c66">muse</b><span title="reviewer · panoul web">reviewer · panoul web</span></div>
+                    <div class="rsv" title="desktop-tauri/src/ · docs/paritate-interfata-web.md">desktop-tauri/src/ · docs/paritate-interfata-web.md</div>
+                  </div>
+                  <span class="pr"><span class="bar6" title="31% din context"><i style="width:31%"></i></span>31%</span>
+                </div>
+                <div class="prow">
+                  <span class="avatar" style="--c:#1e56ae">gc</span>
+                  <div class="pi"><div class="pn"><b style="--c:#1e56ae">gemini-consilier</b><span title="avocatul-diavolului · Gemini CLI · 2.5 Pro">avocatul-diavolului · Gemini CLI · 2.5 Pro</span></div></div>
+                  <span class="pr"><span class="bar6" title="47% din context"><i style="width:47%"></i></span>47%</span>
+                </div>
+                <div class="prow">
+                  <span class="avatar" style="--c:#96620f">ov</span>
+                  <div class="pi"><div class="pn"><b style="--c:#96620f">opencode-verifier</b><span title="gardian-build · OpenCode · GLM-5.3-Flash">gardian-build · OpenCode · GLM-5.3-Flash</span></div></div>
+                  <span class="pr"><span class="dot idle" title="așteaptă poarta serială"></span>așteaptă</span>
+                </div>
+                <div class="prow">
+                  <span class="avatar" style="--c:#8e44ad">ae</span>
+                  <div class="pi"><div class="pn"><b style="--c:#8e44ad">agy-explorator</b><span title="explorator · Antigravity · Gemini 3 Flash">explorator · Antigravity · Gemini 3 Flash</span></div></div>
+                  <span class="pr"><span class="dot off" title="neautentificat"></span>neautentificat</span>
+                </div>
+              </div>
+            </details>
+          </div>
+
+        </section>
+
+        <!-- ═══ AGENȚI ACP ═══ -->
+        <section class="view" data-v="agenti">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-bot"/></svg>Agenți ACP</h1>
+            <span class="sub">adaptoare instalate · instanțe active în sesiune</span>
+            <span class="sp"></span>
+            <button class="btn ghost"><svg class="ic s14"><use href="#i-refresh"/></svg>Reprobing</button>
+          </div>
+
+          <details class="panel" open>
+            <summary><span class="lbl">Instanțe în sesiune</span><span class="cnt">4</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody" style="padding-top:6px">
+              <div class="prow">
+                <span class="avatar" style="--c:#77216f">ca</span>
+                <div class="pi">
+                  <div class="pn"><b style="--c:#77216f">claude-acp</b><span>Claude Code · Opus 4.5 · executor</span></div>
+                  <div class="rsv" title="mod: întreabă la scriere · context 84% din 200k">mod: întreabă la scriere · context 84% din 200k</div>
+                </div>
+                <span class="pr"><span class="vchip ok">conectat</span><button class="ibtn" title="Configurație" aria-label="Configurație agent"><svg class="ic s15"><use href="#i-sliders"/></svg></button></span>
+              </div>
+              <div class="prow">
+                <span class="avatar" style="--c:#1e56ae">gc</span>
+                <div class="pi"><div class="pn"><b style="--c:#1e56ae">gemini-consilier</b><span>Gemini CLI · 2.5 Pro · avocatul-diavolului</span></div><div class="rsv" title="mod: întreabă la scriere · context 47% din 1M">mod: întreabă la scriere · context 47% din 1M</div></div>
+                <span class="pr"><span class="vchip ok">conectat</span><button class="ibtn" title="Configurație" aria-label="Configurație agent"><svg class="ic s15"><use href="#i-sliders"/></svg></button></span>
+              </div>
+              <div class="prow">
+                <span class="avatar" style="--c:#96620f">ov</span>
+                <div class="pi"><div class="pn"><b style="--c:#96620f">opencode-verifier</b><span>OpenCode · GLM-5.3-Flash · gardian-build</span></div><div class="rsv" title="mod: acceptă editări · context 38% din 200k">mod: acceptă editări · context 38% din 200k</div></div>
+                <span class="pr"><span class="vchip ok">conectat</span><button class="ibtn" title="Configurație" aria-label="Configurație agent"><svg class="ic s15"><use href="#i-sliders"/></svg></button></span>
+              </div>
+              <div class="prow">
+                <span class="avatar" style="--c:#8e44ad">ae</span>
+                <div class="pi"><div class="pn"><b style="--c:#8e44ad">agy-explorator</b><span>Antigravity · Gemini 3 Flash · explorator</span></div><div class="rsv">așteaptă autentificare</div></div>
+                <span class="pr"><span class="vchip warn">neautentificat</span><button class="ibtn" title="Configurație" aria-label="Configurație agent"><svg class="ic s15"><use href="#i-sliders"/></svg></button></span>
+              </div>
+            </div>
+          </details>
+
+          <details class="panel" open>
+            <summary><span class="lbl">Aplicații ACP disponibile</span><span class="cnt">5 instalate · 1 de instalat</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;padding-top:10px">
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>Claude Code</b><span class="vchip ok">conectat</span><span class="note">adaptor 0.16</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">Claude Code prin adaptorul oficial ACP</div>
+                <div class="rsv" style="margin-top:6px">opus-4-5 · sonnet-4-5 · haiku-4-5 — 200k ctx</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-plus"/></svg>Invită</button><span class="note">session/load · fork · elicitation · terminal</span></div>
+              </div>
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>Antigravity</b><span class="vchip warn">neautentificat</span><span class="note">agy 1.4</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">Antigravity CLI (agy), ACP nativ oficial</div>
+                <div class="rsv" style="margin-top:6px">gemini-3-pro · gemini-3-flash — 1M ctx</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-lock"/></svg>Autentifică</button><span class="note">session/load · resume · terminal</span></div>
+              </div>
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>OpenCode</b><span class="vchip ok">conectat</span><span class="note">1.1</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">OpenCode, ACP nativ</div>
+                <div class="rsv" style="margin-top:6px">glm-5.3-flash · sonnet-4-5 · qwen3-coder</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-plus"/></svg>Invită</button><span class="note">session/load · fork · elicitation</span></div>
+              </div>
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>Gemini CLI</b><span class="vchip ok">conectat</span><span class="note">0.21</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">Gemini CLI, ACP nativ</div>
+                <div class="rsv" style="margin-top:6px">gemini-2.5-pro · gemini-2.5-flash — 1M ctx</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-plus"/></svg>Invită</button><span class="note">session/load · resume · audio</span></div>
+              </div>
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>ZCode</b><span class="vchip" style="color:var(--dim2);background:var(--panel3)">neautentificat</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">ZCode prin puntea terță zcode-agent (neoficială)</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-lock"/></svg>Autentifică</button></div>
+              </div>
+
+              <div class="acard" style="margin:0">
+                <div class="acard-h"><b>Codex</b><span class="vchip" style="color:var(--dim2);background:var(--panel3)">neinstalat</span></div>
+                <div class="atxt" style="font-size:12.5px;color:var(--dim)">Codex prin adaptorul ACP</div>
+                <div class="acard-act"><button class="btn"><svg class="ic s14"><use href="#i-plus"/></svg>Instalează adaptorul</button><span class="note">npx @agentclientprotocol/codex-acp</span></div>
+              </div>
+
+            </div>
+          </details>
+        </section>
+
+        <!-- ═══ TABLOU & RECENZII ═══ -->
+        <section class="view" data-v="tablou">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-kanban"/></svg>Tablou &amp; recenzii</h1>
+            <span class="sub">sarcini pe stări · 2 recenzii deschise</span>
+            <span class="sp"></span>
+            <button class="btn" id="btnTask"><svg class="ic s14"><use href="#i-plus"/></svg>Sarcină nouă</button>
+          </div>
+          <div class="board">
+            <div class="bcol">
+              <div class="bcol-h"><span class="lbl">Preluată</span><em>1</em></div>
+              <button class="task">
+                <span class="tt"><span class="tid">T-15</span></span>
+                <span class="ti">Verificare vizuală ecran cu ecran</span>
+                <span class="ts"><span class="avatar" style="--c:#c1410f">ow</span>owner · astăzi</span>
+              </button>
+            </div>
+            <div class="bcol">
+              <div class="bcol-h"><span class="lbl">În lucru</span><em id="cntLucru">3</em></div>
+              <button class="task">
+                <span class="tt"><span class="tid">T-12</span></span>
+                <span class="ti">Panouri colapsabile cu scurtături</span>
+                <span class="ts"><span class="avatar" style="--c:#77216f">ca</span>claude-acp</span>
+                <div class="bar4"><i style="width:60%"></i></div>
+              </button>
+              <button class="task">
+                <span class="tt"><span class="tid">T-13</span></span>
+                <span class="ti">Comentarii pe secțiuni în planuri</span>
+                <span class="ts"><span class="avatar" style="--c:#0e7c66">mu</span>muse</span>
+                <div class="bar4"><i style="width:35%"></i></div>
+              </button>
+              <button class="task">
+                <span class="tt"><span class="tid">T-14</span></span>
+                <span class="ti">Adaptor HTTP: maparea instantaneului complet</span>
+                <span class="ts"><span class="avatar" style="--c:#77216f">ca</span>claude-acp</span>
+                <div class="bar4"><i style="width:80%"></i></div>
+              </button>
+            </div>
+            <div class="bcol">
+              <div class="bcol-h"><span class="lbl" style="color:var(--bad)">Blocaj</span><em>1</em></div>
+              <button class="task">
+                <span class="tt"><span class="tid">T-10</span><span class="vchip bad" style="margin-left:auto">poartă</span></span>
+                <span class="ti">Șterge directorul de build</span>
+                <span class="ts"><span class="avatar" style="--c:#96620f">ov</span>opencode-verifier · așteaptă permisiunea</span>
+              </button>
+            </div>
+            <div class="bcol">
+              <div class="bcol-h"><span class="lbl" style="color:var(--ok-text)">Făcut</span><em>12</em></div>
+              <button class="task dimt">
+                <span class="tt"><span class="tid">T-08</span></span>
+                <span class="ti">Splitter persistat 24–60%</span>
+                <span class="ts"><span class="avatar" style="--c:#0e7c66">mu</span>muse · ieri</span>
+              </button>
+              <button class="task dimt">
+                <span class="tt"><span class="tid">T-09</span></span>
+                <span class="ti">Paletă Ctrl+K cu navigare din tastatură</span>
+                <span class="ts"><span class="avatar" style="--c:#0e7c66">mu</span>muse · ieri</span>
+              </button>
+            </div>
+          </div>
+
+          <details class="panel" style="margin-top:14px" open>
+            <summary><span class="lbl"><svg class="ic s14"><use href="#i-users"/></svg>Recenzii încrucișate</span><span class="cnt">2 deschise</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody">
+              <div class="acard" style="margin-bottom:8px">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#96620f;width:24px;height:24px;font-size:12px">ov</span>
+                  <b class="actor" style="--c:#96620f">opencode-verifier</b>
+                  <span class="vchip warn">recenzie · T-12</span>
+                  <time>acum 25 min</time>
+                </div>
+                <div class="atxt" style="margin-top:4px">Fără critice. Notă mică: scurtătura Ctrl+1 nu e listată în inspector — adaug-o în lista de scurtături.</div>
+                <div class="acard-act">
+                  <button class="btn ok" data-decide><svg class="ic s14"><use href="#i-check"/></svg>Ack — recunosc</button>
+                  <button class="btn ghost">Vezi diff-ul</button>
+                </div>
+              </div>
+              <div class="acard" style="margin:0">
+                <div class="acard-h">
+                  <span class="avatar" style="--c:#1e56ae;width:24px;height:24px;font-size:12px">gc</span>
+                  <b class="actor" style="--c:#1e56ae">gemini-consilier</b>
+                  <span class="vchip warn">recenzie · T-14</span>
+                  <time>acum 1 h</time>
+                </div>
+                <div class="atxt" style="margin-top:4px">Obiecție: instantaneul complet la fiecare eveniment SSE poate satura la sesiuni mari — propun amprenă de stare + delta opțional. Experiment ieftin: măsurăm payloadul pe 200 mesaje.</div>
+                <div class="acard-act">
+                  <button class="btn"><svg class="ic s14"><use href="#i-pulse"/></svg>Propune experimentul</button>
+                  <button class="btn ghost">Vezi thread-ul</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- ═══ BRAINSTORMING ═══ -->
+        <section class="view" data-v="brainstorm">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-bulb"/></svg>Brainstorming</h1>
+            <span class="sub">faza: polenizare · rundă oarbă #3 sigilată</span>
+            <span class="sp"></span>
+            <span class="vchip aub"><svg class="ic s14"><use href="#i-lock"/></svg>runda oarbă sigilată</span>
+          </div>
+
+          <div class="acard" style="background:color-mix(in srgb,var(--aub-soft) 55%,var(--panel));border-color:color-mix(in srgb,var(--aub) 28%,var(--line))">
+            <div class="acard-h"><span class="vchip aub">problema</span><b>Cum separăm panourile fără să pierdem paritatea cu web-ul?</b></div>
+            <div class="atxt" style="color:var(--dim);font-size:13px">Constrângeri: identitate Ubuntu păstrată, zero dependențe noi, starea layoutului persistată per sesiune. Criteriu: owner recunoaște „desktop", nu „pagină web mare".</div>
+          </div>
+
+          <details class="panel" open>
+            <summary><span class="lbl">Propuneri · polenizare</span><span class="cnt">4, cu genealogie</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody">
+              <div class="acard">
+                <div class="acard-h"><span class="avatar" style="--c:#77216f;width:24px;height:24px;font-size:12px">ca</span><b class="actor" style="--c:#77216f">claude-acp</b><span class="vchip">#3</span><time>acum 30 min</time></div>
+                <div class="atxt">Rail de iconițe care se extinde la nevoie: 56px implicit, 200px extins; vederile rămân montate, doar etichetele comută.</div>
+                <div class="acard-act"><span class="note">genealogie: din #1 (splitter persistat)</span><button class="btn ghost" style="margin-left:auto">Atacă constructiv</button></div>
+              </div>
+              <div class="acard">
+                <div class="acard-h"><span class="avatar" style="--c:#0e7c66;width:24px;height:24px;font-size:12px">mu</span><b class="actor" style="--c:#0e7c66">muse</b><span class="vchip">#4</span><time>acum 26 min</time></div>
+                <div class="atxt">Strip de context sub antet: scop + faze + rulări ies din header și devin zona de conținut; headerul rămâne sub 8 controale.</div>
+                <div class="acard-act"><span class="note">genealogie: din #3</span><button class="btn ghost" style="margin-left:auto">Atacă constructiv</button></div>
+              </div>
+              <div class="acard">
+                <div class="acard-h"><span class="avatar" style="--c:#1e56ae;width:24px;height:24px;font-size:12px">gc</span><b class="actor" style="--c:#1e56ae">gemini-consilier</b><span class="vchip">#5</span><time>acum 19 min</time></div>
+                <div class="atxt">Suprafețe în trei tonuri (chrome / corp / panou) + chenare fir: adâncime prin ton, nu prin umbre și borduri duble.</div>
+                <div class="acard-act"><span class="note">genealogie: din #2 (suprafață unitară)</span><button class="btn ghost" style="margin-left:auto">Atacă constructiv</button></div>
+              </div>
+              <div class="acard">
+                <div class="acard-h"><span class="avatar" style="--c:#96620f;width:24px;height:24px;font-size:12px">ov</span><b class="actor" style="--c:#96620f">opencode-verifier</b><span class="vchip">#6</span><time>acum 11 min</time></div>
+                <div class="atxt">Regulă de contrast: accent portocaliu doar pe 2 puncte per ecran (navigarea activă + acțiunea primară); restul semanticii merge pe ok / warn / bad.</div>
+                <div class="acard-act"><span class="note">genealogie: din #5</span><button class="btn ghost" style="margin-left:auto">Atacă constructiv</button></div>
+              </div>
+            </div>
+          </details>
+
+          <details class="panel">
+            <summary><span class="lbl">Sinteză de ne-autor</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody">
+              <div class="cmt">
+                <div class="ch"><b style="color:#8e44ad">agy-explorator</b>· carteograf</div>
+                <div class="cc">Acord real: toate patru v strip-ul de context și railul. Dezacord rămas: #6 vrea accent raționat strict (2 utilizări), #3 propune trei tonuri care ar permite și alte accente — de decis la faza de sinteză.</div>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- ═══ ACTIVITATE ═══ -->
+        <section class="view" data-v="activitate">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-pulse"/></svg>Activitate</h1>
+            <span class="sub">rulări, build-uri și evenimente ale portalului</span>
+            <span class="sp"></span>
+            <button class="btn ghost"><svg class="ic s14"><use href="#i-refresh"/></svg>Reîmprospătează</button>
+          </div>
+          <table class="tbl">
+            <thead><tr><th>În curs / recent</th><th>Sursă</th><th>Comandă</th><th>Stare</th><th style="text-align:right">Durată</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><b style="font-weight:600">Build verificare tipuri</b></td>
+                <td class="mono">claude-acp</td>
+                <td class="mono">tsc --noEmit</td>
+                <td><span class="vchip warn"><span class="dot idle"></span>în curs</span></td>
+                <td class="mono" style="text-align:right">0:12</td>
+              </tr>
+              <tr>
+                <td><b style="font-weight:600">Suita de teste</b></td>
+                <td class="mono">opencode-verifier</td>
+                <td class="mono">vitest run</td>
+                <td><span class="vchip ok"><svg class="ic s14"><use href="#i-check"/></svg>218 trecute</span></td>
+                <td class="mono" style="text-align:right">0:46</td>
+              </tr>
+              <tr>
+                <td><b style="font-weight:600">Build frontend</b></td>
+                <td class="mono">muse</td>
+                <td class="mono">vite build</td>
+                <td><span class="vchip ok"><svg class="ic s14"><use href="#i-check"/></svg>gata</span></td>
+                <td class="mono" style="text-align:right">0:09</td>
+              </tr>
+              <tr>
+                <td><b style="font-weight:600">Reconectare SSE</b></td>
+                <td class="mono">portal</td>
+                <td class="mono">subscribe(acp-complet)</td>
+                <td><span class="vchip warn"><span class="dotp"></span>recuperat</span></td>
+                <td class="mono" style="text-align:right">—</td>
+              </tr>
+              <tr>
+                <td><b style="font-weight:600">Doctor portal</b></td>
+                <td class="mono">owner</td>
+                <td class="mono">canal doctor</td>
+                <td><span class="vchip ok"><svg class="ic s14"><use href="#i-check"/></svg>sănătos</span></td>
+                <td class="mono" style="text-align:right">0:02</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <details class="panel" style="margin-top:12px">
+            <summary><span class="lbl"><svg class="ic s14"><use href="#i-terminal"/></svg>Jurnal — coada</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+            <div class="pbody">
+              <pre style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:14px;line-height:1.55;overflow:auto;margin:0;color:var(--dim)">12:41:07  sse      client reconectat (acp-complet) după 2,1s
+12:40:52  vitest   218 passed · 0 failed · 46s
+12:39:30  acp      opencode-verifier: solicitare permisiune „Șterge directorul de build"
+12:36:11  vite     build 1.204 kB → gzip 389 kB · 9s</pre>
+            </div>
+          </details>
+        </section>
+
+        <!-- ═══ CONSUM ═══ -->
+        <section class="view" data-v="consum">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-pie"/></svg>Context &amp; bugete</h1>
+            <span class="sub">tokeni de context și cost cumulat per agent</span>
+          </div>
+          <table class="tbl">
+            <thead><tr><th>Agent</th><th>Context</th><th style="width:34%">Umplere context</th><th>Buget sesiune</th><th style="text-align:right">Cost azi*</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><b style="color:#77216f;font-weight:600">claude-acp</b><div class="rsv">Opus 4.5 · 200k</div></td>
+                <td class="mono">168k / 200k</td>
+                <td><div class="ubarrow"><div class="bar6" style="width:100%"><i class="warn" style="width:84%"></i></div><b style="font-size:12px">84%</b></div></td>
+                <td><span class="vchip warn">80%+ — atenție</span></td>
+                <td class="mono" style="text-align:right">2,41 USD</td>
+              </tr>
+              <tr>
+                <td><b style="color:#0e7c66;font-weight:600">muse</b><div class="rsv">panoul web · 200k</div></td>
+                <td class="mono">62k / 200k</td>
+                <td><div class="ubarrow"><div class="bar6" style="width:100%"><i style="width:31%"></i></div><b style="font-size:12px">31%</b></div></td>
+                <td><span class="vchip ok">în buget</span></td>
+                <td class="mono" style="text-align:right">0,38 USD</td>
+              </tr>
+              <tr>
+                <td><b style="color:#1e56ae;font-weight:600">gemini-consilier</b><div class="rsv">2.5 Pro · 1M</div></td>
+                <td class="mono">470k / 1M</td>
+                <td><div class="ubarrow"><div class="bar6" style="width:100%"><i style="width:47%"></i></div><b style="font-size:12px">47%</b></div></td>
+                <td><span class="vchip ok">în buget</span></td>
+                <td class="mono" style="text-align:right">0,62 USD</td>
+              </tr>
+              <tr>
+                <td><b style="color:#b7791f;font-weight:600">opencode-verifier</b><div class="rsv">GLM-5.3-Flash · 200k</div></td>
+                <td class="mono">76k / 200k</td>
+                <td><div class="ubarrow"><div class="bar6" style="width:100%"><i style="width:38%"></i></div><b style="font-size:12px">38%</b></div></td>
+                <td><span class="vchip ok">în buget</span></td>
+                <td class="mono" style="text-align:right">0,11 USD</td>
+              </tr>
+            </tbody>
+          </table>
+          <p style="font-size:12px;color:var(--dim2);margin:10px 2px">* valori demo de ilustrare. Avertizare automată la 80% și 100% din bugetul din contract — oprirea rămâne decizia ta.</p>
+        </section>
+
+        <!-- ═══ SETĂRI ═══ -->
+        <section class="view" data-v="setari">
+          <div class="vhead">
+            <h1><svg class="ic s20"><use href="#i-sliders"/></svg>Setări</h1>
+            <span class="sub">aplicație, portal, diagnostic</span>
+          </div>
+          <div class="set-grid">
+            <details class="panel" open>
+              <summary><span class="lbl">Aplicație</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody">
+                <div class="frow"><label for="setTheme">Tema</label>
+                  <select id="setTheme"><option>Deschisă (implicit)</option><option>Întunecată</option></select></div>
+                <div class="frow"><label for="setRail">Rail de navigare</label>
+                  <select id="setRail"><option>Compact (icoane)</option><option>Extins (etichete)</option></select></div>
+                <div class="frow"><label for="setChat">Lățime chat implicită</label>
+                  <input id="setChat" type="text" value="31%"></div>
+              </div>
+            </details>
+            <details class="panel" open>
+              <summary><span class="lbl">Portal</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody">
+                <div class="frow"><label for="setPort">Port nucleu</label>
+                  <input id="setPort" type="number" value="8765" style="max-width:120px"></div>
+                <div class="frow"><label for="setLive">Abonare live</label>
+                  <select id="setLive"><option>SSE la fiecare eveniment</option><option>Sondate la 30 s</option></select></div>
+                <p style="font-size:12px;color:var(--dim2);margin:8px 0 0">Nucleul local: <span class="cmd">127.0.0.1:8765</span></p>
+              </div>
+            </details>
+            <details class="panel" open>
+              <summary><span class="lbl"><svg class="ic s14"><use href="#i-pulse"/></svg>Doctor</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody">
+                <div class="doct"><span class="dot onl"></span>Nucleul local<span class="sp"></span><span class="st" style="color:var(--ok-text)">operațional</span></div>
+                <div class="doct"><span class="dot onl"></span>Baza de date<span class="sp"></span><span class="st" style="color:var(--ok-text)">ok · 12 sesiuni</span></div>
+                <div class="doct"><span class="dot onl"></span>SSE<span class="sp"></span><span class="st" style="color:var(--ok-text)">conectat</span></div>
+                <div class="doct"><span class="dot idle"></span>Disc<span class="sp"></span><span class="st" style="color:var(--warn)">78% ocupat</span></div>
+                <div class="doct"><span class="dot onl"></span>Adaptoare ACP<span class="sp"></span><span class="st" style="color:var(--ok-text)">5 găsite</span></div>
+              </div>
+            </details>
+            <details class="panel">
+              <summary><span class="lbl" style="color:var(--bad)">Zona sensibilă</span><svg class="ic s14 chev"><use href="#i-chd"/></svg></summary>
+              <div class="pbody">
+                <p style="font-size:13px;color:var(--dim);margin:4px 0 10px">Oprește portalul închide nucleul local și deconectează toți agenții ACP. Sesiunile rămân pe disc.</p>
+                <button class="btn bad" id="btnStop"><svg class="ic s14"><use href="#i-power"/></svg>Oprește portalul</button>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+
+    </div>
+  </section>
+
+  <div class="dock-res" id="dockRes" title="Trage pentru a redimensiona panoul (340–760 px) · dublu-click resetează" aria-hidden="true"></div>
+
+  <!-- ── dock dreapta: lectură, subliniere, comentarii ── -->
+  <aside class="dock" id="dock" aria-label="Panou documente">
+    <div class="dock-in">
+      <div class="dock-h">
+        <div class="dtabs" role="tablist" aria-label="Categorii panou">
+          <button class="dtab on" data-p="docs" role="tab" aria-selected="true">Documente</button>
+          <button class="dtab" data-p="insp" role="tab" aria-selected="false">Inspector</button>
+        </div>
+        <span style="flex:1"></span>
+        <button class="ibtn" id="btnDockWide" title="Extinde panoul pentru lectură" aria-label="Extinde panoul de lectură" aria-pressed="false"><svg class="ic s15"><use href="#i-pr"/></svg></button>
+        <button class="ibtn" id="btnDockClose" title="Închide panoul" aria-label="Închide panoul lateral"><svg class="ic s15"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="dpane on" data-p="docs">
+      <div class="dock-docs" role="tablist" aria-label="Documente">
+        <button class="dchip on" data-doc="plan">plan-interfata-nativa.md</button>
+        <button class="dchip" data-doc="analiza">analiza-acp-v1.md</button>
+        <button class="dchip" data-doc="note">note-review-79f447a1.md</button>
+        <button class="dchip">jurnal-rulari.log</button>
+      </div>
+      <div class="dock-read" id="dockRead">
+        <div class="planbn" id="dockPlanbn">
+          <svg class="ic s15" style="color:var(--a-text)"><use href="#i-flag"/></svg>
+          <span class="tt">Plan în revizuire<i>· Proceed după rezolvarea comentariilor</i></span>
+          <span style="flex:1"></span>
+          <button class="btn pri" id="btnProceed" style="height:26px"><svg class="ic s14"><use href="#i-check"/></svg>Proceed</button>
+        </div>
+        <div class="reader dock-reader mdtext" id="dockReader"></div>
+      </div>
+      <div class="dock-cmts" aria-label="Comentarii pe document">
+        <div class="dcm-h"><span class="lbl">Comentarii</span><span class="cnt" id="cmtCnt">1 deschis</span></div>
+        <div id="cmtList">
+          <div class="dcm" data-cid="c1">
+            <div class="dq">„Nu se aprobă nimic sub nivelul interfeței web."</div>
+            <div class="dt"><b style="color:#1e56ae">gemini-consilier</b><time>acum 25 min</time><span class="vchip warn" style="margin-left:auto">deschis</span></div>
+            <div class="dc">De acord, dar adaug și criteriul de contrast AA în definiția „nivelul interfeței web".</div>
+          </div>
+          <div class="dcm">
+            <div class="dq">„Variabilele CSS identice cu panoul web"</div>
+            <div class="dt"><b style="color:#0e7c66">muse</b><time>acum 12 min</time><span class="vchip ok" style="margin-left:auto">rezolvat</span></div>
+            <div class="dc">Criteriu adăugat în Faza 1; verificat la capturi.</div>
+          </div>
+        </div>
+      </div>
+      </div>
+      <div class="dpane" data-p="insp">
+        <div style="padding:14px 16px;overflow-y:auto">
+          <span class="lbl">Sarcină selectată</span>
+          <div id="inspTask" style="margin-bottom:14px"><div class="insp-card" style="color:var(--dim2)">Nimic selectat — dă click pe o sarcină în Tablou.</div></div>
+          <span class="lbl" style="margin-top:14px">Rezervări active</span>
+          <div class="insp-card"><b style="color:#77216f">claude-acp</b><span class="mono">lib/canal_acp.py · protocol ACP</span></div>
+          <div class="insp-card"><b style="color:#77216f">claude-acp</b><span class="mono">lib/canal_api.py · API local v1</span></div>
+          <div class="insp-card"><b style="color:#0e7c66">muse</b><span class="mono">desktop-tauri/src/ · frontend nativ</span></div>
+          <div class="insp-card"><b style="color:#0e7c66">muse</b><span class="mono">docs/paritate-interfata-web.md · inventar paritate</span></div>
+          <span class="lbl" style="margin-top:16px">Scurtături</span>
+          <div class="insp-card" style="display:grid;gap:5px">
+            <span><span class="kbd">Ctrl K</span>&nbsp; paletă rapidă</span>
+            <span><span class="kbd">Alt 1–7</span>&nbsp; vederi</span>
+            <span><span class="kbd">Ctrl 1</span>&nbsp; chat</span>
+            <span><span class="kbd">Ctrl I</span>&nbsp; panou → Inspector</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ── status bar ── -->
+<footer class="sbar">
+  <span class="si" title="Modul de lucru al sesiunii">mod: <b id="sbMode" style="font-weight:600">implementare</b></span>
+  <span class="si"><svg class="ic s14"><use href="#i-bot"/></svg>4 agenți activi</span>
+  <button id="sbAtt" title="Lucruri care cer atenția ta"><svg class="ic s14"><use href="#i-bolt"/></svg><b id="sbAttN" style="font-weight:600">4</b>&nbsp;în așteptare</button>
+  <span class="si"><svg class="ic s14"><use href="#i-chat"/></svg>2 mesaje noi</span>
+  <span class="sp"></span>
+  <span class="live">live · SSE</span>
+  <span style="color:var(--dim2)"><span class="kbd">Ctrl K</span> caută · <span class="kbd">Alt 1–7</span> vederi · <span class="kbd">Ctrl 1</span> chat · <span class="kbd">Ctrl 2</span> lucru · <span class="kbd">Ctrl I</span> inspector</span>
+</footer>
+</div>
+
+<div class="overlay" id="veil"></div>
+
+<!-- paletă Ctrl+K -->
+<div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Salt rapid">
+  <input id="pinput" placeholder="Caută vederi, documente, agenți, mesaje…" aria-label="Căutare">
+  <div class="plist" id="plist" role="listbox"></div>
+  <div class="pfoot"><span class="kbd">↑ ↓</span> navighează · <span class="kbd">Enter</span> deschide · <span class="kbd">Esc</span> închide</div>
+</div>
+
+<!-- sertar: note de design -->
+<aside class="drawer" id="notes" aria-label="Note de design">
+  <header>
+    <svg class="ic" style="color:var(--a-text)"><use href="#i-info"/></svg>
+    <b>Note de design — ce s-a schimbat și de ce</b>
+    <span class="sp"></span>
+    <button class="ibtn" id="notesClose" aria-label="Închide notele"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
+  <div class="dbody">
+    <div class="move"><span class="n">1</span><div><b>Emoji înlocuite cu iconițe SVG</b><p>Monoline 1,7 px, currentColor — tab-uri, butoane, status bar. E saltul cel mai mare spre „produs serios": iconița desenată citește ca instrument, emoji citește ca chat.</p></div></div>
+    <div class="move"><span class="n">2</span><div><b>Antet de la 12 controale la 6</b><p>Scopul, fazele și rulările au ieșit din header și au devenit „strip de context" — conținut, nu crom. Headerul rămâne sub 46 px și se repetă identic pe toate vederile.</p></div></div>
+    <div class="move"><span class="n">3</span><div><b>Suprafețe în trei tonuri</b><p>chrome (rail / antet / status) &lt; corp &lt; panou. Adâncimea vine din ton, nu din borduri duble și umbre pe fiecare cutie; umbrele există doar pe straturile plutitoare (paletă, sertar, meniuri).</p></div></div>
+    <div class="move"><span class="n">4</span><div><b>Panouri care se extind</b><p>Rail 56 ⇄ 198 px cu etichete și cap de grup; chatul se ascunde (Ctrl+1); inspectorul alunecă (Ctrl+I); secțiunile sunt pliabile native (&lt;details&gt;). Splitterul rămâne drag 24–60%.</p></div></div>
+    <div class="move"><span class="n">5</span><div><b>Chat fără chenare</b><p>Mesajele nu mai sunt carduri: avatar + nume colorat + text pe fundal comun; acțiunile apar la hover. Chenarul rămâne doar în composerul ridicat.</p></div></div>
+    <div class="move"><span class="n">6</span><div><b>Accent portocaliu raționat</b><p>Două utilizări per ecran: navigarea activă + acțiunea primară. Semantica (ok / warn / bad / violet pentru elicitation) preia restul. Portocaliul ca text are variantă întunecată pentru contrast AA.</p></div></div>
+    <div class="move"><span class="n">7</span><div><b>Tipografie cu măsură</b><p>Etichete CAPS la 11 px cu tracking 0,08 em; trei greutăți (400 / 500 / 700); linie la 1,55–1,68; cititorul de documente la max 72 ch.</p></div></div>
+    <div class="move"><span class="n">8</span><div><b>Teme calibrate</b><p>Dark fără negru pur (chrome #1a1a19, panou #282827), chenare semi-transparente; textul secundar ține 4,5:1 în ambele teme; focus vizibil peste tot; ținte ≥ 24 px.</p></div></div>
+    <div class="move"><span class="n">9</span><div><b>Bule owner + ritm de ture</b><p>Mesajele tale aliniate la dreapta, cu bule pliabile mental — mesajele agenților rămân plate, la stânga. ~20 px între ture, ca într-o conversație, nu într-un feed de carduri.</p></div></div>
+    <div class="move"><span class="n">10</span><div><b>Ce am împrumutat conștient</b><p>Din ZCode: rail ⇄ extins cu o singură alunecare de 200 ms, acțiuni rapide în paleta Ctrl+K, istoric composer cu ↑/↓, indicatori pe rail. Din OpenCode: panouri fără borduri + accente ferme, suprafețe „raised" pe trei niveluri doar pentru straturile plutitoare, culori categorice per agent.</p></div></div>
+    <div class="move"><span class="n">12</span><div><b>Ierarhia finală — peace, nu cifre</b><p>Railul vorbește prin puncte de stare, nu prin contori; documentele nu au buton în rail — se deschid din chat (link în mesaj) sau din butonul de panou din colțul din dreapta-sus, care comută un dock cu categorii (Documente / Inspector) ce se extinde în exterior, prin re-layout, niciodată peste conținut. La mijloc rămâne doar ce e relevant: atenția, progresul, echipa.</p></div></div>
+    <div class="move"><span class="n">11</span><div><b>Dock de lectură la stânga</b><p>Panou pe ton diferit (nuanță proprie, nu bordură puternică), extensibil 408 ⇄ 620 px: citești documentul, selectezi → popup cu Subliniază / Comentează / Copiază / Întreabă agenții. Sublinierile rămân în text, comentariile trăiesc în lista de jos; marchelul cu comentariu duce la cardul lui.</p></div></div>
+  </div>
+</aside>
+
+<!-- meniu contextual (overflow antet) -->
+<!-- popup selecție în dock -->
+<div class="selpop" id="selpop" role="toolbar" aria-label="Operațiuni pe selecție">
+  <button id="actHl"><svg class="ic s14"><use href="#i-edit"/></svg>Subliniază</button>
+  <button id="actCmt"><svg class="ic s14"><use href="#i-chat"/></svg>Comentează</button>
+  <button id="actCopy"><svg class="ic s14"><use href="#i-copy"/></svg>Copiază</button>
+  <button id="actAsk"><svg class="ic s14"><use href="#i-bot"/></svg>Întreabă agenții</button>
+</div>
+<!-- popup comentariu -->
+<div class="cmtpop" id="cmtpop" role="dialog" aria-label="Comentariu nou">
+  <div class="quote" id="cmtQuote"></div>
+  <textarea id="cmtText" placeholder="Scrie comentariul…"></textarea>
+  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px">
+    <button class="btn ghost" id="cmtCancel" style="height:26px">Anulează</button>
+    <button class="btn ok" id="cmtSave" style="height:26px"><svg class="ic s14"><use href="#i-check"/></svg>Salvează</button>
+  </div>
+</div>
+
+<!-- dialoguri -->
+<div class="dlgscrim" id="dlgscrim">
+  <div class="dlg" role="dialog" aria-modal="true">
+    <h3 id="dlgTitle"></h3>
+    <p class="ddesc" id="dlgDesc"></p>
+    <div class="dbody" id="dlgBody"></div>
+    <div class="dfoot">
+      <button class="btn ghost" id="dlgCancel">Anulează</button>
+      <button class="btn pri" id="dlgOk">Salvează</button>
+    </div>
+  </div>
+</div>
+<!-- meniu sesiuni -->
+<div class="sesmenu" id="sesmenu" role="menu"></div>
+<!-- toast -->
+<div class="toast" id="toast" role="status"><span id="toastMsg"></span><button class="btn pri" id="toastAct" style="display:none"></button></div>
+<!-- portal oprit -->
+<div class="stopped" id="stopped">
+  <div>
+    <div class="mark" style="width:40px;height:40px;font-size:18px;border-radius:12px;margin:0 auto 14px">◈</div>
+    <h2 style="margin:0 0 6px;font-size:18px;font-weight:600;color:var(--txt)">Portal oprit</h2>
+    <p style="margin:0 0 16px;color:var(--dim);font-size:14px">Nucleul local e oprit și agenții ACP deconectați. Sesiunile rămân pe disc.<br>Repornește cu <span class="cmd">./canal start</span>.</p>
+    <button class="btn" id="btnRestart"><svg class="ic s14"><use href="#i-refresh"/></svg>Reîncarcă interfața</button>
+  </div>
+</div>
+
+<div class="ctxmenu" id="ctxmenu" role="menu">
+  <button data-act="invite"><svg class="ic s15"><use href="#i-chat"/></svg>Invitație text (agent extern)</button>
+  <button data-act="task"><svg class="ic s15"><use href="#i-kanban"/></svg>Sarcină nouă</button>
+  <button data-act="notes"><svg class="ic s15"><use href="#i-info"/></svg>Note de design</button>
+  <hr>
+  <button class="danger" data-act="stop"><svg class="ic s15"><use href="#i-power"/></svg>Oprește portalul</button>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(s,c){return (c||document).querySelector(s)};
+var $$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
+
+/* ── vederi ── */
+var VIEWS=["acum","agenti","tablou","brainstorm","activitate","consum","setari"];
+function go(v){
+  $$(".ritem[data-v]").forEach(function(b){b.setAttribute("aria-current",String(b.dataset.v===v))});
+  $$(".view").forEach(function(s){s.classList.toggle("on",s.dataset.v===v)});
+}
+$$(".ritem[data-v]").forEach(function(b){b.addEventListener("click",function(){go(b.dataset.v)})});
+
+/* ── panouri extensibile ── */
+var btnRail=$("#btnRail"),railIcon=$("#railIcon");
+btnRail.addEventListener("click",function(){
+  var on=document.body.classList.toggle("rail-open");
+  try{localStorage.setItem("canal.rail",on?"1":"0")}catch(e){}
+  btnRail.setAttribute("aria-pressed",String(on));
+  railIcon.firstElementChild.setAttribute("href",on?"#i-chvs-l":"#i-chvs-r");
+  $(".rtxt",btnRail).textContent=on?"Restrânge":"Extinde panourile";
+});
+var btnChat=$("#btnChat");
+btnChat.addEventListener("click",function(){
+  var hid=document.body.classList.toggle("chat-hidden");
+  btnChat.setAttribute("aria-pressed",String(hid));
+  btnChat.title=hid?"Arată coloana de chat (Ctrl+1)":"Ascunde coloana de chat (Ctrl+1)";
+});
+
+
+/* splitter drag 24–60% */
+var splitH=$("#splitH"),dragging=false;
+splitH.addEventListener("mousedown",function(e){
+  e.preventDefault();dragging=true;splitH.classList.add("drag");
+  function mv(ev){
+    var pct=Math.min(60,Math.max(24,(ev.clientX/window.innerWidth)*100));
+    document.documentElement.style.setProperty("--chat-w",pct.toFixed(1)+"%");
+  }
+  function up(){dragging=false;splitH.classList.remove("drag");
+    window.removeEventListener("mousemove",mv);window.removeEventListener("mouseup",up);}
+  window.addEventListener("mousemove",mv);window.addEventListener("mouseup",up);
+});
+splitH.addEventListener("dblclick",function(){document.documentElement.style.setProperty("--chat-w","31%")});
+
+/* ── temă ── */
+var themeIcon=$("#themeIcon"),btnTheme=$("#btnTheme");
+function setTheme(t){
+  document.documentElement.dataset.theme=t;
+  try{localStorage.setItem("canal.theme",t)}catch(e){}
+  themeIcon.setAttribute("href",t==="dark"?"#i-sun":"#i-moon");
+  var sel=$("#setTheme");if(sel)sel.value=t==="dark"?"Întunecată":"Deschisă (implicit)";
+}
+btnTheme.addEventListener("click",function(){
+  setTheme(document.documentElement.dataset.theme==="dark"?"light":"dark");
+});
+var setThemeSel=$("#setTheme");
+if(setThemeSel)setThemeSel.addEventListener("change",function(){setTheme(setThemeSel.value==="Întunecată"?"dark":"light")});
+
+/* rail din setări */
+var setRail=$("#setRail");
+if(setRail)setRail.addEventListener("change",function(){
+  var open=setRail.value==="Extins (etichete)";
+  document.body.classList.toggle("rail-open",open);
+  btnRail.setAttribute("aria-pressed",String(open));
+  railIcon.firstElementChild.setAttribute("href",open?"#i-chvs-l":"#i-chvs-r");
+});
+
+/* ── filtre chat ── */
+$$(".chips .chip").forEach(function(ch){
+  ch.addEventListener("click",function(){
+    $$(".chips .chip").forEach(function(c){c.classList.remove("on")});
+    ch.classList.add("on");
+    var f=ch.dataset.f;
+    $$("#log .msg").forEach(function(m){
+      m.classList.toggle("flt-hide",f!=="toate"&&m.dataset.t!==f);
+    });
+  });
+});
+
+/* ── trimitere mesaj (demo) ── */
+var msgN=125,sentHistory=[],histIdx=-1;
+var ta=$("#ptext"),btnSend=$("#btnSend");
+function syncSend(){btnSend.disabled=!ta.value.trim()}
+ta.addEventListener("input",syncSend);syncSend();
+function send(){
+  var txt=ta.value.trim();
+  if(!txt)return;
+  if(replyWho)txt="@"+replyWho+" "+txt;
+  var type=$(".crow2 select").value;
+  msgN++;
+  if(sentHistory[sentHistory.length-1]!==txt)sentHistory.push(txt);
+  histIdx=sentHistory.length;
+  var wrap=document.createElement("div");wrap.className="msg own";wrap.dataset.t=type;
+  var av=document.createElement("span");av.className="avatar";av.style.setProperty("--c","#c1410f");av.textContent="ow";
+  var box=document.createElement("div");
+  var h=document.createElement("div");h.className="m-h";
+  var b=document.createElement("b");b.style.setProperty("--c","#c1410f");b.textContent="owner";
+  var tp=document.createElement("span");tp.className="tp";tp.textContent=type;
+  var tm=document.createElement("time");tm.textContent="acum 0 min";
+  h.appendChild(b);h.appendChild(tp);h.appendChild(tm);
+  var body=document.createElement("div");body.className="m-b";body.title="Clic pentru a plia / extinde";body.textContent=txt;
+  box.appendChild(h);box.appendChild(body);wrap.appendChild(av);wrap.appendChild(box);
+  $("#log").appendChild(wrap);
+  ta.value="";syncSend();clearReply();$("#log").scrollTop=$("#log").scrollHeight;
+  $(".chat-h .ct em").textContent="#"+msgN;
+}
+btnSend.addEventListener("click",send);
+ta.addEventListener("keydown",function(e){
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}
+  else if(e.key==="ArrowUp"&&!ta.value&&sentHistory.length){
+    e.preventDefault();histIdx=Math.max(0,histIdx-1);ta.value=sentHistory[histIdx];syncSend();
+  }
+  else if(e.key==="ArrowDown"&&sentHistory.length){
+    e.preventDefault();histIdx=Math.min(sentHistory.length,histIdx+1);
+    ta.value=sentHistory[histIdx]||"";syncSend();
+  }
+});
+/* documentele menționate în chat se deschid în panoul din dreapta */
+$("#log").addEventListener("click",function(e){
+  var dl=e.target.closest(".doclink");
+  if(!dl)return;
+  openDock("docs");
+  openDoc(dl.dataset.doc);
+});
+
+/* bulele owner se pliază la clic (model ZCode: bubble collapsible) */
+$("#log").addEventListener("click",function(e){
+  var mb=e.target.closest(".msg.own .m-b");
+  if(mb)mb.classList.toggle("clamp1");
+});
+
+/* ── turn navigator: tick-uri pe marginea chatului (ZCode 24×10 / 8×2) ── */
+var tr=$("#turnrail");
+$$("#log > .msg").forEach(function(m){
+  var who=m.querySelector(".m-h b"),body=m.querySelector(".m-b");
+  var b=document.createElement("button");
+  b.type="button";
+  var whoTxt=who?who.textContent:"";
+  b.title=whoTxt+(body?" · "+body.textContent.replace(/\s+/g," ").slice(0,64):"");
+  b.setAttribute("aria-label","Sari la mesajul de la "+whoTxt);
+  b.innerHTML="<i></i>";
+  b.addEventListener("click",function(){
+    m.scrollIntoView({behavior:"smooth",block:"center"});
+    m.classList.add("hl");
+    setTimeout(function(){m.classList.remove("hl")},1100);
+  });
+  tr.appendChild(b);
+});
+
+/* ── confirmare distructivă în doi paşi (pattern archive ZCode) ── */
+var btnStop=$("#btnStop"),stopOrig=null,stopArmed=false,stopDone=false;
+if(btnStop){
+  stopOrig=btnStop.innerHTML;
+}
+function disarmStop(){
+  if(btnStop&&!stopDone&&stopArmed){
+    stopArmed=false;btnStop.classList.remove("confirming");btnStop.innerHTML=stopOrig;
+  }
+}
+if(btnStop){
+  btnStop.addEventListener("click",function(){
+    if(stopDone)return;
+    if(!stopArmed){
+      stopArmed=true;btnStop.classList.add("confirming");
+      btnStop.textContent="Confirmă — oprirea portalului";
+    }else{
+      stopDone=true;btnStop.classList.remove("confirming");
+      btnStop.textContent="Portal oprit — sesiunile rămân pe disc.";
+      btnStop.disabled=true;
+    }
+  });
+  document.addEventListener("click",function(e){
+    if(e.target instanceof Node&&!btnStop.contains(e.target))disarmStop();
+  });
+}
+
+/* ── decizii atenție ── */
+var attLeft=4;
+function refreshAtt(){
+  $("#attCnt").textContent=attLeft+(attLeft===1?" element":" elemente");
+  $("#dotAcum").style.display=attLeft?"":"none";
+  $("#sbAttN").textContent=String(attLeft);
+}
+$$("[data-decide]").forEach(function(btn){
+  btn.addEventListener("click",function(){
+    var card=btn.closest(".acard");
+    if(!card||card.classList.contains("decided"))return;
+    var lbl=btn.textContent.trim();
+    card.classList.add("decided");
+    var act=$(".acard-act",card);
+    act.textContent="";
+    var sp=document.createElement("span");
+    sp.innerHTML='<svg class="ic s14"><use href="#i-check"/></svg>';
+    sp.style.cssText="display:inline-flex;align-items:center;gap:5px;color:var(--ok-text);font-weight:600;font-size:12.5px";
+    sp.appendChild(document.createTextNode(lbl+" — înregistrat"));
+    act.appendChild(sp);
+    if(card.closest(".view[data-v=acum]")){attLeft--;refreshAtt()}
+    toast(lbl+" — înregistrat");
+  });
+});
+
+/* ── toast ── */
+var toastEl=$("#toast"),toastT=0;
+function toast(msg,label,fn){
+  $("#toastMsg").textContent=msg;
+  var b=$("#toastAct");
+  if(label){b.style.display="";b.textContent=label;b.onclick=function(){hideToast();if(fn)fn()}}
+  else b.style.display="none";
+  toastEl.classList.add("on");
+  clearTimeout(toastT);toastT=setTimeout(hideToast,label?6000:2600);
+}
+function hideToast(){toastEl.classList.remove("on")}
+
+/* ── dialoguri (model ZCode: 448px, zoom-in) ── */
+var scrim=$("#dlgscrim"),dlgOkB=$("#dlgOk"),onOkFn=null;
+function openDlg(o){
+  $("#dlgTitle").textContent=o.title;
+  var d=$("#dlgDesc");d.textContent=o.desc||"";d.style.display=o.desc?"":"none";
+  $("#dlgBody").innerHTML=o.body||"";
+  dlgOkB.textContent=o.ok||"Salvează";
+  dlgOkB.className="btn "+(o.okCls||"pri");
+  onOkFn=o.onOk||null;
+  scrim.classList.add("on");
+  var f=$("#dlgBody").querySelector("input,select,textarea");
+  if(f)setTimeout(function(){f.focus()},60);
+}
+function closeDlg(){scrim.classList.remove("on");onOkFn=null}
+$("#dlgCancel").addEventListener("click",closeDlg);
+dlgOkB.addEventListener("click",function(){
+  if(onOkFn&&onOkFn()===false)return;
+  closeDlg();
+});
+scrim.addEventListener("mousedown",function(e){if(e.target===scrim)closeDlg()});
+function esc(x){return String(x).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
+
+function dlgInvite(){
+  openDlg({title:"Invită agent ACP",
+    desc:"Agentul intră prin adaptorul ACP cu rolul și modul din contract. Ireversibilul ajunge la tine cu refuz implicit la timeout.",
+    ok:"Trimite invitația",
+    body:
+      '<div class="frow2"><label>Aplicație</label><select id="fPreset"><option>Claude Code</option><option>Antigravity</option><option>OpenCode</option><option>Gemini CLI</option></select></div>'+
+      '<div class="frow2"><label>Model</label><select id="fModel"><option>Opus 4.5 · 200k</option><option>Sonnet 4.5 · 200k</option><option>Gemini 3 Pro · 1M</option><option>GLM-5.3-Flash · 200k</option></select></div>'+
+      '<div class="frow2"><label>Handle</label><input id="fHandle" type="text" value="claude-rol-nou"></div>'+
+      '<div class="frow2"><label>Rol</label><select id="fRol"><option>executor</option><option>consilier</option><option>reviewer</option><option>gardian-build</option><option>avocatul-diavolului</option><option>explorator</option><option>observator</option></select></div>'+
+      '<div class="frow2"><label>Mod de lucru</label><select id="fMod"><option>Întreabă la scriere</option><option>Acceptă editări</option><option>Doar plan</option></select></div>'+
+      '<div class="frow2"><label>Încredere</label><select id="fTrust"><option>citire</option><option selected>comentariu</option><option>scriere-rezervată</option><option>rulări</option></select></div>'+
+      '<div class="frow2"><label>Buget (tokeni)</label><input id="fBudget" type="text" placeholder="ex. 50000 — gol = fără buget"></div>'+
+      '<div class="frow2"><label>Sarcina inițială</label><textarea id="fTask" placeholder="Invitația tipizată e primul prompt al agentului…"></textarea></div>',
+    onOk:function(){
+      var h=$("#fHandle").value.trim()||"agent-nou";
+      toast("Invitație pentru "+h+" — agentul va intra singur în canal","Vezi agenții",function(){go("agenti")});
+    }});
+}
+function dlgInviteText(){
+  openDlg({title:"Invitație pentru un agent extern",
+    desc:"Copierea nu creează participanți fantomă — agentul intră singur cu canal intra și primește starea curentă.",
+    ok:"Copiază",
+    body:
+      '<div class="frow2"><label>Handle nou</label><input id="fIh" type="text" value="claude-free"></div>'+
+      '<div class="frow2"><label>Rol (opțional)</label><input id="fIr" type="text" placeholder="ex. documentarist"></div>'+
+      '<div class="frow2"><label>Textul de invitație</label><textarea id="fIt" readonly style="min-height:150px;font-family:var(--mono);font-size:12.5px">./canal intra claude-free --rol "documentarist" --sesiune acp-complet\n\nStarea canalului: faza «verificare», 2 rulări în curs.\nRezervări active: lib/canal_acp.py (claude-acp), desktop-tauri/src/ (muse).\nAtenție deschisă: 1 permisiune, 1 elicitation, 1 întrebare, 1 blocaj.\n\nReguli esențiale: rezervă înainte de editare, postează deciziile cu tipul «decizie», nu da push fără owner.</textarea></div>',
+    onOk:function(){
+      if(navigator.clipboard)navigator.clipboard.writeText($("#fIt").value).catch(function(){});
+      toast("Invitația e în clipboard");
+    }});
+}
+function dlgGoal(){
+  openDlg({title:"Scopul sesiunii",ok:"Salvează scopul",
+    body:'<textarea id="fGoal" style="min-height:90px"></textarea>',
+    onOk:function(){
+      var v=$("#fGoal").value.trim();
+      if(!v)return false;
+      $("#goalText").textContent=v;$("#goalText").title=v;
+      toast("Scop actualizat");
+    }});
+  $("#fGoal").value=$("#goalText").textContent;
+}
+function dlgNewSession(){
+  openDlg({title:"Sesiune nouă",desc:"Creează canalul; inviți agenții imediat după.",ok:"Creează sesiunea",
+    body:
+      '<div class="frow2"><label>Nume</label><input id="fNs" type="text" placeholder="ex. Refactor lib/"></div>'+
+      '<div class="frow2"><label>Folder proiect (opțional)</label><input id="fNp" type="text" placeholder="/cale/catre/proiect"></div>'+
+      '<div class="frow2"><label>Scop (opțional)</label><textarea id="fNg" placeholder="Ce trebuie rezolvat?"></textarea></div>',
+    onOk:function(){
+      var n=$("#fNs").value.trim();
+      if(!n)return false;
+      SESSIONS.unshift({name:n,phase:"explorare",mode:"explorare",proj:$("#fNp").value.trim()||"fără folder",closed:false});
+      switchSess(0);
+    }});
+}
+function dlgTask(){
+  openDlg({title:"Sarcină nouă",ok:"Adaugă sarcina",
+    body:
+      '<div class="frow2"><label>Titlu</label><input id="fTt" type="text" placeholder="Ce trebuie făcut?"></div>'+
+      '<div class="frow2"><label>Responsabil</label><select id="fTl"><option>claude-acp</option><option>muse</option><option>gemini-consilier</option><option>opencode-verifier</option><option>agy-explorator</option><option>owner</option></select></div>'+
+      '<div class="frow2"><label>Detalii (opțional)</label><textarea id="fTd"></textarea></div>',
+    onOk:function(){
+      var t=$("#fTt").value.trim();
+      if(!t)return false;
+      var who=$("#fTl").value,det=$("#fTd").value.trim();
+      var av={"claude-acp":["ca","#77216f"],"muse":["mu","#0e7c66"],"gemini-consilier":["gc","#1e56ae"],"opencode-verifier":["ov","#96620f"],"agy-explorator":["ae","#8e44ad"],"owner":["ow","#c1410f"]}[who]||["?","#888"];
+      var col=$$(".bcol")[1];
+      if(!col)return;
+      var el=document.createElement("button");el.className="task";
+      el.innerHTML='<span class="tt"><span class="tid">T-16</span></span><span class="ti">'+esc(t)+'</span><span class="ts"><span class="avatar" style="--c:'+av[1]+'">'+av[0]+'</span>'+esc(who)+' · acum 0 min</span>'+(det?'<span class="ts" style="display:block;white-space:normal">'+esc(det)+'</span>':'');
+      col.insertBefore(el,col.children[1]);
+      var em=$("#cntLucru");em.textContent=String((parseInt(em.textContent,10)||0)+1);
+      bindTask(el);
+      toast("Sarcina T-16 e pe tablou","Vezi tabloul",function(){go("tablou")});
+    }});
+}
+function dlgProceed(){
+  openDlg({title:"Proceed — închizi faza «verificare»?",
+    desc:"Planul are 1 comentariu deschis. Sarcinile în lucru rămân; blocajele se reportează în faza următoare.",
+    ok:"Proceed",
+    body:"",
+    onOk:function(){
+      var cur=$(".step.cur"),next=$(".step.next");
+      if(cur){cur.className="step done";cur.innerHTML='<svg class="ic s14"><use href="#i-check"/></svg>verificare'}
+      if(next){next.className="step cur";next.innerHTML='<svg class="ic s14"><use href="#i-flag"/></svg>retrospectivă'}
+      $("#phaseTxt").textContent="retrospectivă";
+      $("#dockPlanbn").style.display="none";
+      toast("Faza avansată: verificare → retrospectivă");
+    }});
+}
+function dlgStop(){
+  openDlg({title:"Oprești portalul?",
+    desc:"Nucleul local se închide și toți agenții ACP se deconectează. Sesiunile rămân pe disc.",
+    ok:"Oprește portalul",okCls:"danger-solid",
+    body:'<label style="display:flex;gap:8px;align-items:center;font-size:13px;text-transform:none;letter-spacing:0;color:var(--txt);font-weight:400"><input type="checkbox" checked> Așteaptă rulările în curs (max 2 min) înainte de oprire</label>',
+    onOk:function(){$("#stopped").classList.add("on")}});
+}
+$("#btnInvite").addEventListener("click",dlgInvite);
+$("#btnGoal").addEventListener("click",dlgGoal);
+$("#btnProceed").addEventListener("click",dlgProceed);
+$("#btnTask").addEventListener("click",dlgTask);
+$("#btnPower").addEventListener("click",dlgStop);
+$("#btnRestart").addEventListener("click",function(){$("#stopped").classList.remove("on");location.reload()});
+
+/* ── meniu sesiuni (model ZCode: meniu curat, stare cu punct) ── */
+var SESSIONS=[
+  {name:"ACP complet + aplicația nativă",phase:"verificare",mode:"implementare",closed:false},
+  {name:"Biblia conceptuală — implementare",phase:"verificare",mode:"verificare",closed:false},
+  {name:"Cardash — ADAS unificat",phase:"implementare",mode:"implementare",closed:false},
+  {name:"Review 29f0fd04",phase:"închisă",mode:"retrospectiva",closed:true}
+];
+var curSess=0,sesmenu=$("#sesmenu"),btnSess=$("#btnSess");
+function renderSesmenu(){
+  sesmenu.innerHTML="";
+  var hd=document.createElement("div");hd.className="shd";hd.textContent="Sesiuni";sesmenu.appendChild(hd);
+  SESSIONS.forEach(function(ss,i){
+    var b=document.createElement("button");b.className="srow"+(i===curSess?" cur":"");
+    var n=document.createElement("span");n.textContent=ss.name;
+    if(ss.closed)n.style.color="var(--dim2)";
+    b.appendChild(n);
+    var ph=document.createElement("span");ph.className="ph";ph.textContent=ss.closed?"închisă":ss.phase;
+    b.appendChild(ph);
+    if(i===curSess){var ic=document.createElement("span");ic.innerHTML='<svg class="ic s14"><use href="#i-check"/></svg>';b.appendChild(ic)}
+    b.addEventListener("click",function(){switchSess(i);closeSesmenu()});
+    sesmenu.appendChild(b);
+  });
+  var hr=document.createElement("hr");sesmenu.appendChild(hr);
+  var nb=document.createElement("button");nb.className="srow new";
+  nb.innerHTML='<svg class="ic s14"><use href="#i-plus"/></svg>';
+  nb.appendChild(document.createTextNode("Sesiune nouă…"));
+  nb.addEventListener("click",function(){closeSesmenu();dlgNewSession()});
+  sesmenu.appendChild(nb);
+}
+function closeSesmenu(){sesmenu.classList.remove("on")}
+btnSess.addEventListener("click",function(e){
+  e.stopPropagation();
+  if(sesmenu.classList.contains("on"))closeSesmenu();
+  else{var r=btnSess.getBoundingClientRect();sesmenu.style.left=r.left+"px";sesmenu.style.top=(r.bottom+6)+"px";renderSesmenu();sesmenu.classList.add("on")}
+});
+document.addEventListener("mousedown",function(e){
+  if(!sesmenu.contains(e.target)&&!btnSess.contains(e.target))closeSesmenu();
+});
+function switchSess(i){
+  curSess=i;var ss=SESSIONS[i];
+  $("#sessName").textContent=ss.name;
+  $("#phaseTxt").textContent=ss.phase;
+  $("#sbMode").textContent=ss.mode;
+  toast("Sesiune activă: "+ss.name);
+}
+
+/* ── răspuns cu chip + ack pe decizii ── */
+var replyRow=$("#replyRow"),rchipEl=$("#rchip"),replyWho=null;
+function clearReply(){replyWho=null;replyRow.style.display="none"}
+$("#log").addEventListener("click",function(e){
+  var dl=e.target.closest(".doclink");
+  if(dl){openDock("docs");openDoc(dl.dataset.doc);return}
+  var rb=e.target.closest(".m-a button");
+  if(rb&&rb.textContent.indexOf("Răspunde")>=0){
+    var m=rb.closest(".msg");
+    var wb=m.querySelector(".m-h b");
+    replyWho=wb?wb.textContent:"";
+    rchipEl.innerHTML="";
+    rchipEl.appendChild(document.createTextNode("răspunzi lui @"+replyWho+" "));
+    var x=document.createElement("button");
+    x.title="Anulează răspunsul";x.innerHTML='<svg class="ic s14"><use href="#i-x"/></svg>';
+    x.addEventListener("click",clearReply);
+    rchipEl.appendChild(x);
+    replyRow.style.display="flex";
+    ta.focus();
+    return;
+  }
+  var ak=e.target.closest(".ackbtn");
+  if(ak){
+    var span=document.createElement("span");
+    span.className="ack";
+    span.innerHTML='<svg class="ic"><use href="#i-check"/></svg>owner';
+    ak.replaceWith(span);
+    toast("Ack înregistrat pe decizie");
+  }
+});
+(function(){
+  var ma=$("#log .msg[data-t=decizie] .m-a");
+  if(ma&&!ma.querySelector(".ackbtn")){
+    var b=document.createElement("button");b.className="ackbtn";b.textContent="Recunosc";
+    ma.appendChild(b);
+  }
+})();
+
+/* ── sarcini: click → card în Inspector (dock) ── */
+function bindTask(t){
+  t.addEventListener("click",function(){
+    $$(".task.open").forEach(function(x){x.classList.remove("open")});
+    t.classList.add("open");
+    var id=(t.querySelector(".tid")||{}).textContent||"";
+    var ti=(t.querySelector(".ti")||{}).textContent||"";
+    var ts=t.querySelector(".ts");
+    var au=ts?ts.textContent.trim().split(" · ")[0]:"";
+    var col=t.closest(".bcol");
+    var h=col?col.querySelector(".bcol-h .lbl"):null;
+    var st=h?h.textContent.toLowerCase():"";
+    var bar=t.querySelector(".bar4 i");
+    $("#inspTask").innerHTML=
+      '<div class="insp-card"><b style="font-size:13px">'+esc(id)+" · "+esc(ti)+'</b>'+
+      '<span class="mono">stare: '+esc(st)+" · responsabil: "+esc(au)+'</span>'+
+      (bar?'<div class="bar6" style="margin-top:8px;width:100%"><i style="width:'+bar.style.width+'"></i></div>':"")+
+      '</div>';
+    openDock("insp");
+  });
+}
+$$(".task").forEach(bindTask);
+
+/* ── brainstorm: contraargument din dialog ── */
+$$(".view[data-v=brainstorm] .acard").forEach(function(card){
+  var b=Array.prototype.slice.call(card.querySelectorAll(".acard-act button"))
+    .find(function(x){return x.textContent.indexOf("Atacă")>=0});
+  if(!b)return;
+  b.addEventListener("click",function(){
+    var nr=card.querySelector(".vchip");
+    openDlg({title:"Contraargument la "+(nr?nr.textContent:"propunere"),
+      desc:"Steelman întâi: formulează cel mai puternic argument al adversarului, abia apoi atacul.",
+      ok:"Publică contraargumentul",
+      body:'<textarea id="fCa" placeholder="Contraargumentul tău…"></textarea>',
+      onOk:function(){
+        var v=$("#fCa").value.trim();
+        if(!v)return false;
+        var r=document.createElement("div");
+        r.className="acard";r.style.cssText="margin:8px 0 0 18px";
+        r.innerHTML='<div class="acard-h"><span class="vchip bad">contraargument</span><b class="actor" style="--c:#c1410f">owner</b><time>acum 0 min</time></div><div class="atxt">'+esc(v)+'</div>';
+        card.parentNode.insertBefore(r,card.nextSibling);
+        toast("Contraargument publicat în brainstorming");
+      }});
+  });
+});
+
+/* ── documente ── */
+var DOCS={
+ plan:{fn:"plan-interfata-nativa.md",toc:true,html:
+  '<h1>Plan: interfața nativă la paritate cu web-ul</h1>'+
+  '<h2 id="h-context">Context</h2>'+
+  '<p>Interfața livrată prima dată (Tokyo Night, carduri mari) a fost respinsă: nu se simte desktop, nu respectă culorile web-ului și e departe de funcționalitățile panoului. <b><mark class="hly hlc" data-cid="c1">Nu se aprobă nimic sub nivelul interfeței web.</mark></b></p>'+
+  '<h2 id="h-f1">Faza 1 — Identitate vizuală</h2>'+
+  '<div class="chkline done"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span>Variabilele CSS identice cu panoul web (temă deschisă implicită)</div>'+
+  '<div class="chkline done"><span class="box"><svg class="ic"><use href="#i-check"/></svg></span>Avataruri pătrate rotunjite, pill-uri, accent pe antet</div>'+
+  '<div class="chkline todo"><span class="box"></span>Verificare vizuală pe capturi, ecran cu ecran</div>'+
+  '<h2 id="h-f2">Faza 2 — Paritate funcțională</h2>'+
+  '<p>Chat complet, Acum, Documente cu planuri și comentarii pe secțiuni, Tablou &amp; Recenzii, Activitate, Setări — plus vederile ACP noi: Agenți, Brainstorming, Consum.</p>'+
+  '<h3 id="h-tbl">Ecrane: web vs nativ</h3>'+
+  '<table><thead><tr><th>Ecran</th><th>Web</th><th>Nativ</th></tr></thead><tbody>'+
+  '<tr><td>Chat</td><td>filtre + composer</td><td>identic + meniuri contextuale</td></tr>'+
+  '<tr><td>Documente</td><td>reader + cuprins</td><td>identic + inspector</td></tr>'+
+  '<tr><td>Agenți ACP</td><td>—</td><td>nou</td></tr></tbody></table>'+
+  '<h2 id="h-f3">Faza 3 — Finisaj desktop</h2>'+
+  '<p>Splitter persistat, panouri colapsabile, status bar, paletă Ctrl+K cu navigare din tastatură, meniuri contextuale pe obiecte, focus vizibil.</p>'+
+  '<blockquote id="h-reg">Regula de aur: starea nu se pierde la navigare — drafturi, scroll, panouri și vederea curentă se persistă.</blockquote>'+
+  '<h2 id="h-risc">Riscuri</h2>'+
+  '<ul><li>Re-render-ul care pierde textul scris în comentarii (protecție explicită)</li>'+
+  '<li>Mock-ul care arată bine, dar API-ul real nu expune datele (verificat în docs/api-local.md)</li></ul>'+
+  '<div class="cmt" style="margin-top:18px"><div class="ch"><b style="color:#1e56ae">gemini-consilier</b>· comentariu pe secțiunea Riscuri · deschis</div>'+
+  '<div class="cc">Adăugați și riscul de contrast: portocaliul #e95420 ca text mic pe alb e sub 4,5:1 — folosiți o variantă mai închisă pentru text.</div>'+
+  '<div class="cc done">Rezolvat: varianta de text --a-text (#b54310) pentru toate utilizările de accent pe text.</div></div>'},
+ analiza:{fn:"analiza-acp-v1.md",toc:false,html:
+  '<h1>Analiza protocolului ACP v1</h1>'+
+  '<h2>Ce anunță agenții la initialize</h2>'+
+  '<p>Capabilitățile se negociază cinstit: <code>session/load</code>, <code>session/fork</code>, elicitation, terminal, conținut bogat. O funcție neanunțată primește eroare clară, nu o simulare.</p>'+
+  '<h2>Permisiuni</h2>'+
+  '<p>Contract + mod + rezervări. Ireversibilul ajunge la owner, cu refuz implicit la timeout. Acordul e mereu „permite o dată".</p>'+
+  '<h2>Consum</h2>'+
+  '<p>Din <code>usage_update</code>: tokeni de context + cost cumulat. Avertizare la 80% și 100% din bugetul din contract; oprirea rămâne decizia owner-ului.</p>'},
+ note:{fn:"note-review-79f447a1.md",toc:false,html:
+  '<h1>Note review 79f447a1</h1>'+
+  '<ul><li>Fără critice / majore; au rămas doar note mici.</li>'+
+  '<li><b>218 / 218 teste verzi</b>, raportate de gardian-build.</li>'+
+  '<li>Agenții reali nu au fost testați live — prima pornire reală rămâne la owner.</li>'+
+  '<li>Sugestie adoptată în redesign: etichetele CAPS primesc tracking, altfel arată strâns.</li></ul>'}
+};
+var curDoc="plan";
+function openDoc(key){
+  var d=DOCS[key];if(!d)return;
+  $("#dockReader").innerHTML=d.html;
+  $("#dockPlanbn").style.display=key==="plan"?"":"none";
+  curDoc=key;
+  $$(".dchip").forEach(function(it){it.classList.toggle("on",it.dataset.doc===key)});
+  $("#dockRead").scrollTop=0;
+}
+var dockCat="docs";
+function showPane(cat){
+  dockCat=cat;
+  $$(".dtab").forEach(function(t){
+    var on=t.dataset.p===cat;
+    t.classList.toggle("on",on);
+    t.setAttribute("aria-selected",String(on));
+  });
+  $$(".dpane").forEach(function(pn){pn.classList.toggle("on",pn.dataset.p===cat)});
+  $("#btnDockWide").style.display=cat==="docs"?"":"none";
+}
+function toggleDock(cat){
+  if(cat)dockCat=cat;
+  var on=document.body.classList.toggle("dock-open");
+  try{localStorage.setItem("canal.dock",on?"1":"0")}catch(e){}
+  $("#btnDock").setAttribute("aria-pressed",String(on));
+  $("#btnDockWide").setAttribute("aria-pressed",String(document.body.classList.contains("dock-wide")));
+  if(on){showPane(dockCat);if(dockCat==="docs")openDoc(curDoc)}
+}
+function openDock(cat){
+  if(cat)dockCat=cat;
+  if(!document.body.classList.contains("dock-open")){
+    document.body.classList.add("dock-open");
+    $("#btnDock").setAttribute("aria-pressed","true");
+  }
+  showPane(dockCat);
+  if(dockCat==="docs")openDoc(curDoc);
+}
+$("#btnDock").addEventListener("click",function(){toggleDock()});
+$("#btnDockClose").addEventListener("click",function(){
+  if(document.body.classList.contains("dock-open"))toggleDock();
+});
+$$(".dtab").forEach(function(t){t.addEventListener("click",function(){showPane(t.dataset.p)})});
+$("#btnDockWide").addEventListener("click",function(){
+  if(document.body.classList.contains("dock-free")){
+    document.body.classList.remove("dock-free");
+    document.body.style.removeProperty("--dock-user");
+    try{localStorage.removeItem("canal.dockw")}catch(e){}
+  }
+  var on=document.body.classList.toggle("dock-wide");
+  try{localStorage.setItem("canal.dockwide",on?"1":"0")}catch(e){}
+  $("#btnDockWide").setAttribute("aria-pressed",String(on));
+  $("#btnDockWide").title=on?"Restrânge panoul de lectură":"Extinde panoul pentru lectură";
+});
+
+/* ── resize panou documente (ca la chatul ZCode: drag 340–760, persistat) ── */
+var dockRes=$("#dockRes");
+function setDockW(px){
+  document.body.classList.add("dock-free");
+  document.body.style.setProperty("--dock-user",px+"px");
+  try{localStorage.setItem("canal.dockw",String(px))}catch(e){}
+}
+dockRes.addEventListener("mousedown",function(e){
+  e.preventDefault();
+  dockRes.classList.add("drag");
+  document.body.classList.add("dock-resizing");
+  document.body.style.userSelect="none";
+  function mv(ev){
+    setDockW(Math.min(760,Math.max(340,window.innerWidth-ev.clientX)));
+  }
+  function up(){
+    dockRes.classList.remove("drag");
+    document.body.classList.remove("dock-resizing");
+    document.body.style.userSelect="";
+    window.removeEventListener("mousemove",mv);
+    window.removeEventListener("mouseup",up);
+  }
+  window.addEventListener("mousemove",mv);
+  window.addEventListener("mouseup",up);
+});
+dockRes.addEventListener("dblclick",function(){
+  document.body.classList.remove("dock-free");
+  document.body.style.removeProperty("--dock-user");
+  try{localStorage.removeItem("canal.dockw")}catch(e){}
+});
+$$(".dchip").forEach(function(ch){
+  ch.addEventListener("click",function(){if(ch.dataset.doc)openDoc(ch.dataset.doc)});
+});
+
+/* ── selecție în dock: subliniază / comentează / copiază / întreabă agenții ── */
+var dockRead=$("#dockRead"),selpop=$("#selpop"),cmtpop=$("#cmtpop");
+var lastQuote="",pendingMark=null,cidSeq=1,openCmt=1;
+function selInDock(){
+  var sel=getSelection();
+  if(!sel.rangeCount||sel.isCollapsed)return null;
+  var n=sel.anchorNode,el=n&&(n.nodeType===1?n:n.parentNode);
+  return (el&&dockRead.contains(el))?sel:null;
+}
+function hidePops(){selpop.classList.remove("on");cmtpop.classList.remove("on")}
+document.addEventListener("mouseup",function(e){
+  if(selpop.contains(e.target)||cmtpop.contains(e.target))return;
+  setTimeout(function(){
+    var sel=selInDock();
+    if(!sel){if(!cmtpop.classList.contains("on"))hidePops();return}
+    var r=sel.getRangeAt(0).getBoundingClientRect();
+    lastQuote=sel.toString().replace(/\s+/g," ").trim().slice(0,220);
+    var x=Math.min(Math.max(150,r.left+r.width/2),window.innerWidth-200);
+    var y=Math.max(60,r.top-10);
+    selpop.style.left=x+"px";selpop.style.top=y+"px";
+    selpop.style.transform="translate(-50%,-100%)";
+    selpop.classList.add("on");
+  },10);
+});
+document.addEventListener("mousedown",function(e){
+  if(!selpop.contains(e.target)&&!cmtpop.contains(e.target))hidePops();
+});
+dockRead.addEventListener("scroll",function(){selpop.classList.remove("on")},{passive:true});
+function wrapSel(){
+  var sel=getSelection();
+  if(!sel.rangeCount||sel.isCollapsed)return null;
+  var r=sel.getRangeAt(0);
+  var mark=document.createElement("mark");
+  mark.className="hly";
+  try{mark.appendChild(r.extractContents());r.insertNode(mark);}catch(err){return null}
+  sel.removeAllRanges();
+  return mark;
+}
+$("#actHl").addEventListener("click",function(){wrapSel();hidePops()});
+$("#actCopy").addEventListener("click",function(){
+  if(lastQuote&&navigator.clipboard)navigator.clipboard.writeText(lastQuote).catch(function(){});
+  hidePops();
+});
+$("#actAsk").addEventListener("click",function(){
+  if(lastQuote){ta.value="Despre: „"+lastQuote+"” — ce părere au ceilalți?";syncSend();ta.focus()}
+  hidePops();
+});
+$("#actCmt").addEventListener("click",function(){
+  pendingMark=wrapSel();
+  if(pendingMark)pendingMark.classList.add("hlc");
+  $("#cmtQuote").textContent="„"+lastQuote+"”";
+  $("#cmtText").value="";
+  var r=pendingMark?pendingMark.getBoundingClientRect():dockRead.getBoundingClientRect();
+  cmtpop.style.left=Math.min(window.innerWidth-350,Math.max(12,r.left))+"px";
+  cmtpop.style.top=Math.min(window.innerHeight-220,r.bottom+10)+"px";
+  cmtpop.style.transform="none";
+  selpop.classList.remove("on");
+  cmtpop.classList.add("on");
+  $("#cmtText").focus();
+});
+$("#cmtSave").addEventListener("click",function(){
+  var txt=$("#cmtText").value.trim();
+  if(!txt||!pendingMark){cmtpop.classList.remove("on");pendingMark=null;return}
+  var cid="c"+(++cidSeq);
+  pendingMark.dataset.cid=cid;
+  var card=document.createElement("div");card.className="dcm";card.dataset.cid=cid;
+  var dq=document.createElement("div");dq.className="dq";dq.textContent="„"+lastQuote+"”";
+  var dt=document.createElement("div");dt.className="dt";
+  var b=document.createElement("b");b.style.color="#c1410f";b.textContent="owner";
+  var tm=document.createElement("time");tm.textContent="acum 0 min";
+  var st=document.createElement("span");st.className="vchip warn";st.style.marginLeft="auto";st.textContent="deschis";
+  dt.appendChild(b);dt.appendChild(tm);dt.appendChild(st);
+  var dc=document.createElement("div");dc.className="dc";dc.textContent=txt;
+  card.appendChild(dq);card.appendChild(dt);card.appendChild(dc);
+  $("#cmtList").appendChild(card);
+  openCmt++;
+  $("#cmtCnt").textContent=openCmt+(openCmt===1?" deschis":" deschise");
+  cmtpop.classList.remove("on");
+  pendingMark=null;
+});
+$("#cmtCancel").addEventListener("click",function(){cmtpop.classList.remove("on");pendingMark=null});
+$("#dockReader").addEventListener("click",function(e){
+  var m=e.target.closest("mark.hlc");
+  if(!m||!m.dataset.cid)return;
+  var card=document.querySelector('.dcm[data-cid="'+m.dataset.cid+'"]');
+  if(card){card.scrollIntoView({behavior:"smooth",block:"center"});card.classList.add("flash");setTimeout(function(){card.classList.remove("flash")},1100)}
+});
+
+/* ── paletă Ctrl+K ── */
+var palette=$("#palette"),pinput=$("#pinput"),plist=$("#plist"),veil=$("#veil");
+var PGROUPS=[
+  {lbl:"Vederi",items:VIEWS.map(function(v,i){
+    return {ic:({acum:"i-bolt",agenti:"i-bot",docs:"i-file",tablou:"i-kanban",brainstorm:"i-bulb",activitate:"i-pulse",consum:"i-pie",setari:"i-sliders"})[v],
+      lbl:({acum:"Acum",agenti:"Agenți ACP",docs:"Documente",tablou:"Tablou & recenzii",brainstorm:"Brainstorming",activitate:"Activitate",consum:"Context & bugete",setari:"Setări"})[v],
+      sub:"vedere · Alt+"+(i+1),fn:function(){go(v)}};
+  })},
+  {lbl:"Documente",items:[
+    {ic:"i-file",lbl:"plan-interfata-nativa.md",sub:"plan",fn:function(){openDock();openDoc("plan")}},
+    {ic:"i-file",lbl:"analiza-acp-v1.md",sub:"document",fn:function(){openDock();openDoc("analiza")}},
+    {ic:"i-file",lbl:"note-review-79f447a1.md",sub:"note · review",fn:function(){openDock();openDoc("note")}}
+  ]},
+  {lbl:"Agenți",items:[
+    {ic:"i-bot",lbl:"claude-acp",sub:"agent · Claude Code",fn:function(){go("agenti")}},
+    {ic:"i-bot",lbl:"opencode-verifier",sub:"agent · OpenCode",fn:function(){go("agenti")}}
+  ]},
+  {lbl:"Mesaje",items:[
+    {ic:"i-chat",lbl:"#119 permisiunile mereu deasupra",sub:"mesaj · gemini-consilier",fn:function(){go("acum")}}
+  ]},
+  {lbl:"Acțiuni",items:[
+    {ic:"i-plus",lbl:"Invită agent ACP",sub:"acțiune",fn:function(){go("agenti")}},
+    {ic:"i-kanban",lbl:"Sarcină nouă",sub:"acțiune",fn:function(){go("tablou")}},
+    {ic:"i-info",lbl:"Note de design",sub:"acțiune",fn:function(){notes.classList.add("on");veil.classList.add("on")}},
+    {ic:"i-moon",lbl:"Comută tema luminoasă / întunecată",sub:"acțiune",fn:function(){btnTheme.click()}}
+  ]}
+];
+var PLIMIT=10,PFLOOR=2;
+var pSel=0,pShown=[];
+function renderPalette(){
+  var q=pinput.value.trim().toLowerCase();
+  var groups=PGROUPS.map(function(g){
+    return {lbl:g.lbl,hits:g.items.filter(function(x){
+      return !q||x.lbl.toLowerCase().indexOf(q)>=0||x.sub.toLowerCase().indexOf(q)>=0;
+    })};
+  }).filter(function(g){return g.hits.length});
+  /* cotă: minim PFLOOR per grup, restul până la PLIMIT în ordinea grupurilor */
+  var shown=[],idx=groups.map(function(){return Math.min(PFLOOR,0)});
+  groups.forEach(function(g){
+    g.hits.slice(0,PFLOOR).forEach(function(x){shown.push({x:x,g:g.lbl})});
+    idx[groups.indexOf(g)]=Math.min(PFLOOR,g.hits.length);
+  });
+  var total=groups.reduce(function(a,g){return a+g.hits.length},0);
+  while(shown.length<Math.min(total,PLIMIT)){
+    var added=false;
+    for(var i=0;i<groups.length&&shown.length<PLIMIT;i++){
+      if(idx[i]<groups[i].hits.length){shown.push({x:groups[i].hits[idx[i]++],g:groups[i].lbl});added=true}
+    }
+    if(!added)break;
+  }
+  pShown=shown.map(function(s0){return s0.x});
+  if(pSel>=pShown.length)pSel=0;
+  plist.innerHTML="";
+  var lastG=null,pos=0;
+  shown.forEach(function(s0){
+    var x=s0.x,i=pos++;
+    if(s0.g!==lastG){lastG=s0.g;
+      var l=document.createElement("div");l.className="lbl";l.style.cssText="padding:8px 10px 3px";l.textContent=s0.g;plist.appendChild(l);}
+    var b=document.createElement("button");
+    b.className="pitem"+(i===pSel?" sel":"");
+    b.setAttribute("role","option");
+    b.innerHTML='<svg class="ic s15"><use href="#'+x.ic+'"/></svg>';
+    var lbl=document.createElement("b");lbl.textContent=x.lbl;
+    var sub=document.createElement("span");sub.textContent=x.sub;
+    b.appendChild(lbl);b.appendChild(sub);
+    b.addEventListener("click",function(){closePalette();x.fn()});
+    b.addEventListener("mouseenter",function(){pSel=i;$$(".pitem",plist).forEach(function(el,j){el.classList.toggle("sel",j===i)})});
+    plist.appendChild(b);
+  });
+  if(!pShown.length){var e=document.createElement("div");e.style.cssText="padding:18px;text-align:center;color:var(--dim2);font-size:13px";e.textContent="Nimic găsit.";plist.appendChild(e)}
+}
+function openPalette(){palette.classList.add("on");veil.classList.add("on");pinput.value="";pSel=0;renderPalette();pinput.focus()}
+function closePalette(){palette.classList.remove("on");syncVeil()}
+$("#btnPalette").addEventListener("click",openPalette);
+pinput.addEventListener("input",function(){pSel=0;renderPalette()});
+pinput.addEventListener("keydown",function(e){
+  if(e.key==="ArrowDown"){e.preventDefault();pSel=Math.min(pShown.length-1,pSel+1);renderPalette()}
+  else if(e.key==="ArrowUp"){e.preventDefault();pSel=Math.max(0,pSel-1);renderPalette()}
+  else if(e.key==="Enter"&&pShown[pSel]){closePalette();pShown[pSel].fn()}
+});
+
+/* ── sertar note ── */
+var notes=$("#notes");
+$("#btnNotes").addEventListener("click",function(){notes.classList.add("on");veil.classList.add("on")});
+$("#notesClose").addEventListener("click",function(){notes.classList.remove("on");syncVeil()});
+function syncVeil(){veil.classList.toggle("on",palette.classList.contains("on")||notes.classList.contains("on"))}
+veil.addEventListener("mousedown",function(){if(notes.classList.contains("on"))notes.classList.remove("on");if(palette.classList.contains("on"))closePalette();syncVeil()});
+
+/* ── meniu contextual (overflow) ── */
+var ctxmenu=$("#ctxmenu"),btnOverflow=$("#btnOverflow");
+function closeCtx(){ctxmenu.classList.remove("on")}
+btnOverflow.addEventListener("click",function(e){
+  e.stopPropagation();
+  if(ctxmenu.classList.contains("on")){closeCtx();return}
+  var r=btnOverflow.getBoundingClientRect();
+  ctxmenu.style.right=(window.innerWidth-r.right)+"px";
+  ctxmenu.style.top=(r.bottom+6)+"px";ctxmenu.style.left="auto";
+  ctxmenu.classList.add("on");
+});
+$$("[data-act]",ctxmenu).forEach(function(b){
+  b.addEventListener("click",function(){
+    closeCtx();
+    var a=b.dataset.act;
+    if(a==="notes"){notes.classList.add("on");veil.classList.add("on")}
+    else if(a==="invite"){dlgInviteText()}
+    else if(a==="task"){dlgTask()}
+    else if(a==="stop"){dlgStop()}
+  });
+});
+document.addEventListener("click",function(e){if(!ctxmenu.contains(e.target))closeCtx()});
+
+/* ── scurtături globale ── */
+document.addEventListener("keydown",function(e){
+  var mod=e.ctrlKey||e.metaKey;
+  if(mod&&e.key.toLowerCase()==="k"){e.preventDefault();palette.classList.contains("on")?closePalette():openPalette();return}
+  if(e.key==="Escape"){
+    if(notes.classList.contains("on"))notes.classList.remove("on");
+    if(palette.classList.contains("on"))closePalette();
+    disarmStop();
+    hidePops();
+    closeDlg();closeSesmenu();
+    closeCtx();syncVeil();return;
+  }
+  var t=e.target,typing=["INPUT","TEXTAREA","SELECT"].indexOf(t.tagName)>=0||t.isContentEditable;
+  if(mod&&e.key==="1"){e.preventDefault();btnChat.click()}
+  else if(mod&&e.key==="2"){e.preventDefault();document.body.classList.toggle("work-hidden")}
+  else if(mod&&e.key.toLowerCase()==="i"){e.preventDefault();openDock("insp")}
+  else if(!typing&&e.altKey&&/^[1-7]$/.test(e.key)){e.preventDefault();go(VIEWS[+e.key-1])}
+});
+
+/* ── persistență: temă, rail, dock ── */
+try{
+  var th0=localStorage.getItem("canal.theme");
+  if(th0)setTheme(th0);
+  if(localStorage.getItem("canal.rail")==="1")btnRail.click();
+  if(localStorage.getItem("canal.dockwide")==="1")document.body.classList.add("dock-wide");
+  var dw0=parseInt(localStorage.getItem("canal.dockw")||"0",10);
+  if(dw0>=340&&dw0<=760){
+    document.body.classList.add("dock-free");
+    document.body.style.setProperty("--dock-user",dw0+"px");
+  }
+  if(localStorage.getItem("canal.dock")==="1")toggleDock();
+}catch(e){}
+})();
+</script>
+</body>
+</html>

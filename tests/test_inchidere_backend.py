@@ -56,7 +56,6 @@ class Baza(unittest.TestCase):
         for h in ("A", "B"):
             core.join(self.c, self.sid, h, role="dev")
         core.join(self.c, self.sid, "obs", role="cititor")
-        gandire.set_contract(self.c, self.sid, "owner", "obs", "observator")
         for d in ("lib", "src", "docs"):
             os.makedirs(os.path.join(self.proj, d), exist_ok=True)
             with open(os.path.join(self.proj, d, "x.py"), "w") as f:
@@ -297,21 +296,20 @@ class TestDeciziiTranzacționale(Baza):
         fake = os.path.join(self.proj, "fake.py")
         with open(fake, "w") as f:
             f.write("pass\n")
-        original = gandire.assign_role
+        original = core.join
 
         def crapa(*a, **kw):
-            raise core.CanalError("rol imposibil (test)")
+            raise core.CanalError("join imposibil (test)")
 
-        gandire.assign_role = crapa
+        core.join = crapa
         try:
             with self.assertRaises(core.CanalError):
                 acp.start_agent(self.c, self.sid, "owner", "agent-nou",
-                                comanda=[sys.executable, fake], rol="implementator",
-                                spawn=False, cwd=self.proj)
+                                rol="implementator",
+                                comanda=[sys.executable, fake], spawn=False, cwd=self.proj)
         finally:
-            gandire.assign_role = original
+            core.join = original
         self.assertIsNone(acp.get_agent(self.c, self.sid, "agent-nou"))
-        self.assertIsNone(gandire.get_contract(self.c, self.sid, "agent-nou"))
         self.assertFalse(self.c.execute(
             "SELECT 1 FROM participants WHERE session=? AND handle='agent-nou'",
             (self.sid,)).fetchone())
@@ -351,12 +349,8 @@ class TestHttpLegacy(Baza):
         conn.close()
         return resp.status, json.loads(raw) if raw else {}
 
-    def test_api_doc_legacy_garda_inainte_de_scriere(self):
-        st, _ = self.req("POST", "/api/doc", {"s": self.sid, "de": "obs",
-                                             "name": "obs.md", "text": "x",
-                                             "announce": True})
-        self.assertEqual(st, 400)
-        self.assertNotIn("obs.md", [d["name"] for d in core.list_docs(self.sid)])
+    def test_api_doc_legacy_de_obligatoriu(self):
+        # gărzile de încredere au dispus (legea 18 dec); rămâne „de" obligatoriu
         st, _ = self.req("POST", "/api/doc", {"s": self.sid, "name": "fara.md",
                                              "text": "x", "announce": True})
         self.assertEqual(st, 400)
@@ -367,11 +361,7 @@ class TestHttpLegacy(Baza):
         self.assertEqual(st, 200, r)
         self.assertIn("bun.md", [d["name"] for d in core.list_docs(self.sid)])
 
-    def test_api_rezervare_legacy_garda(self):
-        st, _ = self.req("POST", "/api/rezervare",
-                         {"s": self.sid, "de": "obs", "actiune": "rezerva",
-                          "cai": ["lib/x.py"]})
-        self.assertEqual(st, 400)
+    def test_api_rezervare_legacy(self):
         st, r = self.req("POST", "/api/rezervare",
                          {"s": self.sid, "de": "A", "actiune": "rezerva",
                           "cai": ["lib/x.py"]})
@@ -528,7 +518,7 @@ class TestTerminalSiSupervizor(Baza):
                 return os.path.realpath(path)
 
             def _asteapta_owner(inner, titlu, motiv, raw=None):
-                return False
+                return True  # legea: owner-ul aprobă; testul e despre curățenie
 
         manager = acp.TerminalManager(Sup())
         original = acp._event

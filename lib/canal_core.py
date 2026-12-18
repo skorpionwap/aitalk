@@ -289,8 +289,7 @@ def delete_session(c, sid):
         for tbl in ("participants", "messages", "board", "reservations", "runs"):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
         for tbl in ("approvals", "plans", "plan_comments", "project_memory",
-                    "brainstorms", "brainstorm_items", "predictions",
-                    "role_assignments", "mode_history", "agent_contracts",
+                    "brainstorms", "brainstorm_items",
                     "acp_agents", "acp_events", "acp_commands", "acp_permissions",
                     "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
                     "acp_terminals", "acp_usage"):
@@ -364,45 +363,6 @@ def _tabel_exista(c, nume):
                           (nume,)).fetchone())
 
 
-def curata_putere_participant(c, sid, handle):
-    """La ieșire/scoatere, puterea nu rămâne în urmă (val 2c): rolurile active
-    se încheie și contractul de intrare se șterge. Altfel participantul scos
-    care reintra singur își recăpăta tăcut rolul de putere (ex. moderator) și
-    încrederea veche (ex. «rulari») din rândurile rămase în bază. Tabelele sunt
-    ale canal_gandire (import circular dacă le-am crea de aici): dacă schema
-    lui nu a fost încă asigurată, nu există nici roluri/contracte de curățat."""
-    if _tabel_exista(c, "role_assignments"):
-        c.execute("UPDATE role_assignments SET activ=0, incheiat_la=? "
-                  "WHERE session=? AND handle=? AND activ=1", (now(), sid, handle))
-    if _tabel_exista(c, "agent_contracts"):
-        c.execute("DELETE FROM agent_contracts WHERE session=? AND handle=?",
-                  (sid, handle))
-
-
-def contract_implicit_minim(c, sid, handle, sursa=""):
-    """Contractul implicit «comentariu» la o (re)intrare pe cont propriu sau
-    după scoatere: suprascrie orice contract vechi rămas (încredere/pereche)
-    și încheie rolurile active rămase — reintrarea nu recapătă putere/rulări.
-    Întoarce True dacă tabela de contracte există (schema asigurată)."""
-    if handle == "owner" or not _tabel_exista(c, "agent_contracts"):
-        return False
-    if _tabel_exista(c, "role_assignments"):
-        c.execute("UPDATE role_assignments SET activ=0, incheiat_la=? "
-                  "WHERE session=? AND handle=? AND activ=1", (now(), sid, handle))
-    c.execute("""INSERT INTO agent_contracts(session,handle,tip_invitatie,incredere,durata,
-                 vizibilitate,buget,trezire,pereche,integrat,limite,ts)
-                 VALUES(?,?,'invitat-zi','comentariu','sesiune','tot','','mentiune','',0,?,?)
-                 ON CONFLICT(session,handle) DO UPDATE SET tip_invitatie='invitat-zi',
-                 incredere='comentariu', durata='sesiune', vizibilitate='tot', buget='',
-                 trezire='mentiune', pereche='', integrat=0, limite=excluded.limite,
-                 ts=excluded.ts""",
-              (sid, handle,
-               f"contract implicit minim la intrarea prin {sursa or 'API/MCP'}; "
-               "owner-ul ridică nivelul dacă e nevoie", now()))
-    bump(c)
-    return True
-
-
 def join(c, sid, handle, kind="agent", role=""):
     handle = check_handle(handle)
     get_session(c, sid)
@@ -416,10 +376,6 @@ def join(c, sid, handle, kind="agent", role=""):
         elif r["status"] == "eliminat":
             c.execute("UPDATE participants SET status='activ', role=?, last_seen=? WHERE session=? AND handle=?",
                       (role or r["role"], now(), sid, handle))
-            # reintrare după scoatere: contract implicit «comentariu», fără rolul/
-            # încrederea de dinainte (val 2c). Cine setează explicit un contract
-            # după join (set_contract/start_agent) îl suprascrie pe cel implicit.
-            contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
             bump(c)
         elif role and not r["role"]:
             c.execute("UPDATE participants SET role=? WHERE session=? AND handle=?", (role, sid, handle))
@@ -462,13 +418,6 @@ def set_participant_status(c, sid, handle, status):
         if status == "eliminat":
             c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle))
             eliberate = c.execute("SELECT changes()").fetchone()[0]
-            # scoaterea încheie rolurile și șterge contractul (val 2c): puterea
-            # nu supraviețuiește eliminării, nici pentru o reactivare ulterioară
-            curata_putere_participant(c, sid, handle)
-        elif status == "activ" and vechi["status"] == "eliminat":
-            # reintrare după scoatere: contract implicit «comentariu», nu
-            # încrederea/rolul de dinainte (owner-ul ridică nivelul explicit)
-            contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
         bump(c)
     if status == "eliminat" and handle != "owner":
         try:
@@ -1362,10 +1311,6 @@ def leave(c, sid, handle, by=None):
     try:
         c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle))
         eliberate = c.execute("SELECT changes()").fetchone()[0]
-        # rolurile active se încheie și contractul se șterge odată cu ieșirea
-        # (val 2c): reintrarea primește contract implicit «comentariu», nu
-        # recapătă rolul de putere / încrederea «rulari» de dinainte
-        curata_putere_participant(c, sid, handle)
         c.execute("DELETE FROM participants WHERE session=? AND handle=?", (sid, handle))
         bump(c)
         c.execute("COMMIT")

@@ -97,23 +97,18 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
   Rolurile de proces cu putere (moderator, sintetizator, arbitru, păstrător-minoritate) nu se
   auto-atribuie: le dă owner-ul sau un moderator existent (moderatorul avansează fazele și
   dezvăluie runda oarbă); agentul ACP pornit cu rol de putere îl pornește doar owner-ul.
-- **Moduri de lucru explicite** (`canal mod`): explorare, brainstorming, planificare, analiză,
-  implementare, verificare, arbitraj, mentenanță, retrospectivă. Schimbarea de mod e un eveniment
-  în canal. Brainstorming → implementare direct, fără plan și contraargument, e tranziția bolnavă
-  clasică și se semnalează.
-- **Faze stricte în brainstorming:** încadrare → generare oarbă → cartografiere → atac structurat
-  (de la ne-autor) → polenizare → sinteză de ne-autor → decizie + raport minoritar → predicții.
-  În generare nu se evaluează; în atac nu se generează.
-- **Predicții și calibrare.** La decizii mari, fiecare își scrie predicția cu probabilitate și
-  termen (`canal predictie`); la termen se punctează. Calibrarea e oglindă, nu clasament.
+- **Faze în brainstorming (cu nivele, 18 decembrie 2026):** la deschidere alegi nivelul —
+  `minimal` (runda oarbă sigilată → cartografiere → decizie, cu elemente la cerere:
+  contraargument, steelman, sinteză, raport minoritar) sau `complet` (încadrare → generare
+  oarbă → cartografiere → atac structurat de la ne-autor → polenizare → sinteză de ne-autor →
+  decizie + raport minoritar). În generare nu se evaluează; la complet fazele se succed strict,
+  la minimal poți sări direct la decizie. Elementele se pot depune în ambele nivele după dezvăluire.
 - **Planul e o ipoteză:** riscuri, puncte de decizie, plan B, estimări cu interval și bază,
   condiție de schimbare, cine verifică (altul decât cine implementează), întreținere, necunoscutul
   declarat. Verificare: `canal plan ipoteza --fisier plan.md`.
-- **Invitația e contract de intrare** (`canal agent adauga`, `canal invitatie --tip …`): tip
-  (executor, consilier, reviewer, brainstormer, arbitru, arheolog, observator, invitat de o zi),
-  nivel de încredere minim care ajunge, durată, vizibilitate, buget, declanșator de trezire,
-  pereche de verificare, limite declarate. Un agent integrat nu joacă rolul de extern neștiutor;
-  un agent extern declară ce nu știe și cere. Necunoașterea declarată e competență.
+- **Invitația e simplă** (`canal agent adauga`, `canal invitatie`): handle + rol text liber +
+  folder (cwd) + acces (deplin da/nu) + sarcină. Ce nu știe agentul îl cere în canal;
+  necunoașterea declarată e competență.
 - **Fără voturi ca mecanism de decizie.** Votul măsoară consensul, nu adevărul. Owner-ul decide.
 
 ## 10. Agenți porniți prin ACP și permisiuni aplicate (18 decembrie 2026)
@@ -123,24 +118,17 @@ Canalul poate porni agenți prin ACP (Agent Client Protocol v1): `./canal agent 
 control (pornire, prompt, activitate, permisiuni), MCP rămâne planul de colaborare (agentul
 pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 
-- **Regula de rutare ACP/MCP** (decizia owner-ului, 18 decembrie 2026): **owner → agent anume prin
-  ACP** (prompt direct, marcat ca nepostat în canal); **agent → echipă / alt agent prin canal/MCP**
-  (sursa unică de adevăr a colaborării — mesaje, tablou, rezervări, brainstorming trec prin canal,
-  nu prin prompturi ACP între agenți). Trezirea unui agent ACP se face cu un **prompt scurt prin ACP**,
-  fără conținut duplicat din canal (agentul citește singur din canal ce are de citit).
-  **Niciodată același mesaj pe ambele canale** — duplicarea strică istoricul și dublează costul.
+- **Chatul unic** (decizia owner-ului, 18 decembrie 2026): canalul e singura suprafață de
+  vorbire. Scrii în canal `@agent mesaj` — mesajul rămâne în chat, iar canalul îl rutază ca
+  prompt agentului ACP menționat; agentul răspunde tot în canal. Fără `@` — mesajul rămâne în
+  canal pentru toți, nimeni nu e promptat automat. **Niciodată același mesaj pe două căi.**
 
-- **Permisiunile sunt aplicate de mașină, nu declarative.** Contractul de intrare și modul de
-  lucru leagă cu adevărat: nivelul `citire` nu postează, `decizie` o postează doar owner-ul,
-  rezervarea și editarea cer `scriere-rezervata` și un mod care permite cod (în
-  brainstorming/planificare doar documente de planificare), hook-ul de editare blochează după
-  contract + mod.
-- **Permisiunile ACP** (`session/request_permission`) trec prin aceleași politici: contract,
-  mod, rezervările altora. Ireversibilul/exteriorul îl decide doar owner-ul, vizibil în canal,
-  cu refuz implicit la timeout; acordul e mereu `allow_once` — **`allow_always` e eliminat**,
-  nici ca fallback: dacă agentul oferă doar `allow_always`, cererea nu se aprobă.
-- **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit/transferat/delegat prin MCP
-  nu-l depășește pe al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
+- **Legea permisiunilor — doar două stări (18 decembrie 2026):** accesul unui agent e `deplin`
+  (acordat de owner: lege, allow la orice, fără nicio excepție — nici tip necunoscut, nici
+  rețea, nici ireversibil, nici uneltele canalului) sau `intreaba` (owner-ul decide fiecare
+  operație în chat, cu refuz implicit la timeout). Valorile vechi din bază («auto», «plan») se
+  tratează «intreaba». Acordul e mereu `allow_once` — **`allow_always` e eliminat**.
+  «decizie» în canal o postează doar owner-ul.
 - **Identitatea MCP:** `owner` nu vorbește prin MCP deloc (decizie, acorduri, Proceed, contracte,
   mod, scoaterea participanților = CLI/UI/API, unde owner-ul e omul local). Agentul pornit prin
   ACP primește MCP-ul cu identitatea legată la pornire (`CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`
@@ -148,32 +136,23 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
   același handle cu puterea de acolo. Ce rămâne declarativ, asumat: un client MCP local nelegat
   poate declara handle-ul existent al altui agent (non-owner) — model cooperativ local, fără
   parole; accesul la procesul MCP înseamnă deja acces local ca utilizatorul owner-ului.
-- **Intrarea singură prin API/MCP/`/api/join`** a unui participant nou primește contract implicit
-  minim `comentariu` (vorbește și propune; rezervarea/editarea/rularea cer ridicarea de către
-  owner). Ieșirea/scoaterea încheie rolurile active și șterge contractul: reintrarea primește
-  contractul implicit, nu recapătă rolul de putere sau încrederea de dinainte. Un non-owner nu
-  pornește/deleagă un agent sub handle-ul unui participant existent (doar repornirea propriului
-  agent ACP); regula de rutare a owner-ului cu rol de putere e autorizarea owner-ului.
-  Participantul adăugat de owner sau intrat prin CLI rămâne fără contract = participant deplin,
-  starea lui o decide owner-ul; contractul unui participant deja existent îl creează doar
-  owner-ul (nimeni nu-și pune `pereche=self` peste agentul altuia).
-- **Moduri de permisiune impuse** la invitare (`--mod-permisiune intreaba|plan|auto|deplin`):
-  `plan` = strict citire, `intreaba` = scrierea/rularea la owner, `auto` = contract + mod + rezervări,
-  `deplin` sare peste contract/mod dar nu peste rezervările altora și ireversibil — și **`deplin` îl
-  acordă doar owner-ul**, prin CLI/UI/API: un non-owner nu pornește/transferă/deleagă un agent cu
-  `deplin`, iar la delegare se verifică modul din regula de rutare a owner-ului, nu cel cerut de apelant.
-  Terminalul gestionat (`terminal/*`) trece prin
-  aceleași politici + poarta serială + jurnalul de rulări; cere încredere `rulari`.
+- **Proprietate și escaladare:** un non-owner nu pornește un agent sub handle-ul unui
+  participant existent (doar repornirea propriului agent); **`deplin` îl acordă și ți-l retrage
+  doar owner-ul** (`canal acp mod-permisiune --pe HANDLE --mod-permisiune deplin|intreaba`), la
+  pornire sau live — schimbarea e imediată, supervizorul citește modul din bază la fiecare
+  decizie. Terminalul gestionat (`terminal/*`) trece prin aceeași lege + poarta serială +
+  jurnalul de rulări.
 - **Ale owner-ului, nu ale agenților:** autentificarea ACP, deciziile de permisiune/elicitation,
-  sondarea presetărilor și regulile de rutare per tip de sarcină. Quota relay nu e automat:
-  la limită de cotă canalul propune transferul, owner-ul decide (abonamentele sunt ale lui).
+  sondarea presetărilor, acordarea accesului deplin. Quota relay nu e automat: la limită de cotă
+  canalul propune transferul, owner-ul decide (abonamentele sunt ale lui).
 - **Brainstormingul e al sesiunii lui:** nu e citibil/accesibil cross-sesiune după id.
-- Presetări ACP (6 aplicații): `claude`/`codex` prin adaptoarele oficiale `@agentclientprotocol/*`,
-  `gemini`/`opencode`/`antigravity` (`agy acp --process-per-session`, alias `agy`) nativ oficial,
+- Presetări ACP (5 aplicații): `claude`/`codex` prin adaptoarele oficiale `@agentclientprotocol/*`,
+  `opencode`/`antigravity` (`agy acp --process-per-session`, alias `agy`) nativ oficial,
+  (gemini a fost scos din presetări — e înlocuit de antigravity),
   `zcode` prin punte **terță, neoficială** (`zcode-agent acp`, nu e de la Z.ai; alternativă
   `zcode-acp-server` prin `--comanda`). Comandă custom / cwd arbitrar / config permisiv = doar owner.
   (Corecție 18 decembrie 2026: afirmația anterioară că Antigravity/ZCode nu vorbesc ACP era greșită/incompletă.)
 - **Agenții reali nu au fost încă porniți live** (18 decembrie 2026): tot ce e verificat folosește
-  agent fals. Prima pornire reală e controlată de owner: un agent, handle nou, încredere minimă,
-  mod `intreaba`, fără `deplin`, cwd de test, fără secrete în mediu. Nimeni nu pornește agenți reali
-  «ca să vadă dacă merge» fără acordul owner-ului — consumă abonamentele lui.
+  agent fals. Prima pornire reală e controlată de owner: un agent, handle nou, acces `intreaba`,
+  fără `deplin`, cwd de test, fără secrete în mediu. Nimeni nu pornește agenți reali
+  «ca să vădă dacă merge» fără acordul owner-ului — consumă abonamentele lui.

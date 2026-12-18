@@ -46,75 +46,6 @@ class Baza(unittest.TestCase):
         return bid
 
 
-class Moduri(Baza):
-    def test_mod_implicit_si_schimbare_vizibila(self):
-        self.assertEqual(g.get_mode(self.c, self.sid), "implementare")
-        r = g.set_mode(self.c, self.sid, "A", "brainstorming", motiv="decizie mare")
-        self.assertEqual(r["la"], "brainstorming")
-        self.assertFalse(g.mode_allows_code(self.c, self.sid))
-        mesaje = core.messages(self.c, self.sid)
-        self.assertTrue(any("Mod de lucru" in m["text"] for m in mesaje))
-        self.assertEqual(len(g.mode_history(self.c, self.sid)), 1)
-
-    def test_tranzitie_bolnava_semnalata_nu_interzisa(self):
-        g.set_mode(self.c, self.sid, "A", "brainstorming")
-        r = g.set_mode(self.c, self.sid, "A", "implementare")
-        self.assertIn("tranziție bolnavă", r["avertisment"])
-
-    def test_mod_invalid(self):
-        with self.assertRaises(core.CanalError):
-            g.set_mode(self.c, self.sid, "A", "haos")
-
-
-class Roluri(Baza):
-    def test_atribuire_si_declarare(self):
-        g.assign_role(self.c, self.sid, "owner", "A", "avocatul-diavolului")
-        self.assertEqual(g.role_of(self.c, self.sid, "A"), "avocatul-diavolului")
-        mesaje = core.messages(self.c, self.sid)
-        self.assertTrue(any("vorbesc ca avocatul-diavolului" in m["text"] for m in mesaje))
-
-    def test_rotatie_fara_repetarea_rolului_anterior(self):
-        g.assign_role(self.c, self.sid, "owner", "A", "avocatul-diavolului")
-        atribuiri = g.rotate_roles(self.c, self.sid, "owner", ["A", "B", "C"], seed=7)
-        self.assertNotEqual(atribuiri["A"], "avocatul-diavolului")
-        self.assertEqual(len(set(atribuiri.values())), 3)  # roluri distincte în rundă
-
-    def test_rol_invalid(self):
-        with self.assertRaises(core.CanalError):
-            g.assign_role(self.c, self.sid, "owner", "A", "sef")
-
-
-class ContracteSiInvitatii(Baza):
-    def test_contract_privilegiu_minim_implicit(self):
-        r = g.set_contract(self.c, self.sid, "owner", "consilier-web", "consilier", integrat=True)
-        self.assertEqual(r["incredere"], "comentariu")  # cel mai mic nivel care ajunge
-        self.assertTrue(g.trust_allows(self.c, self.sid, "consilier-web", "comentariu"))
-        self.assertFalse(g.trust_allows(self.c, self.sid, "consilier-web", "rulari"))
-        self.assertTrue(g.trust_allows(self.c, self.sid, "A", "rulari"))  # fără contract: ca azi
-
-    def test_contract_validari(self):
-        with self.assertRaises(core.CanalError):
-            g.set_contract(self.c, self.sid, "owner", "X", "sef")
-        with self.assertRaises(core.CanalError):
-            g.set_contract(self.c, self.sid, "owner", "X", "executor", incredere="total")
-
-    def test_invitatie_tipizata_integrat_vs_extern(self):
-        contract = {"integrat": True, "incredere": "comentariu"}
-        text = inv.build_typed(self.c, self.sid, "consilier-web", tip="consilier", contract=contract)
-        self.assertIn("agent integrat în echipă", text)
-        self.assertIn("Ce nu știi și trebuie să ceri", text)
-        self.assertIn("Contract de intrare", text)
-        text2 = inv.build_typed(self.c, self.sid, "gpt", tip="brainstormer", contract={})
-        self.assertIn("agent extern", text2)
-        self.assertIn("runda oarbă sigilată", text2)
-
-    def test_toate_tipurile_de_invitatie_au_sablon(self):
-        for tip in g.TIPURI_INVITATIE:
-            self.assertIn(tip, inv.SABLOANE)
-            text = inv.build_typed(self.c, self.sid, "X", tip=tip, contract={})
-            self.assertIn("Ce nu știi și trebuie să ceri", text)
-
-
 class Brainstorming(Baza):
     def test_runda_oarba_sigilata_si_dezvaluire_simultana(self):
         bid = self.brainstorm_pana_la("generare")
@@ -158,8 +89,6 @@ class Brainstorming(Baza):
         self.assertEqual(r["propuneri"], 3)
         self.assertEqual(r["distincte"], 2)
         self.assertTrue(r["ecou"])  # repetiția nu e validare
-        ecou = g.echo_check(self.c, bid)
-        self.assertTrue(ecou["avertisment"])
 
     def test_hibrid_genealogie_si_sinteza_neautor(self):
         bid = self.brainstorm_pana_la("generare")
@@ -266,25 +195,6 @@ class HookuriGandire(Baza):
         self.assertIn(g.roulette_constraint(seed=3), g.CONSTRANGERI_RULETA)
 
 
-class Predictii(Baza):
-    def test_predictie_punctare_calibrare(self):
-        pid = g.add_prediction(self.c, self.sid, "A", "se rupe in ianuarie", 70, "2027-01-31")
-        g.add_prediction(self.c, self.sid, "A", "nu se rupe", 0.8, "2027-01-31")
-        g.score_prediction(self.c, self.sid, "owner", pid, True)
-        with self.assertRaises(core.CanalError):  # istoricul rămâne cum e
-            g.score_prediction(self.c, self.sid, "owner", pid, False)
-        cal = g.calibration(self.c, self.sid)
-        self.assertEqual(cal["per_autor"]["A"]["punctate"], 1)
-        self.assertAlmostEqual(cal["per_autor"]["A"]["brier"], 0.09, places=2)
-        self.assertEqual(cal["deschise"], 1)
-
-    def test_predictie_validari(self):
-        with self.assertRaises(core.CanalError):
-            g.add_prediction(self.c, self.sid, "A", "x", 100, "2027-01-31")
-        with self.assertRaises(core.CanalError):
-            g.add_prediction(self.c, self.sid, "A", "x", 50, "maine")
-
-
 class PlanIpotezaSiMemorie(Baza):
     def test_plan_complet_vs_incomplet(self):
         complet = ("# Plan\nRiscuri: migrare. Puncte de decizie: alegerea schemei. Plan B: revenim. "
@@ -320,23 +230,28 @@ class McpSiCli(Baza):
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "propune", "text": "idee mcp"})
         stare = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "B", "actiune": "stare"})
         self.assertNotIn("idee mcp", json.dumps(stare["itemi"]))  # sigilat pentru B
-        with self.assertRaises(core.CanalError):  # owner nu se adaugă prin MCP
-            mcp.tool_agent(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "adauga",
-                                    "pe": "owner", "tip": "executor"})
-        core.set_participant_status(self.c, self.sid, "C", "eliminat")
-        with self.assertRaises(core.CanalError):  # eliminatul nu se reactivează prin MCP
-            mcp.tool_agent(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "adauga",
-                                    "pe": "C", "tip": "executor"})
+        # nivelele: minimal sare direct la decizie, complet e strict
+        r2 = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A",
+                                          "actiune": "deschide", "titlu": "MCP minimal", "nivel": "minimal"})
+        mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "generare",
+                                     "id": r2["id"]})
+        mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "decizie",
+                                     "id": r2["id"]})
+        self.assertEqual(g._bs(self.c, r2["id"])["faza"], "decizie")
 
     def test_mcp_unelte_inregistrate(self):
         nume = {t["name"] for t in mcp.TOOLS}
-        for n in ("canal_brainstorm", "canal_mod", "canal_rol", "canal_predictie",
-                  "canal_agent", "canal_gandire"):
+        for n in ("canal_brainstorm", "canal_acp", "canal_plan", "canal_post"):
             self.assertIn(n, nume)
             self.assertIn(n, mcp.TOOL_FUNCS)
+        # conceptele eliminate nu mai sunt unelte
+        for n in ("canal_mod", "canal_rol", "canal_predictie", "canal_agent", "canal_gandire"):
+            self.assertNotIn(n, nume)
 
     def test_cli_flux_complet(self):
         env = dict(os.environ, CANAL_DATA=TMP)
+        for _k in ("ZCODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CANAL_DE"):
+            env.pop(_k, None)
         # CLI-ul folosește baza implicită din CANAL_DATA, nu fișierul de test al clasei
         r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), "sesiune", "nou",
                             f"CLI biblie {time.time_ns()}", "--scop", "test"],
@@ -359,20 +274,11 @@ class McpSiCli(Baza):
         run("brainstorm", "faza", "--sesiune", db_sid, "--de", "owner", "--la", "generare")
         out = run("brainstorm", "propune", "--sesiune", db_sid, "--de", "A", "--text", "idee cli")
         self.assertIn("sigilată", out)
-        out = run("gandire", "--sesiune", db_sid)
-        self.assertIn("contor dezacord", out)
-        out = run("mod", "seteaza", "--sesiune", db_sid, "--de", "owner", "--mod", "brainstorming")
-        self.assertIn("ok mod", out)
-        out = run("rol", "roteste", "--sesiune", db_sid, "--de", "owner", "--pe", "A,B", "--seed", "1")
-        self.assertIn("A:", out)
         out = run("agent", "adauga", "--sesiune", db_sid, "--de", "owner", "--pe", "D",
-                  "--tip", "consilier", "--integrat")
-        self.assertIn("ok contract D", out)
-        out = run("invitatie", "--sesiune", db_sid, "--de", "D", "--tip", "consilier", "--integrat")
-        self.assertIn("Ce nu știi și trebuie să ceri", out)
-        out = run("predictie", "adauga", "--sesiune", db_sid, "--de", "A",
-                  "--probabilitate", "70", "--termen", "2027-01-31", "--text", "se intampla")
-        self.assertIn("ok predicție", out)
+                  "--rol", "recenzează diff-ul")
+        self.assertIn("ok D adăugat ca participant", out)
+        out = run("invitatie", "--sesiune", db_sid, "--de", "D", "--rol", "recenzează")
+        self.assertIn("Invitație în canalul de comunicare", out)
 
 
 class SchemaCompatibila(Baza):
@@ -383,7 +289,8 @@ class SchemaCompatibila(Baza):
         core.join(c2, sid2, "A")
         g.ensure_schema(c2)
         g.ensure_schema(c2)  # idempotent
-        self.assertEqual(g.get_mode(c2, sid2), "implementare")
+        bs = g.open_brainstorm(c2, sid2, "owner", "pe bază veche")
+        self.assertEqual(g._bs(c2, bs["id"])["nivel"], "complet")  # migrația aditivă pune nivelul
         core.delete_session(c2, sid2)  # ștergerea curăță și tabelele noi
         c2.close()
 

@@ -4,8 +4,8 @@
 Funcții pure peste aceeași bază SQLite ca CLI-ul/MCP-ul: `handle(c, method, path,
 query, body)` întoarce (cod_http, obiect_json). Serverul HTTP (canal_server) doar
 montează rutele /api/v1/… aici și ține SSE-ul; toată logica e aici, testabilă fără
-socket. Aceleași gărzi ca în restul canalului: contracte, moduri, rezervări,
-permisiuni prin politici, owner pentru decizii.
+socket. Aceleași gărzi ca în restul canalului: legea permisiunilor (deplin vs
+întreabă), rezervări, owner pentru decizii.
 """
 import os
 import sys
@@ -71,22 +71,13 @@ def _cere_de(d, actiune):
 
 
 def participants_view(c, sid):
-    roluri = {r["handle"]: r["rol"] for r in gandire.active_roles(c, sid)}
-    contracte = {x["handle"]: x for x in gandire.list_contracts(c, sid)}
-    out = []
-    for p in core.participants(c, sid):
-        p = dict(p)
-        p["rol_activ"] = roluri.get(p["handle"])
-        p["contract"] = contracte.get(p["handle"])
-        out.append(p)
-    return out
+    return [dict(p) for p in core.participants(c, sid)]
 
 
 def session_view(c, sid):
     s = core.get_session(c, sid)
     return {"id": s["id"], "name": s["name"], "goal": s["goal"],
             "phase": s["phase"] if "phase" in s.keys() and s["phase"] else "implementare",
-            "mode": gandire.get_mode(c, sid),
             "project_dir": next_mod.session_project_dir(c, sid),
             "closed": bool(s["closed_at"]), "created_at": s["created_at"]}
 
@@ -122,10 +113,6 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "subagents": core.active_subagents(c, sid),
         "reservations": core.reservations(c, sid),
         # — extinderi v1 (adiționale) —
-        "mod": gandire.get_mode(c, sid),
-        "mod_istoric": gandire.mode_history(c, sid, limit=10),
-        "roluri": gandire.active_roles(c, sid),
-        "contracte": gandire.list_contracts(c, sid),
         "acp_agents": acp.list_agents(c, sid),
         "acp_presetari": acp.list_presets(c),
         "permisiuni_in_asteptare": acp.list_permissions(c, sid),
@@ -135,8 +122,6 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         # propunerile sigilate apar doar ca existență, fără text/autor la anonim
         "brainstorming_activ": (gandire.brainstorm_state(c, bs_activ["id"], pentru=None, sid=sid)
                                 if bs_activ else None),
-        "predictii_deschise": gandire.list_predictions(c, sid, doar_deschise=True),
-        "calibrare": gandire.calibration(c, sid),
         "consum": acp.consum_sesiune(c, sid),
         "counts": cnt,
         "version": ver,
@@ -148,17 +133,9 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
 
 def capabilities(c):
     return {
-        "moduri": list(gandire.MODURI),
-        "moduri_fara_cod": list(gandire.MODURI_FARA_COD),
-        "roluri": {nume: {"familie": fam, "descriere": desc}
-                   for nume, (fam, desc) in sorted(gandire.ROLURI.items())},
-        "tipuri_invitatie": list(gandire.TIPURI_INVITATIE),
-        "nivele_incredere": list(gandire.NIVELURI_INCREDERE),
-        "durate": list(gandire.DURATE),
-        "vizibilitati": list(gandire.VIZIBILITATI),
-        "declansatoare_trezire": list(gandire.DECLANSATOARE_TREZIRE),
         "faze_sesiune": list(plan_mod.PHASES),
         "faze_brainstorm": list(gandire.FAZE_BRAINSTORM),
+        "nivele_brainstorm": list(gandire.NIVELURI_BRAINSTORM),
         "tipuri_item_brainstorm": list(gandire.TIPURI_ITEM),
         "tipuri_mesaj": list(core.TIPURI),
         "stari_sarcina": list(core.STARI),
@@ -233,17 +210,6 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"lansatoare": acp.detect_launchers(),
                      "skill_uri_locale": acp.local_skills(sroot),
                      "presetari": acp.list_presets(c)}
-    if seg == ["acp", "rutare"] and method == "GET":
-        return 200, acp.list_routing(c)
-    if seg == ["acp", "rutare"] and method == "POST":
-        return 200, acp.set_routing(
-            c, d.get("de") or "", d.get("tip_sarcina"), preset=d.get("preset") or "claude",
-            comanda=d.get("comanda") or "", model=d.get("model") or "",
-            rol=d.get("rol") or "", incredere=d.get("incredere") or "",
-            mod_permisiune=d.get("mod_permisiune") or "auto", buget=d.get("buget") or "")
-    if len(seg) == 3 and seg[:2] == ["acp", "rutare"] and seg[2] == "sterge" and method == "POST":
-        return 200, acp.delete_routing(c, d.get("de") or "", d.get("tip_sarcina"))
-
     # ── răsfoire foldere + skill-uri (pentru Tauri /api/v1/*) ──
     if seg == ["rasfoieste"] and method == "GET":
         # listarea discului e a owner-ului (ca salvarea de skill): picker-ul
@@ -257,14 +223,7 @@ def handle(c, method, path, query, body, port=8766):
 
     # ── sesiuni ──
     if seg == ["sesiuni"] and method == "GET":
-        out = []
-        for s in core.list_sessions(c):
-            s = dict(s)
-            try:
-                s["mode"] = gandire.get_mode(c, s["id"])
-            except core.CanalError:
-                s["mode"] = "implementare"
-            out.append(s)
+        out = [dict(s) for s in core.list_sessions(c)]
         return 200, out
     if seg == ["sesiuni"] and method == "POST":
         sid = core.new_session(c, d.get("nume"), d.get("scop") or "",
@@ -280,8 +239,6 @@ def handle(c, method, path, query, body, port=8766):
     if not rest and method == "GET":
         return 200, {"session": session_view(c, sid),
                      "participants": participants_view(c, sid),
-                     "roluri": gandire.active_roles(c, sid),
-                     "contracte": gandire.list_contracts(c, sid),
                      "counts": core.counts(c, sid), "version": core.version(c)}
     if rest == ["stare"] and method == "GET":
         cv = _int(q["v"], None) if q.get("v") not in (None, "") else None
@@ -295,9 +252,6 @@ def handle(c, method, path, query, body, port=8766):
             core.update_session(c, sid, project_dir=d.get("project_dir"))
         if d.get("phase") is not None:
             plan_mod.set_phase(c, sid, d.get("phase"))
-        if d.get("mod") is not None:
-            gandire.set_mode(c, sid, _cere_de(d, "operația"), d.get("mod"),
-                             motiv=d.get("motiv") or "")
         if d.get("playbook"):
             next_mod.apply_playbook(c, sid, d.get("playbook"))
         if "closed" in d:
@@ -322,11 +276,6 @@ def handle(c, method, path, query, body, port=8766):
         _cere_owner(d, "schimbarea regulilor sesiunii")
         core.set_rules(c, sid, str(d.get("text") or ""))
         return 200, {"ok": True}
-    if rest == ["mod"] and method == "POST":
-        return 200, gandire.set_mode(c, sid, _cere_de(d, "operația"), d.get("mod"),
-                                     motiv=d.get("motiv") or "")
-    if rest == ["mod", "istoric"] and method == "GET":
-        return 200, gandire.mode_history(c, sid, limit=_int(q.get("limita"), 20))
     if rest == ["faza"] and method == "POST":
         _cere_owner(d, "schimbarea fazei sesiunii")
         return 200, {"faza": plan_mod.set_phase(c, sid, d.get("faza"))}
@@ -336,7 +285,7 @@ def handle(c, method, path, query, body, port=8766):
                                        cu_stare=(q.get("cu_stare", "1") != "0"),
                                        preia_de=q.get("preia_de") or None)}
 
-    # ── participanți / roluri / contracte ──
+    # ── participanți ──
     if rest == ["participanti"] and method == "GET":
         return 200, participants_view(c, sid)
     if rest == ["participanti"] and method == "POST":
@@ -350,14 +299,7 @@ def handle(c, method, path, query, body, port=8766):
             raise core.CanalError(f"handle-ul «{handle_nou}» a fost eliminat — "
                                   "reactivarea o face owner-ul")
         handle = core.join(c, sid, handle_nou, role=d.get("role") or "")
-        rasp = {"handle": handle}
-        if not existent and de_join == handle_nou and handle_nou != "owner":
-            # self-join prin API: contract implicit minim «comentariu» (B-C2);
-            # participantul adăugat DE owner rămâne fără contract (decizia lui)
-            implicit = gandire.contract_implicit(c, sid, handle, sursa="API")
-            if implicit:
-                rasp["contract_implicit"] = implicit
-        return 201, rasp
+        return 201, {"handle": handle}
     if len(rest) == 3 and rest[0] == "participanti" and rest[2] == "stare" and method == "POST":
         _cere_owner(d, "schimbarea stării unui participant")
         core.set_participant_status(c, sid, rest[1], d.get("status"))
@@ -374,23 +316,6 @@ def handle(c, method, path, query, body, port=8766):
         except Exception:  # noqa: BLE001
             pass
         return 200, r
-    if rest == ["roluri"] and method == "POST":
-        return 200, gandire.assign_role(c, sid, _cere_de(d, "operația"), d.get("pe"),
-                                        d.get("rol"), motiv=d.get("motiv") or "")
-    if rest == ["roluri", "roteste"] and method == "POST":
-        return 200, {"atribuiri": gandire.rotate_roles(
-            c, sid, _cere_de(d, "operația"), d.get("handles") or [],
-            roluri=d.get("roluri"), seed=d.get("seed"))}
-    if rest == ["contracte"] and method == "GET":
-        return 200, gandire.list_contracts(c, sid)
-    if rest == ["contracte"] and method == "POST":
-        return 200, gandire.set_contract(
-            c, sid, _cere_de(d, "operația"), d.get("pe"), d.get("tip"),
-            incredere=d.get("incredere"), durata=d.get("durata") or "sesiune",
-            vizibilitate=d.get("vizibilitate") or "tot", buget=d.get("buget") or "",
-            trezire=d.get("trezire") or "mentiune", pereche=d.get("pereche") or "",
-            integrat=_bool(d.get("integrat")), limite=d.get("limite") or "")
-
     # ── canal (mesaje) ──
     if rest == ["mesaje"] and method == "GET":
         return 200, core.messages(c, sid, after=_int(q.get("dupa")),
@@ -407,6 +332,7 @@ def handle(c, method, path, query, body, port=8766):
                       int(rl) if isinstance(rl, (int, float)) and rl > 0 else None)
         if avertisment:
             r["avertisment"] = avertisment
+        r["rulat_catre"] = acp.rutare_mentiuni(c, sid, de, d.get("text") or "")
         return 201, r
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "ack" and method == "POST":
         return 201, core.ack(c, sid, _cere_de(d, "operația"), _int(rest[1]), d.get("nota"))
@@ -447,7 +373,6 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["rezervari"] and method == "POST":
         de = _cere_de(d, "operația")
         cai = d.get("cai") or []
-        gandire.guard_reserve(c, sid, de, cai)
         return 200, {"rezervate": core.reserve(c, sid, de, cai, d.get("scop") or "")}
     if rest == ["rezervari", "elibereaza"] and method == "POST":
         return 200, {"eliberate": core.release(c, sid, _cere_de(d, "operația"), d.get("cai"))}
@@ -481,22 +406,9 @@ def handle(c, method, path, query, body, port=8766):
                                              approve=_bool(d.get("aproba")),
                                              note=d.get("nota") or "")
 
-    # ── brainstorming + predicții ──
+    # ── brainstorming ──
     if rest and rest[0] == "brainstorming":
         return _brainstorm(c, sid, rest[1:], method, q, d)
-    if rest == ["predictii"] and method == "GET":
-        return 200, gandire.list_predictions(c, sid, doar_deschise=_bool(q.get("deschise")),
-                                             doar_scadente=_bool(q.get("scadente")))
-    if rest == ["predictii"] and method == "POST":
-        return 201, {"id": gandire.add_prediction(
-            c, sid, _cere_de(d, "operația"), d.get("text"), d.get("probabilitate"),
-            d.get("termen"), brainstorm=d.get("brainstorm"))}
-    if len(rest) == 3 and rest[0] == "predictii" and rest[2] == "puncteaza" and method == "POST":
-        return 200, gandire.score_prediction(c, sid, _cere_de(d, "operația"), _int(rest[1]),
-                                             _bool(d.get("rezultat")), nota=d.get("nota") or "")
-    if rest == ["calibrare"] and method == "GET":
-        return 200, gandire.calibration(c, sid)
-
     # ── planuri ──
     # Datorie asumată (pct. 5, model identitate declarată): rutele API de plan
     # nu cer încredere «comentariu» ca MCP-ul — oricine poate declara un handle
@@ -569,8 +481,6 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"name": rest[1], "text": core.read_doc(sid, rest[1])}
     if rest == ["documente"] and method == "POST":
         de_doc = core._actor(c, sid, _cere_de(d, "salvarea unui document"))
-        if de_doc != "owner" and not gandire.trust_allows(c, sid, de_doc, "comentariu"):
-            raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
         name = core.save_doc(c, sid, d.get("name"), d.get("text"))
         if d.get("announce"):
             core.post(c, sid, de_doc,
@@ -591,18 +501,12 @@ def _acp(c, sid, rest, method, q, d):
         r = acp.start_agent(
             c, sid, _cere_de(d, "pornirea unui agent ACP"), d.get("pe"),
             preset=d.get("preset") or "claude", comanda=d.get("comanda"),
-            tip=d.get("tip") or "executor", rol=d.get("rol"), mod=d.get("mod"),
-            incredere=d.get("incredere"), sarcina=d.get("sarcina") or "",
+            rol=d.get("rol"), sarcina=d.get("sarcina") or "",
             cwd=d.get("cwd"), timeout_permisiune=_int(d.get("timeout_permisiune"), 120),
-            buget=d.get("buget") or "", model=d.get("model"),
+            model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
-            mod_permisiune=d.get("mod_permisiune") or "auto")
+            mod_permisiune=d.get("mod_permisiune"))
         return 201, r
-    if rest == ["delegare"] and method == "POST":
-        return 201, acp.delegate_task(c, sid, _cere_de(d, "delegarea unei sarcini"),
-                                      d.get("tip_sarcina"),
-                                      d.get("sarcina") or "", handle=d.get("pe"),
-                                      tip=d.get("tip") or "executor")
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))
     if len(rest) < 2 or rest[0] != "agenti":
@@ -636,6 +540,12 @@ def _acp(c, sid, rest, method, q, d):
     if method != "POST":
         raise _RutaNecunoscuta("/acp/agenti/" + "/".join(rest[1:]))
     de = _cere_de(d, "controlul unui agent ACP")
+    if sub == ["mod-permisiune"] and method == "POST":
+        # legea permisiunilor: deplin = lege, acordat/retras live doar de owner
+        # (mai strict decât proprietatea: nici proprietarul nu-și acordă singur deplin)
+        return 200, acp.seteaza_mod_permisiune(
+            c, sid, de, handle_agent,
+            d.get("mod") or d.get("mod_permisiune") or "intreaba")
     if sub != ["transfer"]:
         # prompt/slash/anuleaza/opreste/config/mod-acp/optiuni/sesiuni-acp/auth:
         # owner-ul sau proprietarul agentului (pornit_de/pereche), nu oricine
@@ -648,9 +558,7 @@ def _acp(c, sid, rest, method, q, d):
         return 201, acp.transfer_agent(
             c, sid, de, handle_agent, d.get("la"), preset=d.get("preset"),
             comanda=d.get("comanda"), model=d.get("model"),
-            tip=d.get("tip") or "executor", rol=d.get("rol"),
-            incredere=d.get("incredere"), buget=d.get("buget") or "",
-            mod_permisiune=d.get("mod_permisiune") or "auto",
+            rol=d.get("rol"), mod_permisiune=d.get("mod_permisiune"),
             sarcina_extra=d.get("sarcina") or "")
     if sub == ["comanda-slash"]:
         return _command_response(acp.slash_agent(
@@ -693,7 +601,8 @@ def _brainstorm(c, sid, rest, method, q, d):
         return 200, gandire.list_brainstorms(c, sid)
     if not rest and method == "POST":
         return 201, gandire.open_brainstorm(
-            c, sid, de, d.get("titlu"), problema=d.get("problema") or "",
+            c, sid, de, d.get("titlu"), nivel=d.get("nivel") or "complet",
+            problema=d.get("problema") or "",
             constrangeri=d.get("constrangeri") or "", criterii=d.get("criterii") or "",
             buget=d.get("buget") or "", prag=d.get("prag") or "mare",
             anonim=_bool(d.get("anonim")))
@@ -712,8 +621,6 @@ def _brainstorm(c, sid, rest, method, q, d):
             raise core.CanalError("prin API, brainstormingul se citește fără «pentru» "
                                   "sau cu pentru=owner (runda oarbă rămâne sigilată)")
         return 200, gandire.brainstorm_state(c, bid, pentru=pentru, sid=sid)
-    if sub == ["hook-uri"] and method == "GET":
-        return 200, gandire.thinking_hooks(c, sid, bid=bid)
     if method != "POST" or len(sub) != 1:
         raise _RutaNecunoscuta("/brainstorming/" + "/".join(rest))
     actiune = sub[0]

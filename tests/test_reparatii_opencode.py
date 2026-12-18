@@ -193,6 +193,10 @@ class TestReparatiiOpencode(unittest.TestCase):
         ident.bind("agent1", self.sid, "cid-imperson")
         env = dict(os.environ, CANAL_DATA=self.td.name, CLAUDE_SESSION_ID="cid-imperson")
         env.pop("CANAL_DE", None)
+        # mediul sesiunii de lucru poate conține alte id-uri de client (ex. ZCODE_SESSION_ID):
+        # client_id() le preferă și legătura din test nu s-ar mai potrivi
+        for _k in ("ZCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+            env.pop(_k, None)
         p = subprocess.run([os.path.join(ROOT, "canal"), "post", "--sesiune", self.sid, "--de", "owner",
                             "--text", "nu sunt owner"], cwd=ROOT, env=env, capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0, "un agent legat pe alt handle a putut semna ca owner")

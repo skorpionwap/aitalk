@@ -84,8 +84,10 @@ describe("pct. 23: id-uri întregi și semantica usage", () => {
 
   it("budgetFraction nu inventează procent din context/buget fără procentul nucleului", () => {
     const a = {
-      usage: { contextUsed: 174_000, contextSize: 1_000_000 },
-      budgetTokens: 200_000, budgetPercent: undefined,
+      handle: "x", preset: "claude", appName: "Claude Code", model: "",
+      role: "", status: "liber", usage: { contextUsed: 174_000, contextSize: 1_000_000 },
+      budgetPercent: undefined,
+      configOptions: [], slashCommands: [], plan: [], toolCalls: [],
     } as AgentInstance;
     expect(budgetFraction(a)).toBeNull();
   });

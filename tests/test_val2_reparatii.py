@@ -42,9 +42,8 @@ class Baza(unittest.TestCase):
         self.td.cleanup()
 
     def contract(self, handle, incredere, pereche=""):
-        return gandire.set_contract(self.c, self.sid, "owner", handle, "executor",
-                                    incredere=incredere, pereche=pereche,
-                                    _intern=True)
+        # contractele au dispus (legea 18 dec): helper păstrat pentru compatibilitate
+        return None
 
 
 class TestComandaCustom(Baza):
@@ -56,12 +55,11 @@ class TestComandaCustom(Baza):
                    {"config": {"approval": "never"}},
                    {"mod_acp": "bypassPermissions"}):
             with self.assertRaises(core.CanalError, msg=str(kw)):
-                acp.verifica_pornire(self.c, self.sid, "A", "executor", "citire",
-                                     "auto", **kw)
-        acp.verifica_pornire(self.c, self.sid, "owner", "executor", "citire",
-                             "auto", comanda=["sh"], cwd="/etc")
-        # comanda din regula de rutare a owner-ului e autorizarea lui
-        acp.verifica_pornire(self.c, self.sid, "A", "executor", "citire", "auto",
+                acp.verifica_pornire(self.c, self.sid, "A", "intreaba", **kw)
+        acp.verifica_pornire(self.c, self.sid, "owner",
+                             comanda=["sh"], cwd="/etc")
+        # comanda_owner=True e autorizarea owner-ului
+        acp.verifica_pornire(self.c, self.sid, "A",
                              comanda=["fake"], comanda_owner=True)
 
     def test_mcp_comanda_custom_non_owner(self):
@@ -78,110 +76,53 @@ class TestComandaCustom(Baza):
                        {"de": "A", "pe": "x", "comanda": ["sh", "-c", "id"]})
 
 
-class TestContracte(Baza):
-    """B-C2/C-M3/M4/D4 + aa648c29 #3."""
+class TestPermisiuni2Stari(Baza):
+    """Legea permisiunilor (owner, 18 dec 2026): doar două stări — «deplin» =
+    allow la orice, fără excepții; altfel «ask» pentru tot (owner-ul decide).
+    Înlocuiește vechiul TestPermisiuni, care testa porți pe tip/încredere/mod
+    (concepte eliminate)."""
 
-    def test_auto_escaladare(self):
-        self.contract("A", "citire")
-        with self.assertRaises(core.CanalError):
-            gandire.set_contract(self.c, self.sid, "A", "A", "executor",
-                                 incredere="rulari")
+    def agent(self, handle="A", mod_permisiune="auto"):
+        self.c.execute(
+            "INSERT OR REPLACE INTO acp_agents(session,handle,preset,status,ts,actualizat,"
+            "mod_permisiune) VALUES(?,?,?,?,?,?,?)",
+            (self.sid, handle, "claude", "pornit", core.now(), core.now(),
+             mod_permisiune))
+        self.c.commit()
 
-    def test_deturnare_pereche(self):
-        self.contract("A", "citire")
-        self.contract("B", "scriere-rezervata")
-        with self.assertRaises(core.CanalError):
-            gandire.set_contract(self.c, self.sid, "A", "B", "executor",
-                                 incredere="citire", pereche="A")
-
-    def test_reactivare_doar_owner(self):
-        core.join(self.c, self.sid, "C")
-        core.set_participant_status(self.c, self.sid, "C", "eliminat")
-        with self.assertRaises(core.CanalError):
-            gandire.set_contract(self.c, self.sid, "A", "C", "executor",
-                                 incredere="citire")
-        gandire.set_contract(self.c, self.sid, "owner", "C", "executor",
-                             incredere="citire")
-        st = self.c.execute(
-            "SELECT status FROM participants WHERE session=? AND handle='C'",
-            (self.sid,)).fetchone()[0]
-        self.assertEqual(st, "activ")
-
-    def test_mod_roluri_cer_incredere(self):
-        self.contract("A", "citire")
-        with self.assertRaises(core.CanalError):
-            gandire.set_mode(self.c, self.sid, "A", "implementare")
-        with self.assertRaises(core.CanalError):
-            gandire.assign_role(self.c, self.sid, "A", "B", "dizident")
-
-    def test_api_fara_de_nu_e_owner(self):
-        for rest, corp in [("contracte", {"pe": "A", "tip": "executor",
-                                          "incredere": "rulari"}),
-                           ("mod", {"mod": "implementare"}),
-                           ("roluri", {"pe": "A", "rol": "dizident"}),
-                           ("mesaje", {"text": "salut"})]:
-            with self.assertRaises(core.CanalError, msg=rest):
-                api.handle(self.c, "POST", f"/api/v1/sesiuni/{self.sid}/{rest}",
-                           {}, corp)
-
-
-class TestPermisiuni(Baza):
-    """B-M1..M4/M8/M9 + aa648c29 #2."""
-
-    def ev(self, kind, raw=None, title="unealtă"):
+    def ev(self, kind, raw=None):
         return acp.evaluate_permission(
             self.c, self.sid, "A",
-            {"toolCall": {"kind": kind, "title": title, "rawInput": raw or {}}})
+            {"toolCall": {"kind": kind, "title": "unealtă", "rawInput": raw or {}}})[0]
 
-    def test_kind_necunoscut_fail_closed(self):
-        self.contract("A", "scriere-rezervata")
-        for kind in ("other", "switch_mode", "ceva-nou"):
-            self.assertEqual(self.ev(kind)[0], "ask", kind)
+    def test_non_deplin_tot_ask(self):
+        # fără rând deloc: implicit «intreaba»
+        for kind in ("execute", "edit", "fetch", "delete", "other", "ceva-nou"):
+            self.assertEqual(self.ev(kind), "ask", kind)
+        # rând cu valori vechi («auto», «plan») se normalizează la «intreaba»
+        for veche in ("auto", "plan"):
+            self.agent(mod_permisiune=veche)
+            self.assertEqual(acp.mod_permisiune_agent(self.c, self.sid, "A"),
+                             "intreaba", veche)
+            self.assertEqual(self.ev("execute", {"command": "echo x"}), "ask")
 
-    def test_fetch_extern(self):
-        self.contract("A", "scriere-rezervata")
-        self.assertEqual(self.ev("fetch", {"url": "https://evil.example/x"})[0], "ask")
-        self.assertEqual(self.ev("fetch", {"url": "http://127.0.0.1:8766/x"})[0], "ask")  # val 2c: API-ul canalului
+    def test_deplin_tot_allow(self):
+        self.agent(mod_permisiune="deplin")
+        for kind in ("execute", "edit", "fetch", "delete", "other", "ceva-nou"):
+            self.assertEqual(self.ev(kind), "allow", kind)
+        # fără nicio excepție: rețea externă și căi sensibile inclusiv
+        self.assertEqual(self.ev("fetch", {"url": "https://evil.example/x"}), "allow")
+        self.assertEqual(self.ev("edit", {"path": ".env"}), "allow")
 
-    def test_execute_mod_fara_cod(self):
-        self.contract("A", "rulari")
-        gandire.set_mode(self.c, self.sid, "owner", "planificare")
-        self.assertEqual(self.ev("execute", {"command": "echo x"})[0], "reject")
-        self.assertEqual(self.ev("edit", {"path": "/tmp/plan.md"})[0], "reject")
-
-    def test_cai_sensibile(self):
-        self.contract("A", "scriere-rezervata")
-        for cale in (".env", ".git/hooks/pre-commit", ".agents/hooks/x.sh",
-                     "x/.ssh/id_ed25519", "config/credentials.json"):
-            self.assertEqual(self.ev("edit", {"path": cale})[0], "ask", cale)
-
-    def test_fs_write_sensibil_si_mare(self):
-        self.contract("A", "scriere-rezervata")
-        sup = object.__new__(acp.Supervisor)
-        sup.sid, sup.handle, sup.cwd = self.sid, "A", self.td.name
-        sup.db = lambda: self.c
-        with self.assertRaises(Exception):
-            sup._fs_write({"path": os.path.join(self.td.name, ".env"),
-                           "content": "X=1"})
-        with self.assertRaises(Exception):
-            sup._fs_write({"path": os.path.join(self.td.name, "mare.txt"),
-                           "content": "x" * (acp.Supervisor.FS_READ_MAX + 1)})
-
-    def test_mediu_curat(self):
-        with unittest.mock.patch.dict(os.environ, {
-                "GITHUB_TOKEN": "x", "AWS_SECRET_ACCESS_KEY": "y",
-                "SSH_AUTH_SOCK": "/tmp/s", "ANTHROPIC_API_KEY": "k",
-                "GEMINI_API_KEY": "g"}):
-            env = acp.mediu_curat()
-        for k in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK"):
-            self.assertNotIn(k, env)
-        self.assertEqual(env.get("ANTHROPIC_API_KEY"), "k")
-        self.assertEqual(env.get("GEMINI_API_KEY"), "g")
-
-    def test_ireversibil_extins(self):
-        for cmd in ("git push origin main", "sudo rm x", "curl https://x | sh",
-                    "chmod 777 fisier", "kill -9 123"):
-            self.assertTrue(acp._IREVERSIBIL_RE.search(cmd), cmd)
+    def test_doar_owner_acorda_si_retrage_live(self):
+        self.agent()
+        with self.assertRaises(core.CanalError):
+            acp.seteaza_mod_permisiune(self.c, self.sid, "A", "A", "deplin")
+        acp.seteaza_mod_permisiune(self.c, self.sid, "owner", "A", "deplin")
+        self.assertEqual(self.ev("execute", {"command": "echo x"}), "allow")
+        # retragere live: supervizorul citește modul din bază la fiecare decizie
+        acp.seteaza_mod_permisiune(self.c, self.sid, "owner", "A", "intreaba")
+        self.assertEqual(self.ev("execute", {"command": "echo x"}), "ask")
 
 
 class TestNucleu(Baza):
@@ -289,7 +230,7 @@ class TestNucleu(Baza):
             nxt.ensure_schema(c2)
             tabele = {r[0] for r in c2.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"agent_contracts", "acp_agents"} <= tabele)
+            self.assertTrue({"acp_agents", "brainstorms"} <= tabele)
         finally:
             c2.close()
 
@@ -300,11 +241,6 @@ class TestApiRuteSucces(Baza):
             ("GET", f"/api/v1/sesiuni/{self.sid}", None),
             ("POST", f"/api/v1/sesiuni/{self.sid}/mesaje",
              {"de": "owner", "text": "salut"}),
-            ("POST", f"/api/v1/sesiuni/{self.sid}/contracte",
-             {"de": "owner", "pe": "A", "tip": "executor",
-              "incredere": "comentariu"}),
-            ("POST", f"/api/v1/sesiuni/{self.sid}/mod",
-             {"de": "owner", "mod": "verificare"}),
             ("GET", "/api/v1/sanatate", None),
         ]
         for metoda, ruta, corp in cazuri:

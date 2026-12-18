@@ -1,19 +1,14 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { Task } from "../api/types";
-import { Avatar, Fmt, ST, VCLS, VL, colorOf, mdClick, progress } from "../components/ui";
+import { Avatar, Fmt, Icon, ST, VCLS, VL, colorOf, mdClick, progress } from "../components/ui";
 import { NewTaskDialog } from "../components/Dialogs";
 import { initials, md, rel } from "../lib/md";
 
-/* 🗂 Tablou & Recenzii — paritate cu web: procent+contori, Pe agenți/Kanban pe stări,
-   +Sarcină nouă, bară Definition of Done, coloane, card sarcină expandabil cu istoric
-   și recenzii, dependențe/predare/verdict badge-uri, matrice recenzii încrucișate,
-   subagenți, ultimele recenzii. Plus acțiuni pe sarcină în inspector (desktop). */
-
-const idBadge: React.CSSProperties = {
-  fontFamily: "var(--mono)", fontSize: 12, color: "var(--a)",
-  background: "var(--a-soft)", borderRadius: 5, padding: "1px 6px",
-};
+/* 🗂 Tablou & Recenzii — anatomia din prototipul aprobat: .board cu .bcol pe stări,
+   .bcol-h cu .lbl + contor, .task cu .tid/.ti/.ts + .bar4, click → .open + rezumat
+   .insp-card în inspector; recenzii ca details.panel cu .acard. Toggle-urile
+   Pe agenți / Kanban pe stări, DoD, matricea și istoricul expandabil rămân. */
 
 export function BoardView({ ctx }: { ctx: ViewProps }) {
   const { snap, sid } = ctx;
@@ -24,13 +19,15 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
 
   const cols = mode === "state"
     ? ["preluata", "in_lucru", "asteapta_descoperire", "blocaj", "facut"].map((st) => ({
-        key: st, title: `${ST[st].icon} ${ST[st].label}`, av: undefined as string | undefined,
+        key: st, title: `${ST[st].icon} ${ST[st].label}`, bad: st === "blocaj", done: st === "facut",
+        av: undefined as string | undefined,
         items: snap.tasks.filter((t) => t.state === st),
       }))
     : [...new Set(snap.participants.filter((p) => p.kind !== "owner").map((p) => p.handle)
         .concat(snap.tasks.map((t) => t.lane || "")))]
         .filter((h) => h && snap.tasks.some((t) => t.lane === h))
-        .map((h) => ({ key: h, title: h, av: h as string | undefined, items: snap.tasks.filter((t) => t.lane === h) }));
+        .map((h) => ({ key: h, title: h, bad: false, done: false, av: h as string | undefined,
+          items: snap.tasks.filter((t) => t.lane === h) }));
 
   const taskReviews = (t: Task) => t.reviewNs
     .map((n) => snap.reviews.find((r) => r.id === n)).filter(Boolean) as typeof snap.reviews;
@@ -49,57 +46,61 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
   const inspectTask = (t: Task) => ctx.setInspector(<TaskInspector ctx={ctx} taskId={t.id} />);
 
   return (
-    <div onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
-      <div className="goalbox" style={{ alignItems: "center" }}>
-        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
-          <b style={{ fontSize: 20 }}>{pr.pct}%</b>
-          <span style={{ fontSize: 13.5, color: "var(--dim)" }}>
-            {pr.done} făcute · {pr.wip} în lucru · {pr.blk} blocate · {pr.n} total</span>
-        </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button className={`btn sm${mode === "agents" ? " pri" : ""}`}
-            onClick={() => { setMode("agents"); localStorage.setItem("canal.boardMode", "agents"); }}>Pe agenți</button>
-          <button className={`btn sm${mode === "state" ? " pri" : ""}`}
-            onClick={() => { setMode("state"); localStorage.setItem("canal.boardMode", "state"); }}>Kanban pe stări</button>
-          <button className="btn sm pri" onClick={() => ctx.openDialog(<NewTaskDialog ctx={ctx} />)}>+ Sarcină nouă</button>
-        </div>
+    <div className="view on" data-v="tablou" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
+      <div className="vhead">
+        <h1><Icon name="kanban" className="s20" />Tablou &amp; recenzii</h1>
+        <span className="sub"><b>{pr.pct}%</b> · {pr.done} făcute · {pr.wip} în lucru · {pr.blk} blocate · {pr.n} total</span>
+        <span className="sp" />
+        <button className={`btn${mode === "agents" ? " pri" : ""}`}
+          onClick={() => { setMode("agents"); localStorage.setItem("canal.boardMode", "agents"); }}>Pe agenți</button>
+        <button className={`btn${mode === "state" ? " pri" : ""}`}
+          onClick={() => { setMode("state"); localStorage.setItem("canal.boardMode", "state"); }}>Kanban pe stări</button>
+        <button className="btn pri" onClick={() => ctx.openDialog(<NewTaskDialog ctx={ctx} />)}>
+          <Icon name="plus" className="s14" />Sarcină nouă</button>
       </div>
 
       {snap.dod && (
-        <div className="goalbox" style={{ padding: "9px 14px", alignItems: "center" }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span className={`vb ${snap.dod.ready ? "ok" : "warn"}`}>
-              {snap.dod.ready ? "🚦 Definition of Done: GATA" : "🚦 Definition of Done: în lucru"}</span>
-            {snap.dod.checks.map((ch, i) => (
-              <span key={i} className={`vb ${ch.ok ? "ok" : "bad"}`}>
-                {ch.ok ? "✓" : "✗"} {ch.label}{ch.detail ? ` (${ch.detail})` : ch.count ? ` (${ch.count})` : ""}</span>
-            ))}
-            {snap.dod.unreservedDirty.length > 0 && (
-              <span className="vb bad">⚠ {snap.dod.unreservedDirty.length} fișiere modificate fără rezervare</span>
-            )}
+        <details className="panel">
+          <summary>
+            <span className="lbl"><Icon name="flag" className="s14" />Definition of Done</span>
+            <span className={`vchip ${snap.dod.ready ? "ok" : "warn"}`}>
+              {snap.dod.ready ? "GATA" : "în lucru"}</span>
+            <Icon name="chd" className="s14 chev" />
+          </summary>
+          <div className="pbody">
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              {snap.dod.checks.map((ch, i) => (
+                <span key={i} className={`vchip ${ch.ok ? "ok" : "bad"}`}>
+                  {ch.ok ? <Icon name="check" className="s14" /> : <Icon name="x" className="s14" />}
+                  {ch.label}{ch.detail ? ` (${ch.detail})` : ch.count ? ` (${ch.count})` : ""}</span>
+              ))}
+              {snap.dod.unreservedDirty.length > 0 && (
+                <span className="vchip bad">⚠ {snap.dod.unreservedDirty.length} fișiere modificate fără rezervare</span>
+              )}
+            </div>
           </div>
-        </div>
+        </details>
       )}
 
       <div className="board">
         {cols.map((c) => (
-          <div key={c.key} className="col">
-            <div className="ch">
-              <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                {c.av && <Avatar handle={c.av} color={colorOf(snap, c.av)} small />}
-                <b>{c.title}</b>
-              </span>
-              <small style={{ color: "var(--dim)" }}>{c.items.length}</small>
+          <div key={c.key} className="bcol">
+            <div className="bcol-h">
+              {c.av && <Avatar handle={c.av} color={colorOf(snap, c.av)} small />}
+              <span className="lbl" style={c.bad ? { color: "var(--bad)" } : c.done ? { color: "var(--ok-text)" } : undefined}>
+                {c.title}</span>
+              <em>{c.items.length}</em>
             </div>
             {c.items.map((t) => {
               const rv = taskReviews(t);
               const last = rv[rv.length - 1];
               const isOpen = open === t.id;
+              const tp = progress([t]).pct;
               return (
                 <div key={t.id} role="button" tabIndex={0}
-                  className={`task${t.state === "facut" || t.state === "abandonat" ? " dim" : ""}${isOpen ? " open" : ""}`}
-                  onClick={() => setOpen(isOpen ? null : t.id)}
-                  onKeyDown={(e) => { if (e.key === "Enter") setOpen(isOpen ? null : t.id); }}
+                  className={`task${t.state === "facut" || t.state === "abandonat" ? " dimt" : ""}${isOpen ? " open" : ""}`}
+                  onClick={() => { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); } }}
                   onContextMenu={(e) => ctx.ctxMenu(e, `${t.id} — ${t.title}`, [
                     { label: "Deschide în inspector", icon: "🔎", fn: () => inspectTask(t) },
                     { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "▾", fn: () => setOpen(isOpen ? null : t.id) },
@@ -109,18 +110,23 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                       fn: () => ctx.act(() => ctx.api.setTaskState(sid, t.id, st), `${t.id} → ${ST[st].label}`),
                     })),
                   ])}>
-                  <div className="r1">
-                    <span>{(ST[t.state] || ST.preluata).icon}</span>
-                    <span className="id">{t.id}</span>
+                  <span className="tt">
+                    <span className="tid">{t.id}</span>
                     {t.blockedBy.length > 0
                       ? <span className="vb bad">🔒 {t.blockedBy.join(", ")}</span>
                       : t.dependsOn.length > 0 && <span className="vb ok">✓ dep: {t.dependsOn.join(", ")}</span>}
                     {t.handoff && <span className="vb">🤝 → {t.handoff.to}</span>}
                     {last && <span className={`vb ${VCLS[last.verdict]}`}>{VL[last.verdict]} ({rv.length})</span>}
                     <small style={{ marginLeft: "auto", color: "var(--dim2)", fontSize: 12 }}>{rel(t.at)}</small>
-                  </div>
+                  </span>
                   <span className="ti">{t.title}</span>
-                  <span className="su">{t.lane} · {(ST[t.state] || ST.preluata).label}</span>
+                  <span className="ts">
+                    {t.lane && <Avatar handle={t.lane} color={colorOf(snap, t.lane)} small />}
+                    {t.lane} · {(ST[t.state] || ST.preluata).label}
+                  </span>
+                  {(t.state === "in_lucru" || t.state === "reluat") && (
+                    <div className="bar4" title={`${tp}% estimat din istoric`}><i style={{ width: `${tp}%` }} /></div>
+                  )}
                   {isOpen && (
                     <div className="hist">
                       {t.history.map((h, i) => (
@@ -138,7 +144,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                           <b>{r.by}</b>: <Fmt text={r.text} /></span>
                       ))}
                       <span style={{ display: "flex", gap: 5, marginTop: 4 }}>
-                        <button className="btn sm" onClick={(e) => { e.stopPropagation(); inspectTask(t); }}>
+                        <button className="btn" onClick={(e) => { e.stopPropagation(); inspectTask(t); }}>
                           🔎 Inspector &amp; acțiuni</button>
                       </span>
                     </div>
@@ -152,62 +158,74 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
         {!cols.length && <div className="empty">Nicio sarcină încă. Adaugă prima cu „+ Sarcină nouă”.</div>}
       </div>
 
-      <h3 style={{ margin: "18px 0 8px", fontSize: 13, textTransform: "uppercase", color: "var(--dim)" }}>
-        Matrice &amp; Recenzii încrucișate ({snap.reviews.length})</h3>
-
       {snap.subagents.length > 0 && (
-        <div className="card" style={{ marginBottom: 12 }}>
-          <h3><span>🤖 Subagenți activi ({snap.subagents.length})</span><span className="vb">fără worktree · fișiere asociate</span></h3>
-          {snap.subagents.map((sa, i) => (
-            <div key={i} className="item">
-              <Avatar handle={sa.by} color={colorOf(snap, sa.by)} small />
-              <div className="itmain">
-                <div className="ithead"><b>{sa.by}</b> → <b>{sa.name}</b>
-                  {sa.task && <span style={idBadge}>{sa.task}</span>}
-                  <time>{rel(sa.at)}</time></div>
-                <div className="ittxt">{sa.files.length
-                  ? sa.files.map((f) => <code key={f} className="cmd" style={{ marginRight: 4 }}>{f}</code>)
-                  : <span style={{ color: "var(--dim)" }}>fără fișiere declarate</span>}</div>
+        <details className="panel" style={{ marginTop: 14 }} open>
+          <summary>
+            <span className="lbl"><Icon name="branch" className="s14" />Subagenți activi ({snap.subagents.length})</span>
+            <span className="cnt">fără worktree · fișiere asociate</span>
+            <Icon name="chd" className="s14 chev" />
+          </summary>
+          <div className="pbody">
+            {snap.subagents.map((sa, i) => (
+              <div key={i} className="item">
+                <Avatar handle={sa.by} color={colorOf(snap, sa.by)} small />
+                <div className="itmain">
+                  <div className="ithead"><b>{sa.by}</b> → <b>{sa.name}</b>
+                    {sa.task && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--a-text)", background: "var(--a-soft)", borderRadius: 5, padding: "1px 6px", fontWeight: 600 }}>{sa.task}</span>}
+                    <time>{rel(sa.at)}</time></div>
+                  <div className="ittxt">{sa.files.length
+                    ? sa.files.map((f) => <code key={f} className="cmd" style={{ marginRight: 4 }}>{f}</code>)
+                    : <span style={{ color: "var(--dim)" }}>fără fișiere declarate</span>}</div>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </details>
       )}
 
-      <div className="grid2">
-        <div>
-          {agentsList.length ? (
-            <table className="mx">
-              <thead><tr><th>Recenzent ↓ / Recenzat →</th>
-                {agentsList.map((a) => <th key={a} style={{ color: colorOf(snap, a) }}>{initials(a)}</th>)}
-                <th>Total</th></tr></thead>
-              <tbody>
-                {agentsList.map((rw) => (
-                  <tr key={rw}>
-                    <td style={{ color: colorOf(snap, rw), fontWeight: 700 }}>{rw}</td>
-                    {agentsList.map((a) => <td key={a}>{cell(snap.reviews.filter((r) => r.by === rw && r.about === a))}</td>)}
-                    <td><b>{snap.reviews.filter((r) => r.by === rw).length}</b></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <div className="empty">Încă nicio recenzie.</div>}
-        </div>
-        <div>
-          {[...snap.reviews].reverse().slice(0, 12).map((r) => (
-            <div key={r.id} className="item">
-              <Avatar handle={r.by} color={colorOf(snap, r.by)} small />
-              <div className="itmain">
-                <div className="ithead"><b>{r.by}</b> → <b>{r.about}</b>
-                  {r.task && <span style={idBadge}>{r.task}</span>}
-                  <span className={`vb ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>
-                  <time>{rel(r.at)}</time></div>
-                <div className="ittxt mdtext" dangerouslySetInnerHTML={{ __html: md(r.text, false, true) }} />
-              </div>
+      <details className="panel" style={{ marginTop: 14 }} open>
+        <summary>
+          <span className="lbl"><Icon name="users" className="s14" />Matrice &amp; Recenzii încrucișate ({snap.reviews.length})</span>
+          <span className="cnt">{snap.reviews.filter((r) => r.verdict !== "ok").length} cu verdict</span>
+          <Icon name="chd" className="s14 chev" />
+        </summary>
+        <div className="pbody">
+          <div className="grid2">
+            <div>
+              {agentsList.length ? (
+                <table className="mx">
+                  <thead><tr><th>Recenzent ↓ / Recenzat →</th>
+                    {agentsList.map((a) => <th key={a} style={{ color: colorOf(snap, a) }}>{initials(a)}</th>)}
+                    <th>Total</th></tr></thead>
+                  <tbody>
+                    {agentsList.map((rw) => (
+                      <tr key={rw}>
+                        <td style={{ color: colorOf(snap, rw), fontWeight: 700 }}>{rw}</td>
+                        {agentsList.map((a) => <td key={a}>{cell(snap.reviews.filter((r) => r.by === rw && r.about === a))}</td>)}
+                        <td><b>{snap.reviews.filter((r) => r.by === rw).length}</b></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : <div className="empty">Încă nicio recenzie.</div>}
             </div>
-          ))}
+            <div>
+              {[...snap.reviews].reverse().slice(0, 12).map((r) => (
+                <div key={r.id} className="acard">
+                  <div className="acard-h">
+                    <Avatar handle={r.by} color={colorOf(snap, r.by)} small />
+                    <b className="actor" style={{ "--c": colorOf(snap, r.by) } as React.CSSProperties}>{r.by}</b>
+                    <span className="vchip warn">recenzie · {r.task || r.about}</span>
+                    <span className={`vchip ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>
+                    <time>{rel(r.at)}</time>
+                  </div>
+                  <div className="atxt mdtext" dangerouslySetInnerHTML={{ __html: md(r.text, false, true) }} />
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
     </div>
   );
 }
@@ -217,22 +235,24 @@ function TaskInspector({ ctx, taskId }: { ctx: ViewProps; taskId: string }) {
   const [note, setNote] = React.useState("");
   const [verdict, setVerdict] = React.useState("ok");
   const live = snap.tasks.find((t) => t.id === taskId);
-  if (!live) return <div>Sarcina nu mai există. <button className="btn sm" onClick={() => ctx.setInspector(null)}>✕</button></div>;
+  if (!live) return <div>Sarcina nu mai există. <button className="btn" onClick={() => ctx.setInspector(null)}>✕</button></div>;
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <span style={idBadge}>{live.id}</span>
+        <span className="tid">{live.id}</span>
         <b style={{ flex: 1 }}>{live.title}</b>
-        <button className="btn sm" onClick={() => ctx.setInspector(null)}>✕</button>
+        <button className="btn" onClick={() => ctx.setInspector(null)}>✕</button>
       </div>
-      <div style={{ fontSize: 13.5, color: "var(--dim)", marginBottom: 10 }}>
-        {(ST[live.state] || ST.preluata).icon} {(ST[live.state] || ST.preluata).label} · pista <b>{live.lane}</b>
-        {live.dependsOn.length > 0 && <> · depinde de {live.dependsOn.join(", ")}</>}
-        {live.handoff && <> · 🤝 predată către {live.handoff.to}</>}
+      <div className="insp-card" style={{ marginBottom: 10 }}>
+        <b>{(ST[live.state] || ST.preluata).label}{live.lane ? <> · pista <span style={{ color: colorOf(snap, live.lane) }}>{live.lane}</span></> : null}</b>
+        <span className="mono">
+          {live.dependsOn.length > 0 && <> · depinde de {live.dependsOn.join(", ")}</>}
+          {live.handoff && <> · 🤝 predată către {live.handoff.to}</>}
+        </span>
       </div>
       <div className="row">
         {Object.keys(ST).map((st) => (
-          <button key={st} className={`btn sm${live.state === st ? " pri" : ""}`}
+          <button key={st} className={`btn${live.state === st ? " pri" : ""}`}
             onClick={() => ctx.act(() => ctx.api.setTaskState(sid, live.id, st, note || undefined),
               `${live.id} → ${ST[st].label}`)}>{ST[st].icon} {ST[st].label}</button>
         ))}
@@ -248,12 +268,12 @@ function TaskInspector({ ctx, taskId }: { ctx: ViewProps; taskId: string }) {
           <option value="ok">✓ ok</option><option value="obiecții">⚠ obiecții</option>
           <option value="de_corectat">✗ de corectat</option>
         </select>
-        <button className="btn sm pri" onClick={() => ctx.act(async () => {
+        <button className="btn pri" onClick={() => ctx.act(async () => {
           await ctx.api.addReview(sid, live.lane || "", verdict, note, live.id);
           setNote("");
         }, "Recenzie adăugată.")}>Adaugă recenzia</button>
       </div>
-      <h3 style={{ fontSize: 12.5, textTransform: "uppercase", color: "var(--dim)", margin: "14px 0 6px" }}>Istoric</h3>
+      <div className="lbl" style={{ margin: "14px 0 6px" }}>Istoric</div>
       <div className="hist">
         {live.history.map((h, i) => (
           <span key={i}>{rel(h.at)} <b>{h.by}</b> → <b>{h.state}</b>

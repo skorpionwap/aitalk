@@ -38,10 +38,10 @@ ca aplicația Tauri să nu mai depindă de rutele vechi.*
    `/api/session/delete`, `/api/session/update`, `/api/participant`, `/api/freeze`,
    `/api/rules`, `/api/skill`, `/api/memory/delete`, `/api/approval/decide`,
    `/api/opreste`) — toate cer `de: "owner"` în corp, altfel `400`/`403`.
-   Pornirea/delegarea/controlul agenților ACP cer `de` explicit (nu implicit);
+   Pornirea/controlul agenților ACP cer `de` explicit (nu implicit);
    controlul (prompt/slash/config/mod-acp/sesiuni-acp/opreste/anuleaza/autentifica…)
-   e doar al owner-ului sau al celui care a pornit agentul (sau perechea din
-   contract). Ieșirea din sesiune cere `de` = participantul însuși sau `"owner"`.
+   e doar al owner-ului sau al celui care a pornit agentul. Ieșirea din sesiune cere
+   `de` = participantul însuși sau `"owner"`.
    Nu există sesiune de autentificare a API-ului: `de` e declarația clientului local
    de încredere, exact ca la CLI (`--de`).
 
@@ -51,17 +51,19 @@ API-ul e pentru clientul local al owner-ului (aplicația nativă, panoul web, ex
 consilier pe rutele ei). **Ce rămâne încredere locală:** un proces local fără `Origin`
 (inclusiv un agent ACP cu shell/fetch, ca același utilizator) poate apela API-ul și
 declara `de: "owner"` — la fel cum poate citi baza SQLite direct. Politicile canalului
-(contract, mod, rezervări, proprietate, `allow_once`) sunt coordonare între agenți
+(legea permisiunilor, rezervări, proprietate, `allow_once`) sunt coordonare între agenți
 cooperanți, nu un sandbox contra unui agent ostil cu shell. Ce am închis: site-urile
 și extensiile/aplicațiile străine din browser (Origin pe rute), acțiunile sensibile
-fără declarație explicită, escaladarea prin MCP/API a unui agent cu contract slab
-(încredere + `deplin` verificate la pornire/transfer/delegare) și citirea rundei
+fără declarație explicită, escaladarea prin MCP/API (modul `deplin` și comenzile
+permissive sunt verificate la pornire/transfer — doar owner-ul le poate acorda)
+și citirea rundei
 oarbe sigilate prin snapshot/API (sigilatele apar doar ca existență; `?pentru=` prin
 API acceptă doar lipsa sau `owner`, vederea căruia păstrează sigilatele ascunse).
 4. **Aceeași stare, aceleași gărzi.** API-ul cheamă aceleași funcții ca CLI-ul și
-   MCP-ul (contracte, moduri, rezervări, gărzi de postare/rezervare). Nimic nu
-   ocolește politicile: permisiunile ACP trec prin contract + mod + rezervări,
-   ireversibilul ajunge la owner.
+   MCP-ul (gărzi de postare, faze brainstorming, rezervări). Nimic nu
+   ocolește politicile: permisiunile ACP trec prin legea celor două stări
+   (`deplin` = allow; altfel owner-ul decide fiecare cerere), iar decizia
+   finală e a owner-ului.
 5. **Capabilități negociate cinstit.** Funcțiile ACP (list/load/resume/fork/close,
    config, moduri, modele, comenzi slash, elicitation, terminal, conținut bogat,
    autentificare) se activează doar dacă agentul le anunță la `initialize`.
@@ -95,9 +97,10 @@ API acceptă doar lipsa sau `owner`, vederea căruia păstrează sigilatele ascu
   `status: "eroare"` și `eroare: "…"`); altfel `202` ca mai sus. Starea unei
   comenzi se poate citi oricând (vezi `GET …/acp/comenzi/{id}`).
 - **Timp:** marcaje ISO 8601 cu fus (`2026-12-18T12:47:02+02:00`), ca în bază.
-- **Enum-uri:** `GET /api/v1/capabilitati` dă toate listele (moduri, roluri,
-  tipuri de invitație, niveluri de încredere, faze, tipuri de mesaj, stări de
-  sarcină, verdicte, tipuri de memorie, presetări ACP) — interfața nu le hardcodează.
+- **Enum-uri:** `GET /api/v1/capabilitati` dă toate listele (fazele sesiunii, fazele
+  și nivelele brainstormingului, tipuri de item, tipuri de mesaj, stări de
+  sarcină, verdicte, tipuri de memorie, tipuri de acord, modurile de permisiune
+  ACP, presetări ACP) — interfața nu le hardcodează.
 
 ## Evenimente în timp real (SSE)
 
@@ -122,10 +125,9 @@ eveniment de tablou), `r` (numărul de rezervări), `v` (versiunea) — cu ei,
 → `{"ok": true, "versiune_api": 1, "protocol_acp": 1, "port": 8766}`
 
 ### `GET /api/v1/capabilitati`
-→ `{moduri, moduri_fara_cod, roluri: {nume: {familie, descriere}}, tipuri_invitatie,
-nivele_incredere, durate, vizibilitati, declansatoare_trezire, faze_sesiune,
-faze_brainstorm, tipuri_item_brainstorm, tipuri_mesaj, stari_sarcina, verdicte,
-tipuri_memorie, tipuri_acord, moduri_permisiune_acp: [intreaba|plan|auto|deplin],
+→ `{faze_sesiune, faze_brainstorm, nivele_brainstorm: [minimal|complet],
+tipuri_item_brainstorm, tipuri_mesaj, stari_sarcina, verdicte,
+tipuri_memorie, tipuri_acord, moduri_permisiune_acp: [intreaba|deplin],
 presetari_acp: [{nume, comanda, descriere, aliasuri}]}`
 
 ### `GET /api/v1/proiecte`
@@ -157,7 +159,7 @@ Salvează un skill în `.agents/skills/<name>/SKILL.md` (echivalentul v1 al vech
 ## Sesiuni de canal
 
 ### `GET /api/v1/sesiuni`
-→ `[{id, name, goal, rules, created_at, closed_at, phase, project_dir, mode,
+→ `[{id, name, goal, rules, created_at, closed_at, phase, project_dir,
 mesaje, ultimul}]` (deschise întâi, apoi după ultima activitate).
 
 ### `POST /api/v1/sesiuni`
@@ -165,13 +167,12 @@ Corp: `{nume, scop?, project_dir?, playbook?}` → `{"id": "slug"}`.
 Owner-ul e participant automat.
 
 ### `GET /api/v1/sesiuni/{s}`
-→ `{session: {id, name, goal, phase, mode, project_dir, closed, created_at},
-participants: […], roluri: […], contracte: […], counts: {c, b, r}, version}`
+→ `{session: {id, name, goal, phase, project_dir, closed, created_at},
+participants: […], counts: {c, b, r}, version}`
 
 ### `POST /api/v1/sesiuni/{s}/actualizeaza`
-Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir, phase, mod, motiv, playbook, closed}`.
-`phase` ∈ `planificare|analiza|implementare|verificare`; `mod` = modul de lucru
-(vezi mai jos, cere `de`); `closed: true|false` închide/redeschide.
+Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir, phase, playbook, closed}`.
+`phase` ∈ `planificare|analiza|implementare|verificare`; `closed: true|false` închide/redeschide.
 → `{"ok": true, "session": {…}}`
 
 ### `POST /api/v1/sesiuni/{s}/inchide` `{de: "owner", redeschide?: bool}` → `{"ok": true}`
@@ -181,16 +182,13 @@ Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir
 ### `GET /api/v1/sesiuni/{s}/reguli` → `{"rules": "…"}`
 ### `POST /api/v1/sesiuni/{s}/reguli` `{de: "owner", text}` → `{"ok": true}`
 
-### Modul de lucru și faza
-- `POST /api/v1/sesiuni/{s}/mod` `{de, mod, motiv?}` → `{de_la, la, avertisment}`.
-  Schimbarea e eveniment în canal; tranzițiile nesănătoase sunt permise dar semnalate.
-- `GET /api/v1/sesiuni/{s}/mod/istoric?limita=20` → `[{de_la, la, de, motiv, avertisment, ts}]`
-- `POST /api/v1/sesiuni/{s}/faza` `{faza}` → `{"faza": "…"}`
+### Faza
+- `POST /api/v1/sesiuni/{s}/faza` `{de: "owner", faza}` → `{"faza": "…"}`
 
-### Participanți, roluri, contracte
+### Participanți
 - `GET /api/v1/sesiuni/{s}/participanti` → `[{handle, kind, role, color, status,
-  joined_at, last_seen, last_read_n, last_board_n, rol_activ, contract}]`
-  (`rol_activ` și `contract` sunt îmbogățiri; `null` dacă lipsesc).
+  joined_at, last_seen, last_read_n, last_board_n}]`
+  (`role` e text liber, stabilit la intrare).
 - `POST /api/v1/sesiuni/{s}/participanti` `{handle, role?}` → `{"handle": "…"}`
   (intrare în sesiune; reactivarea unui eliminat o face doar owner-ul prin CLI/UI —
   aici handle-ul eliminat primește eroare dacă `de` nu e owner).
@@ -198,15 +196,6 @@ Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir
   → `{"ok": true}` (eliminarea eliberează rezervările).
 - `POST /api/v1/sesiuni/{s}/participanti/{handle}/iesire` `{de}` →
   `{de, rezervari_eliberate, sarcini_deschise}` (doar el însuși sau owner-ul).
-- `POST /api/v1/sesiuni/{s}/roluri` `{de, pe, rol, motiv?}` → rândul de atribuire.
-- `POST /api/v1/sesiuni/{s}/roluri/roteste` `{de, handles: […], roluri?, seed?}` →
-  `{"atribuiri": {handle: rol}}`
-- `GET /api/v1/sesiuni/{s}/contracte` → `[{handle, tip_invitatie, incredere, durata,
-  vizibilitate, buget, trezire, pereche, integrat, limite, ts}]`
-- `POST /api/v1/sesiuni/{s}/contracte` `{de, pe, tip, incredere?, durata?,
-  vizibilitate?, buget?, trezire?, pereche?, integrat?, limite?}` → contractul.
-  `buget` e text liber; forma recunoscută la consum: `"<număr> tokeni"` sau
-  `"<număr> USD|EUR|$|€|credite"` (vezi Consum).
 
 ### Invitație
 - `GET /api/v1/sesiuni/{s}/invitatie?handle=&role=&cu_stare=1&preia_de=` → `{"text": "…"}`
@@ -219,9 +208,13 @@ Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir
 
 ### `POST /api/v1/sesiuni/{s}/mesaje`
 Corp: `{de, text, catre? ("toți" implicit, sau handle), tip? (info implicit;
-propunere|întrebare|decizie|info|blocaj), raspuns_la?}` → `{n, ts}`.
-Gărzile se aplică: nivelul `citire` nu postează, `decizie` doar owner-ul,
+propunere|întrebare|decizie|info|blocaj), raspuns_la?}` → `{n, ts, rulat_catre}`.
+Gărzile se aplică: `decizie` doar owner-ul,
 garda de fază a brainstormingului activ, acordul scump (în dezbatere).
+**Chat unic:** dacă textul începe cu `@handle` și există agent ACP cu acel handle,
+mesajul rămâne în canal și e rutat ca prompt agentului menționat
+(doar owner-ul sau cel care l-a pornit); `rulat_catre` listează handle-urile către
+care a plecat prompt (fără potrivire: `[]`).
 
 ### `POST /api/v1/sesiuni/{s}/mesaje/{n}/ack` `{de, nota?}` → `{n, ts}` (eveniment de tablou)
 ### `GET /api/v1/sesiuni/{s}/ack?dupa=N` → `[{n, ts, de, mesaj, nota}]`
@@ -247,8 +240,7 @@ pasi, recenzii, predare?}], reviews: […], events: […după N…], subagents: 
 
 - `GET /api/v1/sesiuni/{s}/rezervari` → `[{path, handle, scope, ts}]`
 - `POST /api/v1/sesiuni/{s}/rezervari` `{de, cai: […], scop?}` → `{"rezervate": N}`
-  (garda: contract `scriere-rezervata` + mod care permite cod; conflictul cu
-  rezervarea altuia e eroare 400 cu numele lui)
+  (conflictul cu rezervarea altuia e eroare 400 cu numele lui)
 - `POST /api/v1/sesiuni/{s}/rezervari/elibereaza` `{de, cai?}` → `{"eliberate": N}`
   (fără `cai`: ale lui `de`; owner-ul eliberează ale tuturor)
 
@@ -278,22 +270,16 @@ opțiuni de configurare, lista e goală și modelul e cel implicit al uneltei.
 ### `GET /api/v1/acp/lansatoare?s={s}`
 → `{lansatoare: [{binar, instalat, cale, preset}], skill_uri_locale:
 [{id, name, description, path}], presetari: […]}` — detectare de lansatoare ACP
-cunoscute în `PATH` (claude/codex/gemini/opencode/agy/zcode-agent/zcode-acp-server/npx)
+cunoscute în `PATH` (claude/codex/opencode/agy/zcode-agent/zcode-acp-server/npx)
 și inventarul skill-urilor locale `.agents/skills` ale proiectului sesiunii
 (fără conținut). Doar detectare: nu pornește nimic.
 
-### Rutare/delegare per tip de sarcină
-Reguli ale owner-ului: tip de sarcină → presetare/model/rol/încredere/mod de
-permisiune/buget. Delegarea pornește agentul potrivit (sau îi dă prompt, dacă
-rulează deja sub handle-ul implicit `{preset}-{tip_sarcina}`).
-- `GET /api/v1/acp/rutare` → `[{tip_sarcina, preset, comanda, model, rol, incredere,
-  mod_permisiune, buget, setat_de, ts}]`
-- `POST /api/v1/acp/rutare` `{de: "owner", tip_sarcina, preset | comanda, model?,
-  rol?, incredere?, mod_permisiune?, buget?}` → regula (doar owner; altcineva → 400)
-- `POST /api/v1/acp/rutare/sterge` `{de: "owner", tip_sarcina}` → `{sters: bool}`
-- `POST /api/v1/sesiuni/{s}/acp/delegare` `{de, tip_sarcina, sarcina, pe?, tip?}`
-  → `201 {tip_sarcina, handle, mod: invitare|prompt, regula, rezultat}`;
-  tip fără regulă → 400 cu regulile existente.
+### Chat unic: rutarea mențiunilor către agenți ACP
+Regulile de rutare per tip de sarcină și delegarea au fost eliminate (decizia
+owner-ului, 18 decembrie 2026). Intrarea către un agent ACP e mesajul din canal:
+`POST /api/v1/sesiuni/{s}/mesaje` cu text care începe cu `@handle` → prompt
+agentului menționat, răspuns cu `rulat_catre` (vezi Canal/Mesaje). Fără endpoint-uri
+de rutare (`/acp/rutare*`, `/acp/delegare` au fost scoase).
 
 ## Agenți ACP — ciclul de viață
 
@@ -302,9 +288,10 @@ rulează deja sub handle-ul implicit `{preset}-{tip_sarcina}`).
 ```json
 {
   "handle": "claude-rev", "preset": "claude", "status": "activ",
-  "tip": "reviewer", "rol": "reviewer", "mod": "verificare",
+  "rol": "reviewer",
   "cwd": "/cale/proiect", "pid": 1234, "acp_session_id": "…", "titlu": "",
   "sarcina": "…", "pornit_de": "owner", "detalii": "…", "ts": "…", "actualizat": "…",
+  "mod_permisiune": "intreaba",
   "agent_info": {"name": "…", "title": "…", "version": "…"},
   "capabilitati": { "loadSession": true, "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
                     "sessionCapabilities": {"list": {}, "resume": {}, "close": {}},
@@ -317,7 +304,6 @@ rulează deja sub handle-ul implicit `{preset}-{tip_sarcina}`).
   "moduri_acp": {"availableModes": [{"id": "…", "name": "…"}], "currentModeId": "…"},
   "comenzi_slash": [{"name": "compact", "description": "…", "input": {"hint": "…"}}],
   "consum": {"used": 12345, "size": 200000, "cost": {"amount": 0.42, "currency": "USD"}, "ts": "…"},
-  "contract": {…} | null, "rol_activ": "reviewer" | null,
   "supervizor_viu": true
 }
 ```
@@ -328,20 +314,21 @@ rulează deja sub handle-ul implicit `{preset}-{tip_sarcina}`).
 Corp:
 ```json
 {"de": "owner", "pe": "claude-rev", "preset": "claude", "comanda": null,
- "tip": "reviewer", "rol": "reviewer", "mod": "verificare", "incredere": null,
- "buget": "50000 tokeni", "sarcina": "recenzie PR", "cwd": null,
+ "rol": "reviewer", "sarcina": "recenzie PR", "cwd": null,
  "model": "id-model-ales", "config": {"thought_level": "high"},
- "mod_acp": "plan", "mod_permisiune": "auto", "timeout_permisiune": 120}
+ "mod_acp": null, "mod_permisiune": "intreaba", "timeout_permisiune": 120}
 ```
 - `preset` ∈ presetările cunoscute (alias `agy` = antigravity) sau `comanda`
-  (șir shell sau listă) pentru un agent custom.
-- `tip` = tipul invitației (contract); `rol`/`mod` opționale; `buget` intră în contract.
+  (șir shell sau listă) pentru un agent custom — `comanda` doar de owner.
+- `rol` e text liber; `sarcina` e invitația tipizată (prim prompt); `cwd` arbitrar
+  doar de owner (implicit: proiectul sesiunii).
 - `model` / `config` / `mod_acp`: aplicate după deschiderea sesiunii ACP, prin
   `session/set_config_option` / `session/set_mode`, **doar** dacă agentul anunță
   opțiunea/modul; altfel avertisment vizibil în canal + eveniment, agentul rămâne pornit.
-- `mod_permisiune` ∈ `intreaba | plan | auto | deplin` — modul de permisiune
-  impus de canal (vezi `docs/acp.md`); apare și în obiectul agentului.
-- Binar lipsă din PATH → eroare 400 înainte de a scrie contractul.
+- `mod_permisiune` ∈ `intreaba | deplin` — legea permisiunilor (vezi `docs/acp.md`):
+  «deplin» îl acordă doar owner-ul (un non-owner cu `deplin` → eroare); valorile
+  vechi `auto|plan` se tratează `intreaba`. Apare și în obiectul agentului.
+- Binar lipsă din PATH → eroare 400 înainte de orice scriere.
 - `owner` nu se pornește; eliminatul nu se reactivează; un agent deja activ cu
   același handle → eroare.
 → `201` cu agentul (ca mai sus, `status: "pornire"`).
@@ -351,11 +338,11 @@ Corp:
 sesiuni_acp: […], permisiuni_in_asteptare: […], elicitari_in_asteptare: […]}`
 
 ### `POST /api/v1/sesiuni/{s}/acp/agenti/{handle}/transfer` — fork/quota relay pe alt agent
-Corp: `{de, la, preset?, comanda?, model?, tip?, rol?, incredere?, buget?,
-mod_permisiune?, sarcina?}`. Contextul predat e starea canalului (scop, mod,
+Corp: `{de, la, preset?, comanda?, model?, rol?, mod_permisiune?, sarcina?}`.
+Contextul predat e starea canalului (scop, faza,
 tablou, rezervări, ultimele mesaje, ultimele tool calls ale sursei, consum),
 nu transcriptul brut al furnizorului. Dacă ținta rulează, primește contextul ca
-prompt; altfel e invitată ca agent nou (contract + rol) cu contextul ca sarcină.
+prompt; altfel e invitată ca agent nou (handle + rol + contextul ca sarcină).
 → `201 {de_la, la, mod_transfer: invitare|prompt, rezultat}`. Transferul nu e
 niciodată automat: la limită de cotă/rate limit supervizorul postează blocaj cu
 propunerea, owner-ul decide (abonamentele sunt ale lui).
@@ -432,7 +419,7 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
   `[{id, tip, text, date, ts}]` descrescător. `tip` ∈ `tool, plan, permisiune,
   prompt_gata, cancel, eroare, auth, gandire, istoric, comenzi_slash, config,
   mod_acp, sesiune_info, consum, compactare, notificare, elicitare, terminal,
-  fs_write, sesiune_acp, buget, …` (update-urile ACP necunoscute ajung cu numele lor).
+  fs_write, sesiune_acp, transfer, …` (update-urile ACP necunoscute ajung cu numele lor).
   `date` = obiectul structurat al update-ului (JSON), când există.
 - `GET …/acp/agenti/{handle}/tool-calls?limita=50` →
   `[{tool_call_id, titlu, kind, status, locations: [{path, line?}],
@@ -485,10 +472,13 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 ## Brainstorming
 
 - `GET /api/v1/sesiuni/{s}/brainstorming` → `[{id, titlu, faza, prag, anonim,
-  creat_de, ts, decizie, …}]`
+  nivel, creat_de, ts, decizie, …}]`
 - `POST /api/v1/sesiuni/{s}/brainstorming`
-  `{de, titlu, problema?, constrangeri?, criterii?, buget?, prag?, anonim?}` →
-  brainstormingul + `memento` (precedentul din memorie)
+  `{de, titlu, problema?, constrangeri?, criterii?, buget?, prag?, anonim?,
+  nivel?}` →
+  brainstormingul + `memento` (precedentul din memorie). `nivel` ∈ `minimal`
+  (runda oarbă + cartografiere + elemente la cerere) | `complet` (toate fazele,
+  în ordine — implicit).
 - `GET /api/v1/sesiuni/{s}/brainstorming/{id}` (opțional `?pentru=owner`) →
   `{…, itemi: [{id, tip, autor, text, parinti, tinta, dovada_convingere, sigilat,
   familie, ts}], contor: {propuneri, autori_propuneri, contraargumente, hibrizi,
@@ -498,8 +488,9 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
   Prin API nu te poți da drept autor (`?pentru=<autor>` → eroare) ca să citești
   o propunere sigilată; autorul își vede propunerea prin MCP/CLI, ca el însuși.
 - `POST …/brainstorming/{id}/faza` `{de, la}` → `{id, faza, dezvaluite}`
-  (fazele se succed strict: incadrare → generare → cartografiere → atac →
-  polenizare → sinteza → decizie → inchis)
+  (fazele merg doar înainte: incadrare → generare → cartografiere → atac →
+  polenizare → sinteza → decizie → inchis; la nivel `complet` se succed strict,
+  la `minimal` poți sări peste atac/polenizare/sinteză)
 - `POST …/brainstorming/{id}/propuneri` `{de, text, dovada?}` → `{"id": item}`
   (sigilată automat peste pragul mare)
 - `POST …/brainstorming/{id}/cartografie` `{de, prag?}` → `{familii, ecou, …}`
@@ -511,17 +502,8 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 - `POST …/brainstorming/{id}/experiment` · `/premortem` · `/pozitie` `{de, text}` → `{"id": item}`
 - `POST …/brainstorming/{id}/decide` `{de: "owner", decizie, motiv?, fara_contraargument?}`
   → `{id, memorie, rapoarte_minoritare, contraargumente}`
-- `GET …/brainstorming/{id}/hook-uri` → `{consens, ecou, contor, memento, …}`
+  (la nivel `complet`, decizia vine după sinteză)
 - `POST /api/v1/sesiuni/{s}/brainstorming/ruleta` `{seed?}` → `{"constrangere": "…"}`
-
-### Predicții și calibrare
-- `GET /api/v1/sesiuni/{s}/predictii?deschise=1&scadente=1` → `[{id, autor, text,
-  probabilitate, termen, brainstorm, rezultat, punctat_de, punctat_la, nota, ts}]`
-- `POST /api/v1/sesiuni/{s}/predictii` `{de, text, probabilitate, termen, brainstorm?}`
-  → `{"id": N}` (probabilitate 0–1 sau procente; termen ISO)
-- `POST /api/v1/sesiuni/{s}/predictii/{id}/puncteaza` `{de, rezultat: bool, nota?}` → predicția
-- `GET /api/v1/sesiuni/{s}/calibrare` → `{per_autor: {H: {punctate, brier,
-  probabilitate_medie, frecventa_reala}}, deschise}`
 
 ## Planuri
 
@@ -548,20 +530,18 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 - `POST /api/v1/sesiuni/{s}/memorie/{id}/sterge` `{de}` → `{"ok": true}`
   (doar owner-ul sau autorul)
 
-## Consum și bugete
+## Consum
 
 ### `GET /api/v1/sesiuni/{s}/consum`
-→ `{agenti: [{handle, preset, consum: {used, size, cost, ts} | null,
-buget: "textul din contract", buget_parsat: {tip: tokeni|cost, valoare, moneda?} | null,
-procent: 0..100+ | null, avertisment: "" | "…"}],
+→ `{agenti: [{handle, preset, status, consum: {used, size, cost, ts} | null}],
 total_cost: [{currency, amount}]}`
 
 Consumul vine din `usage_update` ACP: `used`/`size` sunt tokenii din **contextul
 curent** (cât de plină e fereastra acum), nu consum cumulat pe sesiune; doar `cost`
 e cumulat. (Eticheta «consum» din interfață poate induce în eroare — datorie
-cunoscută din review-ul extern, pct. 23.) La 80% și la 100% din bugetul din contract, canalul postează o
-avertizare o singură dată per prag și o păstrează în `avertisment`. Bugetul nu
-oprește agentul singur — avertizează; oprirea e decizia owner-ului.
+cunoscută din review-ul extern, pct. 23.) Bugetele de tokeni au fost eliminate
+(decizia owner-ului de dezmembrare, 18 decembrie 2026): nu se mai compară cu
+praguri și nu se mai postează avertizări; consumul e doar afișat.
 
 ## Rulări și doctor
 
@@ -587,8 +567,8 @@ Tot ce-i trebuie interfeței la pornire și la fiecare schimbare (același obiec
 evenimentul SSE `state`): sesiune, participanți (îmbogățiți), mesaje (după `c`),
 evenimente de tablou (după `b`), sarcini, recenzii, ack-uri, rezervări, rulări,
 documente, planuri, acorduri, memorie, proiecte, DoD, înghețare, subagenți,
-**agenți ACP, permisiuni în așteptare, elicitări în așteptare, brainstorming activ
-+ listă, predicții deschise, calibrare, mod + istoric, roluri, contracte, consum**,
+**agenți ACP, presetări ACP, permisiuni în așteptare, elicitări în așteptare,
+brainstorming activ + listă, consum**,
 `counts`, `version`, `changed`. Vechiul `GET /api/state?s=…` întoarce același
 instantaneu extins (câmpurile vechi neschimbate; cele noi sunt adiționale).
 

@@ -241,6 +241,10 @@ TOOLS = [
                                                                                             "decide", "stare", "lista"]},
                                                      "id": _num("id brainstorming (implicit cel activ)"),
                                                      "titlu": _str("titlul (la deschide)"),
+                                                     "nivel": {"type": "string",
+                                                               "enum": list(gandire.NIVELURI_BRAINSTORM),
+                                                               "description": "minimal = runda oarbă + cartografiere + "
+                                                                              "elemente la cerere; complet = toate fazele"},
                                                      "problema": _str("încadrarea problemei"),
                                                      "constrangeri": _str("constrângerile rundei"),
                                                      "criterii": _str("criteriile de alegere"),
@@ -255,70 +259,15 @@ TOOLS = [
                                                      "fara_contraargument": {"type": "boolean"},
                                                      "text": _str("textul itemului")},
                      "required": ["actiune"], "additionalProperties": False}},
-    {"name": "canal_mod",
-     "description": "Modul de lucru al sesiunii (explorare|brainstorming|planificare|analiza|implementare|verificare|"
-                    "arbitraj|mentenanta|retrospectiva): stare | seteaza. Schimbarea e eveniment în canal; "
-                    "brainstorming->implementare direct e semnalat.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
-                                                     "actiune": {"type": "string", "enum": ["stare", "seteaza"]},
-                                                     "mod": {"type": "string", "enum": list(gandire.MODURI)},
-                                                     "motiv": _str("motivul schimbării")},
-                     "required": ["actiune"], "additionalProperties": False}},
-    {"name": "canal_rol",
-     "description": "Roluri rotative (execuție/gândire/proces): lista | atribuie | roteste. Nimeni nu e permanent criticul. "
-                    "Rolurile cu putere (moderator/sintetizator/arbitru/pastrator-minoritate) le atribuie doar "
-                    "owner-ul sau un moderator existent — nu se auto-atribuie.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
-                                                     "actiune": {"type": "string", "enum": ["lista", "atribuie", "roteste"]},
-                                                     "pe": _str("handle sau handle-uri separate prin virgulă (roteste)"),
-                                                     "rol": {"type": "string", "enum": sorted(gandire.ROLURI)},
-                                                     "roluri": _str("pool de roluri separate prin virgulă (roteste)")},
-                     "required": ["actiune"], "additionalProperties": False}},
-    {"name": "canal_predictie",
-     "description": "Predicții cu probabilitate, termen și calibrare (Brier): adauga | lista | puncteaza.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
-                                                     "actiune": {"type": "string", "enum": ["adauga", "lista", "puncteaza"]},
-                                                     "id": _num("id predicție (puncteaza)"),
-                                                     "text": _str("predicția"),
-                                                     "probabilitate": {"type": "number", "description": "0–1 sau procente"},
-                                                     "termen": _str("data revizitării AAAA-LL-ZZ"),
-                                                     "rezultat": {"type": "boolean"},
-                                                     "nota": _str("notă la punctare")},
-                     "required": ["actiune"], "additionalProperties": False}},
-    {"name": "canal_agent",
-     "description": "Contracte de intrare ale agenților (tip invitație, încredere, durată, vizibilitate, buget, "
-                    "trezire, pereche): lista | adauga. «owner», reactivarea eliminatului și contractul unui "
-                    "participant deja existent nu trec prin MCP (le face owner-ul pe CLI/UI/API).",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
-                                                     "actiune": {"type": "string", "enum": ["lista", "adauga"]},
-                                                     "pe": _str("handle-ul agentului adăugat"),
-                                                     "tip": {"type": "string", "enum": list(gandire.TIPURI_INVITATIE)},
-                                                     "incredere": {"type": "string", "enum": list(gandire.NIVELURI_INCREDERE)},
-                                                     "durata": {"type": "string", "enum": list(gandire.DURATE)},
-                                                     "vizibilitate": {"type": "string", "enum": list(gandire.VIZIBILITATI)},
-                                                     "buget": _str("buget declarat"),
-                                                     "trezire": {"type": "string", "enum": list(gandire.DECLANSATOARE_TREZIRE)},
-                                                     "pereche": _str("perechea de verificare"),
-                                                     "integrat": {"type": "boolean"},
-                                                     "limite": _str("limite declarate")},
-                     "required": ["actiune"], "additionalProperties": False}},
-    {"name": "canal_gandire",
-     "description": "Hook-uri de gândire: consens prematur, detector de ecou, contor de dezacord, memento de memorie.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
-                                                     "id": _num("id brainstorming (implicit cel activ)")},
-                     "additionalProperties": False}},
     {"name": "canal_acp",
      "description": "Agenți porniți de canal prin ACP (Agent Client Protocol): porneste | opreste | lista | "
                     "prompt | slash | anuleaza | config | mod_acp | modele | comenzi | sesiuni | sesiune | "
-                    "consum | stare. Presetări: claude/codex (adaptoare), gemini/opencode/antigravity "
-                    "(native), zcode (punte terță neoficială), sau comanda custom. Agentul primește contract, "
-                    "rol, mod, invitația tipizată ca prim prompt și serverul MCP al canalului; permisiunile "
-                    "și terminalul lui trec prin politicile canalului. Modelele/configul se setează doar "
-                    "dacă agentul le anunță. Autentificarea și deciziile de permisiune/elicitation sunt ale "
-                    "owner-ului (CLI/aplicație), nu prin MCP. Nu-ți poți ridica propriile permisiuni pornind/"
-                    "transferând/delegând un agent (nici încredere, nici mod de permisiune «deplin»); "
-                    "controlezi prin MCP doar agenții porniți de tine (sau perechea de verificare din "
-                    "contract) — owner-ul controlează prin CLI/UI/API, nu prin MCP, iar eliminatul nu trece.",
+                    "consum | stare | transfera. Presetări: claude/codex (adaptoare), opencode/antigravity "
+                    "(native), zcode (punte terță neoficială), sau comanda custom. Agentul primește invitația "
+                    "(handle, rol, sarcină) ca prim prompt și serverul MCP al canalului. Autentificarea și "
+                    "deciziile de permisiune/elicitation sunt ale owner-ului (CLI/aplicație), nu prin MCP; "
+                    "accesul deplin îl acordă doar owner-ul. Controlezi prin MCP doar agenții porniți de tine "
+                    "— owner-ul controlează prin CLI/UI/API, iar eliminatul nu trece.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["porneste", "opreste",
                                                                                             "lista", "prompt",
@@ -327,17 +276,12 @@ TOOLS = [
                                                                                             "modele", "comenzi",
                                                                                             "sesiuni", "sesiune",
                                                                                             "consum", "stare",
-                                                                                            "transfera", "deleaga",
-                                                                                            "rutare"]},
+                                                                                            "transfera"]},
                                                      "pe": _str("handle-ul agentului ACP"),
                                                      "preset": {"type": "string", "enum": sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES)},
                                                      "comanda": _str("comandă ACP custom (în loc de presetare)"),
-                                                     "tip": {"type": "string", "enum": list(gandire.TIPURI_INVITATIE)},
-                                                     "rol": {"type": "string", "enum": sorted(gandire.ROLURI)},
-                                                     "mod": {"type": "string", "enum": list(gandire.MODURI)},
-                                                     "incredere": {"type": "string",
-                                                                   "enum": list(gandire.NIVELURI_INCREDERE)},
-                                                     "buget": _str("buget din contract (ex. «50000 tokeni», «2 USD»)"),
+                                                     "rol": _str("rolul agentului, text liber (ex. «recenzează diff-ul»)"),
+                                                     "cwd": _str("directorul de lucru al agentului (în workspace)"),
                                                      "model": _str("modelul ales la pornire (din opțiunea anunțată)"),
                                                      "sarcina": _str("sarcina din invitație"),
                                                      "text": _str("promptul (la actiune=prompt)"),
@@ -355,7 +299,6 @@ TOOLS = [
                                                      "mod_permisiune": {"type": "string",
                                                                         "enum": list(acp.MODURI_PERMISIUNE)},
                                                      "la": _str("handle-ul țintă (transfera)"),
-                                                     "tip_sarcina": _str("tipul de sarcină (deleaga/rutare)"),
                                                      "asteapta": _num("secunde de așteptare a rezultatului (max 120)")},
                      "required": ["actiune"], "additionalProperties": False}},
 ]
@@ -588,25 +531,21 @@ def tool_intra(c, a):
     if existent and existent["status"] == "eliminat":
         raise core.CanalError(f"handle-ul «{h}» a fost eliminat din sesiune — reactivarea o face owner-ul (CLI/UI), nu canal_intra")
     h = core.join(c, sid, h, role=a.get("rol") or "")
-    # participant nou intrat singur prin MCP: contract implicit minim
-    # «comentariu» (B-C2), nu drepturi depline din lipsa contractului
-    implicit = gandire.contract_implicit(c, sid, h, sursa="MCP") if not existent else None
-    extra = {"contract_implicit": implicit} if implicit else {}
     cid = ident.client_id()
     if not cid:
-        return {"ok": True, "sesiune": sid, "handle": h, **extra,
+        return {"ok": True, "sesiune": sid, "handle": h,
                 "identitate": "fără id de client în mediu: trimite «handle» la fiecare unealtă (nu există ce să leg)"}
     vechi = ident.lookup(cid)
     if vechi and vechi != h and not a.get("releaga"):
-        return {"ok": True, "sesiune": sid, "handle": h, **extra,
+        return {"ok": True, "sesiune": sid, "handle": h,
                 "identitate": f"sesiunea clientului e deja legată de «{vechi}» și rămâne așa; pentru a o relega, trimite releaga: true"}
     legat = ident.bind(h, sid, cid, fara_suprascriere=not a.get("releaga"))
     if not legat and ident.lookup(cid) not in (None, h):
-        return {"ok": True, "sesiune": sid, "handle": h, **extra,
+        return {"ok": True, "sesiune": sid, "handle": h,
                 "identitate": f"sesiunea clientului a fost legată între timp de «{ident.lookup(cid)}» și rămâne așa"}
     if legat:
         ident.pending_clear(cid)
-    return {"ok": True, "sesiune": sid, "handle": h, **extra,
+    return {"ok": True, "sesiune": sid, "handle": h,
             "identitate": f"legată la «{h}» (de acum uneltele te găsesc singură)" if legat else "era deja legată așa"}
 
 
@@ -622,7 +561,6 @@ def tool_iesi(c, a):
 def tool_reserve(c, a):
     sid = resolve_sid(c, a)
     me = _handle(c, a, sid)
-    gandire.guard_reserve(c, sid, me, a.get("cai") or [])  # contract + mod, aplicate
     n = core.reserve(c, sid, me, a.get("cai") or [], a.get("scop") or "")
     return {"ok": True, "sesiune": sid, "rezervate": n}
 
@@ -700,15 +638,11 @@ def tool_docs(c, a):
     if act == "citeste":
         return {"sesiune": sid, "nume": a.get("nume"), "continut": core.read_doc(sid, a.get("nume"))}
     if act == "salveaza":
-        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
-            raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
         name = core.save_doc(c, sid, a.get("nume"), a.get("text") or "")
         if a.get("anunta"):
             core.post(c, sid, me, f"📄 am atașat documentul `{name}`", tip="info")
         return {"ok": True, "sesiune": sid, "salvat": name}
     if act == "adauga":
-        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
-            raise core.CanalError("adăugarea de documente cere încredere cel puțin «comentariu»")
         cale = _valideaza_fisier_local(c, sid, a.get("cale"))
         return {"ok": True, "sesiune": sid, "adaugat": core.add_doc(sid, cale, a.get("nume"))}
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | citeste | salveaza | adauga)")
@@ -741,8 +675,6 @@ def tool_plan(c, a):
         return {"sesiune": sid, "doc": info["plan"]["doc_name"], "version": info["plan"]["version"], "comentarii": info["comments"]}
     me = _handle(c, a, sid)
     if act == "depune":
-        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
-            raise core.CanalError("depunerea unui plan cere încredere cel puțin «comentariu»")
         doc_file = _valideaza_fisier_local(c, sid, a.get("fisier")) if str(a.get("fisier") or "").strip() else None
         return plan_mod.submit_plan(
             c, sid, me, doc_name=a.get("doc"), title=a.get("titlu"),
@@ -808,7 +740,8 @@ def tool_brainstorm(c, a):
         return {"brainstorminguri": gandire.list_brainstorms(c, sid)}
     me = _handle(c, a, sid)
     if act == "deschide":
-        return gandire.open_brainstorm(c, sid, me, a.get("titlu") or "", problema=a.get("problema") or "",
+        return gandire.open_brainstorm(c, sid, me, a.get("titlu") or "", nivel=a.get("nivel") or "complet",
+                                       problema=a.get("problema") or "",
                                        constrangeri=a.get("constrangeri") or "", criterii=a.get("criterii") or "",
                                        buget=a.get("buget") or "", prag=a.get("prag") or "mare",
                                        anonim=bool(a.get("anonim")))
@@ -845,73 +778,6 @@ def tool_brainstorm(c, a):
     raise core.CanalError(f"acțiune invalidă: {act!r}")
 
 
-def tool_mod(c, a):
-    sid = resolve_sid(c, a)
-    if a.get("actiune") == "stare":
-        _handle(c, a, sid)
-        return {"mod": gandire.get_mode(c, sid), "cod_permis": gandire.mode_allows_code(c, sid),
-                "istoric": gandire.mode_history(c, sid, limit=5)}
-    me = _handle(c, a, sid)
-    return gandire.set_mode(c, sid, me, a.get("mod"), motiv=a.get("motiv") or "")
-
-
-def tool_rol(c, a):
-    sid = resolve_sid(c, a)
-    if a.get("actiune") == "lista":
-        _handle(c, a, sid)
-        return {"roluri_active": gandire.active_roles(c, sid),
-                "roluri_disponibile": {k: v[1] for k, v in sorted(gandire.ROLURI.items())}}
-    me = _handle(c, a, sid)
-    if a.get("actiune") == "atribuie":
-        return gandire.assign_role(c, sid, me, a.get("pe"), a.get("rol"))
-    if a.get("actiune") == "roteste":
-        handles = [h.strip() for h in (a.get("pe") or "").split(",") if h.strip()]
-        roluri = [r.strip() for r in (a.get("roluri") or "").split(",") if r.strip()] or None
-        return {"atribuiri": gandire.rotate_roles(c, sid, me, handles, roluri=roluri)}
-    raise core.CanalError(f"acțiune invalidă: {a.get('actiune')!r}")
-
-
-def tool_predictie(c, a):
-    sid = resolve_sid(c, a)
-    if a.get("actiune") == "lista":
-        _handle(c, a, sid)
-        return {"predictii": gandire.list_predictions(c, sid), "calibrare": gandire.calibration(c, sid)}
-    me = _handle(c, a, sid)
-    if a.get("actiune") == "adauga":
-        return {"id": gandire.add_prediction(c, sid, me, a.get("text"), a.get("probabilitate"), a.get("termen"))}
-    if a.get("actiune") == "puncteaza":
-        return gandire.score_prediction(c, sid, me, _numar(a.get("id"), "id"),
-                                        bool(a.get("rezultat")), nota=a.get("nota") or "")
-    raise core.CanalError(f"acțiune invalidă: {a.get('actiune')!r}")
-
-
-def tool_agent(c, a):
-    sid = resolve_sid(c, a)
-    if a.get("actiune") == "lista":
-        _handle(c, a, sid)
-        return {"contracte": gandire.list_contracts(c, sid)}
-    me = _handle(c, a, sid)
-    pe = (a.get("pe") or "").strip()
-    # aceleași gărzi ca la canal_intra: owner nu se înregistrează prin MCP, eliminatul nu se reactivează
-    if pe == "owner":
-        raise core.CanalError("«owner» nu se poate adăuga prin canal_agent — owner-ul intră prin CLI/UI")
-    row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, pe)).fetchone()
-    if row and row["status"] == "eliminat":
-        raise core.CanalError(f"handle-ul «{pe}» a fost eliminat din sesiune — reactivarea o face owner-ul (CLI/UI)")
-    return gandire.set_contract(c, sid, me, pe, a.get("tip"), incredere=a.get("incredere"),
-                                durata=a.get("durata") or "sesiune", vizibilitate=a.get("vizibilitate") or "tot",
-                                buget=a.get("buget") or "", trezire=a.get("trezire") or "mentiune",
-                                pereche=a.get("pereche") or "", integrat=bool(a.get("integrat")),
-                                limite=a.get("limite") or "")
-
-
-def tool_gandire(c, a):
-    sid = resolve_sid(c, a)
-    _handle(c, a, sid)
-    bid = _numar(a.get("id"), "id") if a.get("id") not in (None, "") else None
-    return gandire.thinking_hooks(c, sid, bid=bid)
-
-
 def tool_acp(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
@@ -924,10 +790,6 @@ def tool_acp(c, a):
     if act == "consum":
         _handle(c, a, sid)
         return acp.consum_sesiune(c, sid)
-    if act == "rutare":
-        _handle(c, a, sid)
-        return {"reguli_rutare": acp.list_routing(c),
-                "lansatoare": acp.detect_launchers()}
     if act in ("modele", "comenzi", "sesiuni", "stare"):
         _handle(c, a, sid)  # citiri cu participant activ, ca restul
         pe_citire = (a.get("pe") or "").strip()
@@ -952,59 +814,35 @@ def tool_acp(c, a):
         raise core.CanalError("owner-ul nu pornește/controlează agenți prin MCP — "
                               "folosește CLI/UI/API (prin MCP controlezi doar agenții tăi)")
     if act == "porneste":
-        # aceleași gărzi ca la canal_intra/canal_agent + nu-ți ridici permisiunile prin
-        # agentul pornit: nici încrederea, nici modul de permisiune («deplin» doar owner)
+        # nu-ți ridici permisiunile prin agentul pornit: accesul deplin îl acordă doar owner-ul
         if pe == "owner":
             raise core.CanalError("«owner» nu se pornește prin ACP — owner-ul e omul")
         row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, pe)).fetchone()
         if row and row["status"] == "eliminat":
             raise core.CanalError(f"handle-ul «{pe}» a fost eliminat din sesiune — reactivarea o face owner-ul")
-        tip = a.get("tip") or "executor"
-        acp.verifica_pornire(c, sid, me, tip, a.get("incredere"),
-                             a.get("mod_permisiune") or "auto",
+        acp.verifica_pornire(c, sid, me, a.get("mod_permisiune"),
                              comanda=a.get("comanda"), cwd=a.get("cwd"),
                              config=a.get("config"), mod_acp=a.get("mod_acp"))
         return acp.start_agent(c, sid, me, pe, preset=a.get("preset") or "claude",
-                               comanda=a.get("comanda"), tip=tip, rol=a.get("rol"),
-                               mod=a.get("mod"), incredere=a.get("incredere"),
-                               sarcina=a.get("sarcina") or "", buget=a.get("buget") or "",
+                               comanda=a.get("comanda"), rol=a.get("rol"),
+                               cwd=a.get("cwd"),
+                               sarcina=a.get("sarcina") or "",
                                model=a.get("model"),
-                               mod_permisiune=a.get("mod_permisiune") or "auto")
+                               mod_permisiune=a.get("mod_permisiune"))
     asteapta = a.get("asteapta") or 0
-    if act in ("transfera", "deleaga"):
-        # pornirea unui agent nou nu ridică permisiunile celui care cere; promptul
-        # pe un agent existent e control și cere proprietate
-        tinta = a.get("la") if act == "transfera" else a.get("pe")
-        if act == "deleaga" and not tinta:
-            reguli = {r["tip_sarcina"]: r for r in acp.list_routing(c)}
-            regula = reguli.get((a.get("tip_sarcina") or "").strip().lower())
-            tinta = f"{regula['preset']}-{regula['tip_sarcina']}" if regula else None
+    if act == "transfera":
+        # recuperarea la cotă: agent nou preia contextul; nu-ți ridici permisiunile
+        tinta = a.get("la")
         existent = acp.get_agent(c, sid, tinta) if tinta else None
         if acp._agent_ruleaza(existent):
             acp.verifica_control(c, sid, me, tinta)
-        elif act == "transfera":
-            acp.verifica_pornire(c, sid, me, a.get("tip") or "executor",
-                                 a.get("incredere"), a.get("mod_permisiune") or "auto")
         else:
-            # delegare: încrederea/modul sunt cele din REGULA de rutare, nu cele
-            # cerute de apelant (delegate_task le reverifică; aici eșuăm devreme, clar)
-            reguli = {r["tip_sarcina"]: r for r in acp.list_routing(c)}
-            regula = reguli.get((a.get("tip_sarcina") or "").strip().lower())
-            if regula:
-                acp.verifica_pornire(c, sid, me, a.get("tip") or "executor",
-                                     regula["incredere"] or None,
-                                     regula["mod_permisiune"] or "auto")
-        if act == "transfera":
-            return acp.transfer_agent(c, sid, me, pe, a.get("la"),
-                                      preset=a.get("preset"), comanda=a.get("comanda"),
-                                      model=a.get("model"), tip=a.get("tip") or "executor",
-                                      rol=a.get("rol"), incredere=a.get("incredere"),
-                                      buget=a.get("buget") or "",
-                                      mod_permisiune=a.get("mod_permisiune") or "auto",
-                                      sarcina_extra=a.get("sarcina") or "")
-        return acp.delegate_task(c, sid, me, a.get("tip_sarcina"),
-                                 a.get("sarcina") or a.get("text") or "",
-                                 handle=a.get("pe"), tip=a.get("tip") or "executor")
+            acp.verifica_pornire(c, sid, me, a.get("mod_permisiune"))
+        return acp.transfer_agent(c, sid, me, pe, a.get("la"),
+                                  preset=a.get("preset"), comanda=a.get("comanda"),
+                                  model=a.get("model"), rol=a.get("rol"),
+                                  mod_permisiune=a.get("mod_permisiune"),
+                                  sarcina_extra=a.get("sarcina") or "")
     if act in ("prompt", "slash", "anuleaza", "opreste", "config", "mod_acp", "sesiune"):
         # control doar pe agenții proprii (porniți de tine) sau cu drept explicit
         # (perechea de verificare din contract); inclusiv sesiune/sterge (delete)
@@ -1053,11 +891,6 @@ TOOL_FUNCS = {
     "canal_acord": tool_acord,
     "canal_memorie": tool_memorie,
     "canal_brainstorm": tool_brainstorm,
-    "canal_mod": tool_mod,
-    "canal_rol": tool_rol,
-    "canal_predictie": tool_predictie,
-    "canal_agent": tool_agent,
-    "canal_gandire": tool_gandire,
     "canal_acp": tool_acp,
 }
 

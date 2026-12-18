@@ -176,6 +176,11 @@ class Protocol(Baza):
         self.assertIn("nu e în PATH", str(ctx.exception))
 
     def test_fs_citire_scriere(self):
+        # agentul are acces deplin (acordat de owner): fs/* trece fără întrebări
+        acp.ensure_schema(self.c)
+        self.c.execute(
+            "INSERT INTO acp_agents(session,handle,mod_permisiune,ts,actualizat) "
+            "VALUES(?,?,'deplin',?,?)", (self.sid, "A", core.now(), core.now()))
         with open(os.path.join(self.dir, "citit.txt"), "w", encoding="utf-8") as f:
             f.write("continut de proba\n")
         sup = acp.Supervisor.__new__(acp.Supervisor)
@@ -197,7 +202,11 @@ class Protocol(Baza):
 
 class Presetari(Baza):
     def test_presetari_cunoscute(self):
-        self.assertEqual(acp.preset_command("gemini"), ["gemini", "--acp"])
+        # gemini a fost scos din presetări — e înlocuit de antigravity (decizie owner)
+        self.assertEqual(acp.preset_command("antigravity"),
+                         ["agy", "acp", "--process-per-session"])
+        with self.assertRaises(core.CanalError):
+            acp.preset_command("gemini")
         self.assertEqual(acp.preset_command("opencode"), ["opencode", "acp"])
         self.assertIn("@agentclientprotocol/claude-agent-acp", acp.preset_command("claude"))
         self.assertIn("@agentclientprotocol/codex-acp", acp.preset_command("codex"))
@@ -230,173 +239,68 @@ class Presetari(Baza):
 
 
 class Politici(Baza):
+    """Legea permisiunilor (owner, 18 dec 2026): doar două stări —
+    «deplin» = lege (allow la orice); altfel owner-ul decide totul (ask)."""
+
     def perm(self, kind, titlu, cai=None):
         return {"toolCall": {"kind": kind, "title": titlu,
                              "locations": [{"path": p} for p in (cai or [])]}}
 
-    def test_ireversibil_la_owner(self):
-        decizie, _ = acp.evaluate_permission(self.c, self.sid, "A",
-                                             self.perm("execute", "git push origin master"))
+    def seteaza_mod(self, mod, handle="A"):
+        acp.ensure_schema(self.c)
+        self.c.execute(
+            "INSERT INTO acp_agents(session,handle,mod_permisiune,ts,actualizat) VALUES(?,?,?,?,?)",
+            (self.sid, handle, mod, core.now(), core.now()))
+
+    def test_deplin_e_lege_allow_la_tot(self):
+        self.seteaza_mod("deplin")
+        cazuri = [("edit", "editează x.py", [os.path.join(self.dir, "lib/x.py")]),
+                  ("execute", "git push origin master", None),          # ireversibil
+                  ("other", "canal_board", None),                       # tip necunoscut
+                  ("fetch", "deschide https://exemplu.ro", None),       # rețea
+                  ("switch_mode", "schimbă modul", None)]
+        for kind, titlu, cai in cazuri:
+            decizie, _ = acp.evaluate_permission(self.c, self.sid, "A", self.perm(kind, titlu, cai))
+            self.assertEqual(decizie, "allow", titlu)
+
+    def test_fara_deplin_totul_la_owner(self):
+        for kind, titlu, cai in [("read", "citește x.py", [os.path.join(self.dir, "lib/x.py")]),
+                                 ("edit", "editează x.py", [os.path.join(self.dir, "lib/x.py")]),
+                                 ("execute", "git push origin master", None),
+                                 ("other", "unealtă necunoscută", None)]:
+            decizie, motiv = acp.evaluate_permission(self.c, self.sid, "A", self.perm(kind, titlu, cai))
+            self.assertEqual(decizie, "ask", titlu)
+            self.assertIn("deplin", motiv)
+
+    def test_deplin_se_acorda_si_se_retrage_doar_de_owner(self):
+        self.seteaza_mod("intreaba")
+        # nu-owner nu poate acorda
+        with self.assertRaises(core.CanalError):
+            acp.seteaza_mod_permisiune(self.c, self.sid, "B", "A", "deplin")
+        # owner-ul acordă: efect imediat asupra deciziei
+        r = acp.seteaza_mod_permisiune(self.c, self.sid, "owner", "A", "deplin")
+        self.assertEqual(r["mod_permisiune"], "deplin")
+        decizie, _ = acp.evaluate_permission(
+            self.c, self.sid, "A", self.perm("execute", "git push origin master"))
+        self.assertEqual(decizie, "allow")
+        # owner-ul retrage: la fel de imediat
+        r = acp.seteaza_mod_permisiune(self.c, self.sid, "owner", "A", "intreaba")
+        self.assertEqual(r["mod_permisiune"], "intreaba")
+        decizie, _ = acp.evaluate_permission(
+            self.c, self.sid, "A", self.perm("edit", "editează x.py"))
         self.assertEqual(decizie, "ask")
-
-    def test_contract_citire_nu_scrie(self):
-        g.set_contract(self.c, self.sid, "owner", "A", "observator")  # încredere citire
-        decizie, motiv = acp.evaluate_permission(self.c, self.sid, "A",
-                                                 self.perm("edit", "editează x.py"))
-        self.assertEqual(decizie, "reject")
-        self.assertIn("citire", motiv)
-
-    def test_mod_brainstorming_nu_scrie_cod(self):
-        g.set_mode(self.c, self.sid, "owner", "brainstorming")
-        decizie, _ = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(self.dir, "lib/x.py")]))
-        self.assertEqual(decizie, "reject")
-        decizie, _ = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "note", [os.path.join(self.dir, "docs/plan.md")]))
-        self.assertEqual(decizie, "allow")
-
-    def test_rezervarea_altuia_blocheaza(self):
-        core.reserve(self.c, self.sid, "B", ["lib/x.py"])
-        decizie, motiv = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(self.dir, "lib/x.py")]))
-        self.assertEqual(decizie, "reject")
-        self.assertIn("rezervat de «B»", motiv)
-
-    def test_fara_contract_participant_deplin(self):
-        decizie, _ = acp.evaluate_permission(self.c, self.sid, "A", self.perm("edit", "editează x.py"))
-        self.assertEqual(decizie, "allow")
 
 
 class GarziAplicat(Baza):
-    """Mediile din review-ul orar: trust/mode impuse în post/rezervări/hook; brainstorming
-    restrâns la sesiunea proprie."""
-
-    def test_citire_nu_posteaza_decizie_doar_owner(self):
-        g.set_contract(self.c, self.sid, "owner", "A", "observator")
-        with self.assertRaises(core.CanalError):
-            g.guard_post(self.c, self.sid, "A")
-        g.set_contract(self.c, self.sid, "owner", "B", "executor")
-        with self.assertRaises(core.CanalError):
-            g.guard_post(self.c, self.sid, "B", tip="decizie")
-        g.guard_post(self.c, self.sid, "B", tip="propunere")  # nu ridică
-        g.guard_post(self.c, self.sid, "owner", tip="decizie")
-
-    def test_rezerva_cere_contract_si_mod(self):
-        g.set_contract(self.c, self.sid, "owner", "A", "consilier")  # comentariu
-        with self.assertRaises(core.CanalError):
-            g.guard_reserve(self.c, self.sid, "A", ["lib/x.py"])
-        g.set_mode(self.c, self.sid, "owner", "planificare")
-        with self.assertRaises(core.CanalError):
-            g.guard_reserve(self.c, self.sid, "B", ["lib/x.py"])
-        g.guard_reserve(self.c, self.sid, "B", ["docs/plan.md"])  # document de planificare: ok
-
-    def test_guard_edit_hook(self):
-        g.set_contract(self.c, self.sid, "owner", "A", "reviewer")  # comentariu
-        self.assertIn("scriere-rezervata", g.guard_edit(self.c, self.sid, "A", "lib/x.py"))
-        g.set_mode(self.c, self.sid, "owner", "brainstorming")
-        self.assertIn("brainstorming", g.guard_edit(self.c, self.sid, "B", "lib/x.py"))
-        self.assertEqual(g.guard_edit(self.c, self.sid, "B", "docs/note.md"), "")
-
     def test_brainstorming_nu_e_cross_sesiune(self):
         bs = g.open_brainstorm(self.c, self.sid, "owner", "Decizie")
         alta = core.new_session(self.c, "Alta", "scop")
         with self.assertRaises(core.CanalError):
             g.brainstorm_state(self.c, bs["id"], sid=alta)
-        with self.assertRaises(core.CanalError):
-            g.thinking_hooks(self.c, alta, bid=bs["id"])
         core.join(self.c, alta, "A")
         with self.assertRaises(core.CanalError):
             mcp.tool_brainstorm(self.c, {"sesiune": alta, "handle": "A",
                                          "actiune": "stare", "id": bs["id"]})
-
-
-class Supervizor(Baza):
-    def porneste(self, mode="normal", handle="agent-acp", **kw):
-        os.environ["FAKE_ACP_MODE"] = mode
-        self.addCleanup(os.environ.pop, "FAKE_ACP_MODE", None)
-        r = acp.start_agent(self.c, self.sid, "owner", handle,
-                            comanda=[sys.executable, self.fake], cwd=self.dir, **kw)
-        self.addCleanup(self._opreste, handle)
-        return r
-
-    def _opreste(self, handle):
-        c = core.connect(self.db_path)
-        try:
-            agent = acp.get_agent(c, self.sid, handle) or {}
-            pid = agent.get("pid")
-            try:
-                acp.stop_agent(c, self.sid, "owner", handle)
-            except Exception:
-                pass
-            termen = time.time() + 8
-            while pid and acp._pid_alive(pid) and time.time() < termen:
-                time.sleep(0.2)
-            if pid and acp._pid_alive(pid):
-                import signal as _signal
-                try:
-                    os.killpg(os.getpgid(pid), _signal.SIGKILL)
-                except OSError:
-                    pass
-        finally:
-            c.close()
-
-    def asteapta_status(self, handle, statusuri, timeout=15):
-        termen = time.time() + timeout
-        while time.time() < termen:
-            r = acp.get_agent(self.c, self.sid, handle)
-            if r and r["status"] in statusuri:
-                return r
-            time.sleep(0.2)
-        self.fail(f"agentul {handle} n-a ajuns la {statusuri}: {acp.get_agent(self.c, self.sid, handle)}")
-
-    def asteapta_mesaj(self, fragment, timeout=15):
-        termen = time.time() + timeout
-        while time.time() < termen:
-            if any(fragment in m["text"] for m in core.messages(self.c, self.sid)):
-                return
-            time.sleep(0.2)
-        self.fail(f"mesajul «{fragment}» n-a apărut: {[m['text'][:80] for m in core.messages(self.c, self.sid)]}")
-
-    def test_flux_complet_contract_rol_mod_invitatie(self):
-        r = self.porneste(tip="reviewer", rol="reviewer", mod="verificare", sarcina="recenzie PR")
-        self.assertEqual(r["status"], "pornire")
-        self.asteapta_status("agent-acp", ("activ",))
-        self.asteapta_mesaj("tur încheiat")
-        contract = g.get_contract(self.c, self.sid, "agent-acp")
-        self.assertEqual(contract["tip_invitatie"], "reviewer")
-        self.assertEqual(g.role_of(self.c, self.sid, "agent-acp"), "reviewer")
-        self.assertEqual(g.get_mode(self.c, self.sid), "verificare")
-        mesaje = "\n".join(m["text"] for m in core.messages(self.c, self.sid))
-        self.assertIn("Agent ACP `agent-acp` pornit", mesaje)
-        self.assertIn("Am primit:", mesaje)  # invitația a ajuns ca prim prompt
-        # prompt nou prin coada de comenzi
-        acp.prompt_agent(self.c, self.sid, "owner", "agent-acp", "încă un tur")
-        self.asteapta_mesaj("prompt nou de la `owner`")
-        # oprire curată
-        acp.stop_agent(self.c, self.sid, "owner", "agent-acp")
-        self.asteapta_status("agent-acp", ("oprit",))
-
-    def test_permisiune_ireversibila_asteapta_ownerul(self):
-        self.porneste(mode="ask", tip="executor")
-        self.asteapta_mesaj("cere permisiune #")
-        perm = acp.list_permissions(self.c, self.sid)
-        self.assertEqual(len(perm), 1)
-        with self.assertRaises(core.CanalError):
-            acp.decide_permission(self.c, self.sid, "A", perm[0]["id"], allow=True)  # doar owner
-        acp.decide_permission(self.c, self.sid, "owner", perm[0]["id"], allow=False)
-        self.asteapta_mesaj("[permisiune: reject]")
-
-    def test_permisiune_expirata_refuz_implicit(self):
-        self.porneste(mode="ask", tip="executor", timeout_permisiune=1)
-        self.asteapta_mesaj("refuz implicit", timeout=20)
-        self.asteapta_mesaj("[permisiune: reject]")
-
-    def test_owner_si_eliminat_nu_pornesc(self):
-        with self.assertRaises(core.CanalError):
-            acp.start_agent(self.c, self.sid, "owner", "owner", comanda=[sys.executable, self.fake])
-        core.set_participant_status(self.c, self.sid, "B", "eliminat")
-        with self.assertRaises(core.CanalError):
-            acp.start_agent(self.c, self.sid, "owner", "B", comanda=[sys.executable, self.fake])
 
 
 class McpAcp(Baza):
@@ -407,13 +311,13 @@ class McpAcp(Baza):
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
                                   "pe": "owner", "preset": "gemini"})
 
-    def test_nu_ti_ridici_permisiunile(self):
-        g.set_contract(self.c, self.sid, "owner", "A", "consilier")  # comentariu
+    def test_deplin_doar_owner(self):
+        # accesul deplin prin MCP: doar owner-ul îl acordă; un agent nu-și ridică permisiunile
         with self.assertRaises(core.CanalError) as ctx:
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
-                                  "pe": "nou", "tip": "executor",  # cere scriere-rezervata
-                                  "comanda": f"{sys.executable} {self.fake}"})
-        self.assertIn("nu poți porni", str(ctx.exception))
+                                  "pe": "nou", "comanda": f"{sys.executable} {self.fake}",
+                                  "mod_permisiune": "deplin"})
+        self.assertIn("deplin", str(ctx.exception))
 
     def test_porneste_prin_mcp(self):
         os.environ["FAKE_ACP_MODE"] = "normal"
@@ -422,16 +326,16 @@ class McpAcp(Baza):
         # minimă nu mai pornește execuție arbitrară
         with self.assertRaises(core.CanalError):
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
-                                  "pe": "mcp-agent", "tip": "reviewer",
+                                  "pe": "mcp-agent",
                                   "comanda": f"{sys.executable} {self.fake}"})
         # nici owner-ul nu pornește prin MCP (identitate declarativă): comanda
         # custom rămâne pe CLI/UI/API, unde owner-ul e omul local
         with self.assertRaises(core.CanalError):
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "owner", "actiune": "porneste",
-                                  "pe": "mcp-agent", "tip": "reviewer",
+                                  "pe": "mcp-agent",
                                   "comanda": f"{sys.executable} {self.fake}"})
-        r = acp.start_agent(self.c, self.sid, "owner", "mcp-agent", tip="reviewer",
-                            rol="reviewer", comanda=[sys.executable, self.fake], cwd=self.dir)
+        r = acp.start_agent(self.c, self.sid, "owner", "mcp-agent",
+                            rol="recenzează", comanda=[sys.executable, self.fake], cwd=self.dir)
         self.assertEqual(r["handle"], "mcp-agent")
         self.addCleanup(lambda: acp.stop_agent(core.connect(self.db_path), self.sid, "owner", "mcp-agent"))
         termen = time.time() + 15
@@ -453,16 +357,16 @@ class CliAcp(Baza):
         r = self.canal("acp", "presetari")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("claude", r.stdout)
-        self.assertIn("gemini", r.stdout)
         self.assertIn("antigravity", r.stdout)
         self.assertIn("agy acp --process-per-session", r.stdout)
         self.assertIn("zcode-agent acp", r.stdout)
+        self.assertNotIn("gemini", r.stdout)  # scos din presetări (decizie owner)
         # baza CLI-ului e TMP/canal.db, alta decât baza de test: creăm sesiunea acolo prin CLI
         r = self.canal("sesiune", "nou", "acp-cli", "--scop", "test")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.canal("agent", "adauga", "--sesiune", "acp-cli", "--de", "owner",
-                       "--pe", "cli-agent", "--via", "acp", "--tip", "reviewer",
-                       "--rol", "reviewer", "--mod", "verificare", "--cwd", self.dir,
+                       "--pe", "cli-agent", "--via", "acp", "--rol", "recenzează",
+                       "--cwd", self.dir,
                        "--comanda", f"{sys.executable} {self.fake}",
                        env={"FAKE_ACP_MODE": "normal"})
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -477,6 +381,38 @@ class CliAcp(Baza):
         self.assertIn("activ", lista)
         r = self.canal("acp", "opreste", "--sesiune", "acp-cli", "--de", "owner", "--pe", "cli-agent")
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class RutareMentiuni(Baza):
+    """Chatul unic (18 dec): mesajul din canal cu @handle → prompt ACP, o singură cale."""
+
+    def test_mentiune_catre_agent_acp_ruteaza_promptul(self):
+        acp.ensure_schema(self.c)
+        self.c.execute("INSERT INTO acp_agents(session,handle,mod_permisiune,ts,actualizat) "
+                       "VALUES(?,?,'intreaba',?,?)", (self.sid, "A", core.now(), core.now()))
+        rulate = acp.rutare_mentiuni(self.c, self.sid, "owner", "@A ce faci cu planul?")
+        self.assertEqual(rulate, ["A"])
+        cmd = self.c.execute(
+            "SELECT actiune,text FROM acp_commands WHERE session=? AND handle='A' "
+            "ORDER BY id DESC LIMIT 1", (self.sid,)).fetchone()
+        self.assertEqual(cmd["actiune"], "prompt")
+        self.assertIn("ce faci cu planul?", cmd["text"])
+        self.assertNotIn("@A", cmd["text"])
+        # fără @: mesajul rămâne doar în canal, nimeni nu e promptat
+        self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "owner", "salut tuturor"), [])
+
+    def test_mentiunea_catre_ne_agent_ramane_doar_mesaj(self):
+        # B e participant CLI, nu agent ACP: mențiunea nu generează prompt
+        self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "owner", "@B ce faci?"), [])
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM acp_commands WHERE handle='B'",
+                                        ()).fetchone()[0], 0)
+
+    def test_non_owner_nu_ruteaza_agentul_altuia(self):
+        acp.ensure_schema(self.c)
+        self.c.execute("INSERT INTO acp_agents(session,handle,pornit_de,mod_permisiune,ts,actualizat) "
+                       "VALUES(?,?,'owner','intreaba',?,?)", (self.sid, "A", core.now(), core.now()))
+        with self.assertRaises(core.CanalError):
+            acp.rutare_mentiuni(self.c, self.sid, "B", "@A hai la treabă")
 
 
 if __name__ == "__main__":

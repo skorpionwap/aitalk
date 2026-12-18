@@ -1,7 +1,7 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { PlanComment, PlanDetail } from "../api/types";
-import { Avatar, Fmt, colorOf, mdClick } from "../components/ui";
+import { Avatar, Fmt, Icon, colorOf, mdClick } from "../components/ui";
 import {
   NewDocDialog, ProceedByDocDialog, ProceedDialog, RequestChangesDialog, ResolveCommentDialog, SelectionCommentDialog,
 } from "../components/Dialogs";
@@ -290,6 +290,18 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     mdClick(ctx.jumpMsg, ctx.toast)(e);
   };
 
+  // Subliniere vizuală, non-persistentă (ca în prototip): încadrează selecția
+  // curentă din reader în <mark class="hly">. Se pierde la re-render — e doar vizual.
+  const wrapSelection = () => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0);
+    const mark = document.createElement("mark");
+    mark.className = "hly";
+    try { mark.appendChild(range.extractContents()); range.insertNode(mark); } catch { return; }
+    sel.removeAllRanges();
+  };
+
   const checkSelection = () => {
     const sel = window.getSelection();
     const reader = readerRef.current;
@@ -478,15 +490,32 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
       </div>
 
       {selPop && docName && (
-        <button className="sel-pop" style={{ left: selPop.x, top: selPop.y }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
+        <div className="selpop on" role="toolbar" aria-label="Operațiuni pe selecție"
+          style={{ left: selPop.x, top: selPop.y, transform: "translate(-50%,-100%)" }}
+          onMouseDown={(e) => e.preventDefault()}>
+          <button onClick={() => { wrapSelection(); setSelPop(null); }}>
+            <Icon name="edit" className="s14" />Subliniază</button>
+          <button onClick={() => {
             const s = selPop; setSelPop(null);
             ctx.openDialog(
               <SelectionCommentDialog ctx={ctx} docName={docName} plan={plan}
                 anchor={s.anchor} sectionTitle={s.title} quote={s.quote} from="owner"
                 onDone={() => load(docName, planVer)} />);
-          }}>💬 Comentează selecția</button>
+          }}><Icon name="chat" className="s14" />Comentează</button>
+          <button onClick={() => {
+            const q = selPop.quote; setSelPop(null);
+            navigator.clipboard.writeText(q)
+              .then(() => ctx.toast("Copiat."))
+              .catch(() => ctx.toast("Nu pot copia automat."));
+          }}><Icon name="copy" className="s14" />Copiază</button>
+          <button onClick={() => {
+            const q = selPop.quote; setSelPop(null);
+            window.dispatchEvent(new CustomEvent("canal-compose", {
+              detail: { text: `Despre: „${q}” — ce părere au ceilalți?` },
+            }));
+            ctx.toast("Citatz în composer");
+          }}><Icon name="bot" className="s14" />Întreabă agenții</button>
+        </div>
       )}
     </div>
   );

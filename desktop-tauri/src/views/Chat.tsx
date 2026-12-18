@@ -1,16 +1,31 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { Avatar, TIPS, colorOf, isOwner, isOperationalNoise, mdClick } from "../components/ui";
+import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
-import { highlightHtml, kb, md, rel } from "../lib/md";
+import { esc, highlightHtml, kb, md, rel } from "../lib/md";
 
-/* Coloana de chat — paritate completă cu web-ul: filtre tip/autor, căutare cu
-   Enter-salt + highlight, fără-zgomot, doar-noi, card mesaj complet, newpill,
-   lastSeen/citit, composer complet cu draft persistat și drag&drop. */
+/* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
+   filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
+   de tip colorat, acțiuni la hover .m-a), bule owner pliabile (.msg.own .m-b),
+   doclink-uri pe documentele din snapshot, composer pe trei rânduri (.crow2/.cbox/.crow3)
+   cu send circular disabled până scrii, turnrail cu tick-uri la stânga logului. */
 
 export interface ChatHandle { jump: (n: number) => void; reply: (n: number) => void }
 
 const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
+
+/** Numele documentelor din snapshot devin doclink-uri clickabile în textul randat. */
+const FILE_SVG = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + (SPRITE.file || "") + "</svg>";
+function injectDoclinks(html: string, docNames: string[]): string {
+  let out = html;
+  for (const name of docNames) {
+    const safe = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(
+      new RegExp("(?<![\\w./-])(" + safe + ")(?![\\w.-])", "g"),
+      `<button class="doclink" data-doc="${esc(name)}">${FILE_SVG}${esc(name)}</button>`);
+  }
+  return out;
+}
 
 export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
@@ -30,6 +45,7 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [away, setAway] = React.useState(false);
   const [unseen, setUnseen] = React.useState(0);
   const [openLong, setOpenLong] = React.useState<Set<number>>(new Set());
+  const [ownClamped, setOwnClamped] = React.useState<Set<number>>(new Set());
   const [hl, setHl] = React.useState<number | null>(null);
   const logRef = React.useRef<HTMLDivElement>(null);
   const prevMax = React.useRef<number>(-1);
@@ -41,12 +57,26 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [type, setType] = React.useState("info");
   const [replyToN, setReplyToN] = React.useState<number | null>(null);
   const [text, setText] = React.useState(() => localStorage.getItem(keyS(sid, "draft")) || "");
+  // „Întreabă agenții” din dock-ul de documente: citează în composer (chat unic)
+  React.useEffect(() => {
+    const onCompose = (e: Event) => {
+      const detail = (e as CustomEvent<{ text?: string }>).detail;
+      const txt = (detail?.text || "").trim();
+      if (!txt) return;
+      setText(txt);
+      localStorage.setItem(keyS(sid, "draft"), txt);
+      taRef.current?.focus();
+    };
+    window.addEventListener("canal-compose", onCompose);
+    return () => window.removeEventListener("canal-compose", onCompose);
+  }, [sid]);
   const [drag, setDrag] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const taRef = React.useRef<HTMLTextAreaElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   const maxN = snap.messages.length ? Math.max(...snap.messages.map((m) => m.n)) : 0;
+  const docNames = snap.docs.map((d) => d.name);
 
   // lastSeen inițial = tot citit (ca web la prima deschidere a sesiunii)
   React.useEffect(() => {
@@ -112,6 +142,13 @@ export const Chat = React.forwardRef<ChatHandle, {
     });
   }, [snap.messages, ctx.toast]);
 
+  // turn navigator: tick → scrollIntoView + flash .hl 1100ms
+  const tickTo = React.useCallback((n: number) => {
+    document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    setHl(n);
+    window.setTimeout(() => setHl((cur) => (cur === n ? null : cur)), 1100);
+  }, []);
+
   const reply = React.useCallback((n: number) => {
     setReplyToN(n);
     taRef.current?.focus();
@@ -141,15 +178,23 @@ export const Chat = React.forwardRef<ChatHandle, {
   const replyMsg = replyToN != null ? snap.messages.find((m) => m.n === replyToN) : undefined;
 
   return (
-    <section className="chatcol" aria-label="Canal">
-      <div className="chattools">
-        <div className="chips">
+    <section className="chat" aria-label="Canalul sesiunii">
+      <div className="chat-h">
+        <span className="ct"><Icon name="chat" />Canal<em>#{maxN}</em></span>
+        <div className="chips" role="group" aria-label="Filtre pe tipul mesajului">
+          <button className={`chip${tipf.size ? "" : " on"}`}
+            onClick={() => setTipf(new Set())}>Toți</button>
           {TIPS.map((t) => (
             <button key={t} className={`chip${tipf.has(t) ? " on" : ""}`}
               onClick={() => setTipf((prev) => { const n = new Set(prev); n.has(t) ? n.delete(t) : n.add(t); return n; })}>{t}</button>
           ))}
         </div>
-        <div className="chips">
+        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat">
+          <Icon name="chvs-l" />
+        </button>
+      </div>
+      <div className="chat-h" style={{ paddingTop: 0 }}>
+        <div className="chips" role="group" aria-label="Filtre pe autor">
           <button className={`chip${who.size ? "" : " on"}`} onClick={() => setWho(new Set())}>toți</button>
           <button className={`chip${who.has("__to_owner") ? " on" : ""}`}
             style={{ "--c": "var(--warn)" } as React.CSSProperties}
@@ -160,8 +205,9 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => setWho(new Set([p.handle]))}>{p.handle}</button>
           ))}
         </div>
-        <div className="searchrow">
+        <div className="searchrow" style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 180 }}>
           <input placeholder="Caută în chat… (Enter = sare)" value={qRaw}
+            style={{ height: 26, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 9px", outline: "none", fontSize: 12.5, minWidth: 0, flex: 1 }}
             onChange={(e) => setQRaw(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && q) {
@@ -169,35 +215,51 @@ export const Chat = React.forwardRef<ChatHandle, {
                 if (h) jump(h.n);
               }
             }} />
-          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 13, color: "var(--dim)", whiteSpace: "nowrap" }}
+          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)", whiteSpace: "nowrap" }}
             title="Ascunde mesajele scurte de prezență/intrare/eliminare">
             <input type="checkbox" checked={hideOps} onChange={(e) => {
               setHideOps(e.target.checked);
               localStorage.setItem("canal.hideOps", e.target.checked ? "1" : "0");
             }} /> fără zgomot</label>
-          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 13, color: "var(--dim)", whiteSpace: "nowrap" }}>
+          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)", whiteSpace: "nowrap" }}>
             <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> noi</label>
         </div>
       </div>
 
-      <div className="log" ref={logRef} onClick={mdClick(jump, ctx.toast)}
+      <div className="log" ref={logRef}
+        onClick={(e) => {
+          const dl = (e.target as HTMLElement).closest<HTMLElement>("[data-doc]");
+          if (dl && dl.dataset.doc) { ctx.openDoc(dl.dataset.doc); return; }
+          mdClick(jump, ctx.toast)(e);
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 50;
           if (atBottom && !document.hidden) { setAway(false); scheduleSeen(); }
           else setAway(true);
         }}>
+        <div className="turnrail" aria-label="Navigare între mesaje">
+          {shown.map((m) => (
+            <button key={m.n} type="button" tabIndex={-1}
+              title={`${m.from} · ${(m.text || "").replace(/\s+/g, " ").slice(0, 64)}`}
+              aria-label={`Sari la mesajul #${m.n} de la ${m.from}`}
+              onClick={() => tickTo(m.n)}><i /></button>
+          ))}
+        </div>
         {shown.map((m) => {
           const isNew = m.n > lastSeen;
           const long = (m.text || "").length > 1100;
           const open = openLong.has(m.n);
+          const clamped = ownClamped.has(m.n);
+          const own = isOwner(snap, m.from);
           const myAck = m.acks.some((a) => a.by === from);
           const dcards = detectedDocs(m.text);
-          const html = highlightHtml(md(m.text, false, true), q);
+          const color = colorOf(snap, m.from);
+          const html = injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames);
           return (
             <article key={m.n} id={"m" + m.n}
-              className={`msg${isOwner(snap, m.from) ? " owner" : ""}${isNew ? " new" : ""}${hl === m.n ? " hl" : ""}`}
-              style={{ "--c": colorOf(snap, m.from) } as React.CSSProperties}
+              className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
+              style={{ "--c": color } as React.CSSProperties}
               onContextMenu={(e) => ctx.ctxMenu(e, `Mesaj #${m.n} · ${m.from}`, [
                 { label: "Răspunde", icon: "↪", fn: () => reply(m.n) },
                 { label: "Copiază textul", icon: "📋", fn: () => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")) },
@@ -208,32 +270,48 @@ export const Chat = React.forwardRef<ChatHandle, {
                 "---",
                 { label: "Filtrează după autor", icon: "👤", fn: () => setWho(new Set([m.from])) },
               ])}>
-              <Avatar handle={m.from} color={colorOf(snap, m.from)} />
+              <Avatar handle={m.from} color={color} />
               <div style={{ minWidth: 0 }}>
-                <div className="meta">
-                  <b>{m.from}</b><span>→ {m.to}</span>
-                  <span className={`tip ${m.type}`}>{m.type}</span><span>#{m.n}</span>
-                  {m.replyTo != null && <button className="jump" onClick={() => jump(m.replyTo!)}>↪ #{m.replyTo}</button>}
-                  {["propunere", "decizie"].includes(m.type) && !myAck && (
-                    <button className="ackbtn" onClick={() => ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓")}>✓ de acord</button>
-                  )}
-                  {m.type === "decizie" && (
-                    <button className="jump" title="Păstrează în Memoria de proiect pentru toate sesiunile"
-                      onClick={() => ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌")}>📌 Memorie</button>
-                  )}
-                  <button className="reply" onClick={() => reply(m.n)}>răspunde</button>
+                <div className="m-h">
+                  <b style={{ "--c": color } as React.CSSProperties}>{m.from}</b>
+                  <span className={`tp ${m.type}`}>{m.type}</span>
+                  {isNew && <span className="newdot" title="mesaj nou" />}
+                  <span style={{ fontSize: 12, color: "var(--dim2)", whiteSpace: "nowrap" }}>→ {m.to} · #{m.n}</span>
                   <time title={m.at}>{rel(m.at)}</time>
                 </div>
-                <div className={`text mdtext${long && !open ? " clamp" : ""}`} dangerouslySetInnerHTML={{ __html: html }} />
-                {long && !open && (
-                  <button className="more" onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
-                )}
-                {dcards.map((d) => (
-                  <div key={d.name} className="doccard"><span>📄</span><b>{d.name}</b>
-                    <small style={{ color: "var(--dim)" }}>{kb(d.size)}</small>
-                    <button className="btn sm pri" onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
+                <div className={`m-b${own ? (clamped ? " clamp1" : "") : (long && !open ? " mdtext clamp" : " mdtext")}`}
+                  style={own && open ? { maxHeight: "none" } : undefined}
+                  title={own ? "Clic pentru a plia / extinde" : undefined}
+                  onClick={own ? (e) => {
+                    if ((e.target as HTMLElement).closest("button,a")) return;
+                    setOwnClamped((prev) => { const n = new Set(prev); n.has(m.n) ? n.delete(m.n) : n.add(m.n); return n; });
+                  } : undefined}
+                  dangerouslySetInnerHTML={{ __html: html }} />
+                {(m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
+                  <div className="m-a">
+                    {m.replyTo != null && (
+                      <button onClick={() => jump(m.replyTo!)}>↪ #{m.replyTo}</button>
+                    )}
+                    <button onClick={() => reply(m.n)}><Icon name="chr" className="s14" />Răspunde</button>
+                    {["propunere", "decizie"].includes(m.type) && !myAck && (
+                      <button className="ackbtn" onClick={() => ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓")}>✓ de acord</button>
+                    )}
+                    {m.type === "decizie" && (
+                      <button className="ackbtn" title="Păstrează în Memoria de proiect pentru toate sesiunile"
+                        onClick={() => ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌")}>📌 Memorie</button>
+                    )}
+                    {long && !open && (
+                      <button onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
+                    )}
+                    {dcards.map((d) => (
+                      <React.Fragment key={d.name}>
+                        <button className="doclink" data-doc={d.name}><Icon name="file" />{d.name}</button>
+                        <span style={{ fontSize: 12, color: "var(--dim2)" }}>{kb(d.size)}</span>
+                        <button onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
+                      </React.Fragment>
+                    ))}
                   </div>
-                ))}
+                )}
                 {m.acks.length > 0 && (
                   <div className="acksrow">✓ {m.acks.map((a) => a.by + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
                 )}
@@ -262,45 +340,55 @@ export const Chat = React.forwardRef<ChatHandle, {
           const f = e.dataTransfer.files[0];
           if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
         }}>
-        <div className="crow">
-          <select title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
-            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
-          </select>
-          <span>→</span>
-          <select title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
-            <option value="toți">toți</option>
-            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
-          </select>
-          <select title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
+        <div className="crow2">
+          <select aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="info">info</option><option value="decizie">decizie</option>
             <option value="întrebare">întrebare</option><option value="propunere">propunere</option>
             <option value="blocaj">blocaj</option>
           </select>
-          {replyToN != null && (
-            <button className="replychip" onClick={() => setReplyToN(null)}>
-              ↪ #{replyToN}{replyMsg ? ` · ${replyMsg.from}` : ""} ✕
-            </button>
-          )}
+          <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="toți">către: toți</option>
+            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
+          </select>
+          <select aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
+            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
+          </select>
+          <span className="hint"><span className="kbd">↑↓</span> istoric · <span className="kbd">@</span> mențiuni</span>
         </div>
-        <div className="rrow">
+        <div className="cbox">
+          {replyToN != null && (
+            <div style={{ display: "flex", padding: "9px 12px 0", alignItems: "center" }}>
+              <span className="rchip">răspunzi lui #{replyToN}{replyMsg ? ` · ${replyMsg.from}` : ""}
+                <button title="Anulează răspunsul" aria-label="Anulează răspunsul"
+                  onClick={() => setReplyToN(null)}><Icon name="x" className="s14" /></button>
+              </span>
+            </div>
+          )}
           <textarea id="ptext" ref={taRef} rows={2} value={text}
             placeholder="Scrie ca owner… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)"
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
-              e.target.style.height = Math.min(140, e.target.scrollHeight) + "px";
+              e.target.style.height = Math.min(130, e.target.scrollHeight) + "px";
               localStorage.setItem(keyS(sid, "draft"), e.target.value);
             }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-            <button className="btn pri" disabled={sending} onClick={send}>Trimite</button>
-            <button className="btn sm" title="Încarcă document .md / .txt" onClick={() => fileRef.current?.click()}>📎 Doc</button>
+          <div className="crow3">
+            <button className="ibtn" title="Menționează un agent" aria-label="Menționează un agent"><Icon name="at" /></button>
+            <button className="ibtn" title="Încarcă document .md / .txt" aria-label="Atașează un document"
+              onClick={() => fileRef.current?.click()}>
+              <Icon name="plus" /><span className="sr-legacy">📎 Doc</span>
+            </button>
             <input ref={fileRef} type="file" className="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
                 e.target.value = "";
               }} />
+            <button className="sendbtn" disabled={!text.trim() || sending} title="Trimite mesajul"
+              aria-label="Trimite mesajul" onClick={send}>
+              <Icon name="up" className="s15" /><span className="sr-legacy">Trimite</span>
+            </button>
           </div>
         </div>
       </footer>

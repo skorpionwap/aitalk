@@ -1,6 +1,6 @@
 [package]
 name = "canal-agenti-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "Canal Agenți — aplicația nativă (Tauri) peste nucleul Python local"
 edition = "2021"
 

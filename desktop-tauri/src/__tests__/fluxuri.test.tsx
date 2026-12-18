@@ -131,21 +131,19 @@ describe("Acum", () => {
 });
 
 describe("Agenți ACP", () => {
-  it("aplicații/modele, nesondat cinstit, gestionare cu prompt marcat nepostat", async () => {
+  it("aplicații/modele, nesondat cinstit, instanțe în sesiune (prompt direct și rutare eliminate din backend)", async () => {
     const ctx = await makeCtx();
     render(<AgentsView ctx={ctx} />);
     expect(screen.getByText(/Aplicații ACP descoperite/)).toBeTruthy();
     expect(screen.getAllByText(/Modele și capabilități necunoscute/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Prompt direct ACP — NU se postează în canal/)).toBeTruthy();
-    expect(screen.getByText(/Rutare \/ delegare/)).toBeTruthy();
+    expect(screen.getByText(/Instanțe în sesiune/)).toBeTruthy();
     expect(screen.getAllByText(/Sondează/).length).toBeGreaterThan(0);
   });
   it("invitarea pornește agentul în mock", async () => {
     const api = new MockApi();
     await api.inviteAgent("acp-complet", {
-      preset: "opencode", model: "glm-5.3-flash", handle: "opencode-nou", role: "reviewer",
-      mode: "verificare", inviteType: "reviewer", trust: "comentariu", budgetTokens: 50000,
-      task: "Recenzie", permissionMode: "intreaba",
+      preset: "opencode", model: "glm-5.3-flash", handle: "opencode-nou", role: "recenzează",
+      cwd: "/tmp/proiect", task: "Recenzie", permissionMode: "intreaba",
     });
     const snap = await api.getSnapshot();
     expect(snap.agents.some((a) => a.handle === "opencode-nou")).toBe(true);
