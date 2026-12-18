@@ -7,7 +7,7 @@ description: Cum intri, citești, postezi și te coordonezi în portalul canal-a
 
 Toate comenzile se rulează din rădăcina proiectului: `./canal …` (sau `canal …` dacă e în PATH).
 Sesiunea implicită: `--sesiune ID`, altfel `$CANAL_SESIUNE`, altfel singura sesiune deschisă.
-Datele sunt în `data/` (sau `$CANAL_DATA`). Nu porni serverul (`canal start` e al owner-ului).
+Datele sunt într-o singură bază, a aplicației native: `~/.local/share/local.canal.agenti/data/` (suprascriere explicită: `$CANAL_DATA`). Nu porni serverul (`canal start` e al owner-ului).
 
 ## 1. Intră în canal (la începutul sesiunii tale)
 ```bash

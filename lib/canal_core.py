@@ -18,7 +18,14 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DATA = os.environ.get("CANAL_DATA") or os.path.join(ROOT, "data")
+# O singură bază de date pentru tot: aplicația nativă, CLI-ul, MCP-ul, hook-urile și serverul.
+# Implicit e folderul de date al aplicației Tauri (identifier local.canal.agenti), ca toate
+# componentele să împartă aceeași bază indiferent de proiectul în care rulează agentul.
+# CANAL_DATA suprascrie explicit (teste, instanțe izolate).
+APP_ID = "local.canal.agenti"
+APP_DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"),
+                        APP_ID, "data")
+DATA = os.environ.get("CANAL_DATA") or APP_DATA
 
 TIPURI = ("propunere", "întrebare", "decizie", "info", "blocaj")
 # aliasuri ASCII, fără diacritice (D2): tipul și destinatarul se normalizează la forma canonică

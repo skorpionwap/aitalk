@@ -249,6 +249,11 @@ export class HttpApi implements CanalApi {
     const sid = sessionId && sessionsRaw.some((s) => str(s.id) === sessionId)
       ? sessionId
       : str(sessionsRaw.find((s) => !s.closed_at)?.id ?? sessionsRaw[0]?.id);
+    if (!sid) {
+      // fără sesiuni, un sid gol ar cere /sesiuni//stare, pe care nucleul îl citește ca sesiunea «stare»
+      throw new Error("Nu există nicio sesiune în baza de date a nucleului — creează una: canal sesiune nou \"nume\" --scop \"…\" "
+        + "(sau copiază baza existentă în folderul de date al aplicației).");
+    }
     const S = `/api/v1/sesiuni/${enc(sid)}`;
     const slowFresh = !opts?.light || !this.slowCache || this.slowCache.sid !== sid
       || Date.now() - this.slowCache.at > 20_000;
