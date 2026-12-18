@@ -2,8 +2,10 @@
 brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare/invitații tipizate,
 predicții/calibrare, hook-uri de gândire, plan ca ipoteză, memorie cu motiv + raport minoritar,
 CLI și MCP."""
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-biblie-")
+atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 core.DATA = TMP

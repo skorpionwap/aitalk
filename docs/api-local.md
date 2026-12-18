@@ -1,19 +1,22 @@
 # API local — contractul dintre nucleu și aplicația nativă
 
-*Definit 18 decembrie 2026 (Subagentul A, baza de protocol), înainte de implementare,
-ca aplicația nativă (Subagentul B) să poată construi pe el cu mock-uri. Implementat în
-`lib/canal_api.py`, montat de `lib/canal_server.py` pe același server existent
-(`127.0.0.1:8766`). Panoul web și endpoint-urile vechi (`/api/state`, `/api/post`, …)
-rămân neatinse; API-ul nou trăiește sub `/api/v1/…`.*
+*Definit 18 decembrie 2026, înainte de implementare, ca aplicația nativă să poată
+construi pe el cu mock-uri. Implementat în `lib/canal_api.py`, montat de
+`lib/canal_server.py` pe același server existent (`127.0.0.1:8766`). Panoul web și
+endpoint-urile vechi (`/api/state`, `/api/post`, …) rămân funcționale (dualitate
+web/desktop asumată); API-ul nou trăiește sub `/api/v1/…`, inclusiv echivalentele v1
+ale răsfoirii de foldere și salvării de skill-uri (`/api/v1/rasfoieste`, `/api/v1/skill`),
+ca aplicația Tauri să nu mai depindă de rutele vechi.*
 
 ## Principii
 
 1. **HTTP JSON pe loopback.** Serverul ascultă doar pe `127.0.0.1`. Fără token/parolă
-   locală (decizia explicită a owner-ului: server personal — un token într-un fișier
-   0600 nu ar opri oricum un agent cu shell ca același utilizator, care îl poate citi;
-   vezi «Model de încredere» mai jos). Protecția e loopback + validarea `Host` +
-   `Origin` restrâns pe rute + `Content-Type: application/json` la POST + declarația
-   explicită `de: "owner"` pe rutele sensibile.
+   locală — **decizie confirmată de owner la 18 decembrie 2026, datorie asumată
+   conștient, nu scăpare**: server personal, iar un token într-un fișier local (chiar
+   0600) ar fi citibil de un agent cu shell ca același utilizator, deci n-ar opri
+   amenințarea reală (vezi «Model de încredere» mai jos). Protecția e loopback +
+   validarea `Host` + `Origin` restrâns pe rute + `Content-Type: application/json`
+   la POST + declarația explicită `de: "owner"` pe rutele sensibile.
 2. **Origin-uri acceptate, restrânse pe rute** (reparat după review-ul pe `5a1acfb9`):
    fără `Origin` (curl, proces local), același host (panoul web),
    `chrome-extension://…` **doar** pe rutele extensiei consilier
@@ -21,12 +24,17 @@ rămân neatinse; API-ul nou trăiește sub `/api/v1/…`.*
    origin-urile Tauri (`tauri://localhost`, `http://tauri.localhost`,
    `https://tauri.localhost`) **doar** pe `/api/v1/…`. O extensie sau o aplicație
    străină nu ajunge la ștergere de sesiune, reguli, înghețare, decizii sau agenți ACP.
-   CORS se răspunde doar pentru combinațiile permise mai sus.
+   CORS se răspunde doar pentru combinațiile permise mai sus. Care extensie e «a
+   noastră»: `CANAL_CHROME_EXTENSION_ID` (id-uri separate prin virgulă) suprascrie;
+   fără variabilă, **prima extensie văzută pe rutele de consilier se fixează** în
+   `data/chrome-extension-id` (TOFU) și de atunci doar ea trece — schimbi
+   extensia/profilul, ștergi fișierul sau setezi variabila (`canal doctor` arată
+   id-ul fixat).
 3. **Actorul e explicit, iar pe rutele sensibile declarația e obligatorie.** Nu mai
    există `de` implicit `"owner"` pe: `POST /api/v1/inghetare`,
    `POST …/sesiuni/{s}/sterge|reguli|actualizeaza|inchide`,
    `POST …/participanti/{handle}/stare`, `POST …/acorduri/{id}/decide`,
-   `POST …/memorie/{id}/sterge`, `POST /api/v1/opreste` (și vechile
+   `POST …/memorie/{id}/sterge`, `POST /api/v1/opreste`, `POST /api/v1/skill` (și vechile
    `/api/session/delete`, `/api/session/update`, `/api/participant`, `/api/freeze`,
    `/api/rules`, `/api/skill`, `/api/memory/delete`, `/api/approval/decide`,
    `/api/opreste`) — toate cer `de: "owner"` în corp, altfel `400`/`403`.
@@ -66,6 +74,11 @@ API acceptă doar lipsa sau `owner`, vederea căruia păstrează sigilatele ascu
 ## Convenții
 
 - **Bază:** `http://127.0.0.1:8766`. Toate căile de mai jos sunt relative la ea.
+  Serverul poate porni pe alt port (`./canal start --port N`, panou web/CLI), dar
+  aplicația nativă (Rust + frontend + CSP) e fixată pe 8766 și **nu respectă
+  `CANAL_PORT`** (scos din Rust, review pct. 22; mediul copilului e fixat la
+  8766). Variabila rămâne doar pentru pornirea manuală (`porneste-canal.sh`);
+  un nucleu pornit manual pe alt port nu e folosit de desktop.
 - **`{s}`** = id-ul sesiunii de canal (slug, ex. `acp-complet`). Acolo unde e
   opțional, lipsa lui înseamnă: `$CANAL_SESIUNE`, altfel singura sesiune deschisă,
   altfel cea mai recentă deschisă (aceeași rezolvare ca CLI-ul).
@@ -128,6 +141,18 @@ ex. `?x=1` merge). Fără declarația explicită `de: "owner"` → `403`. → `{
 
 ### `GET /api/v1/inghetare` · `POST /api/v1/inghetare` `{de: "owner", motiv}` (gol = dezgheață)
 → `{"freeze": "motiv sau ''"}` — înghețarea build-urilor (poarta serială).
+
+### `GET /api/v1/rasfoieste?de=owner&path=…`
+Răsfoire de foldere pentru folder picker-ul aplicației native (echivalentul v1 al
+vechiului `GET /api/browse?de=owner`, care rămâne pentru panoul web; origin-ul Tauri
+nu are acces la ruta veche). Listarea discului cere declarația `de=owner`, ca
+salvarea de skill. → `{path, parent, dirs: [{name, path, is_git}]}` (doar directoare
+neascunse; fără `path`, pornește de la părintele rădăcinii canalului).
+
+### `POST /api/v1/skill` `{de: "owner", name, text}`
+Salvează un skill în `.agents/skills/<name>/SKILL.md` (echivalentul v1 al vechiului
+`POST /api/skill`; scriere atomică cu backup). Cere `de: "owner"` explicit.
+→ `{id, path, size}`
 
 ## Sesiuni de canal
 
@@ -531,8 +556,10 @@ buget: "textul din contract", buget_parsat: {tip: tokeni|cost, valoare, moneda?}
 procent: 0..100+ | null, avertisment: "" | "…"}],
 total_cost: [{currency, amount}]}`
 
-Consumul vine din `usage_update` ACP (`used`/`size` tokeni de context, `cost`
-cumulat). La 80% și la 100% din bugetul din contract, canalul postează o
+Consumul vine din `usage_update` ACP: `used`/`size` sunt tokenii din **contextul
+curent** (cât de plină e fereastra acum), nu consum cumulat pe sesiune; doar `cost`
+e cumulat. (Eticheta «consum» din interfață poate induce în eroare — datorie
+cunoscută din review-ul extern, pct. 23.) La 80% și la 100% din bugetul din contract, canalul postează o
 avertizare o singură dată per prag și o păstrează în `avertisment`. Bugetul nu
 oprește agentul singur — avertizează; oprirea e decizia owner-ului.
 

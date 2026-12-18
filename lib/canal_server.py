@@ -11,6 +11,7 @@
 """
 import argparse
 import json
+import re
 import threading
 import os
 import sys
@@ -79,26 +80,115 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     # Origin-uri de încredere pe lângă același host, RESTRÂNSE PE RUTE (review
-    # 5a1acfb9): extensia Chrome (orice id — e neîmpachetată, id-ul variază) are
-    # acces doar la rutele ei de consilier; aplicația Tauri (webview-ul ei nu e
-    # pe 127.0.0.1:8766) doar la API-ul v1. O extensie/aplicație străină nu mai
-    # ajunge la ștergere de sesiune, reguli, înghețare, decizii sau agenți ACP.
+    # 5a1acfb9): extensia Chrome are acces doar la rutele ei de consilier;
+    # aplicația Tauri (webview-ul ei nu e pe 127.0.0.1:8766) doar la API-ul v1.
+    # O extensie/aplicație străină nu mai ajunge la ștergere de sesiune, reguli,
+    # înghețare, decizii sau agenți ACP.
+    #
+    # Care extensie e «a noastră» (pct. 4): id-ul unei extensii neîmpachetate
+    # variază per instalare, deci nu poate sta în cod. Ordinea:
+    #   1. CANAL_CHROME_EXTENSION_ID (listă cu virgulă) — suprascriere explicită;
+    #   2. prima extensie văzută pe rutele de consilier se FIXEAZĂ în
+    #      data/chrome-extension-id și de atunci doar ea trece (TOFU, ca la
+    #      SSH known_hosts). Schimbi extensia/profilul: ștergi fișierul sau
+    #      setezi variabila. Riscul asumat: o extensie străină care vorbește
+    #      prima cu un portal proaspăt, înaintea celei legitime, se fixează ea
+    #      — dar ajunge doar la cele 4 rute de consilier, nu la API-ul complet,
+    #      iar fixarea e vizibilă în data/ (doctorul o arată).
     ORIGINURI_TAURI = ("tauri://localhost", "http://tauri.localhost",
                        "https://tauri.localhost")
     RUTE_EXTENSIE = ("/api/sessions", "/api/state", "/api/join", "/api/post")
+    _EXT_ID_RE = re.compile(r"^chrome-extension://([A-Za-z0-9_-]{8,64})$")
+    _ext_lock = threading.Lock()
+    _ext_fixata = ("", "")  # (DATA, id) cache în proces; fișierul e adevărul
 
     def _cale(self):
         return urllib.parse.urlsplit(getattr(self, "path", "") or "").path
+
+    @classmethod
+    def _extensie_fixata(cls, eid=None):
+        """Id-ul fixat, RE-CITIT din data/ la fiecare chemare (fișierul e
+        adevărul, cache-ul doar rezervă la eroare de citire); cu [eid] și
+        fără fixare existentă, îl fixează atomic (primul câștigă, sub lock
+        + O_EXCL între procese). Ștergerea fișierului ELIBEREAZĂ fixarea
+        (următoarea extensie văzută se fixează), iar un fișier gol/whitespace
+        preexistent înseamnă nefixat, nu refuz definitiv (pct. 4).
+        Întoarce id-ul fixat sau '' dacă nu s-a putut citi/scrie."""
+        cale = os.path.join(core.DATA, "chrome-extension-id")
+        with cls._ext_lock:
+            try:
+                with open(cale, encoding="utf-8", errors="replace") as f:
+                    fixat = f.read().strip()
+            except FileNotFoundError:
+                fixat = None  # șters/inexistent: fixarea e eliberată
+            except OSError:
+                # eroare de citire (permisiuni etc.): cache-ul, nu deschidem
+                if cls._ext_fixata[0] == core.DATA and cls._ext_fixata[1]:
+                    return cls._ext_fixata[1]
+                if not eid:
+                    return ""
+                cls._ext_fixata = (core.DATA, eid)
+                return eid
+            if fixat:
+                cls._ext_fixata = (core.DATA, fixat)
+                return fixat
+            # fișier absent sau gol: nefixat, cache-ul vechi nu mai contează
+            cls._ext_fixata = (core.DATA, "")
+            if not eid:
+                return ""
+            try:
+                os.makedirs(core.DATA, exist_ok=True)
+                if fixat is None:
+                    fd = os.open(cale, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    try:
+                        os.write(fd, (eid + "\n").encode("utf-8"))
+                    finally:
+                        os.close(fd)
+                else:
+                    # fișier gol preexistent: scriem în el sub flock, după
+                    # re-citire (alt proces poate fi fixat între timp)
+                    import fcntl
+                    with open(cale, "r+", encoding="utf-8", errors="replace") as f:
+                        fcntl.flock(f, fcntl.LOCK_EX)
+                        existent = f.read().strip()
+                        if existent:
+                            cls._ext_fixata = (core.DATA, existent)
+                            return existent
+                        f.seek(0)
+                        f.write(eid + "\n")
+                        f.truncate()
+                        f.flush()
+                        os.fsync(f.fileno())
+            except FileExistsError:
+                # alt proces a fixat între citire și creare: câștigă el;
+                # dacă fișierul lui e încă gol (scriere în zbor), re-citim o
+                # dată — gol rămâne nefixat, nu refuz definitiv
+                try:
+                    with open(cale, encoding="utf-8", errors="replace") as f:
+                        existent = f.read().strip()
+                except OSError:
+                    existent = ""
+                cls._ext_fixata = (core.DATA, existent)
+                return existent
+            except OSError:
+                # data/ nescriibil: fixăm măcar în proces, nu deschidem tuturor
+                cls._ext_fixata = (core.DATA, eid)
+                return eid
+            cls._ext_fixata = (core.DATA, eid)
+            return eid
 
     def _origin_permis(self, origin, cale):
         if origin.startswith("chrome-extension://"):
             if cale not in self.RUTE_EXTENSIE:
                 return False
+            m = self._EXT_ID_RE.match(origin)
+            if not m:
+                return False
             allow_ids = (os.environ.get("CANAL_CHROME_EXTENSION_ID") or "").strip()
             if allow_ids:
-                permise = {f"chrome-extension://{eid.strip()}" for eid in allow_ids.split(",") if eid.strip()}
-                return origin in permise
-            return True
+                permise = {eid.strip() for eid in allow_ids.split(",") if eid.strip()}
+                return m.group(1) in permise
+            return self._extensie_fixata(m.group(1)) == m.group(1)
         if origin in self.ORIGINURI_TAURI:
             return cale.startswith("/api/v1/")
         return False
@@ -241,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
                         "dod": next_mod.definition_of_done(c, nsid),
                     })
                 if u.path == "/api/browse":
+                    if q.get("de") != "owner":
+                        raise core.CanalError("răsfoirea folderelor cere declarația explicită de=owner")
                     return self._json(200, api.browse_folders(q.get("path")))
                 if u.path == "/api/settings":
                     ssid = core.resolve_session(c, q.get("s")) if q.get("s") else None
@@ -359,9 +451,15 @@ class Handler(BaseHTTPRequestHandler):
                     core.set_freeze(c, d.get("reason"))
                     r = {"freeze": core.get_freeze(c)}
                 elif cale == "/api/doc":
+                    # aceeași gardă ca v1/MCP (pct. 14): de explicit + încredere
+                    # ≥ «comentariu», validate ÎNAINTE de scriere — înainte, un
+                    # announce fără de scria documentul și abia apoi dădea eroare
+                    de_doc = core._actor(c, sid, _de_explicit(d))
+                    if de_doc != "owner" and not gandire.trust_allows(c, sid, de_doc, "comentariu"):
+                        raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
                     name = core.save_doc(c, sid, d.get("name"), d.get("text"))
                     if d.get("announce"):
-                        core.post(c, sid, _de_explicit(d), f"📄 am atașat documentul `{name}`", tip="info")
+                        core.post(c, sid, de_doc, f"📄 am atașat documentul `{name}`", tip="info")
                     r = {"ok": True, "name": name}
                 elif cale == "/api/post":
                     if (self.headers.get("Origin") or "").startswith("chrome-extension://") \
@@ -392,7 +490,9 @@ class Handler(BaseHTTPRequestHandler):
                     if act == "elibereaza":
                         r = {"eliberate": core.release(c, sid, _de_explicit(d), d.get("cai"))}
                     elif act == "rezerva":
-                        r = {"rezervate": core.reserve(c, sid, d.get("de"), d.get("cai") or [], d.get("scop") or "")}
+                        de_rez = _de_explicit(d)
+                        gandire.guard_reserve(c, sid, de_rez, d.get("cai") or [])
+                        r = {"rezervate": core.reserve(c, sid, de_rez, d.get("cai") or [], d.get("scop") or "")}
                     else:
                         raise core.CanalError("acțiune necunoscută (rezerva | elibereaza)")
                 elif cale == "/api/join":
@@ -513,11 +613,25 @@ def main():
     c.close()  # creează baza și tabelele dacă lipsesc
     httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     httpd.daemon_threads = True
+    # portul real, pentru supervizorii porniți fără CANAL_PORT în mediu
+    # (canal_acp._portal_ports verifică pid-ul, deci un fișier vechi e ignorat)
+    port_file = os.path.join(core.DATA, "server.port")
+    try:
+        core.scrie_atomic(port_file, f"{a.port} {os.getpid()}\n")
+    except OSError:
+        pass
     print(f"Canal: http://127.0.0.1:{a.port}/   (Ctrl+C oprește)", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        try:
+            with open(port_file, encoding="utf-8") as f:
+                if f.read().split()[1:] == [str(os.getpid())]:
+                    os.unlink(port_file)
+        except (OSError, IndexError):
+            pass
 
 
 if __name__ == "__main__":

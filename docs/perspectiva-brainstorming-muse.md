@@ -237,12 +237,4 @@ produsul pe care îl voia Mircea.
 
 ---
 
-**Implementare:** aceste idei sunt realizate în branch-ul `muse/biblie-implementare` (cod, skill-uri, reguli și teste), la cererea owner-ului din 18 decembrie 2026. Documentul de față rămâne referința conceptuală; branch-ul de implementare e cel de revizuit și, eventual, de îmbinat.
-
----
-
-**Acest branch (`muse/biblie-implementare`) e implementarea:** protocolul pe faze cu rundă oarbă
-sigilată, rolurile rotative, hook-urile de gândire, skill-urile și testele trăiesc în
-`lib/canal_gandire.py`, CLI (`canal brainstorm|mod|rol|agent|predictie|gandire`), MCP
-(`canal_brainstorm` ș.a.) și `.agents/skills/canal-brainstorm` etc. Documentul conceptual
-pereche: `docs/CLAUDE-conceptual.md`.
+**Implementare (18 decembrie 2026):** aceste idei au fost realizate complet la cererea owner-ului (inițial pe branch-ul `muse/biblie-implementare`, ajuns între timp pe master împreună cu clientul ACP complet și aplicația nativă, după sesiunea intensă de review și închiderea review-ului extern). Documentul de față rămâne referința conceptuală — nu specificația; starea reală e în `README.md` («Starea la 18 decembrie 2026»), `REGULI.md` §9–§10 și `docs/acp.md`. Concret: protocolul pe faze cu rundă oarbă sigilată, rolurile rotative, modurile de lucru, contractele de intrare, predicțiile/calibrarea, hook-urile de gândire și skill-urile trăiesc în `lib/canal_gandire.py`, CLI (`canal brainstorm|mod|rol|agent|predictie|gandire`), MCP (`canal_brainstorm` ș.a.), API local, aplicația nativă și `.agents/skills/canal-brainstorm` etc. Documentul conceptual pereche: `docs/CLAUDE-conceptual.md`; regulile aplicate: `REGULI.md` §9.

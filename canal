@@ -16,12 +16,9 @@ import itertools
 import json
 import os
 import re
-import shlex
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,7 +123,13 @@ def cmd_start(a):
         return
     srv = [sys.executable, os.path.join(HERE, "lib", "canal_server.py"), "--port", str(a.port)]
     if a.fundal:
-        p = subprocess.Popen(srv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        # serverul detașat își pierde strămoșii la ieșirea noastră: originea
+        # (suita/agentul care ne-a pornit) călătorește în mediu, ca rulari să
+        # nu-l raporteze ca proces greu extern (vezi canal_rulari.lant_propriu)
+        env_srv = rulari.marcheaza_origin(dict(os.environ, CANAL_PORT=str(a.port)),
+                                           pid=os.getppid())
+        p = subprocess.Popen(srv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=env_srv)
         with open(PID, "w") as f:
             f.write(str(p.pid))
         print(f"(server în fundal, pid {p.pid}; oprire: ./canal opreste)")
@@ -275,15 +278,39 @@ def _hook_payload():
 
 def rezervat_de(c, sid, raw):
     """Cine are rezervată calea [raw] sau directorul ei; '' dacă e liberă. Cu sid None caută în toate sesiunile deschise
-    (hook-urile fără --sesiune): o rezervare e despre un fișier al proiectului, indiferent de sesiunea din care s-a făcut."""
-    rel = core.canon_path(raw)
+    (hook-urile fără --sesiune): o rezervare e despre un fișier al proiectului, indiferent de sesiunea din care s-a făcut.
+    Canonizarea e față de rădăcina FIECĂREI sesiuni (project_dir), nu față de ROOT:
+    o rezervare relativă într-un proiect extern nu se mai pierde pe drum."""
     sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
     for s in sids:
+        sroot = core.session_root(c, s)
+        rel = core.canon_path(raw, sroot)
         for r in core.reservations(c, s):
-            orel = core.canon_path(r["path"])
+            orel = core.canon_path(r["path"], sroot)
             if core._cale_acopera(orel, rel) or core._cale_acopera(rel, orel):
                 return r["handle"]
     return ""
+
+
+def _shell_rezervat(c, sid, de, comanda_shell, cwd_payload=""):
+    """(cale, proprietar) dacă comanda shell atinge o rezervare a altcuiva.
+    Candidații vin din core.shell_candidati (cd/glob/variabile/--file=/redirect),
+    rezolvați față de cwd-ul payload-ului, altfel rădăcina sesiunii — nu ROOT."""
+    sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
+    for csid in sids:
+        sroot = core.session_root(c, csid)
+        baza = cwd_payload if cwd_payload and os.path.isdir(cwd_payload) else sroot
+        candidati = core.shell_candidati(comanda_shell, baza)
+        for r in core.reservations(c, csid):
+            if r["handle"] == de:
+                continue
+            cale_r = core.canon_path(r["path"], sroot)
+            if not cale_r or cale_r == ".":
+                continue
+            rez_abs = cale_r if os.path.isabs(cale_r) else os.path.join(sroot, cale_r)
+            if any(core.cale_atinsa_de(cand, os.path.normpath(rez_abs)) for cand in candidati):
+                return cale_r, r["handle"]
+    return "", ""
 
 
 HOOK_LOG = "hook.log"
@@ -297,19 +324,24 @@ def _hook_log(rezultat, **campuri):
         os.makedirs(core.DATA, exist_ok=True)
         p = os.path.join(core.DATA, HOOK_LOG)
         with open(p + ".lock", "w", encoding="utf-8") as lock_f:
-            fcntl.flock(lock_f, fcntl.LOCK_EX)
+            # LOCK_NB cu reîncercări scurte: un proces oprit cu lock-ul luat nu
+            # atârnă hook-urile următoare pentru un jurnal de diagnostic
+            for _ in range(20):
+                try:
+                    fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.01)
+            else:
+                return
             if os.path.exists(p) and os.path.getsize(p) > HOOK_LOG_MAX:
                 with open(p, encoding="utf-8", errors="replace") as f:
                     tail = f.readlines()[-2000:]
-                fd, tmp = tempfile.mkstemp(dir=core.DATA, prefix=".hooklog-")
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as g:
-                        g.writelines(tail)
-                    os.replace(tmp, p)
-                except BaseException:
-                    if os.path.exists(tmp):
-                        os.unlink(tmp)
-                    raise
+                # coada e mărginită și în octeți, nu doar în linii: 2000 de
+                # linii lungi depășeau HOOK_LOG_MAX de două ori
+                while tail and sum(len(l.encode("utf-8")) for l in tail) > HOOK_LOG_MAX:
+                    tail.pop(0)
+                core.scrie_atomic(p, "".join(tail))
             parts = []
             for k, v in campuri.items():
                 if v in (None, ""):
@@ -405,46 +437,25 @@ def _hook(a, p, fmt, agy, ev):
         ti = (tc.get("args") if isinstance(tc, dict) else None) or p.get("tool_input") or p.get("toolInput")
         ti = ti if isinstance(ti, dict) else {}
         raw = a.cale or next((str(ti[k]) for k in CAI_UNELTE if ti.get(k)), "")
-        if ev == "PreToolUse" and not raw:
-            # Bash/shell: verificăm căile rezervate menționate explicit în comandă (D7)
-            comanda_shell = str(ti.get("command") or ti.get("cmd") or "")
-            if comanda_shell:
-                try:
-                    tokens = shlex.split(comanda_shell)
-                except ValueError:
-                    tokens = comanda_shell.split()
-                cand_tokens = []
-                for tok in tokens:
-                    t = tok.lstrip("><|&;")
-                    if "=" in t and not t.startswith((".", "/")):
-                        cand_tokens.append(t.split("=", 1)[1])
-                    cand_tokens.append(t)
-                sids_shell = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
-                for csid in sids_shell:
-                    for r in core.reservations(c, csid):
-                        cale_r = core.canon_path(r["path"])
-                        if r["handle"] == de or not cale_r or cale_r == ".":
-                            continue
-                        baza_r = os.path.basename(cale_r)
-                        hit = cale_r in comanda_shell
-                        if not hit:
-                            for ct in cand_tokens:
-                                if not ct or ct in (".", "..") or ct.startswith("-"):
-                                    continue
-                                if "/" in ct or "." in ct or ct == baza_r:
-                                    canon_tok = core.canon_path(ct)
-                                    if core._cale_acopera(cale_r, canon_tok) or core._cale_acopera(canon_tok, cale_r):
-                                        hit = True
-                                        break
-                        if hit:
-                            msg = (f"BLOCAT: comanda atinge «{cale_r}», rezervat în canal de "
-                                   f"«{r['handle']}». Cere eliberarea în canal (REGULI §4).")
-                            if fmt == "agy":
-                                print(json.dumps({"decision": "deny", "reason": msg}, ensure_ascii=False))
-                                return
-                            print(msg, file=sys.stderr)
-                            sys.exit(2)
-            return  # unealtă fără cale: e doar gardă — nu livrăm mesaje (#239.3)
+        comanda_shell = str(ti.get("command") or ti.get("cmd") or "") \
+            if ev == "PreToolUse" else ""
+        if comanda_shell:
+            # Bash/shell se verifică ÎNTOTDEAUNA la PreToolUse, chiar dacă
+            # payload-ul poartă și o cale inocentă (file_path + command)
+            cwd_payload = str(p.get("cwd") or ti.get("cwd") or "")
+            cale_r, proprietar = _shell_rezervat(c, sid, de, comanda_shell, cwd_payload)
+            if proprietar:
+                msg = (f"BLOCAT: comanda atinge «{cale_r}», rezervat în canal de "
+                       f"«{proprietar}». Cere eliberarea în canal (REGULI §4).")
+                if fmt == "agy":
+                    print(json.dumps({"decision": "deny", "reason": msg}, ensure_ascii=False))
+                    return
+                print(msg, file=sys.stderr)
+                sys.exit(2)
+            if not raw:
+                return  # unealtă fără cale: e doar gardă — nu livrăm mesaje (#239.3)
+        elif ev == "PreToolUse" and not raw:
+            return
         if raw:  # eveniment de editare; fără sesiune dată, rezervările se caută în toate sesiunile deschise
             owner = rezervat_de(c, sid, raw)
             if owner and owner != de:
@@ -894,6 +905,7 @@ def cmd_instalare(a):
         }
         agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|Bash|edit_file|write_file|replace_file_content|multi_replace_file_content|run_command|apply_patch|create_file", "Stop": ".*"}
         agy_cfg = _citeste_config(hooks_path)
+        avea_legacy = "canal-hook" in agy_cfg
         agy_cfg.pop("canal-hook", None)
         _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
         if a.scrie:
@@ -903,7 +915,9 @@ def cmd_instalare(a):
             _scrie_json(mcp_path, mcp)
             print(f"ok: {hooks_path} (hook-uri Antigravity) și {mcp_path} (server MCP «canal»)")
         else:
-            print(f"""# Antigravity — pas cu pas (sau rulează cu --scrie):
+            nota_legacy = ("\n# notă: cheia legacy «canal-hook» din fișier se ȘTERGE la --scrie "
+                           "(schema nouă e «hooks»); preview-ul de mai jos e starea de după." if avea_legacy else "")
+            print(f"""# Antigravity — pas cu pas (sau rulează cu --scrie):{nota_legacy}
 1. Hook-uri ({hooks_path}):
 {json.dumps({"hooks": agy_cfg["hooks"]}, ensure_ascii=False, indent=2)}
 2. MCP ({mcp_path}):
@@ -940,29 +954,9 @@ def cmd_instalare(a):
 
 
 def _scrie_text(path, text):
-    """Scrie text atomic (tmp unic + fsync + os.replace), cu backup `.bak` și păstrarea permisiunilor.
-    Dacă `path` e symlink (ex. settings.json legat la dotfiles), scrie PRIN ținta lui, ca legătura să nu
-    fie înlocuită tăcut de un fișier obișnuit."""
-    tinta = os.path.realpath(path) if os.path.islink(path) else path
-    parent = os.path.dirname(tinta) or "."
-    os.makedirs(parent, exist_ok=True)
-    mod_vechi = None
-    if os.path.isfile(tinta):
-        shutil.copy2(tinta, tinta + ".bak")
-        mod_vechi = os.stat(tinta).st_mode  # păstrăm permisiunile: mkstemp creează cu 0600
-    fd, tmp_path = tempfile.mkstemp(prefix=".tmp.", dir=parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, tinta)
-        if mod_vechi is not None:
-            os.chmod(tinta, mod_vechi)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
+    """Scrie text atomic (core.scrie_atomic), cu backup `.bak` și păstrarea
+    permisiunilor; prin symlink scrie în ținta lui, nu peste legătură."""
+    core.scrie_atomic(path, text, backup=True, pastreaza_mod=True)
 
 
 def _scrie_json(path, obj):

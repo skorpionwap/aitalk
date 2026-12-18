@@ -7,7 +7,7 @@ import {
 } from "../components/Dialogs";
 import { esc, fmt, kb, rel } from "../lib/md";
 
-/* 📡 Activitate, 📊 Consum, ⚙ Setări (+ doctor și registru ACP în Setări).
+/* 📡 Activitate, 📊 Context/cost/bugete, ⚙ Setări (+ doctor și registru ACP în Setări).
    Activitate/Setări = paritate web; Consum/Doctor = extensiile ACP. */
 
 export function ActivitateView({ ctx }: { ctx: ViewProps }) {
@@ -66,17 +66,22 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
     <div>
       <div className="goalbox" style={{ alignItems: "center" }}>
         <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
-          <b style={{ fontSize: 20 }}>📊 Consum &amp; bugete</b>
+          <b style={{ fontSize: 20 }}>📊 Context, cost &amp; bugete</b>
           <span style={{ fontSize: 13.5, color: "var(--dim)" }}>
             {snap.agents.length} agenți ACP · cost total raportat ${totalCost.toFixed(2)} ·
             avertizare la 80% și 100% din bugetul din contract (bugetul avertizează, nu oprește singur)</span>
+          <span style={{ fontSize: 12.5, color: "var(--dim)", flexBasis: "100%" }}>
+            Tokenii afișați sunt ocuparea curentă a ferestrei de context
+            (usage_update), nu consum cumulat; costul, unde e raportat, e
+            cumulat. Procentul de buget e calculat de nucleu din ocuparea
+            curentă raportată la bugetul din contract.</span>
         </div>
       </div>
       <div className="agent-grid">
         {snap.agents.map((a) => {
           const frac = budgetFraction(a);
           const lvl = budgetLevel(a);
-          const used = a.usage.inputTokens + a.usage.outputTokens;
+          const used = a.usage.contextUsed;
           return (
             <div key={a.handle} className="card">
               <h3><span style={{ display: "flex", gap: 7, alignItems: "center" }}>
@@ -84,9 +89,11 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                 <b style={{ color: colorOf(snap, a.handle), textTransform: "none", letterSpacing: 0, fontSize: 14.5 }}>{a.handle}</b>
               </span><span className="vb">{a.appName}{a.model ? ` · ${a.model}` : ""}</span></h3>
               <div style={{ fontSize: 14 }}>
-                <b>{fmtTok(used)}</b> tokeni
-                {a.budgetTokens ? <> din bugetul de <b>{fmtTok(a.budgetTokens)}</b></> : <> · fără buget în contract</>}
-                {a.usage.costUsd != null && <> · <b>${a.usage.costUsd.toFixed(2)}</b></>}
+                {used != null
+                  ? <><b>{fmtTok(used)}</b> tokeni în context acum</>
+                  : <>context neraportat încă</>}
+                {a.budgetTokens ? <> · buget contract <b>{fmtTok(a.budgetTokens)}</b> tokeni</> : <> · fără buget în contract</>}
+                {a.usage.costUsd != null && <> · cost cumulat <b>${a.usage.costUsd.toFixed(2)}</b></>}
               </div>
               {frac !== null ? (
                 <>
@@ -101,7 +108,7 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                   </div>
                 </>
               ) : (
-                <div style={{ fontSize: 13, color: "var(--dim)" }}>Fără procent — bugetul lipsește sau nu e în tokeni.</div>
+                <div style={{ fontSize: 13, color: "var(--dim)" }}>Fără procent — nucleul nu a raportat unul (buget lipsă/necomparabil sau fără usage_update).</div>
               )}
               {a.usage.contextSize ? (
                 <div style={{ fontSize: 13, color: "var(--dim)", marginTop: 4 }}>
@@ -124,7 +131,7 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
         })}
       </div>
       {!snap.agents.length && (
-        <div className="empty">Niciun agent ACP în sesiune — consumul apare aici din usage_update-urile agenților.</div>
+        <div className="empty">Niciun agent ACP în sesiune — contextul și costul apar aici din usage_update-urile agenților.</div>
       )}
     </div>
   );

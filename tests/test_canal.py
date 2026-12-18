@@ -355,7 +355,11 @@ class Server(unittest.TestCase):
         st, dc = self.call("/api/doc", {"s": sid, "name": "plan.md", "text": "# Titlu\nbody", "announce": True, "de": "owner"})
         self.assertEqual((st, dc["name"]), (200, "plan.md"))
         self.assertEqual(self.call("/api/join", {"s": sid, "handle": "A", "role": "dev"})[0], 200)
-        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "A", "cai": ["x.py"]})[0], 200)
+        # garda de contract se aplică și pe ruta legacy (ca v1/MCP/CLI): A e
+        # «comentariu», rezervarea cere «scriere-rezervata»
+        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "A", "cai": ["x.py"]})[0], 400)
+        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "owner", "cai": ["x.py"]})[0], 200)
+        self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "elibereaza", "de": "owner", "cai": ["x.py"]})[0], 200)
         self.assertEqual(self.call("/api/participant", {"s": sid, "de": "owner", "handle": "A", "status": "eliminat"})[0], 200)
         st_s, s_now = self.call(f"/api/state?s={sid}&c=0&b=0&r=-1&t=0")
         self.assertEqual((st_s, s_now["session"]["goal"], s_now["session"]["phase"], s_now["reservations"]),

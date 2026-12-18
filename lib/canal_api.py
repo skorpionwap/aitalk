@@ -35,6 +35,8 @@ def _bool(v):
 
 
 def browse_folders(raw_path=None):
+    if raw_path is not None and not isinstance(raw_path, str):
+        raise core.CanalError("«path» trebuie să fie un șir (calea folderului)")
     rawp = (raw_path or "").strip() or os.path.dirname(core.ROOT)
     ap = os.path.abspath(os.path.expanduser(rawp))
     if not os.path.isdir(ap):
@@ -244,6 +246,10 @@ def handle(c, method, path, query, body, port=8766):
 
     # ── răsfoire foldere + skill-uri (pentru Tauri /api/v1/*) ──
     if seg == ["rasfoieste"] and method == "GET":
+        # listarea discului e a owner-ului (ca salvarea de skill): picker-ul
+        # trimite de=owner; fără declarație nu listăm căi arbitrare
+        if q.get("de") != "owner":
+            raise core.CanalError("răsfoirea folderelor cere declarația explicită de=owner")
         return 200, browse_folders(q.get("path"))
     if seg == ["skill"] and method == "POST":
         _cere_owner(d, "salvarea unui skill")
@@ -492,6 +498,9 @@ def handle(c, method, path, query, body, port=8766):
         return 200, gandire.calibration(c, sid)
 
     # ── planuri ──
+    # Datorie asumată (pct. 5, model identitate declarată): rutele API de plan
+    # nu cer încredere «comentariu» ca MCP-ul — oricine poate declara un handle
+    # local de încredere oricum. Nu redeschide fără schimbarea modelului.
     if rest == ["planuri"] and method == "GET":
         return 200, plan_mod.list_plans(c, sid)
     if rest == ["planuri"] and method == "POST":
@@ -559,7 +568,7 @@ def handle(c, method, path, query, body, port=8766):
     if len(rest) == 2 and rest[0] == "documente" and method == "GET":
         return 200, {"name": rest[1], "text": core.read_doc(sid, rest[1])}
     if rest == ["documente"] and method == "POST":
-        de_doc = _cere_de(d, "salvarea unui document")
+        de_doc = core._actor(c, sid, _cere_de(d, "salvarea unui document"))
         if de_doc != "owner" and not gandire.trust_allows(c, sid, de_doc, "comentariu"):
             raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
         name = core.save_doc(c, sid, d.get("name"), d.get("text"))

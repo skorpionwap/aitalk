@@ -103,6 +103,7 @@ for line in sys.stdin:
 class Baza(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="canal-acp-ws-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
         os.makedirs(os.path.join(self.dir, "lib"), exist_ok=True)
         self.fake = os.path.join(self.dir, "fake_acp.py")
         with open(self.fake, "w", encoding="utf-8") as f:
@@ -257,7 +258,7 @@ class Politici(Baza):
     def test_rezervarea_altuia_blocheaza(self):
         core.reserve(self.c, self.sid, "B", ["lib/x.py"])
         decizie, motiv = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(core.ROOT, "lib/x.py")]))
+            self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(self.dir, "lib/x.py")]))
         self.assertEqual(decizie, "reject")
         self.assertIn("rezervat de «B»", motiv)
 

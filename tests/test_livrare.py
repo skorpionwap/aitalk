@@ -246,6 +246,7 @@ class Identitate(Baza):
         numit după părinte. Fără legătură proprie vorbește ca părintele, iar mesajul i se semnează: cine citește știe
         că nu e părintele însuși. Hook-urile nu se declanșează pentru uneltele lui, deci asta e singura punte."""
         acasa = tempfile.mkdtemp(prefix="canal-acasa-")
+        self.addCleanup(shutil.rmtree, acasa, True)
         vechi = os.environ.get("HOME")
         os.environ["HOME"] = acasa
         try:
@@ -515,9 +516,11 @@ class Doctor(Baza):
     def setUp(self):
         super().setUp()
         self.root = tempfile.mkdtemp(prefix="canal-doctor-root-")
+        self.addCleanup(shutil.rmtree, self.root, True)
         shutil.copy2(CANAL, os.path.join(self.root, "canal"))
         shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(self.root, "lib"), ignore=shutil.ignore_patterns("__pycache__", "ui"))
         self.acasa = tempfile.mkdtemp(prefix="canal-doctor-home-")
+        self.addCleanup(shutil.rmtree, self.acasa, True)
         self.vechi = (core.ROOT, os.environ.get("HOME"), os.environ.get("CANAL_DATA"))
         core.ROOT = self.root
         os.environ["HOME"] = self.acasa
@@ -634,7 +637,9 @@ class Doctor(Baza):
                              "Stop": [{"type": "command", "command": semn + '/canal" hook --format agy'}]}}
         cale_a = os.path.join(self.root, ".agents", "hooks.json")
         self.scrie(cale_a, agy)
-        self.assertEqual(doctor.configuratia_hookurilor("antigravity", self.sid)[:2], (doctor.OK, ".agents/hooks.json: SessionStart, PreToolUse, Stop"))
+        # matcher-ul vechi (doar editare) nu mai trece drept OK: garda shell
+        # cere Bash/run_command în matcher
+        self.assertEqual(doctor.configuratia_hookurilor("antigravity", self.sid)[0], doctor.AVERTISMENT)
         del agy["canal-hook"]["Stop"]
         self.scrie(cale_a, agy)
         self.assertEqual(doctor.configuratia_hookurilor("antigravity", self.sid)[:2], (doctor.EROARE, "lipsesc din .agents/hooks.json: Stop"))

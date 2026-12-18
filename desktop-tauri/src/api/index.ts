@@ -6,8 +6,9 @@ export * from "./types";
 
 /**
  * Alegerea adaptorului:
- * - `?mock=1`, VITE_MOCK=1 sau sessionStorage canal-mock (CANAL_MOCK=1 la
- *   pornirea nativă, doar sesiunea curentă de dezvoltare) → date mock.
+ * - `?mock=1`, VITE_MOCK=1 sau sessionStorage canal-mock → date mock.
+ *   CANAL_MOCK=1 la pornirea nativă ajunge prin comanda IPC startup_flags
+ *   (App o citește la boot, fără eval din Rust).
  *   Mock-ul NU se persistă în localStorage: o pornire normală ulterioară
  *   nu are voie să rămână pe date false.
  * - altfel → nucleul real; dacă nu răspunde, App cade pe mock cu banner vizibil

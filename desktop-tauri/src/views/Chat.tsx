@@ -110,7 +110,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
       window.setTimeout(() => setHl(null), 2100);
     });
-  }, [snap.messages, ctx]);
+  }, [snap.messages, ctx.toast]);
 
   const reply = React.useCallback((n: number) => {
     setReplyToN(n);

@@ -58,6 +58,7 @@ Separăm în Lot 1 și Lot 2 ca să evităm conflictele.
 class PlanTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self._old_data = core.DATA
         self._old_env = os.environ.get("CANAL_DATA")
         core.DATA = self._tmp.name

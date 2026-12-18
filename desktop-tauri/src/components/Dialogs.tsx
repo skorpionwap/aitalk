@@ -163,16 +163,20 @@ export function FolderPicker({ ctx, start, onSelect }: {
 }) {
   const [listing, setListing] = React.useState<{ path: string; parent: string; dirs: { name: string; path: string; isGit: boolean }[] } | null>(null);
   const mountedRef = React.useRef(true);
+  // gardă de generație: la navigare rapidă, un răspuns întârziat pentru un
+  // folder vechi nu are voie să suprascrie folderul nou (review 181f5092)
+  const loadGen = React.useRef(0);
   React.useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => { mountedRef.current = false; loadGen.current++; };
   }, []);
   const load = React.useCallback(async (p: string) => {
+    const mine = ++loadGen.current;
     try {
       const res = await ctx.api.browseFolders(p);
-      if (mountedRef.current) setListing(res);
+      if (mountedRef.current && mine === loadGen.current) setListing(res);
     } catch (e) {
-      if (mountedRef.current) ctx.toast((e as Error).message);
+      if (mountedRef.current && mine === loadGen.current) ctx.toast((e as Error).message);
     }
   }, [ctx.api, ctx.toast]);
   React.useEffect(() => { load(start || ""); }, [load, start]);

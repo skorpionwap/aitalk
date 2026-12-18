@@ -16,10 +16,13 @@
   button.pri:hover{background:#c94619}
   .box{background:#fff;border:1px solid #c5c3c2;border-radius:8px;padding:8px 10px;font-size:12px;color:#4e5456;margin-bottom:8px}
   .st{margin-top:8px;font-size:12px;color:#4e5456;min-height:18px}
+  .dead{background:#fdecea;border:1px solid #c82020;color:#7a1616;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:8px}
+  .dead button{float:right;padding:2px 8px;font-size:11px}
 </style>
 </head>
 <body>
   <h3><span class="dot" id="srvDot"></span> Consilier Web — Canal</h3>
+  <div class="dead" id="deadBox" style="display:none"><button id="deadClearBtn" type="button">Șterge</button><span id="deadText"></span></div>
   <div class="box" id="tabInfo">Caut tab ChatGPT / Gemini / Muse.ai…</div>
 
   <label for="sess">Sesiune canal</label>

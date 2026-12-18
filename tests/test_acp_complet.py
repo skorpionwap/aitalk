@@ -5,9 +5,11 @@ list/load/resume/fork/close/delete/set_title/options, config/modele/moduri,
 comenzi slash, elicitation form/url, terminal gestionat, conținut bogat,
 usage/compactare/notice, autentificare. Nu se rulează agenți reali.
 """
+import atexit
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,7 @@ from http.server import ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-acp-complet-")
+atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 core.DATA = TMP
@@ -235,6 +238,7 @@ for line in sys.stdin:
 class Baza(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="canal-acp2-ws-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
         self.fake = os.path.join(self.dir, "fake_complet.py")
         with open(self.fake, "w", encoding="utf-8") as f:
             f.write(FAKE)
@@ -433,7 +437,7 @@ class SupervizorComplet(Baza):
         self.assertEqual(agent["consum"]["used"], 45000)
         self.assertEqual(agent["titlu"], "Titlu din update")
         # bugetul: 45000/50000 = 90% -> avertizare o singură dată, în canal
-        self.asteapta_mesaj("buget 90.0% consumat")
+        self.asteapta_mesaj("ocupare context 90.0% din bugetul declarat")
         consum = acp.consum_sesiune(self.c, self.sid)
         self.assertEqual(consum["agenti"][0]["procent"], 90.0)
         self.assertEqual(consum["total_cost"], [{"currency": "USD", "amount": 1.8}])

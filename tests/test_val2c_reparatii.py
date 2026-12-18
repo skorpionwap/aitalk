@@ -29,6 +29,7 @@ import canal_server as srv  # noqa: E402
 class Baza(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
         self.old_data = core.DATA
         core.DATA = self.td.name
         self.c = core.connect()

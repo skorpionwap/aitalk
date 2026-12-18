@@ -128,8 +128,9 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
                   </div>
                   {a.task && <div className="ittxt" style={{ fontSize: 13.5 }}>{a.task}</div>}
                   <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 3 }}>
-                    consum {fmtTok(a.usage.inputTokens + a.usage.outputTokens)} tokeni
-                    {a.usage.contextSize ? ` · context ${fmtTok(a.usage.contextUsed || 0)}/${fmtTok(a.usage.contextSize)}` : ""}
+                    {a.usage.contextUsed != null
+                      ? `context ${fmtTok(a.usage.contextUsed)}${a.usage.contextSize ? `/${fmtTok(a.usage.contextSize)}` : ""} tokeni`
+                      : "context neraportat"}
                     {a.usage.costUsd != null ? ` · $${a.usage.costUsd.toFixed(2)}` : ""}
                     {a.budgetTokens ? ` · buget ${fmtTok(a.budgetTokens)}` : ""}
                   </div>
@@ -166,11 +167,10 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
     ctx.api.agentDetail(sid, agent.handle).then((d) => { if (live) setDetail(d); }).catch(() => {});
     ctx.api.listAgentSessions(sid, agent.handle).then((s) => { if (live) setSessions(s); }).catch(() => setSessions([]));
     return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent.handle, sid, snap.counts.c]);
+  }, [ctx.api, agent.handle, sid, snap.counts.c]);
 
   // detaliul completează doar ce snapshotul nu are proaspăt (plan/toolCalls/
-  // evenimente/sesiuni) — statusul/modelul/consumul vin din snapshot (E-M17)
+  // evenimente/sesiuni) — statusul/modelul/contextul vin din snapshot (E-M17)
   const a: AgentInstance = { ...agent,
     plan: detail?.plan?.length ? detail.plan : agent.plan,
     toolCalls: detail?.toolCalls?.length ? detail.toolCalls : agent.toolCalls,

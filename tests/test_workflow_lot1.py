@@ -14,6 +14,7 @@ import canal_core as core  # noqa: E402
 class TestWorkflowLot1(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
         self.old_data = core.DATA
         core.DATA = self.td.name
         self.c = core.connect()

@@ -1338,7 +1338,7 @@ async function showFolderPicker(startPath, onSelect) {
   let cur = startPath || '';
   const load = async p => {
     try {
-      const r = await api('/api/browse' + (p ? '?path=' + encodeURIComponent(p) : ''));
+      const r = await api('/api/browse?de=owner' + (p ? '&path=' + encodeURIComponent(p) : ''));
       cur = r.path;
       d.innerHTML = `<h3 style="margin-top:0">📁 Alege folderul de proiect</h3>
         <div class="row"><button class="btn sm" id="fpUp">⬆ Sus</button><code class="cmd" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(cur)}</code></div>

@@ -1,4 +1,5 @@
-// Tipurile contractului cu nucleul (API local HTTP JSON + SSE pe 127.0.0.1:8766).
+// Tipurile contractului cu nucleul (API local HTTP JSON + SSE; portul fix e
+// în ./port.ts, oglinda lui CORE_PORT din Rust).
 // Forma datelor = instantaneul complet din docs/api-local.md (GET /api/v1/sesiuni/{s}/stare),
 // același obiect pe care îl consumă interfața web din /api/state — câmpurile de mai jos
 // acoperă tot ce afișează web-ul (culori participanți, istoric sarcini, DoD, subagenți,
@@ -34,7 +35,15 @@ export interface ToolCall {
   at: string;
 }
 export interface PlanStep { text: string; status: "pending" | "in_progress" | "completed" }
-export interface Usage { inputTokens: number; outputTokens: number; costUsd?: number; contextUsed?: number; contextSize?: number }
+/**
+ * Semantica reală a API-ului (ACP usage_update, review pct. 23): `used`/`size`
+ * sunt ocuparea CURENTĂ a ferestrei de context, NU consum cumulat
+ * input/output — de aceea nu există inputTokens/outputTokens aici. Costul,
+ * unde agentul îl raportează, e cumulat. Procentul de buget vine calculat de
+ * nucleu (budgetPercent) tot din ocuparea curentă raportată la bugetul din
+ * contract; frontendul nu-l recalculează și nu-l etichetează drept consum.
+ */
+export interface Usage { contextUsed?: number; contextSize?: number; costUsd?: number }
 export interface AgentEvent { id: number; type: string; text: string; at: string }
 
 export interface AgentInstance {
@@ -138,7 +147,8 @@ export interface Dod {
 }
 
 export interface PermissionRequest {
-  id: string; handle: string; title: string; kind: string; detail: string;
+  /** id întreg din SQLite (acp_permissions.id), nu string. */
+  id: number; handle: string; title: string; kind: string; detail: string;
   options: { id: string; label: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }[];
   at: string;
 }
@@ -152,7 +162,8 @@ export interface ElicitationField {
   description?: string;
 }
 export interface Elicitation {
-  id: string; handle: string; message: string; mode: "form" | "url"; url?: string;
+  /** id întreg din SQLite (acp_elicitations.id), nu string. */
+  id: number; handle: string; message: string; mode: "form" | "url"; url?: string;
   fields: ElicitationField[];
   at: string;
 }
@@ -264,8 +275,8 @@ export interface CanalApi {
   setAgentConfig(sessionId: string, handle: string, optionId: string, value: string | boolean): Promise<void>;
   setAgentAcpMode(sessionId: string, handle: string, modeId: string): Promise<void>;
   agentDetail(sessionId: string, handle: string): Promise<Partial<AgentInstance>>;
-  decidePermission(sessionId: string, id: string, optionId: string): Promise<void>;
-  answerElicitation(sessionId: string, id: string, values: Record<string, unknown>, action: "accept" | "decline" | "cancel"): Promise<void>;
+  decidePermission(sessionId: string, id: number, optionId: string): Promise<void>;
+  answerElicitation(sessionId: string, id: number, values: Record<string, unknown>, action: "accept" | "decline" | "cancel"): Promise<void>;
   decideApproval(sessionId: string, id: number, approve: boolean): Promise<void>;
   addTask(sessionId: string, id: string, title: string, lane: string, text: string, dependsOn?: string[]): Promise<void>;
   setTaskState(sessionId: string, taskId: string, state: string, text?: string): Promise<void>;
@@ -304,12 +315,11 @@ export interface CanalApi {
 
 export const PHASES_BRAINSTORM = ["incadrare", "generare", "cartografiere", "atac", "polenizare", "sinteza", "decizie", "inchis"] as const;
 
-export function usageTotal(u: Usage): number { return u.inputTokens + u.outputTokens; }
-
 export function budgetFraction(a: AgentInstance): number | null {
-  if (a.budgetPercent != null) return a.budgetPercent / 100;
-  if (!a.budgetTokens) return null;
-  return usageTotal(a.usage) / a.budgetTokens;
+  // Doar procentul calculat de nucleu. Fără el NU inventăm unul din
+  // contextUsed/budgetTokens: ocuparea curentă a contextului nu e consum
+  // cumulat, iar un procent derivat aici ar minți la fel ca eticheta veche.
+  return a.budgetPercent != null ? a.budgetPercent / 100 : null;
 }
 
 export function budgetLevel(a: AgentInstance): "ok" | "atentie" | "depasit" | "fara-buget" {

@@ -203,7 +203,7 @@ describe("Activitate / Consum / Setări", () => {
   it("consum cu praguri 80/100%", async () => {
     const ctx = await makeCtx();
     render(<ConsumView ctx={ctx} />);
-    expect(screen.getByText(/Consum & bugete/)).toBeTruthy();
+    expect(screen.getByText(/Context, cost & bugete/)).toBeTruthy();
     expect(screen.getAllByText(/87% din buget/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/pragul de 80% depășit/).length).toBeGreaterThan(0);
   });

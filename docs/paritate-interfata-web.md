@@ -51,14 +51,15 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
       conexiune, scurtături
 - [x] Meniuri contextuale click-dreapta: sesiune, mesaj, document, agent
       (echipă + ACP), sarcină
-- [x] Paletă Ctrl+K completă cu navigare săgeți+Enter (web nu o avea):
+- [x] Paletă Ctrl+K completă cu navigare săgeți+Enter (există și în web —
+      `showCmdK` în `lib/ui/index.html`; aici e la paritate, nu o noutate):
       tab-uri, documente, sarcini, agenți, mesaje
 - [x] Focus vizibil, tooltip-uri cu scurtături (Alt+1…8 tab-uri)
 - [x] Tab-uri: ⚡ Acum, 🤖 Agenți ACP, 📄 Documente, 🗂 Tablou & Recenzii,
-      🧠 Brainstorming, 📡 Activitate, 📊 Consum, ⚙ Setări
+      🧠 Brainstorming, 📡 Activitate, 📊 Context & bugete, ⚙ Setări
       (doctor + registru ACP în Setări, ca să nu aglomerăm bara de tab-uri)
 - [x] Badge-uri ca web (atenție, documente noi, tablou nou) + badge permisiuni
-      pe Agenți ACP și avertizare buget pe Consum
+      pe Agenți ACP și avertizare buget pe Context & bugete
 - [x] Anti-tipare evitate: fără carduri mari umbrite peste tot, fără bule chat,
       fără hero, fără densitate mobil, permisiunile sunt carduri inline (nu modal),
       starea nu se pierde la navigare (drafturi/scroll/tab/document/panouri persistate)
@@ -155,7 +156,10 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
 - [x] Sesiuni ACP ale agentului: listă mapată, încarcă/reia/bifurcă/închide/nouă
 - [x] Autentificare ACP per agent (metode anunțate; terminal = manual, fără secrete)
 - [x] Permisiuni inline aproba/refuza (allow_once), elicitation formulare + URL
-- [x] Consum/bugete cu praguri 80/100%, context, cost
+- [x] Context/cost/bugete cu praguri 80/100%: tokenii sunt ocuparea curentă
+      a contextului (usage_update), nu consum cumulat; costul e cumulat unde
+      e raportat; procentul de buget vine calculat de nucleu din ocuparea
+      curentă raportată la bugetul din contract
 - [x] Brainstorming: faze stricte, rundă oarbă sigilată + dezvăluire simultană,
       contraargumente/steelman/hibrizi, raport minoritar cu dovadă,
       experiment/premortem/poziție, predicții + calibrare Brier, decizie în memorie
@@ -164,11 +168,62 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
 ## Date: API folosit
 
 - Instantaneu + acțiuni prin **API local v1** (`docs/api-local.md`).
-- Două operații fără echivalent v1 folosesc endpoint-urile vechi documentate,
-  aceleași pe care le folosește web-ul: `GET /api/browse` (folder picker) și
-  `POST /api/skill` (salvare skill). Nu a fost nevoie de extinderea `lib/`.
+- Folder picker-ul și salvarea de skill folosesc rutele v1
+  `GET /api/v1/rasfoieste?de=owner` și `POST /api/v1/skill` (cu `de:"owner"`),
+  nu endpoint-urile vechi `/api/browse` + `/api/skill`.
 - Mock realist complet (`src/api/mock.ts`) acoperă toate ecranele cu date
   românești pentru capturi/teste; banner vizibil când datele sunt mock.
+
+## Datorie asumată: dualitatea web ↔ desktop
+
+Există două interfețe complete peste același nucleu: panoul web
+(`lib/ui/index.html`, un singur fișier) și aplicația nativă Tauri
+(`desktop-tauri/`, React). Asta e o **datorie asumată explicit**, nu un
+accident: web-ul rămâne calea fără instalare (browser, extensie, alt
+calculator din rețea), desktop-ul e aplicația de lucru zilnic cu meniuri
+native, notificări și ACP complet. Costul asumat: fiecare funcționalitate
+de UI se implementează și se verifică de două ori, iar paritatea se poate
+rupe tăcut între ele (ex. documentul ăsta a pretins greșit că web-ul n-are
+Ctrl+K, corectat la închiderea review-ului 181f5092). Mitigarea curentă e
+mecanică, nu disciplină: CSS și renderer markdown portate 1:1, același
+instantaneu API, aceleași persistențe localStorage, checklist-ul de mai sus
+revizuit la fiecare schimbare de UI. Ieșirea din datorie (o singură
+interfață) e o decizie de produs a owner-ului, nu o reparație de review;
+până atunci nu se rescrie web UI-ul ca să „scape" de dualitate.
+
+## Închiderea review-ului extern 181f5092 (partea desktop)
+
+- **Cleanup nucleu**: spawn în grup de procese propriu + oprire pe grup
+  (SIGTERM, apoi SIGKILL pe grup — descendenții ACP nu rămân orfani nici la
+  SIGKILL pe Python), `ExitRequested` + `Exit` idempotente, handler
+  SIGTERM/SIGINT/SIGHUP extern către Tauri (ieșire curată prin același drum),
+  gardă restart-vs-Exit (steag verificat după lock, după oprire și la
+  stocarea copilului; închiderea așteaptă restart-ul aflat în zbor).
+- **Port fix**: `CANAL_PORT` scos din Rust — frontendul și CSP-ul sunt
+  statice pe 8766, variabila setată rupea UI-ul în tăcere. Sursa de adevăr:
+  `CORE_PORT` (Rust) + `src/api/port.ts` + `connect-src` din
+  `tauri.conf.json`. Un nucleu pornit manual pe alt port nu e folosit de
+  desktop; mediul copilului e fixat la 8766.
+- **IPC restrâns**: `withGlobalTauri: false`, frontend pe `@tauri-apps/api`,
+  capabilities minime (`core:event:allow-listen/unlisten` + `allow-notify`
+  + `allow-startup-flags`, comenzi declarate în `build.rs`). Comenzile
+  moarte `core_status`/`restart_core` au fost scoase din IPC (restart-ul
+  rămâne doar în meniul nativ). Risc rezidual: un script ajuns în webview
+  poate chema aceleași două comenzi prin internals — poarta reală e CSP-ul
+  (`script-src 'self'`) și markdown-ul escapat. `CANAL_MOCK=1` ajunge prin
+  comanda `startup_flags`, fără `win.eval` din Rust.
+- **Refresh**: fără dublu refresh la prima pornire (dedupe în zbor +
+  snapshotul descoperirii nu se reîncarcă în efectul de sesiune +
+  evenimentul SSE inițial dedupat după amprenta version/counts/docs_sig);
+  callback-urile din shell au identitate stabilă, `ctx` se schimbă doar cu
+  datele; efectul apelant din Documente are deps complete fără reload la
+  snapshot.
+- **Tipuri/etichete**: id-urile de permisiune/elicitation sunt întregi (ca
+  în SQLite); `usage` nu mai inventează input/output — context curent +
+  cost cumulat, etichetate ca atare (procentul de buget rămâne calculat de
+  nucleu din ocuparea curentă; semantica din Python e a echipei A).
+- **FolderPicker**: gardă de generație la navigare rapidă; `de=owner` pe
+  `rasfoieste`.
 
 ## Lipsuri cinstite (nu cosmetizate)
 
@@ -201,8 +256,8 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
   snapshot-urilor vechi, refresh ușor pe SSE (părțile lente — presetări,
   doctor, lansatoare, rutare, setări, reguli — din cache 20s în adaptorul HTTP).
 - **CANAL_MOCK** nu mai persistă în `localStorage`: doar `?mock=1`,
-  `VITE_MOCK=1` sau `sessionStorage` setat de pornirea nativă cu
-  `CANAL_MOCK=1` (sesiunea curentă de dezvoltare); cheia veche din
-  `localStorage` e ștearsă la pornire.
+  `VITE_MOCK=1` sau `sessionStorage`; la pornirea nativă, `CANAL_MOCK=1`
+  ajunge la frontend prin comanda IPC `startup_flags` (fără `win.eval`),
+  iar cheia veche din `localStorage` e ștearsă la pornire.
 - Contractul din `docs/api-local.md` verificat la final: neschimbat privind
   identitatea (fără token local, `de: "owner"` explicit) — frontendul e aliniat.

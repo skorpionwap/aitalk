@@ -6,57 +6,128 @@
 //! blocaje. Toată logica (reguli, ACP, politici) e în nucleu; frontendul
 //! React vorbește cu API-ul local v1 (docs/api-local.md). Frontendul e
 //! propriu (src/), nu mai încarcă panoul web.
+//!
+//! IPC (review 181f5092, pct. 10): `withGlobalTauri` e oprit; frontendul
+//! folosește `@tauri-apps/api` (invoke/listen), iar capabilities sunt minime
+//! (listen/unlisten + cele două comenzi proprii declarate în build.rs).
+//! Riscul rezidual: orice script care ar ajunge să ruleze în webview poate
+//! chema aceleași două comenzi prin internals — CSP-ul (script-src 'self')
+//! și randarea markdown escapată sunt poarta reală, nu absența globalului.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
+/// Portul nucleului local — contract FIX, nu configurabil din mediu.
+/// `CANAL_PORT` a fost scos din Rust (review 181f5092, pct. 22): frontendul
+/// și CSP-ul din tauri.conf.json sunt statice pe același port, deci variabila
+/// setată rupea UI-ul în tăcere. Sursa de adevăr pe partea desktop e aici +
+/// oglinda ei din `src/api/port.ts` + `connect-src` din tauri.conf.json;
+/// schimbarea portului cere modificarea coordonată a celor trei (plus
+/// implicitul din Python/CLI/extensie, în afara desktop-ului).
+const CORE_PORT: u16 = 8766;
+
+/// Semnal extern de închidere (SIGTERM/SIGINT/SIGHUP) — handlerul doar ridică
+/// steagul (async-signal-safe); un fir paznic cere ieșirea curată prin Tauri,
+/// ca oprirea nucleului să treacă prin același drum ca închiderea ferestrei.
+#[cfg(unix)]
+static SIGNAL_EXIT: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn on_exit_signal(_sig: i32) {
+    SIGNAL_EXIT.store(true, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn install_signal_handlers() {
+    extern "C" {
+        fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    // SIGTERM=15, SIGINT=2, SIGHUP=1 (Linux). Fără handler, un SIGTERM extern
+    // către Tauri lăsa nucleul (și descendenții ACP) orfani.
+    unsafe {
+        signal(15, on_exit_signal);
+        signal(2, on_exit_signal);
+        signal(1, on_exit_signal);
+    }
+}
+
+/// Trimite un semnal întregului grup de procese al nucleului (pgid = pid-ul
+/// liderului, pornit cu process_group(0)). Descendenții ACP moștenesc grupul
+/// (dacă nu-și fac singuri setsid), deci nu rămân orfani nici dacă Python-ul
+/// moare cu SIGKILL înainte să-și închidă supervizorii.
+#[cfg(unix)]
+fn kill_group(pid: u32, sig: &str) {
+    let _ = Command::new("kill")
+        .arg(sig)
+        .arg("--")
+        .arg(format!("-{pid}"))
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Oprește un copil pornit de noi: SIGTERM pe grup (nucleul își închide
+/// curat supervizorii), așteptare scurtă, SIGKILL pe grup pentru ce a rămas.
+fn stop_child(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        kill_group(child.id(), "-TERM");
+        for _ in 0..20 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // chiar dacă liderul a ieșit, descendenții pot ignora SIGTERM
+        kill_group(child.id(), "-KILL");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Procesul nucleului pornit de noi (None dacă nucleul rula deja sau nu a fost găsit).
 struct ServerGuard {
     child: Mutex<Option<Child>>,
-    last_error: Mutex<Option<String>>,
     restart_lock: Mutex<()>,
+    /// Aplicația se închide: restart-ul nu mai are voie să pornească nucleul
+    /// (cursa restart-vs-Exit lăsa un nucleu orfan după ieșire).
+    exiting: AtomicBool,
 }
 
 impl ServerGuard {
     fn new() -> Self {
         Self {
             child: Mutex::new(None),
-            last_error: Mutex::new(None),
             restart_lock: Mutex::new(()),
+            exiting: AtomicBool::new(false),
         }
     }
-    fn set_error(&self, err: Option<String>) {
-        if let Ok(mut guard) = self.last_error.lock() {
-            *guard = err;
-        }
-    }
-    fn last_error(&self) -> Option<String> {
-        self.last_error.lock().ok().and_then(|g| g.clone())
+    fn is_exiting(&self) -> bool {
+        self.exiting.load(Ordering::SeqCst)
     }
     fn stop(&self) {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut child) = guard.take() {
-                // SIGTERM întâi (nucleul își închide curat supervizorii), SIGKILL fallback
-                #[cfg(unix)]
-                {
-                    let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
-                    for _ in 0..20 {
-                        if matches!(child.try_wait(), Ok(Some(_))) { break; }
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                }
-                let _ = child.kill();
-                let _ = child.wait();
+                stop_child(&mut child);
             }
         }
+    }
+    /// Închidere definitivă: ridică steagul ÎNAINTE de oprire și așteaptă un
+    /// restart aflat în zbor (restart_lock), ca procesul să nu iasă în timp ce
+    /// firul de restart tocmai a spawn-at un nucleu nou. Restart-ul verifică
+    /// steagul după ce ia lock-ul și sub lock-ul copilului la stocare.
+    fn begin_exit(&self) {
+        self.exiting.store(true, Ordering::SeqCst);
+        let _restart_guard = self.restart_lock.lock();
+        self.stop();
     }
     fn ours_alive(&self) -> bool {
         if let Ok(mut guard) = self.child.lock() {
@@ -74,17 +145,9 @@ impl Drop for ServerGuard {
     }
 }
 
-fn canal_port() -> u16 {
-    std::env::var("CANAL_PORT")
-        .ok()
-        .and_then(|s| s.trim().parse::<u16>().ok())
-        .filter(|&p| p > 0)
-        .unwrap_or(8766)
-}
-
-/// Nucleul răspunde pe portul configurat (implicit :8766) și e al nostru (server_version CanalAgenti)?
+/// Nucleul răspunde pe CORE_PORT și e al nostru (server_version CanalAgenti)?
 fn is_canal_server() -> bool {
-    let port = canal_port();
+    let port = CORE_PORT;
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
         return false;
@@ -162,7 +225,7 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     if is_canal_server() {
         return Ok(None);
     }
-    let port = canal_port();
+    let port = CORE_PORT;
     let script = find_server_script(app).ok_or_else(|| {
         "nucleul Python (lib/canal_server.py) nu a fost găsit nici în resursele aplicației, nici lângă executabil, nici în CANAL_ROOT"
             .to_string()
@@ -170,6 +233,16 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     let mut cmd = Command::new("python3");
     cmd.arg(&script).arg("--port").arg(port.to_string());
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    // fixăm și mediul copilului: un CANAL_PORT moștenit din shell nu are voie
+    // să mute nucleul de pe portul pe care îl știe frontendul/CSP-ul
+    cmd.env("CANAL_PORT", port.to_string());
+    #[cfg(unix)]
+    {
+        // grup de procese propriu: oprirea omoară grupul întreg (nucleu +
+        // descendenți ACP), nu doar liderul Python
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -202,78 +275,74 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    // nu lăsăm orfan procesul pornit care nu răspunde
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill").arg("-TERM").arg(spawned.id().to_string()).status();
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    let _ = spawned.kill();
-    let _ = spawned.wait();
+    // nu lăsăm orfan procesul pornit care nu răspunde (nici descendenții lui)
+    stop_child(&mut spawned);
     Err(format!("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:{port} după ~4,5s (procesul pornit a fost oprit)"))
 }
 
-#[derive(serde::Serialize)]
-struct CoreStatus {
-    responding: bool,
-    started_by_us: bool,
-    last_error: Option<String>,
-}
-
-/// Starea nucleului, pentru interfață (Doctor / banner).
-#[tauri::command]
-fn core_status(state: tauri::State<'_, ServerGuard>) -> CoreStatus {
-    CoreStatus {
-        responding: is_canal_server(),
-        started_by_us: state.ours_alive(),
-        last_error: state.last_error(),
-    }
-}
-
-fn restart_core_sync(app: &tauri::AppHandle) -> Result<CoreStatus, String> {
+/// Repornește nucleul (doar din meniul nativ — frontendul nu are comandă IPC
+/// de restart/stare; suprafața IPC rămâne notify + startup_flags).
+/// Gardă restart-vs-Exit: steagul de închidere se verifică după luarea
+/// restart_lock-ului, după oprire și sub lock-ul copilului la stocare, ca un
+/// restart aflat în zbor la închidere să nu lase un nucleu orfan.
+fn restart_core_sync(app: &tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<ServerGuard>();
     let _restart_guard = state
         .restart_lock
         .lock()
         .map_err(|_| "eroare internă lock".to_string())?;
+    if state.is_exiting() {
+        return Err("aplicația se închide — nucleul nu se repornește".to_string());
+    }
     if is_canal_server() && !state.ours_alive() {
-        let err = "nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
+        return Err("nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
              oprește-l din CLI (`./canal opreste`) sau din panoul web, apoi repornește-l"
-            .to_string();
-        state.set_error(Some(err.clone()));
-        return Err(err);
+            .to_string());
     }
     state.stop();
-    let started = match start_core(Some(app)) {
-        Ok(ch) => ch,
-        Err(e) => {
-            state.set_error(Some(e.clone()));
-            return Err(e);
+    if state.is_exiting() {
+        return Err("aplicația se închide — nucleul nu se repornește".to_string());
+    }
+    let mut started = start_core(Some(app))?;
+    // begin_exit ridică steagul apoi așteaptă restart_lock-ul (ținut de noi
+    // tot restart-ul): ori steagul e deja sus și oprim copilul aici, ori
+    // stocăm și begin_exit îl oprește imediat după ce eliberăm lock-ul
+    let stored = match state.child.lock() {
+        Ok(mut guard) => {
+            if state.is_exiting() {
+                false
+            } else {
+                *guard = started.take();
+                true
+            }
         }
+        Err(_) => false,
     };
-    if let Ok(mut guard) = state.child.lock() {
-        *guard = started;
+    if !stored {
+        if let Some(mut child) = started.take() {
+            stop_child(&mut child);
+        }
+        return Err("aplicația se închide — nucleul pornit a fost oprit".to_string());
     }
-    let responding = is_canal_server();
-    if !responding {
-        let err = format!("nucleul nu răspunde după repornire (127.0.0.1:{})", canal_port());
-        state.set_error(Some(err.clone()));
-        return Err(err);
+    if !is_canal_server() {
+        return Err(format!("nucleul nu răspunde după repornire (127.0.0.1:{CORE_PORT})"));
     }
-    state.set_error(None);
-    Ok(CoreStatus {
-        responding,
-        started_by_us: state.ours_alive(),
-        last_error: None,
-    })
+    Ok(())
 }
 
-/// Repornește nucleul fără a bloca thread-ul principal UI.
+#[derive(serde::Serialize)]
+struct StartupFlags {
+    /// CANAL_MOCK=1 la pornirea nativă (dezvoltare/capturi): frontendul
+    /// pornește pe date mock cu banner vizibil. Înlocuiește vechiul
+    /// evaluarea de JS din Rust care scria sessionStorage (review pct. 25).
+    mock: bool,
+}
+
 #[tauri::command]
-async fn restart_core(app: tauri::AppHandle) -> Result<CoreStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || restart_core_sync(&app))
-        .await
-        .map_err(|e| format!("eroare internă la repornire: {e}"))?
+fn startup_flags() -> StartupFlags {
+    StartupFlags {
+        mock: std::env::var("CANAL_MOCK").as_deref() == Ok("1"),
+    }
 }
 
 /// Notificare de sistem (permisiuni în așteptare, blocaje) cerută de frontend.
@@ -312,7 +381,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &view("tablou", "Tablou & Recenzii", "Alt+4")?,
             &view("brainstorm", "Brainstorming", "Alt+5")?,
             &view("activitate", "Activitate", "Alt+6")?,
-            &view("consum", "Consum", "Alt+7")?,
+            &view("consum", "Context & bugete", "Alt+7")?,
             &view("control", "Setări", "Alt+8")?,
         ],
     )?;
@@ -334,27 +403,31 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn main() {
+    // semnale externe (SIGTERM/SIGINT/SIGHUP) → ieșire curată prin Tauri,
+    // nu moarte instantanee cu nucleul orfan
+    #[cfg(unix)]
+    install_signal_handlers();
     // nucleul se pornește în setup, unde avem AppHandle (resource_dir/app_data_dir)
     let guard = ServerGuard::new();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(guard)
-        .invoke_handler(tauri::generate_handler![core_status, restart_core, notify])
+        .invoke_handler(tauri::generate_handler![notify, startup_flags])
         .setup(|app| {
             let menu = build_menu(app.handle())?;
             app.set_menu(menu)?;
             match start_core(Some(app.handle())) {
                 Ok(child) => {
                     let sg = app.state::<ServerGuard>();
-                    sg.set_error(None);
+                    // punct-și-virgulă explicit: temporarul din
+                    // `if let ... = lock()` trăia peste `sg` (E0597)
                     if let Ok(mut guard) = sg.child.lock() {
                         *guard = child;
-                    }
+                    };
                 }
                 Err(e) => {
                     eprintln!("Canal Agenți: {e}");
-                    app.state::<ServerGuard>().set_error(Some(e.clone()));
                     let _ = app
                         .notification()
                         .builder()
@@ -363,20 +436,18 @@ fn main() {
                         .show();
                 }
             }
-            // CANAL_MOCK=1: frontendul pornește pe date mock (dezvoltare/capturi),
-            // cu banner vizibil — niciodată prezentat ca date reale. Mock-ul NU
-            // persistă: sessionStorage + ?mock=1, iar vechiul localStorage se
-            // șterge mereu (altfel o rulare mock rămânea lipită de aplicație).
-            if let Some(win) = app.get_webview_window("main") {
-                if std::env::var("CANAL_MOCK").as_deref() == Ok("1") {
-                    let _ = win.eval(
-                        "localStorage.removeItem('canal-mock'); \
-                         sessionStorage.setItem('canal-mock','1'); \
-                         if (!location.search.includes('mock=1')) location.search = '?mock=1';",
-                    );
-                } else {
-                    let _ = win.eval("localStorage.removeItem('canal-mock');");
-                }
+            // CANAL_MOCK=1 ajunge la frontend prin comanda startup_flags
+            // (invoke), fără evaluare de JS din Rust; mock-ul nu persistă.
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    if SIGNAL_EXIT.load(Ordering::SeqCst) {
+                        handle.exit(0);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                });
             }
             Ok(())
         })
@@ -388,7 +459,7 @@ fn main() {
                 let app_h = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     match restart_core_sync(&app_h) {
-                        Ok(_) => {
+                        Ok(()) => {
                             let _ = app_h.emit("core-restarted", ());
                         }
                         Err(e) => {
@@ -408,8 +479,67 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("eroare la construirea aplicației Tauri")
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app.state::<ServerGuard>().stop();
+            // ExitRequested (închidere fereastră/meniu Ieși/exit programatic,
+            // inclusiv din paznicul de semnale) și Exit: oprirea nucleului e
+            // idempotentă, iar begin_exit blochează restart-urile ulterioare
+            match event {
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                    app.state::<ServerGuard>().begin_exit();
+                }
+                _ => {}
             }
         });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    /// Lider cu descendent în același grup (ca nucleul Python cu supervizori
+    /// ACP): stop_child trebuie să omoare grupul întreg, nu doar liderul.
+    #[test]
+    fn stop_child_omoara_grupul_intreg() {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("sleep 30 & echo $!; wait")
+            .stdout(std::process::Stdio::piped())
+            .process_group(0);
+        let mut child = cmd.spawn().expect("spawn sh");
+        let mut out = String::new();
+        let mut stdout = child.stdout.take().expect("stdout");
+        // citește pid-ul descendentului (prima linie)
+        let mut buf = [0u8; 64];
+        let n = stdout.read(&mut buf).expect("read pid");
+        out.push_str(&String::from_utf8_lossy(&buf[..n]));
+        let descendant: u32 = out.trim().lines().next().unwrap().parse().expect("pid");
+        assert!(Path::new(&format!("/proc/{descendant}")).exists());
+
+        stop_child(&mut child);
+
+        // descendentul moare cu grupul (poll scurt: reap-ul e al init-ului)
+        for _ in 0..30 {
+            if !Path::new(&format!("/proc/{descendant}")).exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("descendentul {descendant} a rămas orfan după stop_child");
+    }
+
+    #[test]
+    fn begin_exit_ridica_steagul_si_opreste_copilul() {
+        let guard = ServerGuard::new();
+        assert!(!guard.is_exiting());
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30").process_group(0);
+        let child = cmd.spawn().expect("spawn sleep");
+        let pid = child.id();
+        *guard.child.lock().unwrap() = Some(child);
+        guard.begin_exit();
+        assert!(guard.is_exiting());
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        // idempotent: a doua chemare (Exit după ExitRequested) nu crapă
+        guard.begin_exit();
+    }
 }

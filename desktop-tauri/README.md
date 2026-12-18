@@ -29,7 +29,7 @@ Coloana de chat (filtre, căutare cu salt, composer complet) + tab-uri de lucru:
   expandabile cu istoric, matrice recenzii încrucișate, inspector sarcină.
 - **🧠 Brainstorming** — faze stricte, rundă oarbă sigilată, contraargumente/
   steelman/hibrizi, raport minoritar, predicții + calibrare Brier.
-- **📡 Activitate**, **📊 Consum** (bugete 80/100%), **⚙ Setări**
+- **📡 Activitate**, **📊 Context & bugete** (context curent/cost, praguri 80/100%), **⚙ Setări**
   (control sesiune, rezervări + watchdog, memorie, skill-uri, hook-uri/MCP,
   extensie Chrome, doctor + registru ACP, regulile sesiunii).
 
@@ -42,6 +42,7 @@ navigare (drafturi, scroll, tab, document, panouri — persistate ca în web).
 
 ```
 src/api/types.ts   contractul tipizat (Snapshot, CanalApi, …)
+src/api/port.ts    portul fix al nucleului (oglinda lui CORE_PORT din Rust)
 src/api/http.ts    adaptorul real — API v1 al nucleului (HTTP JSON + SSE)
 src/api/mock.ts    adaptorul mock cu date românești bogate (dev, teste, capturi)
 src/lib/md.ts      renderer markdown portat 1:1 din web
@@ -76,3 +77,21 @@ La runtime, nucleul e găsit în `resource_dir` (resursele împachetate:
 dev, în `../lib/`; datele (SQLite/loguri) merg în `app_data_dir` la
 împachetat. Dacă nucleul rulează deja pe
 :8766, aplicația îl folosește și **nu** îl oprește la ieșire.
+
+**Portul e fix (8766), nu configurabil**: `CANAL_PORT` nu e respectat de
+desktop (frontendul și CSP-ul sunt statice pe același port; variabila
+setată rupea UI-ul în tăcere — review 181f5092, pct. 22). Un nucleu pornit
+manual pe alt port nu e folosit de aplicație; nucleul pornit de aplicație
+primește mediul fixat la 8766. Schimbarea portului cere modificarea
+coordonată a `CORE_PORT` (src/main.rs), `src/api/port.ts` și `connect-src`
+din `tauri.conf.json` (plus implicitul Python/CLI/extensie).
+
+**Închidere**: nucleul pornit de aplicație rulează în grup de procese
+propriu; la închiderea ferestrei, din meniu sau la SIGTERM/SIGINT/SIGHUP
+extern, grupul întreg primește SIGTERM (apoi SIGKILL pentru ce rămâne), ca
+descendenții ACP să nu rămână orfani. Restart-ul din meniu e blocat odată
+ce închiderea a început.
+
+**IPC**: `withGlobalTauri` e oprit; frontendul folosește `@tauri-apps/api`
+cu capabilities minime (ascultare evenimente + `notify` + `startup_flags`).
+Nu există comandă IPC de restart/stare a nucleului.

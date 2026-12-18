@@ -1,5 +1,5 @@
 // Adaptorul real, aliniat la contractul din docs/api-local.md:
-// API v1 pe http://127.0.0.1:8766 — instantaneu complet la
+// API v1 pe CORE_BASE (./port.ts) — instantaneu complet la
 // GET /api/v1/sesiuni/{s}/stare (același obiect pe care îl consumă web-ul din
 // /api/state, cu câmpurile ACP adiționale), evenimente SSE la /api/v1/evenimente,
 // presetări/modele la /api/v1/acp/presetari, enum-uri la /api/v1/capabilitati,
@@ -11,7 +11,9 @@ import type {
   ElicitationField, InviteRequest, PlanComment, PlanDetail, Snapshot,
 } from "./types";
 
-const BASE = "http://127.0.0.1:8766";
+import { CORE_BASE } from "./port";
+
+const BASE = CORE_BASE;
 type Json = Record<string, unknown>;
 const arr = (v: unknown): Json[] => (Array.isArray(v) ? (v as Json[]) : []);
 const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == null ? d : String(v));
@@ -96,7 +98,7 @@ export function mapElicitation(e: Json): Elicitation {
     };
   });
   return {
-    id: str(e.id), handle: str(e.handle), message: str(e.mesaj ?? e.message),
+    id: num(e.id), handle: str(e.handle), message: str(e.mesaj ?? e.message),
     mode, url: e.url ? str(e.url) : undefined, fields, at: str(e.ts),
   };
 }
@@ -171,7 +173,7 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   oprit: "oprit", eroare: "eroare", mort: "mort",
 };
 
-function mapAgent(a: Json, consum?: Json): AgentInstance {
+export function mapAgent(a: Json, consum?: Json): AgentInstance {
   const c = (consum?.consum ?? a.consum ?? null) as Json | null;
   const cost = (c?.cost ?? null) as Json | null;
   const contract = (a.contract ?? null) as Json | null;
@@ -193,11 +195,12 @@ function mapAgent(a: Json, consum?: Json): AgentInstance {
       inputHint: (x.input as Json)?.hint ? str((x.input as Json).hint) : undefined,
     })),
     plan: [], toolCalls: [], // detaliile vin din GET …/acp/agenti/{handle} la selectare
+    // used/size = ocuparea curentă a contextului (usage_update), nu consum
+    // cumulat — vezi comentariul Usage din types.ts
     usage: {
-      inputTokens: num(c?.used), outputTokens: 0,
       costUsd: cost && str(cost.currency) === "USD" ? num(cost.amount) : undefined,
-      contextUsed: c ? num(c.used) : undefined,
-      contextSize: c ? num(c.size) : undefined,
+      contextUsed: c && typeof c.used === "number" ? c.used : undefined,
+      contextSize: c && typeof c.size === "number" ? c.size : undefined,
     },
     budgetTokens: bugetParsat && str(bugetParsat.tip) === "tokeni" ? num(bugetParsat.valoare) : undefined,
     budgetPercent: typeof consum?.procent === "number" ? consum.procent : undefined,
@@ -226,6 +229,16 @@ function mapPlanComment(cm: Json): PlanComment {
 
 export class HttpApi implements CanalApi {
   private caps: Json | null = null;
+  /** Amprenta ultimului instantaneu încărcat (sesiune + version + counts +
+   *  docs_sig din /stare). Evenimentul SSE inițial la conectare anunță
+   *  aceeași stare; fără dedupe, prima pornire făcea un refresh complet în
+   *  plus (review pct. 20). Evenimentele cu amprentă nouă trec normal. */
+  private lastMeta: { sid: string; sig: string } | null = null;
+  private static metaSig(sid: string, st: Json): string {
+    const counts = (st.counts ?? {}) as Json;
+    return JSON.stringify([sid, st.version ?? null, counts.c ?? null,
+      counts.b ?? null, counts.r ?? null, st.docs_sig ?? null]);
+  }
   /** Părțile lente/statice ale instantaneului (presetări, doctor, lansatoare,
    *  rutare, setări, reguli) — la refresh-ul ușor (SSE) se refolosesc din cache
    *  20s, ca un eveniment să nu coste 11 cereri. Refresh-ul complet le reîncarcă. */
@@ -257,6 +270,7 @@ export class HttpApi implements CanalApi {
     if (slowFresh) {
       this.slowCache = { at: Date.now(), sid, data: { presetari, doctor, lansatoare, rutare, setari, reguli } };
     }
+    this.lastMeta = { sid, sig: HttpApi.metaSig(sid, stare) };
     if (!this.caps) this.caps = (await getJsonOrNull("/api/v1/capabilitati")) as Json | null;
     const warnings: string[] = [];
     const parti: [string, unknown][] = [["presetări", presetari], ["consum", consum],
@@ -443,7 +457,7 @@ export class HttpApi implements CanalApi {
         extensionPath: str(setari.extension_path),
       } : null,
       permissions: perms.map((p) => ({
-        id: str(p.id), handle: str(p.handle), title: str(p.titlu), kind: "execute",
+        id: num(p.id), handle: str(p.handle), title: str(p.titlu), kind: "execute",
         detail: str(p.detalii), at: str(p.ts),
         options: [
           { id: "allow_once", label: "Permite o dată", kind: "allow_once" as const },
@@ -499,7 +513,17 @@ export class HttpApi implements CanalApi {
     const connect = () => {
       if (closed) return;
       es = new EventSource(`${BASE}/api/v1/evenimente?s=${enc(sessionId)}`);
-      es.addEventListener("state", () => { onStatus?.(true); onChange(); });
+      es.addEventListener("state", (ev) => {
+        onStatus?.(true);
+        // evenimentul inițial (și orice anunț al stării deja încărcate) nu
+        // declanșează refresh; o schimbare reală are version/counts/docs noi
+        try {
+          const payload = JSON.parse((ev as MessageEvent).data) as Json;
+          if (this.lastMeta?.sid === sessionId
+              && HttpApi.metaSig(sessionId, payload) === this.lastMeta.sig) return;
+        } catch { /* payload neparsabil: tratăm ca schimbare, nu înghițim */ }
+        onChange();
+      });
       es.onopen = () => {
         onStatus?.(true);
         if (!prima) onChange();  // reconectare: evenimentele pierdute cer refresh
@@ -633,11 +657,11 @@ export class HttpApi implements CanalApi {
       })),
     };
   }
-  async decidePermission(s: string, id: string, optionId: string): Promise<void> {
+  async decidePermission(s: string, id: number, optionId: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/permisiuni/${enc(id)}/decide`,
       { de: "owner", aproba: optionId.startsWith("allow") });
   }
-  async answerElicitation(s: string, id: string, values: Record<string, unknown>, action: string): Promise<void> {
+  async answerElicitation(s: string, id: number, values: Record<string, unknown>, action: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/elicitari/${enc(id)}/raspunde`,
       { de: "owner", actiune: action, continut: values });
   }
@@ -795,7 +819,10 @@ export class HttpApi implements CanalApi {
       { de: "owner", la: toHandle, preset: preset ?? null, sarcina: task ?? null });
   }
   async browseFolders(path: string) {
-    const r = (await getJson(`/api/v1/rasfoieste${path ? `?path=${enc(path)}` : ""}`)) as Json;
+    // de=owner explicit: ruta v1 rasfoieste cere identitatea owner-ului
+    // (ca skill, care trimite deja de:"owner"), nu navigăm anonim pe disc
+    const r = (await getJson(
+      `/api/v1/rasfoieste?de=owner${path ? `&path=${enc(path)}` : ""}`)) as Json;
     return {
       path: str(r.path), parent: str(r.parent),
       dirs: arr(r.dirs).map((d) => ({ name: str(d.name), path: str(d.path), isGit: Boolean(d.is_git) })),

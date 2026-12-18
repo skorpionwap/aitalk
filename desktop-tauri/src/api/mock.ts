@@ -1,12 +1,13 @@
 // Adaptor mock cu date realiste românești (aceeași formă ca API-ul real).
 // Acoperă TOATE ecranele cu date bogate: chat cu toate tipurile, atenție, echipă,
 // documente + plan cu comentarii/diff, tablou + matrice, brainstorming cu rundă
-// oarbă, agenți ACP cu permisiuni/elicitation, consum/bugete, doctor, setări.
+// oarbă, agenți ACP cu permisiuni/elicitation, context/cost/bugete, doctor, setări.
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
   AgentInstance, AppInfo, CanalApi, InviteRequest, PlanDetail, Snapshot,
 } from "./types";
+import { CORE_PORT } from "./port";
 
 const now = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
 
@@ -222,8 +223,8 @@ function initialSnapshot(): Snapshot {
           { id: 40, type: "consum", text: "context 96k/200k · cost $6.21", at: now(5) },
           { id: 39, type: "plan", text: "Elicitation + terminal gestionat → în lucru", at: now(14) },
         ],
-        usage: { inputTokens: 412_000, outputTokens: 58_400, costUsd: 6.21, contextUsed: 96_000, contextSize: 200_000 },
-        budgetTokens: 600_000, budgetPercent: 78,
+        usage: { costUsd: 6.21, contextUsed: 96_000, contextSize: 200_000 },
+        budgetTokens: 600_000, budgetPercent: 16,
       },
       {
         handle: "gemini-consilier", preset: "gemini", appName: "Gemini CLI", model: "gemini-2.5-pro",
@@ -233,7 +234,7 @@ function initialSnapshot(): Snapshot {
         configOptions: configTemplate(["gemini-2.5-pro", "gemini-2.5-flash"], "gemini-2.5-pro"),
         slashCommands: apps()[5].slashCommands, plan: [], toolCalls: [],
         capabilities: ["session/load", "session/resume", "terminal"],
-        usage: { inputTokens: 154_000, outputTokens: 19_800, contextUsed: 210_000, contextSize: 1_000_000 },
+        usage: { contextUsed: 174_000, contextSize: 1_000_000 },
         budgetTokens: 200_000, budgetPercent: 87,
         budgetWarning: "87% din bugetul de 200000 tokeni (pragul de 80% depășit)",
       },
@@ -247,8 +248,8 @@ function initialSnapshot(): Snapshot {
         capabilities: ["session/load", "session/fork", "elicitation"],
         plan: [{ text: "Așteaptă eliberarea porții seriale", status: "in_progress" }],
         toolCalls: [{ id: "tc6", title: "Cere permisiune: rm -rf desktop-tauri/dist", kind: "execute", status: "pending", at: now(1) }],
-        usage: { inputTokens: 61_000, outputTokens: 7_200, contextUsed: 44_000, contextSize: 200_000 },
-        budgetTokens: 400_000, budgetPercent: 17,
+        usage: { contextUsed: 44_000, contextSize: 200_000 },
+        budgetTokens: 400_000, budgetPercent: 11,
       },
       {
         handle: "agy-explorator", preset: "antigravity", appName: "Antigravity", model: "gemini-3-flash",
@@ -261,7 +262,7 @@ function initialSnapshot(): Snapshot {
           { id: "terminal-login", name: "agy login (terminal)", type: "terminal" },
         ],
         plan: [], toolCalls: [],
-        usage: { inputTokens: 0, outputTokens: 0 },
+        usage: {},
       },
     ],
     participants: [
@@ -282,7 +283,7 @@ function initialSnapshot(): Snapshot {
       { n: 120, from: "muse", to: "toți", type: "info", text: "Am reconstruit frontendul pe identitatea web: temă deschisă implicită, chat | lucru cu splitter, tab-uri ⚡ 🤖 📄 🗂 🧠 📡 📊 ⚙.\n\n- [x] culori și raze identice cu web-ul\n- [x] paritate chat/documente/tablou\n- [ ] capturi verificate vizual\n\nDocumentul de paritate e în lucru; analiza protocolului e în analiza-acp-v1.md.", at: now(15), acks: [] },
       { n: 121, from: "opencode-verifier", to: "toți", type: "blocaj", text: "Poarta serială e ocupată de rularea lui @claude-acp; aștept eliberarea ca să rulez suita întreagă. Între timp cer permisiune pentru curățarea `desktop-tauri/dist`.", at: now(6), acks: [] },
       { n: 122, from: "claude-acp", to: "opencode-verifier", type: "info", text: "Eliberez poarta în ~5 minute, termin instantaneul și dau drumul.", at: now(4), replyTo: 121, acks: [{ by: "opencode-verifier" }] },
-      { n: 123, from: "gemini-consilier", to: "owner", type: "întrebare", text: "@owner la consum: avertizarea de 80% o vrei și ca mesaj în canal, sau doar în tab-ul 📊 Consum? Acum e în ambele locuri.", at: now(3), acks: [] },
+      { n: 123, from: "gemini-consilier", to: "owner", type: "întrebare", text: "@owner la consum: avertizarea de 80% o vrei și ca mesaj în canal, sau doar în tab-ul 📊 Context & bugete? Acum e în ambele locuri.", at: now(3), acks: [] },
       { n: 124, from: "agy-explorator", to: "owner", type: "blocaj", text: "@owner nu pot porni explorarea: Antigravity cere autentificare (metoda agent sau terminal).", at: now(2), acks: [] },
       { n: 125, from: "muse", to: "toți", type: "info", text: "Mock-ul acoperă toate ecranele cu date românești; când API-ul real răspunde, adaptorul HTTP mapează același instantaneu. Notele de review sunt în note-review-79f447a1.md și jurnalul în jurnal-rulari.log.", at: now(2), acks: [] },
     ],
@@ -413,7 +414,7 @@ function initialSnapshot(): Snapshot {
       extensionPath: "/home/mircea/workspace/projects/multi-agent-hub/extensions/canal-consilier-chrome",
     },
     permissions: [
-      { id: "perm-1", handle: "opencode-verifier", title: "Șterge directorul de build",
+      { id: 1, handle: "opencode-verifier", title: "Șterge directorul de build",
         kind: "execute", detail: "rm -rf desktop-tauri/dist", at: now(1),
         options: [
           { id: "allow_once", label: "Permite o dată", kind: "allow_once" },
@@ -421,7 +422,7 @@ function initialSnapshot(): Snapshot {
         ] },
     ],
     elicitations: [
-      { id: "elic-1", handle: "gemini-consilier", mode: "form", at: now(4),
+      { id: 1, handle: "gemini-consilier", mode: "form", at: now(4),
         message: "Ca să atac runda oarbă corect, am nevoie de două precizări:",
         fields: [
           { name: "public", label: "Publicul principal al interfeței", type: "select",
@@ -429,7 +430,7 @@ function initialSnapshot(): Snapshot {
           { name: "densitate", label: "Densitate acceptabilă (1–5)", type: "number" },
           { name: "scurtaturi", label: "Scurtături de tastatură peste tot?", type: "boolean" },
         ] },
-      { id: "elic-2", handle: "agy-explorator", mode: "url", at: now(3),
+      { id: 2, handle: "agy-explorator", mode: "url", at: now(3),
         message: "Antigravity cere autentificare în browser înainte de explorare:",
         url: "https://example.invalid/autentificare-acp", fields: [] },
     ],
@@ -481,7 +482,7 @@ function initialSnapshot(): Snapshot {
       { id: 4, title: "Skill-uri de vânzare vs. produs unitar", phase: "inchis", at: now(1500) },
     ],
     doctor: [
-      { name: "Server local pe 127.0.0.1:8766", ok: true, detail: "răspunde, API v1, protocol ACP 1" },
+      { name: `Server local pe 127.0.0.1:${CORE_PORT}`, ok: true, detail: "răspunde, API v1, protocol ACP 1" },
       { name: "Poarta serială", ok: null, detail: "ocupată de opencode-verifier (teste) de 2 minute" },
       { name: "Hook Gemini CLI", ok: false, detail: "lipsește .gemini/settings.json — reparare: canal hook gemini" },
       { name: "Rezervări expirate", ok: true, detail: "niciuna" },
@@ -608,7 +609,7 @@ export class MockApi implements CanalApi {
       trust: req.trust, status: "pornire", permissionMode: req.permissionMode,
       task: req.task, startedAt: now(0),
       configOptions: app?.configOptions || [], slashCommands: app?.slashCommands || [],
-      plan: [], toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 },
+      plan: [], toolCalls: [], usage: {},
       budgetTokens: req.budgetTokens,
     };
     this.snap.agents.push(agent);
@@ -675,7 +676,7 @@ export class MockApi implements CanalApi {
   async agentDetail(_sid: string, handle: string): Promise<Partial<AgentInstance>> {
     return this.snap.agents.find((x) => x.handle === handle) || {};
   }
-  async decidePermission(_sid: string, id: string, optionId: string): Promise<void> {
+  async decidePermission(_sid: string, id: number, optionId: string): Promise<void> {
     const p = this.snap.permissions.find((x) => x.id === id);
     this.snap.permissions = this.snap.permissions.filter((x) => x.id !== id);
     if (p) {
@@ -684,7 +685,7 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
-  async answerElicitation(_sid: string, id: string): Promise<void> {
+  async answerElicitation(_sid: string, id: number): Promise<void> {
     const el = this.snap.elicitations.find((x) => x.id === id);
     this.snap.elicitations = this.snap.elicitations.filter((x) => x.id !== id);
     if (el) {

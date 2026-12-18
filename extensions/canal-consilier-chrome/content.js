@@ -55,6 +55,14 @@ function findInput(ad) {
   return fallback.length ? fallback[fallback.length - 1] : null;
 }
 
+// Inserarea în contenteditable (pct. 29): document.execCommand('insertText') e depreciat, dar în
+// Chrome rămâne singura cale sincronă care inserează text ca o tastare reală — declanșează
+// beforeinput/input, respectă selecția și istoricul de undo, iar editoarele bogate (ProseMirror,
+// Quill) își actualizează starea internă din aceste evenimente. Un InputEvent dispatch-uit manual
+// NU modifică DOM-ul (nu e trusted, fără acțiune implicită), deci servește doar ca semnal pentru
+// editoarele care ascultă beforeinput; scrierea directă în textContent ocolește starea framework-ului
+// și poate fi suprascrisă la următorul render, deci e ultim recurs. Ordinea de mai jos e deliberată;
+// askWebAi verifică după aceea că promptul chiar a aterizat, înainte de a apăsa Send.
 function setPromptText(el, text) {
   el.focus();
   if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
@@ -64,8 +72,9 @@ function setPromptText(el, text) {
     else el.value = text;
     el.dispatchEvent(new Event('input', {bubbles: true}));
     el.dispatchEvent(new Event('change', {bubbles: true}));
-    return;
+    return 'native-setter';
   }
+  const landed = () => (el.innerText || el.textContent || '').trim();
   try {
     const sel = window.getSelection?.();
     if (sel && document.createRange) {
@@ -74,12 +83,38 @@ function setPromptText(el, text) {
       sel.removeAllRanges();
       sel.addRange(range);
     }
-    if (document.execCommand?.('insertText', false, text) && (el.innerText || el.textContent || '').trim()) {
-      return;
+    if (document.execCommand?.('insertText', false, text) && landed()) {
+      return 'execCommand';
     }
+  } catch {}
+  try {
+    el.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType: 'insertText', data: text}));
+    if (landed()) return 'beforeinput';
   } catch {}
   el.textContent = text;
   el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: text}));
+  return 'textContent';
+}
+
+// Placeholder-uri de generare (pct. 30): textul ÎNTREG, scurt și ancorat — un răspuns real care
+// începe cu „Thinking about…” sau conține fraze nu e prins. Include etichetele
+// de UI văzute la închidere: „Thought for 5s”, „Reasoning...”, „Searching...”,
+// „Analyzing your request”, „Se generează răspunsul”.
+const PLACEHOLDER_RE = /^(?:thinking|thought|reasoning|searching(?: the web)?|gândesc|se gândește|gândire|analyzing(?: your request)?|analysing|analizez|se analizează|generating(?: response)?|se generează(?: răspunsul)?|generare|loading|se încarcă|încărcare|please wait|așteaptă(?: un moment)?|working on it|lucrez la (?:asta|răspuns)|typing|scrie|…|\.{2,}|[●•·]{2,})(?:\s*(?:\.{1,3}|…))?(?:\s+(?:for|timp de)\s+\d+\s*(?:s|sec|seconds|secunde))?$/i;
+// Tier ambiguu: un singur cuvânt gol („Thinking”, „Scrie”) poate fi ȘI răspuns
+// real scurt, identic ca text cu placeholder-ul — din text singur nu se poate
+// distinge. Distingerea o face contextul din askWebAi: dacă generarea a fost
+// văzută, s-a oprit și textul ambiguu rămâne stabil mai multe tick-uri, îl
+// acceptăm ca răspuns (altfel timeout + duplicare de prompt). Formele tari
+// (cu …/durată/frază: „Thought for 5s”, „Reasoning...”) nu se acceptă niciodată.
+const PLACEHOLDER_AMBIGUU_RE = /^(?:thinking|scrie|typing|gândesc|loading|generating|analyzing|analysing|analizez|generare|încărcare)\.?$/i;
+function isPlaceholderText(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= 40 && PLACEHOLDER_RE.test(t);
+}
+function isAmbiguousPlaceholderText(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= 40 && PLACEHOLDER_AMBIGUU_RE.test(t);
 }
 
 function getLatestResponse(ad) {
@@ -106,13 +141,20 @@ function getLatestResponse(ad) {
   return {count: nodes.length, text: raw && raw.length >= clean.length * 0.5 ? raw.replace(/^(Copy code|Copy)\s*$/gm, '').trim() : clean};
 }
 
-async function askWebAi(prompt) {
+function preSendError(message) {
+  const err = new Error(message);
+  err.code = 'PRE_SEND';
+  err.promptSent = false;
+  return err;
+}
+
+async function askWebAi(prompt, opts = {}) {
   const ad = pickAdapter();
-  if (!ad) throw new Error('Pagină nesuportată (' + location.hostname + ')');
+  if (!ad) throw preSendError('Pagină nesuportată (' + location.hostname + ')');
   const inp = findInput(ad);
-  if (!inp) throw new Error(`Nu găsesc căsuța de text pe ${location.hostname} (asigură-te că ești logat într-un chat).`);
+  if (!inp) throw preSendError(`Nu găsesc căsuța de text pe ${location.hostname} (asigură-te că ești logat într-un chat).`);
   const existing = (inp.value !== undefined ? inp.value : inp.textContent || '').trim();
-  if (existing) throw new Error('Există deja un draft nescris în căsuța AI — golește-l sau trimite-l întâi.');
+  if (existing) throw preSendError('Există deja un draft nescris în căsuța AI — golește-l sau trimite-l întâi.');
 
   const prev = getLatestResponse(ad);
   const prevCount = prev.count;
@@ -120,8 +162,9 @@ async function askWebAi(prompt) {
 
   setPromptText(inp, prompt);
   const landed = (inp.value !== undefined ? inp.value : inp.textContent || '').trim();
-  if (landed.length < 20) {
-    throw new Error(`Promptul nu a aterizat în căsuța de text pe ${location.hostname} — nu trimit nimic.`);
+  const norm = s => String(s).replace(/\s+/g, ' ').trim();
+  if (landed.length < 20 || !norm(landed).includes(norm(prompt).slice(0, 40))) {
+    throw preSendError(`Promptul nu a aterizat în căsuța de text pe ${location.hostname} — nu trimit nimic.`);
   }
 
   let sendBtn = null;
@@ -130,18 +173,26 @@ async function askWebAi(prompt) {
     sendBtn = queryAllDeep(ad.send).find(b => isVisible(b) && !b.disabled);
     if (sendBtn) break;
   }
-  if (sendBtn) {
-    sendBtn.click();
-  } else {
-    inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true}));
+  try {
+    if (sendBtn) {
+      sendBtn.click();
+    } else {
+      inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true}));
+    }
+  } catch (e) {
+    // Promptul era în căsuță și Send a fost încercat: poate fi deja trimis — retrimiterea contează.
+    e.promptSent = true;
+    throw e;
   }
 
-  const deadline = Date.now() + 120000;
+  const deadline = Date.now() + (opts.timeoutMs ?? 120000);
   let lastText = '';
   let stableTicks = 0;
   let lastCurCount = prevCount;
   let lastGen = false;
   let sawGenerating = false;
+  let placeholderText = '';
+  let placeholderTicks = 0;
 
   while (Date.now() < deadline) {
     await sleep(700);
@@ -155,12 +206,24 @@ async function askWebAi(prompt) {
     const changedFromPrev = cur.count > prevCount || (latest && latest !== prevLastText);
     if (!changedFromPrev) continue;
 
-    const isPlaceholder = latest.length < 30 && !sawGenerating
-      && /^(thinking|gândesc|se încarcă|loading|\.{2,3})\s*\.{0,3}$/i.test(latest);
-    if (isPlaceholder) {
+    if (isPlaceholderText(latest)) {
       stableTicks = 0;
+      // Răspuns real scurt ambiguu („Thinking”/„Scrie”): generarea a fost
+      // văzută și s-a oprit, iar textul rămâne stabil — îl acceptăm după
+      // 6 tick-uri (~4s), în loc de timeout + prompt duplicat. Placeholder-ul
+      // tare (…/durată/frază) și cel fără generare văzută nu se acceptă.
+      if (!isGenerating && sawGenerating && isAmbiguousPlaceholderText(latest)) {
+        placeholderTicks = latest === placeholderText ? placeholderTicks + 1 : 1;
+        placeholderText = latest;
+        if (placeholderTicks >= 6) return latest;
+      } else {
+        placeholderText = '';
+        placeholderTicks = 0;
+      }
       continue;
     }
+    placeholderText = '';
+    placeholderTicks = 0;
 
     const neededTicks = latest.length < 40 ? 6 : 4;
     if (!isGenerating && latest && latest === lastText) {
@@ -171,9 +234,10 @@ async function askWebAi(prompt) {
       lastText = latest;
     }
   }
-  if (lastText && !lastGen) return lastText;
-  const err = new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
+  if (lastText && !lastGen && !isPlaceholderText(lastText)) return lastText;
+  const err = new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, sawGen=${sawGenerating}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
   err.code = 'POST_SEND_TIMEOUT';
+  err.promptSent = true; // Send a fost apăsat: background-ul nu trebuie să retrimită gratuit promptul
   throw err;
 }
 
@@ -183,7 +247,8 @@ if (!window.__canalConsilierLoaded) {
     if (msg?.type === 'ASK_WEB_AI') {
       askWebAi(msg.prompt)
         .then(reply => sendResponse({ok: true, reply}))
-        .catch(err => sendResponse({ok: false, error: err.message, code: err.code || ''}));
+        .catch(err => sendResponse({ok: false, error: err.message, code: err.code || '',
+                                     promptSent: !!err.promptSent}));
       return true;
     }
   });

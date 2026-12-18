@@ -71,7 +71,12 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const meta = snap.docs.find((d) => d.name === docName);
   const isPlanDoc = docName ? Boolean(planOf(docName)) : false;
 
-  const planDocNames = React.useMemo(() => new Set(snap.plans.map((p) => p.doc)), [snap.plans]);
+  // mulțimea de planuri memoizată pe CONȚINUT: snap.plans e array nou la
+  // fiecare snapshot, iar identitatea lui schimba `load` (și efectele care
+  // depind de el) la fiecare refresh, deși planurile erau aceleași
+  const planNamesKey = snap.plans.map((p) => p.doc).join("\n");
+  const planDocNames = React.useMemo(
+    () => new Set(planNamesKey ? planNamesKey.split("\n") : []), [planNamesKey]);
 
   const load = React.useCallback(async (name: string, ver?: number) => {
     const mine = ++loadToken.current;
@@ -89,11 +94,17 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     }
   }, [sid, ctx.api, ctx.toast, planDocNames]);
 
+  // `load` prin ref: efectul de mai jos resetează starea de editare și are
+  // voie să ruleze DOAR la schimbarea documentului/sesiunii; dacă ar depinde
+  // de identitatea lui `load`, un snapshot nou ar putea închide editarea.
+  // Deps sunt complete formal (docName, sid, markDocSeen stabil din shell).
+  const loadRef = React.useRef(load);
+  loadRef.current = load;
+  const markDocSeen = ctx.markDocSeen;
   React.useEffect(() => {
     setEditing(false); setPlanVer(undefined); setShowDiff(false); setSelPop(null);
-    if (docName) { ctx.markDocSeen(docName); load(docName); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docName, sid]);
+    if (docName) { markDocSeen(docName); loadRef.current(docName); }
+  }, [docName, sid, markDocSeen]);
 
   // reîncarcă la schimbarea documentului pe disc (mtime/size), fără a pierde drafturi/editarea
   const metaSig = meta ? `${meta.mtimeNs || meta.mtime}:${meta.size}` : "";
@@ -303,6 +314,10 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     });
   };
 
+  const toggleBox = React.useCallback((k: string) => setOpenBoxes((prev) => {
+    const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n;
+  }), []);
+
   const orphanAndGen = [
     ...(commentsBySec.get("sec-general") || []),
     ...[...commentsBySec.entries()]
@@ -441,9 +456,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                 {isMd
                   ? <ReaderBody html={readerHtml} sections={sections} plan={plan}
                       commentsBySec={commentsBySec} openBoxes={openBoxes}
-                      toggleBox={(k) => setOpenBoxes((prev) => {
-                        const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n;
-                      })}
+                      toggleBox={toggleBox}
                       thread={thread} docName={docName} />
                   : <pre><button className="copypre" data-copypre title="Copiază">📋</button><code>{src}</code></pre>}
                 {docText === null && !plan && <div className="empty">Se încarcă…</div>}
@@ -522,8 +535,7 @@ function ReaderBody({ html, sections, plan, commentsBySec, openBoxes, toggleBox,
       });
     }
     force();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, plan?.version, plan?.comments.length, openBoxes]);
+  }, [html, plan, commentsBySec, openBoxes, toggleBox, docName]);
 
   // montează firele React în sloturile DOM create mai sus
   const slots = ref.current ? [...ref.current.querySelectorAll<HTMLElement>(".thread-slot")] : [];

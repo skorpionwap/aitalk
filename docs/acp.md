@@ -19,10 +19,15 @@ tipizată ca prim prompt, îi vede activitatea în timp real și îi arbitrează
   autentificare. Agent → canal: `session/update`, `session/request_permission`,
   `fs/*`, `terminal/*`, `elicitation/create`.
 - **MCP — planul de colaborare.** În `session/new` (și load/resume/fork), canalul
-  injectează serverul MCP al canalului (`lib/canal_mcp.py`, cu
-  `CANAL_DATA`/`CANAL_DB`/`CANAL_SESIUNE`), ca agentul pornit să vorbească cu ceilalți,
+  injectează serverul MCP al canalului (`lib/canal_mcp.py`, cu identitatea legată
+  `CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`), ca agentul pornit să vorbească cu ceilalți,
   să rezerve fișiere, să-și declare sarcina și să participe la brainstorming.
-  Invitația îi spune să dea handle-ul explicit la uneltele MCP.
+
+**Regula de rutare ACP/MCP** (decizia owner-ului, 18 decembrie 2026; `REGULI.md` §10):
+**owner → agent anume prin ACP** (prompt direct, marcat vizibil ca nepostat în canal);
+**agent → echipă / alt agent prin canal/MCP** (sursa unică de adevăr a colaborării);
+trezirea unui agent ACP se face cu un **prompt scurt prin ACP**, fără conținut duplicat din canal;
+**niciodată același mesaj pe ambele canale**.
 
 Un agent ACP trăiește într-un **proces supervizor detașat** (`lib/canal_acp.py serve`),
 care deține subprocesul agentului. CLI-ul, MCP-ul și API-ul local îi trimit comenzi prin
@@ -99,9 +104,12 @@ vrei terminal.
 
 ### Consum și bugete
 
-`usage_update` (tokeni în context + cost cumulat) se stochează pe agent și în
-`acp_usage`. Bugetul din contract (`--buget "50000 tokeni"`, `"50k tokeni"`,
-`"2 USD"`, `"$1,5"`) se compară cu consumul: avertizare în canal o singură dată per
+`usage_update` se stochează pe agent și în `acp_usage`. Semantica, cinstit: `used`/`size`
+sunt **tokenii din contextul curent** (cât de plină e fereastra acum), nu consum cumulat pe
+sesiune; doar `cost` e cumulat. Eticheta «consum» din interfață poate induce în eroare aici
+(datorie cunoscută din review-ul extern, pct. 23 — semantica nu e încă reparată în UI).
+Bugetul din contract (`--buget "50000 tokeni"`, `"50k tokeni"`,
+`"2 USD"`, `"$1,5"`) se compară cu aceste valori: avertizare în canal o singură dată per
 prag (80% info, 100% blocaj). Bugetul **nu oprește automat** agentul — decizia e a
 owner-ului. Moneda diferită de bugetul declarat → procent necunoscut, afișat cinstit.
 
@@ -122,7 +130,7 @@ owner-ului.
 | Presetare | Comandă | Fel | Login | Ce se descoperă la runtime |
 |---|---|---|---|---|
 | `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | Claude Code prin adaptorul oficial ACP | în Claude Code | modele/config/moduri/comenzi anunțate de adaptor |
-| `codex` | `npx -y @agentclientprotocol/codex-acp` | Codex prin adaptorul ACP | în Codex | idem, anunțate de adaptor |
+| `codex` | `npx -y @agentclientprotocol/codex-acp` | Codex prin adaptorul oficial ACP | în Codex | idem, anunțate de adaptor |
 | `gemini` | `gemini --acp` | Gemini CLI, ACP nativ | în Gemini CLI | anunțate de CLI |
 | `opencode` | `opencode acp` | OpenCode, ACP nativ | în OpenCode | anunțate de OpenCode (garda fail-closed existentă rămâne) |
 | `antigravity` (alias `agy`) | `agy acp --process-per-session` | Antigravity CLI, ACP **nativ oficial** | o dată, `agy` interactiv sau `agy acp --login` | moduri proprii (`default`/`accept-edits`/`plan`); modelele terțe pot fi restricționate per client |
@@ -335,13 +343,24 @@ memorie și calibrare — nu devenim o copie a lor.
 
 - Agenții reali (adaptoare, native, puntea ZCode) **nu au fost testați live** în
   această implementare — doar agent fals scriptat pe tot protocolul. Prima pornire
-  reală rămâne a owner-ului; diferențele adaptoarelor față de spec vor apărea atunci.
+  reală controlată rămâne a owner-ului (un agent, handle nou, încredere minimă, mod
+  `intreaba`, fără `deplin`, cwd de test, fără secrete în mediu); diferențele
+  adaptoarelor față de spec vor apărea atunci. Până atunci nu e gata de rulare
+  nesupravegheată/multi-agent.
 - `session/fork` e instabil în spec; forma implementată e cea din draft.
 - Sondarea pe agenți fără `session/options` creează o sesiune reală (fără prompt),
   închisă dacă agentul anunță `session/close`.
 - Terminalul: fără stdin interactiv; create blocant la poarta serială.
 - Modelele terțe prin Antigravity pot fi restricționate per client; UI-ul arată ce
   anunță agentul, nu promite.
+- Reziduuri cunoscute din review-urile din 18 decembrie 2026 (sesiunea intensă +
+  review-ul extern de 33 de puncte, verificat pe `181f5092`: 14 reparate, 15 parțiale,
+  3 neatins, 1 datorie asumată): `decide_permission` fără tranzacție (decizii concurente
+  se pot suprascrie); delegarea poate prelua un agent oprit după `leave` cu regulă de
+  putere și `deplin` nu se resetează la `leave`; semantica usage/`used` = context curent
+  etichetat «consum» în UI; grup de procese lipsă la cleanup-ul Tauri (descendenți ACP
+  orfani la SIGKILL); unele forme de redactare/căi/URL neacoperite. Lista completă, în
+  README «Starea la 18 decembrie 2026».
 
 ## Teste
 

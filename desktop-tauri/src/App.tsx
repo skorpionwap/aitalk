@@ -1,5 +1,8 @@
 import React from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
+import { CORE_PORT } from "./api/port";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { pendingAttention } from "./components/ui";
 import {
@@ -31,7 +34,7 @@ const TABS: { id: TabId; label: string; key: string }[] = [
   { id: "tablou", label: "🗂 Tablou & Recenzii", key: "4" },
   { id: "brainstorm", label: "🧠 Brainstorming", key: "5" },
   { id: "activitate", label: "📡 Activitate", key: "6" },
-  { id: "consum", label: "📊 Consum", key: "7" },
+  { id: "consum", label: "📊 Context & bugete", key: "7" },
   { id: "control", label: "⚙ Setări", key: "8" },
 ];
 
@@ -51,8 +54,32 @@ const loadLayout = (): Layout => {
 };
 
 export default function App() {
-  const [{ api, forcedMock }] = React.useState(createApi);
+  const [{ api, forcedMock: initialForcedMock }] = React.useState(createApi);
+  const [forcedMock, setForcedMock] = React.useState(initialForcedMock);
   const [activeApi, setActiveApi] = React.useState<CanalApi>(api);
+  // În Tauri, CANAL_MOCK=1 vine prin comanda startup_flags (fără eval din
+  // Rust): primul refresh așteaptă răspunsul, ca să nu încărcăm o dată real
+  // și o dată mock. În browser/mock forțat nu e nimic de așteptat.
+  const [bootReady, setBootReady] = React.useState(
+    () => initialForcedMock || !isTauri());
+  React.useEffect(() => {
+    if (bootReady) return;
+    let alive = true;
+    // timeout: un invoke blocat nu are voie să țină UI-ul pe „se conectează”
+    Promise.race([
+      invoke<{ mock: boolean }>("startup_flags"),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ])
+      .then((flags) => {
+        if (alive && flags?.mock) {
+          setActiveApi(new MockApi());
+          setForcedMock(true);
+        }
+      })
+      .catch(() => { /* fără flags: rămânem pe nucleul real */ })
+      .finally(() => { if (alive) setBootReady(true); });
+    return () => { alive = false; };
+  }, [bootReady]);
   const [snap, setSnap] = React.useState<Snapshot | null>(null);
   const [sid, setSid] = React.useState<string>(
     () => params.get("sesiune") || localStorage.getItem("canal.s") || "");
@@ -101,6 +128,17 @@ export default function App() {
   }, [setLayoutPersist]);
   const goTabRef = React.useRef(goTab);
   goTabRef.current = goTab;
+  // ref-uri oglindă pentru callback-uri cu identitate stabilă (pct. 18):
+  // ctx nu se mai schimbă din cauza callback-urilor, ci doar când se schimbă
+  // datele (snapshot/stare) — consumatorii depind de câmpuri, nu de tot ctx-ul
+  const sidRef = React.useRef(sid);
+  sidRef.current = sid;
+  const activeApiRef = React.useRef(activeApi);
+  activeApiRef.current = activeApi;
+  const snapRef = React.useRef(snap);
+  snapRef.current = snap;
+  const forcedMockRef = React.useRef(forcedMock);
+  forcedMockRef.current = forcedMock;
 
   React.useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -114,67 +152,86 @@ export default function App() {
   }, []);
 
   const genRef = React.useRef(new GenerationGuard());
-  const refresh = React.useCallback(async (targetSid?: string, light = false) => {
+  // dedupe refresh (pct. 20): același (api, sesiune) aflat în zbor se
+  // refolosește — prima pornire nu mai încarcă snapshotul de 2-3 ori
+  // (descoperire sesiune + efect sesiune + eveniment SSE inițial, acesta
+  // din urmă dedupat și în adaptorul HTTP după amprenta stării)
+  const inFlightRef = React.useRef<{ api: CanalApi; sid: string; promise: Promise<void> } | null>(null);
+  const loadedRef = React.useRef<{ api: CanalApi; sid: string } | null>(null);
+  const refresh = React.useCallback((targetSid?: string, light = false): Promise<void> => {
+    const apiNow = activeApiRef.current;
+    const wantSid = targetSid || sidRef.current || "";
+    const flying = inFlightRef.current;
+    if (flying && flying.api === apiNow && flying.sid === wantSid) return flying.promise;
     const gen = genRef.current.next();
-    try {
-      const s = await activeApi.getSnapshot(targetSid || sid || undefined, { light });
-      if (!genRef.current.isCurrent(gen)) return; // snapshot vechi: nu suprascrie unul nou
-      setSnap(s);
-      setError("");
-      if (s.session.id !== sid) setSid(s.session.id);
-      setMentionNames(s.participants.map((p) => p.handle));
-      // documente noi/actualizate → badge NOU + toast cu acțiune (ca web)
-      const seenKey = keyS(s.session.id, "seenDocs");
-      if (initialLoad.current) {
-        try { seenDocsRef.current = JSON.parse(localStorage.getItem(seenKey) || "{}"); }
-        catch { seenDocsRef.current = {}; }
-        const unread = new Set<string>();
-        for (const d of s.docs) {
-          const v = d.mtimeNs ?? d.mtime;
-          if (!(d.name in seenDocsRef.current)) seenDocsRef.current[d.name] = v;
-          else if (seenDocsRef.current[d.name] !== v) unread.add(d.name);
-        }
-        localStorage.setItem(seenKey, JSON.stringify(seenDocsRef.current));
-        setUnreadDocs(unread);
-        initialLoad.current = false;
-      } else {
-        for (const d of s.docs) {
-          const v = d.mtimeNs ?? d.mtime;
-          if (prevDocsRef.current.get(d.name) !== v && seenDocsRef.current[d.name] !== v) {
-            setUnreadDocs((prev) => new Set(prev).add(d.name));
-            toast("📄 Document nou/actualizat: " + d.name, "Deschide", () => {
-              setDocNameState(d.name); goTab("docs");
-            });
+    let promise!: Promise<void>;
+    promise = (async () => {
+      try {
+        const s = await apiNow.getSnapshot(wantSid || undefined, { light });
+        if (!genRef.current.isCurrent(gen)) return; // snapshot vechi: nu suprascrie unul nou
+        loadedRef.current = { api: apiNow, sid: s.session.id };
+        setSnap(s);
+        setError("");
+        if (s.session.id !== sidRef.current) setSid(s.session.id);
+        setMentionNames(s.participants.map((p) => p.handle));
+        // documente noi/actualizate → badge NOU + toast cu acțiune (ca web)
+        const seenKey = keyS(s.session.id, "seenDocs");
+        if (initialLoad.current) {
+          try { seenDocsRef.current = JSON.parse(localStorage.getItem(seenKey) || "{}"); }
+          catch { seenDocsRef.current = {}; }
+          const unread = new Set<string>();
+          for (const d of s.docs) {
+            const v = d.mtimeNs ?? d.mtime;
+            if (!(d.name in seenDocsRef.current)) seenDocsRef.current[d.name] = v;
+            else if (seenDocsRef.current[d.name] !== v) unread.add(d.name);
+          }
+          localStorage.setItem(seenKey, JSON.stringify(seenDocsRef.current));
+          setUnreadDocs(unread);
+          initialLoad.current = false;
+        } else {
+          for (const d of s.docs) {
+            const v = d.mtimeNs ?? d.mtime;
+            if (prevDocsRef.current.get(d.name) !== v && seenDocsRef.current[d.name] !== v) {
+              setUnreadDocs((prev) => new Set(prev).add(d.name));
+              toast("📄 Document nou/actualizat: " + d.name, "Deschide", () => {
+                setDocNameState(d.name); goTab("docs");
+              });
+            }
           }
         }
+        prevDocsRef.current = new Map(s.docs.map((d) => [d.name, d.mtimeNs ?? d.mtime]));
+      } catch (e) {
+        if (!genRef.current.isCurrent(gen)) return;
+        if (!forcedMockRef.current && apiNow === api) {
+          // nucleul real nu răspunde → mock cu banner vizibil, niciodată date mock ca reale
+          setActiveApi(new MockApi());
+          setError(`Nucleul local (127.0.0.1:${CORE_PORT}) nu răspunde — afișez date mock de demonstrație.`);
+        } else {
+          setError((e as Error).message);
+        }
+      } finally {
+        if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
       }
-      prevDocsRef.current = new Map(s.docs.map((d) => [d.name, d.mtimeNs ?? d.mtime]));
-    } catch (e) {
-      if (!genRef.current.isCurrent(gen)) return;
-      if (!forcedMock && activeApi === api) {
-        // nucleul real nu răspunde → mock cu banner vizibil, niciodată date mock ca reale
-        setActiveApi(new MockApi());
-        setError("Nucleul local (127.0.0.1:8766) nu răspunde — afișez date mock de demonstrație.");
-      } else {
-        setError((e as Error).message);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeApi, sid]);
+    })();
+    inFlightRef.current = { api: apiNow, sid: wantSid, promise };
+    return promise;
+  }, [api, toast, goTab]);
 
-  const refreshRef = React.useRef(refresh);
-  refreshRef.current = refresh;
   const schedulerRef = React.useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
   React.useEffect(() => {
-    const sch = createRefreshScheduler(() => refreshRef.current(undefined, true));
+    const sch = createRefreshScheduler(() => refresh(undefined, true));
     schedulerRef.current = sch;
     return () => {
       sch.dispose();
       if (schedulerRef.current === sch) schedulerRef.current = null;
     };
-  }, []);
+  }, [refresh]);
 
-  React.useEffect(() => { if (!sid) refresh(); }, [activeApi]); // eslint-disable-line react-hooks/exhaustive-deps
+  // descoperirea sesiunii la prima pornire (fără sesiune persistată);
+  // efectul de sesiune de mai jos nu reîncarcă snapshotul deja adus aici
+  React.useEffect(() => {
+    if (bootReady && !sid) void refresh();
+  }, [bootReady, sid, activeApi, refresh]);
 
   // E-M1: mock-ul nu e permanent — reîncercăm nucleul real periodic
   const onMock = !forcedMock && activeApi !== api;
@@ -192,8 +249,7 @@ export default function App() {
       finally { inFlight = false; }
     }, 15000);
     return () => { alive = false; window.clearInterval(t); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onMock, sid]);
+  }, [onMock, sid, api]);
 
   // E-M2: hash URL sau meniu nativ — ascultăm și navigăm
   React.useEffect(() => {
@@ -207,49 +263,49 @@ export default function App() {
   }, [goTab]);
 
   React.useEffect(() => {
-    if (!sid) return;
+    if (!sid || !bootReady) return;
     localStorage.setItem("canal.s", sid);
-    initialLoad.current = true;
+    // snapshotul adus de descoperirea sesiunii (același api+sesiune) nu se
+    // reîncarcă aici — era dublul refresh de la prima pornire (pct. 20)
+    const alreadyLoaded = loadedRef.current?.api === activeApi
+      && loadedRef.current?.sid === sid;
+    if (!alreadyLoaded) initialLoad.current = true;
     notificate.current.clear();
     try { setDismissedState(new Set(JSON.parse(localStorage.getItem(keyS(sid, "dismissedAtt")) || "[]"))); }
     catch { setDismissedState(new Set()); }
     setSeenBoardB(+(localStorage.getItem(keyS(sid, "seenBoardB")) ?? -1));
     setDocNameState(params.get("doc") || localStorage.getItem(keyS(sid, "docName")));
-    refresh(sid);
+    if (!alreadyLoaded) void refresh(sid);
     const unsub = activeApi.subscribe(sid, () => schedulerRef.current?.schedule(), setLive);
     return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, activeApi]);
+  }, [sid, activeApi, bootReady, refresh]);
 
-  // Evenimente Rust (navigate, core-restarted/-error) + notificări native la permisiuni
-  // noi — doar în aplicația Tauri; în browser/mock nu există __TAURI__
+  // Evenimente Rust (navigate, core-restarted/-error) prin @tauri-apps/api —
+  // fără window.__TAURI__ (withGlobalTauri e oprit; capabilities minime)
   React.useEffect(() => {
-    const t = (window as unknown as { __TAURI__?: {
-      event?: { listen: (n: string, cb: (e: { payload?: unknown }) => void) => Promise<() => void> };
-    } }).__TAURI__;
-    if (!t?.event?.listen) return;
+    if (!isTauri()) return;
     const subs: Promise<() => void>[] = [
-      t.event.listen("navigate", (e) => {
+      listen<string>("navigate", (e) => {
         const h = String(e.payload ?? "") as TabId;
-        if (TABS.some((x) => x.id === h)) goTabRef.current(h);
-      }),
-      t.event.listen("core-restarted", () => { toast("Nucleul a repornit."); refreshRef.current(); }),
-      t.event.listen("core-restart-error", (e) =>
-        toast("Repornirea nucleului a eșuat: " + String(e.payload ?? ""))),
+        if (TABS.some((x) => x.id === h)) goTab(h);
+      }).catch(() => () => {}),
+      listen("core-restarted", () => { toast("Nucleul a repornit."); void refresh(); })
+        .catch(() => () => {}),
+      listen<string>("core-restart-error", (e) =>
+        toast("Repornirea nucleului a eșuat: " + String(e.payload ?? "")))
+        .catch(() => () => {}),
     ];
-    return () => { subs.forEach((s) => s.then((u) => u()).catch(() => {})); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => { subs.forEach((sub) => sub.then((u) => u()).catch(() => {})); };
+  }, [goTab, toast, refresh]);
+
+  // Notificări native la permisiuni/elicitation noi (doar în Tauri)
   React.useEffect(() => {
-    const t = (window as unknown as { __TAURI__?: {
-      core?: { invoke: (c: string, a?: Record<string, unknown>) => Promise<unknown> };
-    } }).__TAURI__;
-    if (!t?.core?.invoke) return;
+    if (!isTauri()) return;
     for (const perm of snap?.permissions || []) {
       const cheie = `perm-${perm.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      t.core.invoke("notify", {
+      invoke("notify", {
         title: "Permisiune ACP de aprobat",
         body: `${perm.handle}: ${perm.title}`,
       }).catch(() => {});
@@ -258,7 +314,7 @@ export default function App() {
       const cheie = `elic-${el.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      t.core.invoke("notify", {
+      invoke("notify", {
         title: "Agentul cere un răspuns",
         body: `${el.handle}: ${el.message}`,
       }).catch(() => {});
@@ -275,22 +331,25 @@ export default function App() {
 
   const setDismissed = React.useCallback((next: Set<string>) => {
     setDismissedState(next);
-    if (sid) localStorage.setItem(keyS(sid, "dismissedAtt"), JSON.stringify([...next]));
-  }, [sid]);
+    const sidNow = sidRef.current;
+    if (sidNow) localStorage.setItem(keyS(sidNow, "dismissedAtt"), JSON.stringify([...next]));
+  }, []);
 
   const setDocName = React.useCallback((name: string | null) => {
     setDocNameState(name);
-    if (sid && name) localStorage.setItem(keyS(sid, "docName"), name);
-  }, [sid]);
+    const sidNow = sidRef.current;
+    if (sidNow && name) localStorage.setItem(keyS(sidNow, "docName"), name);
+  }, []);
 
   const markDocSeen = React.useCallback((name: string) => {
     setUnreadDocs((prev) => { const n = new Set(prev); n.delete(name); return n; });
-    const d = snap?.docs.find((x) => x.name === name);
-    if (d && sid) {
+    const sidNow = sidRef.current;
+    const d = snapRef.current?.docs.find((x) => x.name === name);
+    if (d && sidNow) {
       seenDocsRef.current[name] = d.mtimeNs ?? d.mtime;
-      localStorage.setItem(keyS(sid, "seenDocs"), JSON.stringify(seenDocsRef.current));
+      localStorage.setItem(keyS(sidNow, "seenDocs"), JSON.stringify(seenDocsRef.current));
     }
-  }, [snap, sid]);
+  }, []);
 
   const openDoc = React.useCallback((name: string) => {
     setDocName(name);
@@ -321,7 +380,7 @@ export default function App() {
     setInspector(node);
     setLayoutPersist((prev) => ({ ...prev, inspector: Boolean(node) }));
   }, [setLayoutPersist]);
-  const refreshCb = React.useCallback(() => { refresh(); }, [refresh]);
+  const refreshCb = React.useCallback(() => { void refresh(); }, [refresh]);
 
   const ctx: ViewProps | null = React.useMemo(() => snap ? {
     snap, api: activeApi, sid, act, toast, openDoc, goTab,
@@ -334,7 +393,7 @@ export default function App() {
     snap, activeApi, sid, act, toast, openDoc, goTab,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
-    docName, setDocName, wideRead, inspector, setInspectorCb, refreshCb,
+    docName, setDocName, wideRead, setWideRead, inspector, setInspectorCb, refreshCb,
   ]);
 
   // badge-uri + titlu (N) ca web
@@ -350,8 +409,10 @@ export default function App() {
       setSeenBoardB(snap.counts.b);
       if (sid) localStorage.setItem(keyS(sid, "seenBoardB"), String(snap.counts.b));
     }
+    // seenBoardB/snap întregi lipsesc intenționat: efectul scrie seenBoardB,
+    // depinzând de el ar intra în buclă; declanșatorii reali sunt tab/counts/sid
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, snap?.counts.b]);
+  }, [tab, snap?.counts.b, sid]);
   const newBoard = snap && seenBoardB >= 0 ? Math.max(0, snap.counts.b - seenBoardB) : 0;
 
   const badges: Partial<Record<TabId, { text: string; cls?: string }>> = {};
@@ -655,7 +716,7 @@ export default function App() {
 }
 
 /** Paletă Ctrl+K completă: documente, sarcini, mesaje, tab-uri, agenți, acțiuni.
- *  Navigare săgeți + Enter (web-ul nu o avea — îmbunătățire desktop). */
+ *  Navigare săgeți + Enter (paleta există și în web; aici e la paritate). */
 function CmdK({ ctx, onClose }: { ctx: ViewProps; onClose: () => void }) {
   const [q, setQ] = React.useState("");
   const [sel, setSel] = React.useState(0);

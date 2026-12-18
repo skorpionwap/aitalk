@@ -260,6 +260,18 @@ def configuratia_hookurilor(client, sid):
         vechi = [c for ev, cmd in gasite.items() for c in cmd if c != asteptate.get(ev) and _al_nostru(c)]
         if vechi:
             return AVERTISMENT, f"în {scurta} mai sunt {len(vechi)} comenzi vechi ale portalului", f"{reparatie} (le înlocuiește)"
+    else:
+        if "canal-hook" in cfg and "hooks" in cfg:
+            return AVERTISMENT, f"în {scurta} mai e cheia legacy «canal-hook» lângă schema «hooks»", \
+                f"{reparatie} (o șterge la --scrie)"
+        # matcher-ul PreToolUse trebuie să acopere și shell-ul, nu doar editarea
+        matchere = []
+        for tabel in tabele:
+            for grup in tabel.get("PreToolUse") or []:
+                if isinstance(grup, dict) and grup.get("matcher"):
+                    matchere.append(str(grup["matcher"]))
+        if matchere and not any("Bash" in m or "run_command" in m for m in matchere):
+            return AVERTISMENT, f"matcher-ul PreToolUse din {scurta} nu acoperă shell-ul (Bash/run_command)", reparatie
     return OK, f"{scurta}: SessionStart, PreToolUse, Stop", ""
 
 
@@ -406,6 +418,115 @@ def proba_hookului(sid, cid, fmt="zcode"):
     return EROARE, f"JSON cu chei neașteptate pentru client: {d if not isinstance(d, dict) else sorted(d)}", "", ""
 
 
+# Magic-uri de binar nativ: ELF (Linux) și Mach-O (macOS, inclusiv fat).
+# Un script text (shebang #!...) nu trece niciodată: configul MCP e citit
+# dintr-un fișier care poate fi otrăvit, iar proba EXECUTĂ comanda din el —
+# un «venv» fals (<dir>/bin/python script shell + pyvenv.cfg alături) era
+# execuție arbitrară prin `canal doctor` (verificare independentă, pct. 1).
+_MAGIC_BINAR = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+                b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca")
+_NUME_PYTHON_RE = re.compile(r"pythonw?(?:3(?:\.\d+)?)?(?:\.exe)?$", re.I)
+
+
+def _este_binar_nativ(cale):
+    """[cale] (deja rezolvată cu realpath) e un fișier executabil nativ?
+    Doar citire de magic, fără execuție; scripturile cu shebang sunt respinse."""
+    try:
+        if not os.path.isfile(cale) or not os.access(cale, os.X_OK):
+            return False
+        with open(cale, "rb") as f:
+            magic = f.read(4)
+    except OSError:
+        return False
+    return magic in _MAGIC_BINAR or magic[:2] == b"MZ"  # MZ = PE (Windows)
+
+
+def _are_markere_python(cale):
+    """Binarul conține urme de CPython (libpython / Py_Initialize / «Python 3»)?
+    O copie de /bin/sh redenumită «python» e ELF valid, dar nu e Python.
+    Scanare mărginită, fără execuție. Reziduu onest: un binar ELF construit
+    deliberat cu markerele lipite ar trece — dar acela e deja cod nativ
+    plantat de cineva cu acces local de scriere, nu un config otrăvit."""
+    markere = (b"libpython", b"Py_Initialize", b"Python 3", b"python3.")
+    try:
+        ramas = 128 * 1024 * 1024
+        coada = b""
+        with open(cale, "rb") as f:
+            while ramas > 0:
+                bucata = f.read(min(1024 * 1024, ramas))
+                if not bucata:
+                    break
+                ramas -= len(bucata)
+                date = coada + bucata
+                if any(m in date for m in markere):
+                    return True
+                coada = date[-32:]
+    except OSError:
+        return False
+    return False
+
+
+def _venv_python_ok(exe):
+    """[exe] absolut, de forma <venv>/bin/python*, e interpretorul unui venv
+    real? Verificări fără execuție: nume strict de python, realpath = binar
+    nativ (nu script), pyvenv.cfg lângă bin/ cu `home =` absolut, existent
+    și coerent (în home sau home/bin există un python nativ, iar binarul
+    venv-ului e fie acela/interpretorul curent, fie o copie cu markere
+    CPython — cazul `venv --copies`)."""
+    if not exe or not os.path.isabs(exe):
+        return False
+    if not _NUME_PYTHON_RE.fullmatch(os.path.basename(exe)):
+        return False
+    bin_dir = os.path.dirname(exe)
+    if os.path.basename(bin_dir) not in ("bin", "Scripts"):
+        return False
+    cfg_cale = os.path.join(os.path.dirname(bin_dir), "pyvenv.cfg")
+    try:
+        with open(cfg_cale, encoding="utf-8", errors="replace") as f:
+            linii = f.read(65536).splitlines()
+    except OSError:
+        return False
+    home = ""
+    for linie in linii:
+        cheie, sep, valoare = linie.partition("=")
+        if sep and cheie.strip().lower() == "home":
+            home = valoare.strip().strip("\"'")
+            break
+    if not home or not os.path.isabs(home) or not os.path.isdir(home):
+        return False
+    real = os.path.realpath(exe)
+    if not _este_binar_nativ(real):
+        return False
+    # coerența home-ului: în home (sau home/bin, home/Scripts) trăiește un
+    # python nativ, iar home e chiar directorul acelui binar rezolvat sau
+    # părintele lui (home=/usr/bin, dar și home=/usr cu pythonul în /usr/bin).
+    # Fără relația cu realpath-ul, un home plantat (/tmp/evil/bin cu symlink
+    # spre pythonul de sistem + lib/pythonX.Y otrăvit) ar deturna stdlib-ul
+    # la pornire, chiar și cu -S. Prețul: venv dintr-un alt venv sau home
+    # prin symlink sunt refuzate de probă (configul rămâne valid în client;
+    # reparația scrie python3 simplu).
+    baze = []
+    for director in (home, os.path.join(home, "bin"), os.path.join(home, "Scripts")):
+        try:
+            nume = os.listdir(director)
+        except OSError:
+            continue
+        for n in nume:
+            if _NUME_PYTHON_RE.fullmatch(n):
+                candidat = os.path.realpath(os.path.join(director, n))
+                if _este_binar_nativ(candidat):
+                    baze.append(candidat)
+    home_real = os.path.realpath(home)
+    if not any(home_real in (os.path.dirname(b), os.path.dirname(os.path.dirname(b)))
+               for b in baze):
+        return False
+    if real == os.path.realpath(sys.executable) or real in baze:
+        return True
+    return _are_markere_python(real)
+
+
 def proba_mcp(client):
     """Serverul MCP «canal» e în configurația clientului și răspunde la handshake, prin pipe."""
     if client == "opencode":
@@ -444,6 +565,14 @@ def proba_mcp(client):
     if extra_env is None:
         extra_env = {}
     exe = cmd[0] if cmd else ""
+    # flag-uri sigure de interpretor între exe și script (python3 -u canal_mcp.py
+    # e config legitim); orice alt argument (înainte/după script) = refuz
+    FLAGURI_SIGURE = {"-u", "-B", "-q", "-s", "-E", "-I", "-bb", "-OO", "-O"}
+    rest = cmd[1:]
+    flaguri = []
+    while rest and rest[0] in FLAGURI_SIGURE:
+        flaguri.append(rest[0])
+        rest = rest[1:]
     bare_python = (
         os.sep not in exe
         and (not os.altsep or os.altsep not in exe)
@@ -456,22 +585,62 @@ def proba_mcp(client):
     inside_repo = bool(resolved_real) and (resolved_real == root_real or resolved_real.startswith(root_real + os.sep))
     inside_cwd = bool(resolved_real) and (resolved_real == cwd_real or resolved_real.startswith(cwd_real + os.sep))
     sys_real = os.path.realpath(sys.executable)
+    # venv absolut legitim: <venv>/bin/python cu pyvenv.cfg lângă bin/ — dar
+    # pyvenv.cfg singur nu dovedește nimic (se scrie cu mâna): _venv_python_ok
+    # cere binar nativ real (nu script shell cu shebang), home= existent și
+    # coerent. Un script numit python3 în rădăcina repo-ului nu are nici
+    # pyvenv.cfg, nici magic de binar: refuzat.
+    # calea absolută a exe-ului (configul poate da și «venv/bin/python»
+    # relativ): validarea de venv se face pe ea, nu pe forma din config
+    exe_abs = os.path.abspath(resolved_exe) if resolved_exe else ""
+    venv_ok = _venv_python_ok(exe_abs) if exe_abs else False
+    # formă de venv (<dir>/bin/python* + pyvenv.cfg): trece DOAR prin
+    # validarea de venv, fără ocolirea «realpath == sys.executable» — un
+    # symlink spre pythonul de sistem cu pyvenv.cfg otrăvit (home plantat,
+    # .pth în site-packages) ar executa cod străin la pornire.
+    forma_venv = bool(
+        exe_abs
+        and _NUME_PYTHON_RE.fullmatch(os.path.basename(exe_abs))
+        and os.path.basename(os.path.dirname(exe_abs)) in ("bin", "Scripts")
+        and os.path.isfile(os.path.join(
+            os.path.dirname(os.path.dirname(exe_abs)), "pyvenv.cfg")))
     exe_ok = bool(resolved_real) and (
-        resolved_real == sys_real
-        or (bare_python and os.path.isabs(resolved_exe) and not inside_repo and not inside_cwd)
+        venv_ok if forma_venv else (
+            resolved_real == sys_real
+            or (bare_python and os.path.isabs(resolved_exe)
+                and not inside_repo and not inside_cwd))
     )
-    script_raw = cmd[1] if len(cmd) == 2 else ""
+    script_raw = rest[0] if len(rest) == 1 else ""
     script_abs = script_raw if os.path.isabs(script_raw) else os.path.join(core.ROOT, script_raw)
     script_ok = bool(script_raw) and (
         os.path.realpath(script_abs) == os.path.realpath(os.path.join(core.ROOT, "lib", "canal_mcp.py"))
     )
-    env_ok = isinstance(extra_env, dict) and all(isinstance(k, str) and k.startswith("CANAL_") for k in extra_env)
-    if len(cmd) != 2 or not exe_ok or not script_ok or not env_ok:
+    # env: doar chei CANAL_* cunoscute, valori fără caractere de control;
+    # CANAL_PORT numeric. Valorile libere (ex. CANAL_DATA arbitrar) sunt
+    # intenția configului, dar nu acceptăm chei inventate care schimbă încărcarea.
+    CHEI_ENV = {"CANAL_DATA", "CANAL_DB", "CANAL_SESIUNE", "CANAL_DE", "CANAL_PORT",
+                "CANAL_MCP_HANDLE", "CANAL_MCP_SESIUNE", "CANAL_ORIGIN_PID",
+                "CANAL_CHROME_EXTENSION_ID", "CANAL_TERMINAL_LOCK_TIMEOUT",
+                "CANAL_ACP_PROMPT_TIMEOUT"}
+    def _env_ok(k, v):
+        if k not in CHEI_ENV or not isinstance(v, (str, int)):
+            return False
+        v = str(v)
+        if len(v) > 1024 or any(ord(ch) < 32 for ch in v):
+            return False
+        if k == "CANAL_PORT":
+            return v.isdigit() and 0 < int(v) < 65536
+        return True
+    env_ok = isinstance(extra_env, dict) and all(_env_ok(k, v) for k, v in extra_env.items())
+    if not exe_ok or not script_ok or not env_ok:
         scurta = os.path.relpath(cale, core.ROOT)
         return EROARE, (f"comanda MCP «canal» din {scurta} nu indică strict lib/canal_mcp.py al acestui "
                        "portal — refuz execuția"), f"canal instalare --client {client} --scrie"
     env = dict(os.environ, **{k: str(v) for k, v in extra_env.items()})
-    run_cmd_safe = [resolved_exe, script_abs]
+    # -S: proba nu încarcă site-packages (nici .pth/sitecustomize dintr-un
+    # venv otrăvit) — serverul MCP e stdlib pur, handshake-ul nu are nevoie
+    # de site. Configul din client rămâne neatins; doar proba e izolată.
+    run_cmd_safe = [resolved_exe, "-S"] + flaguri + [script_abs]
     cereri = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
               {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
     iesire = ""
@@ -494,7 +663,18 @@ def portalul(port):
     except OSError:
         ok = False
     if ok:
-        return OK, f"portalul răspunde pe http://127.0.0.1:{port}/", ""
+        ext = ""
+        try:
+            with open(os.path.join(core.DATA, "chrome-extension-id"), encoding="utf-8") as f:
+                ext = f.read().strip()
+        except OSError:
+            pass
+        detaliu = f"portalul răspunde pe http://127.0.0.1:{port}/"
+        if ext:
+            detaliu += f"; extensia Chrome fixată: {ext} (schimbare: șterge data/chrome-extension-id sau CANAL_CHROME_EXTENSION_ID)"
+        elif not (os.environ.get("CANAL_CHROME_EXTENSION_ID") or "").strip():
+            detaliu += "; nicio extensie Chrome fixată încă (prima văzută se fixează)"
+        return OK, detaliu, ""
     return AVERTISMENT, f"portalul nu rulează pe portul {port}", f"./canal start --fundal --port {port} (e al owner-ului)"
 
 

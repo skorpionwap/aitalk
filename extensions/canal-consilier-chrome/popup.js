@@ -1,6 +1,20 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// Toate fetch-urile din popup au timeout (pct. 30): un portal care atârnă nu mai blochează popup-ul.
+function fetchWithTimeout(url, opts = {}, ms = 10000) {
+  if (opts.signal) return fetch(url, opts);
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+    return fetch(url, {...opts, signal: AbortSignal.timeout(ms)});
+  }
+  if (typeof AbortController !== 'undefined') {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    return fetch(url, {...opts, signal: ctrl.signal}).finally(() => clearTimeout(timer));
+  }
+  return fetch(url, opts);
+}
+
 async function getCfg() {
   return chrome.storage.local.get({
     serverUrl: 'http://127.0.0.1:8766',
@@ -17,11 +31,20 @@ async function init() {
   const cfg = await getCfg();
   $('handle').value = cfg.handle || 'consilier-web';
   $('autoReply').checked = cfg.autoReply !== false;
+  // Dead-letter vizibil distinct, mereu, nu doar când lipsește lastStatus (review orar 181f5092):
+  // lastStatus e aproape mereu setat, deci ramura veche îl ascundea practic întotdeauna.
+  const dead = Array.isArray(cfg.deadLetters) ? cfg.deadLetters : [];
+  if (dead.length) {
+    const lastDead = dead[dead.length - 1];
+    $('deadText').textContent = `⚠ Dead-letter (${dead.length}): ultimul mesaj `
+      + `${lastDead.n != null ? '#' + lastDead.n : 'manual'} — ${lastDead.error}`
+      + `${lastDead.reply ? ' (răspunsul obținut e păstrat în dead-letter)' : ''}`;
+    $('deadBox').style.display = 'block';
+  } else {
+    $('deadBox').style.display = 'none';
+  }
   if (cfg.lastStatus) {
     $('st').textContent = cfg.lastStatus;
-  } else if (Array.isArray(cfg.deadLetters) && cfg.deadLetters.length) {
-    const lastDead = cfg.deadLetters[cfg.deadLetters.length - 1];
-    $('st').textContent = `Dead-letter (${cfg.deadLetters.length}): #${lastDead.n} — ${lastDead.error}`;
   }
 
   const tabs = await chrome.tabs.query({url: ['https://chatgpt.com/*', 'https://gemini.google.com/*', 'https://muse.ai/*', 'https://*.muse.ai/*']});
@@ -31,7 +54,7 @@ async function init() {
     : 'Deschide chatgpt.com, gemini.google.com sau muse.ai într-un tab Chrome.';
 
   try {
-    const r = await fetch(`${cfg.serverUrl}/api/sessions`, {cache: 'no-store'});
+    const r = await fetchWithTimeout(`${cfg.serverUrl}/api/sessions`, {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const sessions = await r.json();
     $('srvDot').classList.add('ok');
@@ -65,6 +88,10 @@ async function saveFields({reconnect = true} = {}) {
   }
 }
 
+$('deadClearBtn').onclick = async () => {
+  await chrome.storage.local.set({deadLetters: []});
+  $('deadBox').style.display = 'none';
+};
 $('sess').onchange = () => saveFields();
 $('handle').onchange = () => saveFields();
 $('autoReply').onchange = () => saveFields();
@@ -78,7 +105,7 @@ $('joinBtn').onclick = async () => {
   }
   $('st').textContent = 'Se înregistrează…';
   try {
-    const r = await fetch(`${cfg.serverUrl}/api/join`, {
+    const r = await fetchWithTimeout(`${cfg.serverUrl}/api/join`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
@@ -87,7 +114,7 @@ $('joinBtn').onclick = async () => {
         role: 'Consilier extern din browser (fără acces la fișiere)',
       }),
     });
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.status);
     $('st').textContent = `Înregistrat ca ${j.handle} ✓`;
   } catch (e) {
@@ -101,8 +128,16 @@ $('askNowBtn').onclick = async () => {
   $('askNowBtn').disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({type: 'ASK_NOW'});
-    if (!res?.ok) throw new Error(res?.error || 'Eșec necunoscut');
-    $('st').textContent = `Postat în canal (#${res.n}) ✓`;
+    if (!res?.ok) {
+      // BUSY nu e o eroare a cererii tale: alta e deja în curs și nimic nou nu s-a trimis (pct. 27)
+      $('st').textContent = res?.code === 'BUSY'
+        ? '⏳ ' + (res.error || 'O altă cerere este deja în curs.')
+        : 'Eroare: ' + (res?.error || 'Eșec necunoscut');
+    } else if (res.alreadyAnswered) {
+      $('st').textContent = `Deja răspuns în canal (#${res.n}); nu am retrimis promptul.`;
+    } else {
+      $('st').textContent = `Postat în canal (#${res.n}) ✓`;
+    }
   } catch (e) {
     $('st').textContent = 'Eroare: ' + e.message;
   }

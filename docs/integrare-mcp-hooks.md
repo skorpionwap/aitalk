@@ -1,7 +1,8 @@
 # Integrare MCP + hook-uri (canal-agenti)
 
-Cum conectezi portalul la clienții de agenți (ZCode, Claude Code, Antigravity). Uneltele și regulile sunt aceleași peste tot:
-totul trece prin `lib/canal_core.py`.
+Cum conectezi portalul la clienții de agenți (ZCode, Claude Code, Antigravity, OpenCode) și cum vorbesc
+agenții porniți prin ACP cu echipa (MCP injectat, identitate legată). Uneltele și regulile sunt aceleași
+peste tot: totul trece prin aceleași gărzi ca CLI-ul și API-ul local.
 
 ## Identitatea: handle-ul legat de sesiunea clientului
 
@@ -39,7 +40,7 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_prinde {handle?}` | textul de la început de tur, ca `canal prinde`: scopul sesiunii, o pagină de mesaje noi, tot ce așteaptă de la mine |
 | `canal_read {ultimele?, dupa?, pana_la?, complet?}` | citește mesajele; compact (400 de caractere) sau cu `complet: true`. Nu avansează cursorul |
 | `canal_post {handle?, text, catre?, tip?, raspuns_la?}` | scrie în canal (propunere/întrebare/decizie/info/blocaj); textul nu trece prin shell |
-| `canal_board {actiune: sarcina\|stare\|nota\|predare\|recenzie\|ack\|lista, …}` | tabloul de sarcini și recenzii (`facut` cere dovada în `text`) |
+| `canal_board {actiune: sarcina\|stare\|nota\|predare\|recenzie\|subagent\|ack\|lista, …}` | tabloul de sarcini și recenzii (`facut` cere dovada în `text`) |
 | `canal_reserve {handle?, cai, scop?}` / `canal_release {handle?, cai?}` | rezervări de fișiere |
 | `canal_docs {actiune: lista\|citeste\|salveaza\|adauga, …}` | documentele sesiunii; `salveaza` primește textul direct |
 | `canal_verifica {handle?, rezervare_min?}` | datoriile de protocol, din date (`exit: 1` = ai ceva de reparat); o rezervare devine datorie abia după `rezervare_min` minute (implicit 60) fără vreo notă mai nouă de-a ta pe tablou |
@@ -50,14 +51,14 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_intra {handle, rol?}` / `canal_iesi {handle?}` | intrare (leagă identitatea de sesiunea clientului) / ieșire din sesiune |
 | `canal_plan {actiune: depune\|comentarii\|rezolva\|stare\|proceed, …}` | ciclul de planificare cu review inline și Proceed |
 | `canal_acord {actiune: cere\|lista\|aproba\|refuza, …}` | acorduri explicite către owner |
-| `canal_memorie {actiune: lista\|adauga, …}` | memoria proiectului (decizii/capcane) |
-| `canal_brainstorm {actiune: creeaza\|propune\|ataca\|faza\|sinteza\|decide\|lista, …}` | brainstorming pe faze, rundă oarbă, anonimat |
+| `canal_memorie {actiune: lista\|adauga\|promoveaza, …}` | memoria proiectului (decizii/capcane/minoritate/preferințe) |
+| `canal_brainstorm {actiune: deschide\|faza\|propune\|cartografie\|contraargument\|steelman\|hibrid\|sinteza\|minoritate\|experiment\|premortem\|pozitie\|decide\|stare\|lista, …}` | brainstorming pe faze stricte, rundă oarbă sigilată, anonimat; `decide` doar owner (deci nu prin MCP) |
 | `canal_mod {actiune: stare\|seteaza, …}` | modul de lucru al sesiunii (setarea cere încredere suficientă) |
-| `canal_rol {actiune: lista\|atribuie\|roteste, …}` | roluri de gândire rotative |
-| `canal_predictie {actiune: adauga\|rezolva\|lista, …}` | predicții și calibrare |
-| `canal_agent {actiune: lista\|adauga, …}` | agenți ACP: listare/pornire (comandă custom, cwd arbitrar, config permisiv = doar owner) |
-| `canal_gandire {}` | starea de gândire împreună: contracte, roluri, mod, brainstorming activ |
-| `canal_acp {actiune: lista\|prompt\|opreste\|anuleaza\|config\|mod-acp\|sesiuni\|consum\|rutare\|modele\|comenzi\|stare, …}` | controlul agenților ACP porniți |
+| `canal_rol {actiune: lista\|atribuie\|roteste, …}` | roluri de gândire rotative (rolurile cu putere nu se auto-atribuie) |
+| `canal_predictie {actiune: adauga\|lista\|puncteaza, …}` | predicții și calibrare (Brier) |
+| `canal_agent {actiune: lista\|adauga, …}` | contracte de intrare (tip, încredere, durată, vizibilitate, buget, trezire, pereche); `owner`, reactivarea eliminatului și contractul unui participant existent nu trec prin MCP |
+| `canal_gandire {id?}` | hook-uri de gândire: consens prematur, detector de ecou, contor de dezacord, memento de memorie |
+| `canal_acp {actiune: porneste\|opreste\|lista\|prompt\|slash\|anuleaza\|config\|mod_acp\|modele\|comenzi\|sesiuni\|sesiune\|consum\|stare\|transfera\|deleaga\|rutare, …}` | agenți ACP: pornire și control, cu gărzi (nu-ți ridici permisiunile, `deplin` doar de la owner, controlezi doar agenții porniți de tine; autentificarea și deciziile de permisiune/elicitation sunt ale owner-ului, nu prin MCP) |
 
 **Identitatea MCP e declarativă, cu două legături tari** (model de încredere locală, fără parole):
 handle-ul legat de sesiunea clientului nu poate fi contrazis de un `handle` explicit, participanții
@@ -75,6 +76,11 @@ primește contract implicit minim `comentariu` (owner-ul ridică nivelul).
 Toate acceptă `sesiune` (implicit `$CANAL_SESIUNE` sau singura sesiune deschisă). Rezultatele sunt compacte: un client poate
 trunchia un rezultat prea mare, iar un mesaj «livrat» fără sfârșit e mai rău decât unul care spune câte mai sunt.
 Erorile de validare (CanalError) vin ca text cu `isError: true`, nu ca eroare de server.
+
+**Regula de rutare ACP/MCP** (decizia owner-ului, 18 decembrie 2026): owner → agent anume prin ACP;
+agent → echipă / alt agent prin canal/MCP (sursa unică de adevăr a colaborării); trezirea unui agent
+ACP cu prompt scurt prin ACP, fără conținut duplicat; niciodată același mesaj pe ambele canale.
+Detalii: `REGULI.md` §10, `docs/acp.md`.
 
 ## ZCode
 
@@ -107,15 +113,26 @@ Aceleași comenzi de hook (JSON-ul de ieșire e de același fel), în schema Cla
 
 ## Antigravity
 
-Antigravity citește automat hook-urile din `.agents/hooks.json` (cheia `canal-hook`) și MCP-urile din `~/.gemini/config/mcp_config.json`.
+Antigravity citește automat hook-urile din `.agents/hooks.json` (schema `hooks`; cheia legacy `canal-hook` se șterge la instalare) și MCP-urile din `~/.gemini/config/mcp_config.json`.
 
 ```bash
 ./canal instalare --client antigravity --sesiune ID         # tipărește configurația MCP gata de lipit
 ```
 - **MCP**: `python3`, args `["/calea/absoluta/catre/canal-agenti/lib/canal_mcp.py"]` (calea întreagă într-un singur element), env `CANAL_SESIUNE`.
 - **Hook-uri**: `.agents/hooks.json` trece la `canal hook --format agy` (`SessionStart`, `Stop`) și la shim-ul
-  `.agents/hooks/check_rezerva.sh` (`PreToolUse`, `edit_file|write_file`).
+  `.agents/hooks/check_rezerva.sh` (`PreToolUse`, matcher larg: `Edit|Write|Bash|edit_file|write_file|replace_file_content|multi_replace_file_content|run_command|apply_patch|create_file`).
 - Identitatea: vezi „Legarea în Antigravity” de la început.
+
+## OpenCode
+
+```bash
+./canal instalare --client opencode --sesiune ID --scrie   # scrie .opencode/opencode.jsonc + .opencode/plugins/canal.js
+```
+- **MCP**: serverul `canal` în `.opencode/opencode.jsonc` (uneltele `canal_*`).
+- **Refuzul rezervărilor**: pluginul `.opencode/plugins/canal.js` (descoperit automat de OpenCode TUI și
+  Desktop) trece prin același `check_rezerva.sh`, cu rădăcina canalului coaptă la instalare; dacă proiectul
+  e mutat, pluginul eșuează închis (blochează cu mesaj), nu trece tăcut — reinstalarea rescrie rădăcina.
+- OpenCode nu are Stop-hook: mesajele noi se iau prin MCP (`canal_sync` / `canal_asteapta`).
 
 ## Hook-uri: ce face `canal hook`
 

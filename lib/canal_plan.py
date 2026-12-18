@@ -356,16 +356,29 @@ def submit_plan(c, sid, author, doc_name=None, title=None, content=None, doc_fil
     author = core._actor(c, sid, author)
 
     if doc_file:
-        if not os.path.isfile(doc_file):
+        if not isinstance(doc_file, str) or not os.path.isfile(doc_file):
             raise core.CanalError(f"fișierul planului nu există: {doc_file!r}")
+        # plafonul se verifică pe mărime ÎNAINTE de citire (nu încărcăm un
+        # fișier uriaș în memorie ca să-l refuzăm după)
+        if os.path.getsize(doc_file) > core.DOC_MAX:
+            raise core.CanalError("planul e prea mare (max 2 MB)")
         with open(doc_file, encoding="utf-8", errors="replace") as f:
-            content = f.read()
+            content = f.read(core.DOC_MAX + 1)
+        if len(content.encode("utf-8", "replace")) > core.DOC_MAX:
+            raise core.CanalError("planul e prea mare (max 2 MB)")
         if not doc_name:
             doc_name = os.path.basename(doc_file)
     elif content is None and doc_name:
         content = core.read_doc(sid, os.path.basename(doc_name.strip()))
 
+    if content is not None and not isinstance(content, str):
+        raise core.CanalError("conținutul planului trebuie să fie text")
     content = (content or "").strip()
+    secret = core.continut_secret_evident(content)
+    if secret:
+        raise core.CanalError(
+            f"planul conține un secret evident ({secret}) — scoate-l/redactează-l "
+            "înainte de depunere; planurile se citesc de toată echipa")
     if not content:
         raise core.CanalError("planul nu are conținut")
 

@@ -6,8 +6,6 @@
 - Semafor de calitate `Definition of Done` pentru închiderea lotului/sesiunii
 """
 import os
-import tempfile
-import shutil
 import re
 import subprocess
 import sys
@@ -442,27 +440,7 @@ def save_skill(name, content, root=None):
     fp = os.path.join(sdir, "SKILL.md")
     os.makedirs(sdir, exist_ok=True)
     text = (content or "").rstrip() + "\n"
-    # scriere atomică (tmp unic + fsync + replace) cu backup, ca _scrie_json din CLI; prin symlink, nu peste el
-    tinta = os.path.realpath(fp) if os.path.islink(fp) else fp
-    parent = os.path.dirname(tinta) or sdir
-    os.makedirs(parent, exist_ok=True)
-    mod_vechi = None
-    if os.path.isfile(tinta):
-        shutil.copy2(tinta, tinta + ".bak")
-        mod_vechi = os.stat(tinta).st_mode
-    fd, tmp = tempfile.mkstemp(prefix=".tmp.", dir=parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, tinta)
-        if mod_vechi is not None:
-            os.chmod(tinta, mod_vechi)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    core.scrie_atomic(fp, text, backup=True, pastreaza_mod=True)
     return {"id": name, "path": os.path.relpath(fp, root), "size": len(text.encode("utf-8"))}
 
 

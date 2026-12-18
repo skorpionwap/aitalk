@@ -659,6 +659,8 @@ def tool_raport(c, a):
 
 
 def _valideaza_fisier_local(c, sid, cale):
+    if cale is not None and not isinstance(cale, str):
+        raise core.CanalError("«cale» trebuie să fie un șir (calea fișierului)")
     brut = (cale or "").strip()
     if not brut:
         raise core.CanalError("lipsește calea fișierului")
@@ -674,6 +676,18 @@ def _valideaza_fisier_local(c, sid, cale):
         raise core.CanalError(f"fișierul «{cale}» face parte din datele interne ale portalului — acces refuzat prin MCP")
     if acp.este_cale_sensibila(ap):
         raise core.CanalError(f"fișierul «{cale}» e sensibil — nu poate fi importat prin MCP")
+    # garda pe nume nu prinde un fișier sensibil redenumit inocent: mărime
+    # înainte de citire + scanare de conținut pentru secrete evidente
+    if os.path.isfile(ap):
+        if os.path.getsize(ap) > core.DOC_MAX:
+            raise core.CanalError(f"fișierul «{cale}» e prea mare (max 2 MB)")
+        with open(ap, "rb") as f:
+            text = f.read(core.DOC_MAX + 1).decode("utf-8", "replace")
+        secret = core.continut_secret_evident(text)
+        if secret:
+            raise core.CanalError(
+                f"fișierul «{cale}» conține un secret evident ({secret}) — "
+                "importul prin MCP e refuzat, indiferent de nume")
     return ap
 
 

@@ -271,11 +271,4 @@ care nu mai ajută se scoate explicit, nu se ignoră tăcut.*
 
 ---
 
-**Implementare:** aceste idei sunt realizate în branch-ul `muse/biblie-implementare` (cod, skill-uri, reguli și teste), la cererea owner-ului din 18 decembrie 2026. Documentul de față rămâne referința conceptuală; branch-ul de implementare e cel de revizuit și, eventual, de îmbinat.
-
----
-
-**Acest branch (`muse/biblie-implementare`) e implementarea:** contractele de intrare și tipurile
-de invitație, modurile de lucru, rolurile, planul ca ipoteză, memoria cu motiv + raport minoritar
-și predicțiile trăiesc în `lib/canal_gandire.py`, `lib/canal_invitatie.py` (șabloane versionate),
-CLI, MCP și skill-uri. Documentul conceptual pereche: `docs/perspectiva-brainstorming-muse.md`.
+**Implementare (18 decembrie 2026):** aceste idei au fost realizate complet la cererea owner-ului (inițial pe branch-ul `muse/biblie-implementare`, ajuns între timp pe master împreună cu clientul ACP complet și aplicația nativă, după sesiunea intensă de review și închiderea review-ului extern). Documentul de față rămâne referința conceptuală — nu specificația; starea reală e în `README.md` («Starea la 18 decembrie 2026»), `REGULI.md` §9–§10 și `docs/acp.md`. Concret: contractele de intrare și tipurile de invitație, modurile de lucru, rolurile rotative, planul ca ipoteză, memoria cu motiv + raport minoritar și predicțiile trăiesc în `lib/canal_gandire.py`, `lib/canal_invitatie.py` (șabloane versionate), CLI, MCP, API local, aplicația nativă și skill-uri. Documentul conceptual pereche: `docs/perspectiva-brainstorming-muse.md`; regulile aplicate: `REGULI.md` §9–§10.

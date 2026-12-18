@@ -6,6 +6,8 @@ Mesajele și evenimentele sunt append-only (nu se editează; se răspunde cu un 
 """
 import contextlib
 import datetime
+import fnmatch
+import shlex
 import tempfile
 import json
 import os
@@ -102,20 +104,36 @@ def connect(path=None):
     return c
 
 
+_tx_counter = [0]
+
+
 @contextlib.contextmanager
 def _tx(c):
-    """Rulează blocul într-o tranzacție BEGIN IMMEDIATE dacă nu e deja una activă."""
-    own = not c.in_transaction
-    if own:
+    """Tranzacție BEGIN IMMEDIATE; imbricată, SAVEPOINT: o excepție prinsă de
+    apelator nu lasă scrierile parțiale ale blocului interior în tranzacția
+    externă (înainte era no-op la imbricare)."""
+    if not c.in_transaction:
         c.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-        if own and c.in_transaction:
-            c.execute("COMMIT")
-    except BaseException:
-        if own and c.in_transaction:
-            c.execute("ROLLBACK")
-        raise
+        try:
+            yield
+            if c.in_transaction:
+                c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+    else:
+        _tx_counter[0] += 1
+        sp = f"canal_sp_{_tx_counter[0]}"
+        c.execute(f"SAVEPOINT {sp}")
+        try:
+            yield
+            c.execute(f"RELEASE {sp}")
+        except BaseException:
+            if c.in_transaction:
+                c.execute(f"ROLLBACK TO {sp}")
+                c.execute(f"RELEASE {sp}")
+            raise
 
 
 # ───────────────────────── contor de versiune (D9) ─────────────────────────
@@ -217,6 +235,18 @@ def get_session(c, sid):
     if r is None:
         raise CanalError(f"sesiunea «{sid}» nu există (vezi: canal sesiune lista)")
     return r
+
+
+def session_root(c, sid):
+    """Rădăcina de lucru a sesiunii: project_dir-ul ei, altfel rădăcina portalului.
+    Căile relative (rezervări, comenzi shell) se rezolvă față de ea, nu față de
+    ROOT: într-o sesiune pe proiect extern, «link/x.py» e în proiectul sesiunii."""
+    try:
+        s = get_session(c, sid)
+    except CanalError:
+        return os.path.realpath(ROOT)
+    pdir = s["project_dir"] if "project_dir" in s.keys() else ""
+    return os.path.realpath(pdir) if pdir else os.path.realpath(ROOT)
 
 
 def list_sessions(c):
@@ -901,16 +931,345 @@ def _cale_acopera(a, b):
     return a == b or b.startswith(a.rstrip(os.sep) + os.sep)
 
 
+
+# ── candidați de cale dintr-o comandă shell (garda PreToolUse / ACP execute) ──
+# Coordonare între cooperanți, nu sandbox: prindem formele obișnuite prin care
+# o comandă atinge un fișier fără să-l numească literal — `cd lib && … x.py`,
+# globuri (`lib/*.py`), variabile (`F=lib/x.py; … $F`, `$D/x.py`, indirect
+# `${!G}`), acolade (`lib/{x,y}.py`), ANSI-C (`$'lib/x.py'`), opțiuni cu
+# valoare lipită (`--file=lib/x.py`, `-olib/x.py`), redirecționări (`>lib/x.py`),
+# shell imbricat (`bash -c '…'`, `env F=… sh -c 'rm $F'`, recursiv), cod de
+# interpretor cu cale literală (`python3 -c "open('lib/x.py')"`), subshell
+# cu cd izolat (`(cd lib; rm x.py); rm y.py` — cd-ul nu curge afară).
+# Rămân în afara gărzii, onest: obfuscare deliberată (eval, base64, cale
+# construită prin concatenare/chr()/substring `${F:0:8}`/înlocuire
+# `${F/x/y}`, script generat sau citit de la stdin/heredoc), `cd` într-un
+# segment de pipeline (scurgerea lui nu e modelată) și căi venite din
+# fișiere. Rezervarea e protocol între agenți cooperanți (REGULI §4).
+_SHELL_OPERATORI = {";", "&&", "||", "|", "&", "(", ")", "\n", "{", "}"}
+_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::[-=+?][^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_VAR_INDIRECT_RE = re.compile(r"\$\{!([A-Za-z_][A-Za-z0-9_]*)\}")
+_ATRIBUIRE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+_ANSI_C_RE = re.compile(r"\$'((?:\\.|[^'\\])*)'")
+_SHELLURI = {"bash", "sh", "zsh", "dash", "ksh", "ash"}
+_INTERPRETOARE_COD = {"python", "python3", "node", "perl", "ruby", "php"}
+
+
+def _expandeaza_var(token, variabile):
+    def indirect(m):
+        # ${!G}: G ține NUMELE variabilei țintă (G=F, F=cale → cale)
+        tinta = variabile.get(m.group(1), "")
+        return variabile.get(tinta, m.group(0)) if tinta else m.group(0)
+
+    def inloc(m):
+        nume = m.group(1) or m.group(2)
+        if nume == "PWD":
+            return variabile.get("PWD", "")
+        return variabile.get(nume, m.group(0))
+    vechi = None
+    for _ in range(5):
+        if token == vechi:
+            break
+        vechi = token
+        token = _VAR_RE.sub(inloc, _VAR_INDIRECT_RE.sub(indirect, token))
+    return token
+
+
+def _decodeaza_ansi_c(text):
+    """Conținutul unui $'…' (ANSI-C quoting) → textul real, fără execuție."""
+    simple = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b",
+              "e": "\x1b", "f": "\f", "v": "\v", "\\": "\\", "'": "'",
+              '"': '"', "?": "?"}
+    out, i = [], 0
+    while i < len(text):
+        ch = text[i]
+        if ch != "\\" or i + 1 >= len(text):
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt in simple:
+            out.append(simple[nxt])
+            i += 2
+        elif nxt == "x":
+            m = re.match(r"[0-9A-Fa-f]{1,2}", text[i + 2:])
+            if m:
+                out.append(chr(int(m.group(0), 16)))
+                i += 2 + len(m.group(0))
+            else:
+                out.append("x")
+                i += 2
+        elif nxt in "01234567":
+            m = re.match(r"[0-7]{1,3}", text[i + 1:])
+            out.append(chr(int(m.group(0), 8) & 0xFF))
+            i += 1 + len(m.group(0))
+        elif nxt in ("u", "U"):
+            lung = 4 if nxt == "u" else 8
+            m = re.match(r"[0-9A-Fa-f]{1,%d}" % lung, text[i + 2:])
+            if m:
+                try:
+                    out.append(chr(int(m.group(0), 16)))
+                except ValueError:
+                    out.append(m.group(0))
+                i += 2 + len(m.group(0))
+            else:
+                out.append(nxt)
+                i += 2
+        else:
+            out.append(nxt)
+            i += 2
+    return "".join(out)
+
+
+def _expandeaza_acolade(token, limita=64):
+    """Expansiunea de acolade a shell-ului: lib/{x,y}.py → lib/x.py, lib/y.py
+    (inclusiv imbricat). Fără virgulă în acolade, shell-ul lasă literalul —
+    la fel și noi. Plafon de variante, ca o comandă ostilă să nu explodeze."""
+    start = token.find("{")
+    if start < 0:
+        return [token]
+    adancime, virgule, sfarsit = 0, [], -1
+    for i in range(start, len(token)):
+        if token[i] == "{":
+            adancime += 1
+        elif token[i] == "}":
+            adancime -= 1
+            if adancime == 0:
+                sfarsit = i
+                break
+        elif token[i] == "," and adancime == 1:
+            virgule.append(i)
+    if sfarsit < 0 or not virgule:
+        return [token]
+    prefix, sufix = token[:start], token[sfarsit + 1:]
+    alternative, anterior = [], start + 1
+    for v in virgule + [sfarsit]:
+        alternative.append(token[anterior:v])
+        anterior = v + 1
+    out = []
+    for alt in alternative:
+        for extins in _expandeaza_acolade(prefix + alt + sufix, limita):
+            out.append(extins)
+            if len(out) >= limita:
+                return out
+    return out
+
+
+def _sparge_operatori(tokens):
+    """shlex lipește punctuația consecutivă («);» e un token): o spargem în
+    operatori individuali, păstrând && / || ca unități. Redirecționările
+    (<, >) rămân în segment — ținta lor e tokenul următor."""
+    out = []
+    for tok in tokens:
+        if len(tok) > 1 and re.fullmatch(r"[;|&()<>]+", tok):
+            i = 0
+            while i < len(tok):
+                if tok[i:i + 2] in ("&&", "||"):
+                    out.append(tok[i:i + 2])
+                    i += 2
+                elif tok[i] in ";|&()":
+                    out.append(tok[i])
+                    i += 1
+                else:
+                    j = i
+                    while j < len(tok) and tok[j] in "<>":
+                        j += 1
+                    out.append(tok[i:j])
+                    i = j
+        else:
+            out.append(tok)
+    return out
+
+
+def shell_candidati(comanda, cwd, _variabile=None, _adancime=0):
+    """Căile (absolute, lexical normalizate; globurile păstrate ca tipar) pe care
+    comanda shell le poate atinge, rezolvate față de cwd-ul efectiv al fiecărui
+    segment (`cd` urmărit prin lanț, izolat în subshell-uri). cwd necunoscut
+    (cd $VAR, cd -) → segmentul se rezolvă față de cwd-ul inițial: direcția
+    sigură pentru gardă."""
+    cwd0 = os.path.abspath(os.path.expanduser(cwd or ROOT))
+    # $'…' (ANSI-C) și $"…" (locale) → forma citată simplă, înainte de shlex:
+    # altfel $'lib/x.py' ajunge tokenul «$lib/x.py» și calea se pierde
+    text = _ANSI_C_RE.sub(lambda m: shlex.quote(_decodeaza_ansi_c(m.group(1))),
+                          comanda or "")
+    text = text.replace('$"', '"')
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=";|&()<>\n")
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = _sparge_operatori(list(lex))
+    except ValueError:
+        tokens = _sparge_operatori(text.split())
+    variabile = dict(_variabile) if _variabile else {}
+    variabile.setdefault("HOME", os.path.expanduser("~"))
+    variabile["PWD"] = cwd0
+    stare = {"curent": cwd0, "variabile": variabile}
+    out = []
+
+    def adauga(brut):
+        # acoladele ÎNAINTE de variabile, ca în shell: $F cu F=lib/{x,y}.py
+        # rămâne literal (acoladele nu se re-expandează după $), dar
+        # $D/{x,y}.py și lib/{x,y}.py se expandează
+        for extins in _expandeaza_acolade(brut.strip("\"'`")):
+            if not extins or extins in (".", "..") or extins.startswith("-"):
+                continue
+            exp = _expandeaza_var(extins, stare["variabile"])
+            if "$" in exp:
+                # variabilă necunoscută: sufixul după ea poate fi calea
+                # ($D/x.py cu D necunoscut → candidatul «x.py» relativ)
+                exp = exp.split("$", 1)[0] or exp.rsplit("/", 1)[-1]
+                if not exp:
+                    continue
+            exp = os.path.expanduser(exp)
+            if "://" in exp:
+                continue
+            ap = exp if os.path.isabs(exp) else os.path.join(stare["curent"], exp)
+            ap = os.path.normpath(ap)
+            if ap not in out:
+                out.append(ap)
+
+    def proceseaza(seg):
+        variabile = stare["variabile"]
+        i = 0
+        # prefix de segment: atribuiri F=cale, export F=cale, env [flaguri]
+        # F=cale … — variabilele se înregistrează (env le pasează comenzii,
+        # inclusiv unui sh -c imbricat: `env F=lib/x.py sh -c 'rm $F'`)
+        while i < len(seg):
+            tok = seg[i]
+            if tok in ("export", "local", "declare", "typeset", "readonly") \
+                    and i + 1 < len(seg) and _ATRIBUIRE_RE.match(seg[i + 1]):
+                i += 1
+                continue
+            if os.path.basename(tok) == "env":
+                i += 1
+                while i < len(seg):
+                    t = seg[i]
+                    m = _ATRIBUIRE_RE.match(t)
+                    if m:
+                        variabile[m.group(1)] = _expandeaza_var(m.group(2), variabile)
+                        i += 1
+                    elif t in ("-i", "--ignore-environment", "-"):
+                        i += 1
+                    elif t in ("-u", "--unset") and i + 1 < len(seg):
+                        variabile.pop(seg[i + 1], None)
+                        i += 2
+                    elif t.startswith(("--unset=", "-u")) and len(t) > 2:
+                        i += 1
+                    elif t == "--":
+                        i += 1
+                        break
+                    else:
+                        break
+                continue
+            m = _ATRIBUIRE_RE.match(tok)
+            if m:
+                variabile[m.group(1)] = _expandeaza_var(m.group(2), variabile)
+                i += 1
+                continue
+            break
+        rest = seg[i:]
+        if rest and os.path.basename(rest[0]) in ("cd", "pushd"):
+            tinta = next((t for t in rest[1:] if not t.startswith("-")), "")
+            tinta = _expandeaza_var(tinta, variabile)
+            if tinta and "$" not in tinta and tinta != "-":
+                tinta = os.path.expanduser(tinta)
+                stare["curent"] = os.path.normpath(
+                    tinta if os.path.isabs(tinta)
+                    else os.path.join(stare["curent"], tinta))
+                variabile["PWD"] = stare["curent"]
+            rest = rest[1:]  # argumentele cd-ului nu sunt căi atinse
+        # indici de tokeni tratați special (comanda imbricată / codul), ca să
+        # nu devină candidați-cale ei înșiși
+        speciali = set()
+        if rest and _adancime < 4:
+            comanda0 = os.path.basename(rest[0])
+            if comanda0 in _SHELLURI:
+                # bash -c '…' / sh -lc '…': recursie cu cwd-ul și variabilele
+                # curente (atribuirile de prefix + env ajung înăuntru)
+                for j in range(1, len(rest) - 1):
+                    if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", rest[j]):
+                        for ap in shell_candidati(rest[j + 1], stare["curent"],
+                                                  _variabile=dict(variabile),
+                                                  _adancime=_adancime + 1):
+                            if ap not in out:
+                                out.append(ap)
+                        speciali.update((j, j + 1))
+                        break
+            elif comanda0 in _INTERPRETOARE_COD or re.fullmatch(
+                    r"python3?\.\d+", comanda0):
+                # python3 -c "open('lib/x.py','w')" / node -e "…" / perl -e:
+                # căile literale din cod sunt candidați (construite dinamic
+                # rămân în afara gărzii, vezi comentariul de secțiune)
+                flaguri_cod = {"-c", "-e", "-r", "--eval"}
+                for j in range(1, len(rest) - 1):
+                    if rest[j] in flaguri_cod:
+                        cod = rest[j + 1]
+                        for lit in re.findall(r"'([^']*)'|\"([^\"]*)\"", cod):
+                            literal = lit[0] or lit[1]
+                            if literal:
+                                adauga(literal)
+                        speciali.update((j, j + 1))
+                        break
+        for idx, tok in enumerate(rest):
+            if idx in speciali:
+                continue
+            cand = [tok]
+            if "=" in tok and tok.startswith("-"):
+                cand.append(tok.split("=", 1)[1])  # --file=cale
+            elif re.match(r"^-[A-Za-z][^\s=].*", tok) and ("/" in tok or "." in tok):
+                cand.append(tok[2:])  # -ocale / -fcale
+            for brut in cand:
+                adauga(brut)
+
+    # segmente procesate în ordine, cu stivă de subshell: «(» împinge
+    # (cwd, variabile), «)» restaurează — cd-ul din subshell nu curge afară
+    # ((cd lib; rm x.py); rm y.py rezolvă y.py față de cwd-ul inițial).
+    # «{ …; }» e grup în același shell: cd-ul persistă, fără stivă.
+    stiva, seg = [], []
+    for tok in tokens:
+        if tok in _SHELL_OPERATORI:
+            if seg:
+                proceseaza(seg)
+                seg = []
+            if tok == "(":
+                stiva.append((stare["curent"], dict(stare["variabile"])))
+            elif tok == ")" and stiva:
+                stare["curent"], stare["variabile"] = stiva.pop()
+                stare["variabile"]["PWD"] = stare["curent"]
+        else:
+            seg.append(tok)
+    if seg:
+        proceseaza(seg)
+    return out
+
+
+def cale_atinsa_de(candidat, rezervata_abs):
+    """Candidatul shell (cale sau tipar glob, absolut) atinge rezervarea absolută?
+    Globul se potrivește pe calea întreagă și pe prefixul static (lib/* acoperă
+    lib/sub/x.py în shell prin extindere la director, deci și invers)."""
+    if any(ch in candidat for ch in "*?["):
+        if fnmatch.fnmatch(rezervata_abs, candidat):
+            return True
+        static = re.split(r"[*?\[]", candidat, 1)[0].rstrip("/")
+        return bool(static) and (rezervata_abs == static
+                                 or rezervata_abs.startswith(static + os.sep)
+                                 or static.startswith(rezervata_abs + os.sep))
+    return (candidat == rezervata_abs
+            or rezervata_abs.startswith(candidat.rstrip(os.sep) + os.sep)
+            or candidat.startswith(rezervata_abs.rstrip(os.sep) + os.sep))
+
+
 def reserve(c, sid, handle, paths, scope=""):
     handle = _actor(c, sid, handle)
-    paths = [canon_path(p) for p in paths if (p or "").strip()]
+    sroot = session_root(c, sid)
+    paths = [canon_path(p, sroot) for p in paths if (p or "").strip()]
     paths = list(dict.fromkeys(paths))
     if not paths:
         raise CanalError("nicio cale de rezervat")
     s = get_session(c, sid)
     if "phase" in s.keys() and s["phase"] in ("planificare", "analiza"):
         import canal_plan as plan_mod
-        proj_real = os.path.realpath(s["project_dir"]) if ("project_dir" in s.keys() and s["project_dir"]) else os.path.realpath(ROOT)
+        proj_real = sroot
 
         def _rel_phase(cp):
             return os.path.relpath(os.path.realpath(cp), proj_real) if os.path.isabs(cp) else cp
@@ -924,7 +1283,7 @@ def reserve(c, sid, handle, paths, scope=""):
             )
     c.execute("BEGIN IMMEDIATE")
     try:
-        existente = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
+        existente = [(canon_path(r["path"], sroot), r["path"], r["handle"]) for r in
                      c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
         conflicts = []
         for p in paths:
@@ -962,10 +1321,11 @@ def release(c, sid, handle, paths=None):
             _actor(c, sid, handle)  # participant activ, altfel eroare
         else:
             get_session(c, sid)
-        rows = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
+        sroot = session_root(c, sid)
+        rows = [(canon_path(r["path"], sroot), r["path"], r["handle"]) for r in
                 c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
         if paths:
-            tinta = {canon_path(p) for p in paths if (p or "").strip()}
+            tinta = {canon_path(p, sroot) for p in paths if (p or "").strip()}
             de_sters = [raw for canon, raw, h in rows
                         if canon in tinta and (force or h == handle)]
         elif force:
@@ -1094,6 +1454,89 @@ def export_markdown(c, sid):
     return "\n".join(out) + "\n"
 
 
+
+def scrie_atomic(tinta, raw, backup=False, pastreaza_mod=False):
+    """Singura scriere atomică a portalului: tmp unic în același director +
+    fsync + os.replace (cititorii văd vechiul sau noul, niciodată jumătate).
+    Prin symlink scrie în ținta lui, nu peste legătură. [backup] păstrează
+    `.bak`; [pastreaza_mod] păstrează permisiunile fișierului înlocuit
+    (mkstemp creează 0600)."""
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8")
+    tinta = os.path.realpath(tinta) if os.path.islink(tinta) else tinta
+    parent = os.path.dirname(tinta) or "."
+    os.makedirs(parent, exist_ok=True)
+    mod_vechi = None
+    if os.path.isfile(tinta):
+        if backup:
+            shutil.copy2(tinta, tinta + ".bak")
+        if pastreaza_mod:
+            mod_vechi = os.stat(tinta).st_mode
+    fd, tmp = tempfile.mkstemp(prefix=".tmp.", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, tinta)
+        if mod_vechi is not None:
+            os.chmod(tinta, mod_vechi)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return tinta
+
+
+# Conținut evident secret (chei private / tokeni cu format fix): garda pe nume
+# nu prinde un fișier sensibil redenumit inocent în workspace. Scanarea e
+# îngustă intenționat — doar formate care nu apar legitim într-un plan/doc
+# (un exemplu redactat sau o mențiune «private key» nu declanșează).
+# Valorile-placeholder (<token>, ****, your-…, exemplu, changeme, parola-ta)
+# și mențiunile fără valoare («DB_PASSWORD= se ia din mediu»,
+# «Authorization: Bearer <token>») NU declanșează: altfel orice plan care
+# descrie autentificarea ar fi blocat. Rămâne scanare pe tipare, nu pe
+# entropie: un secret fără format cunoscut tot trece (datorie asumată).
+_NU_PLACEHOLDER = (r"(?!(?:<|\*+|x{3,}\b|your[-_ ]|exemplu\b|example\b|"
+                   r"changeme\b|change[-_ ]me\b|parola(?:-ta)?\b|password\b|"
+                   r"secret\b|redacted\b|placeholder\b|todo\b|none\b|null\b|"
+                   r"true\b|false\b|\.\.\.))")
+_CONTINUT_SECRET_RE = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bgh[pousr]_[A-Za-z0-9]{36,}\b"
+    r"|\bgithub_pat_(?![xX]{10,})[A-Za-z0-9_]{20,}\b"
+    r"|\bglpat-(?![xX]{10,})[A-Za-z0-9_-]{20,}\b"
+    r"|\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}\b"
+    r"|\bxox[baprs]-[A-Za-z0-9-]{10,}\b"
+    # JWT (header.payload.semnătură, base64url; «eyJ…» de exemplu nu trece)
+    r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+    # Authorization: Bearer <token lung real>
+    r"|(?i:authorization\s*:\s*bearer\s+)" + _NU_PLACEHOLDER
+    + r"[A-Za-z0-9._~+/=-]{20,}"
+    # AWS_SECRET_ACCESS_KEY=valoare (atașat sau citat; mențiunea numelui nu)
+    r"|(?i:\baws_secret_access_key\s*(?:=\s*['\"]?|:\s*['\"]))"
+    + _NU_PLACEHOLDER + r"[A-Za-z0-9/+=]{16,}"
+    # api_key=valoare lungă / "api_key": "valoare"
+    r"|(?i:\bapi[_-]?key\s*(?:=\s*['\"]?|:\s*['\"]))"
+    + _NU_PLACEHOLDER + r"[A-Za-z0-9._~+/=-]{12,}"
+    # DB_PASSWORD=valoare / password=valoare atașate (forma din .env) sau
+    # citate după două puncte (JSON/YAML); «password= se setează…» nu prinde
+    r"|(?i:\b(?:db_)?password\s*(?:=(?:['\"])?|:\s*['\"]))"
+    + _NU_PLACEHOLDER + r"[^\s'\"]{6,}"
+    # password: valoare YAML necitat, doar dacă arată a parolă (cifră/simbol)
+    r"|(?i:\b(?:db_)?password\s*:\s*)" + _NU_PLACEHOLDER
+    + r"(?=[^\s'\"]*[\d!@#$%^&*._-])[^\s'\"]{6,}")
+
+
+def continut_secret_evident(text):
+    """Numele tiparului de secret evident din [text], sau '' dacă nu e niciunul."""
+    m = _CONTINUT_SECRET_RE.search(text or "")
+    if not m:
+        return ""
+    v = m.group(0)
+    return "cheie privată" if "PRIVATE KEY" in v else "token cu format de secret"
+
 # ── documente atașate sesiunii (analize, planuri, specificații) ─────────────
 DOC_EXT = (".md", ".txt", ".json", ".csv", ".log", ".diff", ".patch", ".html", ".py")
 DOC_MAX = 2 * 1024 * 1024
@@ -1131,19 +1574,7 @@ def save_doc(c, sid, name, content):
     raw = (content or "").encode("utf-8")
     if len(raw) > DOC_MAX:
         raise CanalError("document prea mare (max 2 MB)")
-    d = docs_dir(sid)
-    # tmp cu nume unic: salvările concurente ale aceluiași document nu se mai calcă pe același .tmp.<name>
-    fd, tmp = tempfile.mkstemp(prefix=f".tmp.{name}.", dir=d)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, os.path.join(d, name))
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    scrie_atomic(os.path.join(docs_dir(sid), name), raw)
     bump(c)
     return name
 
@@ -1170,16 +1601,9 @@ def add_doc(sid, src, name=None):
         raise CanalError(f"extensie neacceptată (doar {', '.join(DOC_EXT)})")
     if os.path.getsize(src) > DOC_MAX:
         raise CanalError("fișier prea mare (max 2 MB)")
-    d = docs_dir(sid)
-    fd, tmp = tempfile.mkstemp(prefix=f".tmp.{name}.", dir=d)
-    try:
-        with os.fdopen(fd, "wb") as dst, open(src, "rb") as fsrc:
-            shutil.copyfileobj(fsrc, dst)
-            dst.flush()
-            os.fsync(dst.fileno())
-        os.replace(tmp, os.path.join(d, name))
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    with open(src, "rb") as fsrc:
+        raw = fsrc.read(DOC_MAX + 1)  # plafonul s-a verificat pe mărime, înainte
+    if len(raw) > DOC_MAX:
+        raise CanalError("fișier prea mare (max 2 MB)")
+    scrie_atomic(os.path.join(docs_dir(sid), name), raw)
     return name

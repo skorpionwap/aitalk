@@ -6,7 +6,9 @@ Trei surse, adunate de `stare(c)`:
 - **compilatoare și teste pornite în afara porții** (direct dintr-un agent, din terminal sau din IDE), recunoscute
   după linia de comandă și păstrate doar dacă lucrează într-un proiect al portalului (rădăcina lui sau `project_dir`-ul
   unei sesiuni). Un lanț (gcc sub make) se raportează o singură dată, la procesul care l-a pornit. Procesele din care
-  face parte cel care întreabă nu se numără: nu te blochezi pe tine.
+  face parte cel care întreabă nu se numără: nu te blochezi pe tine. La fel lanțul de origine (`CANAL_ORIGIN_PID`,
+  propagat la spawn-ul proceselor detașate — supervizor ACP, server `--fundal`): după reparentare, suita/agentul
+  care le-a pornit nu mai e strămoș în /proc, dar tot «al meu» e, nu un proces greu extern care blochează poarta.
 - **«Îngheață build-urile»**, din interfață.
 
 Poarta serială întreabă aici înainte să pornească (`blocatori`): dacă rulează altceva greu, refuză și spune ce rulează
@@ -141,6 +143,78 @@ def pid_viu(pid, nu_dupa=None):
     return True
 
 
+
+# ───────────────────────── lanțul de origine (procese detașate) ─────────────────────────
+def _origin_valid(brut):
+    """Originea existentă [brut] («pid@start» sau «pid») e încă același proces
+    viu? Mort, refolosit (start diferit) sau malformat = invalid."""
+    pid_s, _, start_s = (brut or "").strip().partition("@")
+    try:
+        pid = int(pid_s)
+    except ValueError:
+        return False
+    if pid <= 1:
+        return False
+    p = _procesul(pid)
+    if not p:
+        return False
+    if start_s:
+        try:
+            if abs(p[2] - int(start_s)) > 2:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def marcheaza_origin(env, pid=None):
+    """Pune în [env] CANAL_ORIGIN_PID pentru un copil detașat: originea
+    existentă VALIDĂ (proces viu, același start) se propagă neschimbată
+    (lanțul rămâne al primului pornitor); una moartă/falsă (999999@1,
+    pid refolosit, gunoi) NU se propagă — altfel copilul detașat ar moșteni
+    o origine fantomă și lanțul propriu nu l-ar mai recunoaște. În locul ei
+    punem [pid] (implicit procesul curent), cu momentul lui de pornire, ca
+    un pid refolosit ulterior de alt proces să nu fie exclus din greșeală.
+    Întoarce env-ul."""
+    if not _origin_valid(env.get("CANAL_ORIGIN_PID")):
+        pid = int(pid or os.getpid())
+        p = _procesul(pid)
+        env["CANAL_ORIGIN_PID"] = f"{pid}@{int(p[2])}" if p else str(pid)
+    return env
+
+
+def _origin_pid():
+    """Pid-ul de origine din mediu, dacă procesul e încă același (start-time
+    verificat când e dat); 0 altfel."""
+    brut = (os.environ.get("CANAL_ORIGIN_PID") or "").strip()
+    if not brut:
+        return 0
+    pid_s, _, start_s = brut.partition("@")
+    try:
+        pid = int(pid_s)
+    except ValueError:
+        return 0
+    p = _procesul(pid)
+    if not p:
+        return 0
+    if start_s:
+        try:
+            if abs(p[2] - int(start_s)) > 2:
+                return 0  # pid refolosit: nu e originea noastră
+        except ValueError:
+            return 0
+    return pid
+
+
+def lant_propriu():
+    """Lanțul meu de părinți + lanțul originii detașate: ce nu mă blochează."""
+    out = _lant(os.getpid(), _ppid)
+    origin = _origin_pid()
+    if origin and origin not in out:
+        out += [q for q in _lant(origin, _ppid) if q not in out]
+    return out
+
+
 def radacini(c):
     """Proiectele portalului: rădăcina lui și folderul de proiect al fiecărei sesiuni deschise (acolo lucrează agenții)."""
     out = [os.path.realpath(core.ROOT)]
@@ -218,7 +292,7 @@ def stare(c):
     for pk in inchise:
         core.run_end(c, pk, core.EXIT_INTRERUPT, None)
     return {"inghetat": core.get_freeze(c), "rulari": rulari,
-            "procese": procese(radacini(c), {r["pid"] for r in rulari if r.get("pid")}, _lant(os.getpid(), _ppid))}
+            "procese": procese(radacini(c), {r["pid"] for r in rulari if r.get("pid")}, lant_propriu())}
 
 
 def blocatori(c, de=None):

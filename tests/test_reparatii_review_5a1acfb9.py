@@ -66,6 +66,7 @@ for line in sys.stdin:
 class Baza(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="canal-rep-ws-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
         self.fake = os.path.join(self.dir, "fake_acp.py")
         with open(self.fake, "w", encoding="utf-8") as f:
             f.write(FAKE)
@@ -176,6 +177,7 @@ class McpEscaladare(Baza):
 class FsGardat(Baza):
     def test_symlink_spre_exterior_respins_citire_scriere_terminal(self):
         afara = tempfile.mkdtemp(prefix="canal-afara-")
+        self.addCleanup(shutil.rmtree, afara, True)
         secret = os.path.join(afara, "secret.txt")
         with open(secret, "w", encoding="utf-8") as f:
             f.write("afara")
@@ -442,9 +444,11 @@ class TauriImpachetat(unittest.TestCase):
             main_rs = f.read()
         self.assertIn("canal_server", text + main_rs)
         self.assertIn("resource_dir", main_rs)
-        self.assertIn("sessionStorage", main_rs)
+        # CANAL_MOCK ajunge prin comanda IPC startup_flags, fără win.eval
+        # care scria sessionStorage din Rust (închidere review extern).
+        self.assertIn("startup_flags", main_rs)
+        self.assertNotIn(".eval(", main_rs)
         self.assertNotIn("localStorage.setItem('canal-mock'", main_rs)
-        self.assertIn("removeItem('canal-mock')", main_rs)
 
 
 class BonusMedii(Baza):

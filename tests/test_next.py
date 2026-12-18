@@ -22,6 +22,7 @@ import canal_next as nxt  # noqa: E402
 class NextLevelTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
         self._old_data = core.DATA
         core.DATA = self._tmp.name
         self.c = core.connect()

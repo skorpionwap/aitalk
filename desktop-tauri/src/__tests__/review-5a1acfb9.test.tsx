@@ -110,7 +110,7 @@ describe("#7 elicitation: form + url, tipuri reale", () => {
     }));
     const api = new HttpApi();
     await api.setAgentConfig("s", "claude-acp", "fast", true);
-    await api.answerElicitation("s", "9", { scurtaturi: true, densitate: 4 }, "accept");
+    await api.answerElicitation("s", 9, { scurtaturi: true, densitate: 4 }, "accept");
     expect(bodies[0]).toMatchObject({ config_id: "fast", valoare: true });
     expect(bodies[1]).toMatchObject({ actiune: "accept", continut: { scurtaturi: true, densitate: 4 } });
     vi.unstubAllGlobals();
@@ -130,7 +130,7 @@ describe("#7 elicitation: form + url, tipuri reale", () => {
     render(<PermissionCards ctx={ctx} />);
     expect(screen.getByText(/example\.invalid\/autentificare-acp/)).toBeTruthy();
     fireEvent.click(screen.getByText("✓ Deschide URL-ul"));
-    await waitFor(() => expect(spy).toHaveBeenCalledWith(snap.session.id, "elic-2", {}, "accept"));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(snap.session.id, 2, {}, "accept"));
   });
 });
 
