@@ -227,6 +227,11 @@ function mapPlanComment(cm: Json): PlanComment {
   };
 }
 
+/** Nucleul răspunde, dar baza de date nu are nicio sesiune (prima pornire): nu e eroare de conexiune. */
+export class NoSessionsError extends Error {
+  constructor() { super("Nu există nicio sesiune."); this.name = "NoSessionsError"; }
+}
+
 export class HttpApi implements CanalApi {
   private caps: Json | null = null;
   /** Amprenta ultimului instantaneu încărcat (sesiune + version + counts +
@@ -251,8 +256,7 @@ export class HttpApi implements CanalApi {
       : str(sessionsRaw.find((s) => !s.closed_at)?.id ?? sessionsRaw[0]?.id);
     if (!sid) {
       // fără sesiuni, un sid gol ar cere /sesiuni//stare, pe care nucleul îl citește ca sesiunea «stare»
-      throw new Error("Nu există nicio sesiune în baza de date a nucleului — creează una: canal sesiune nou \"nume\" --scop \"…\" "
-        + "(sau copiază baza existentă în folderul de date al aplicației).");
+      throw new NoSessionsError();
     }
     const S = `/api/v1/sesiuni/${enc(sid)}`;
     const slowFresh = !opts?.light || !this.slowCache || this.slowCache.sid !== sid

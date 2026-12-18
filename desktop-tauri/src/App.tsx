@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
+import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { pendingAttention } from "./components/ui";
 import {
@@ -86,6 +87,7 @@ export default function App() {
   const [live, setLive] = React.useState(false);
   const [error, setError] = React.useState("");
   const [stopped, setStopped] = React.useState(false);
+  const [noSessions, setNoSessions] = React.useState(false);
   const [theme, setTheme] = React.useState(
     () => params.get("theme") || localStorage.getItem("canal.theme") || "light");
   const [layout, setLayout] = React.useState<Layout>(loadLayout);
@@ -171,6 +173,7 @@ export default function App() {
         if (!genRef.current.isCurrent(gen)) return; // snapshot vechi: nu suprascrie unul nou
         loadedRef.current = { api: apiNow, sid: s.session.id };
         setSnap(s);
+        setNoSessions(false);
         setError("");
         if (s.session.id !== sidRef.current) setSid(s.session.id);
         setMentionNames(s.participants.map((p) => p.handle));
@@ -202,6 +205,12 @@ export default function App() {
         prevDocsRef.current = new Map(s.docs.map((d) => [d.name, d.mtimeNs ?? d.mtime]));
       } catch (e) {
         if (!genRef.current.isCurrent(gen)) return;
+        if (e instanceof NoSessionsError) {
+          // nucleul real e viu, doar baza e goală → ecran de prima pornire, nu mock
+          setNoSessions(true);
+          setError("");
+          return;
+        }
         if (!forcedMockRef.current && apiNow === api) {
           // nucleul real nu răspunde → mock cu banner vizibil, niciodată date mock ca reale
           setActiveApi(new MockApi());
@@ -470,6 +479,18 @@ export default function App() {
       <div className="app" style={{ display: "grid", placeItems: "center", color: "var(--dim)", textAlign: "center" }}>
         <div><h2>Portal oprit</h2>Repornește cu <code>./canal start</code>.</div>
       </div>
+    );
+  }
+  if (noSessions && !snap) {
+    return (
+      <FirstRun
+        onCreate={async (name, goal, proj) => {
+          const id = await activeApiRef.current.createSession(name, goal, proj);
+          setNoSessions(false);
+          setSid(id);
+          await refresh(id);
+        }}
+      />
     );
   }
   if (!snap || !ctx) {
@@ -779,6 +800,41 @@ function CmdK({ ctx, onClose }: { ctx: ViewProps; onClose: () => void }) {
         <div style={{ fontSize: 12.5, color: "var(--dim2)", marginTop: 8 }}>
           <span className="kbd">↑↓</span> navighează · <span className="kbd">Enter</span> deschide · <span className="kbd">Esc</span> închide
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Prima pornire: nucleul e viu, dar baza de date nu are nicio sesiune. */
+function FirstRun({ onCreate }: { onCreate: (name: string, goal: string, proj: string) => Promise<void> }) {
+  const [name, setName] = React.useState("");
+  const [goal, setGoal] = React.useState("");
+  const [proj, setProj] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const go = async () => {
+    if (!name.trim()) { setErr("Dă un nume sesiunii."); return; }
+    setBusy(true); setErr("");
+    try { await onCreate(name.trim(), goal.trim(), proj.trim()); }
+    catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+  return (
+    <div className="app" style={{ display: "grid", placeItems: "center" }}>
+      <div style={{ width: 460, maxWidth: "92vw" }}>
+        <div className="logo" style={{ margin: "0 auto 10px", textAlign: "center" }}>◈</div>
+        <h2 style={{ textAlign: "center" }}>Bun venit în Canal Agenți</h2>
+        <p style={{ color: "var(--dim)", textAlign: "center", fontSize: 14 }}>
+          Nu există încă nicio sesiune. Creează-o pe prima ca să poți invita agenți.
+        </p>
+        <div className="row"><input placeholder="Nume sesiune" style={{ flex: 1 }} value={name}
+          onChange={(e) => setName(e.target.value)} autoFocus
+          onKeyDown={(e) => { if (e.key === "Enter") void go(); }} /></div>
+        <div className="row"><input placeholder="Folder proiect (opțional)" style={{ flex: 1 }} value={proj}
+          onChange={(e) => setProj(e.target.value)} /></div>
+        <div className="row"><textarea rows={3} placeholder="Scop (opțional)" style={{ width: "100%" }} value={goal}
+          onChange={(e) => setGoal(e.target.value)} /></div>
+        {err && <div style={{ color: "var(--bad)", margin: "6px 0" }}>{err}</div>}
+        <div className="row"><button className="btn pri" disabled={busy} onClick={() => void go()}>Creează sesiunea</button></div>
       </div>
     </div>
   );
