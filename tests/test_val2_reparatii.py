@@ -140,7 +140,7 @@ class TestPermisiuni(Baza):
     def test_fetch_extern(self):
         self.contract("A", "scriere-rezervata")
         self.assertEqual(self.ev("fetch", {"url": "https://evil.example/x"})[0], "ask")
-        self.assertEqual(self.ev("fetch", {"url": "http://127.0.0.1:8766/x"})[0], "allow")
+        self.assertEqual(self.ev("fetch", {"url": "http://127.0.0.1:8766/x"})[0], "ask")  # val 2c: API-ul canalului
 
     def test_execute_mod_fara_cod(self):
         self.contract("A", "rulari")

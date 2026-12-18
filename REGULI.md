@@ -135,12 +135,17 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
   nu-l depășește pe al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
 - **Identitatea MCP:** `owner` nu vorbește prin MCP deloc (decizie, acorduri, Proceed, contracte,
   mod, scoaterea participanților = CLI/UI/API, unde owner-ul e omul local). Agentul pornit prin
-  ACP primește MCP-ul cu identitatea legată la pornire (`CANAL_MCP_HANDLE` în configul injectat
-  lui): nu poate declara alt handle. Ce rămâne declarativ, asumat: un client MCP local nelegat
+  ACP primește MCP-ul cu identitatea legată la pornire (`CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`
+  în configul injectat lui): nu poate declara alt handle și nu acționează în altă sesiune ca
+  același handle cu puterea de acolo. Ce rămâne declarativ, asumat: un client MCP local nelegat
   poate declara handle-ul existent al altui agent (non-owner) — model cooperativ local, fără
   parole; accesul la procesul MCP înseamnă deja acces local ca utilizatorul owner-ului.
-- **Intrarea singură prin API/MCP** a unui participant nou primește contract implicit minim
-  `comentariu` (vorbește și propune; rezervarea/editarea/rularea cer ridicarea de către owner).
+- **Intrarea singură prin API/MCP/`/api/join`** a unui participant nou primește contract implicit
+  minim `comentariu` (vorbește și propune; rezervarea/editarea/rularea cer ridicarea de către
+  owner). Ieșirea/scoaterea încheie rolurile active și șterge contractul: reintrarea primește
+  contractul implicit, nu recapătă rolul de putere sau încrederea de dinainte. Un non-owner nu
+  pornește/deleagă un agent sub handle-ul unui participant existent (doar repornirea propriului
+  agent ACP); regula de rutare a owner-ului cu rol de putere e autorizarea owner-ului.
   Participantul adăugat de owner sau intrat prin CLI rămâne fără contract = participant deplin,
   starea lui o decide owner-ul; contractul unui participant deja existent îl creează doar
   owner-ul (nimeni nu-și pune `pereche=self` peste agentul altuia).

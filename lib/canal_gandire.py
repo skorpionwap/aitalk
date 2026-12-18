@@ -395,20 +395,18 @@ def contract_implicit(c, sid, handle, sursa=""):
     """Contractul minim al unui participant NOU intrat singur prin API/MCP
     (B-C2): «comentariu» — poate vorbi și propune, nu rezervă/editează/rulează
     până când owner-ul îi ridică nivelul. Fără el, «fără contract = participant
-    deplin» făcea self-join-ul o intrare cu drepturi depline. Nu atinge un
-    contract existent și nu se aplică participantului deja existent (invitat
-    de owner / intrat prin CLI — starea lui o decide owner-ul). Întoarce
-    contractul creat sau None."""
+    deplin» făcea self-join-ul o intrare cu drepturi depline. Nu se aplică
+    participantului deja existent (invitat
+    de owner / intrat prin CLI — starea lui o decide owner-ul). Apelanții îl
+    cheamă doar pentru participantul NOU/reintrat pe cont propriu, deci un
+    contract vechi rămas în urmă (participant scos înainte de curățarea de la
+    leave, val 2c) se SUPRASCRIE cu «comentariu» și rolurile active rămase se
+    încheie: reintrarea nu recapătă putere/rulări. Întoarce contractul creat
+    sau None (doar pentru owner)."""
     ensure_schema(c)
-    if handle == "owner" or get_contract(c, sid, handle):
+    if handle == "owner":
         return None
-    c.execute("""INSERT INTO agent_contracts(session,handle,tip_invitatie,incredere,durata,
-                 vizibilitate,buget,trezire,pereche,integrat,limite,ts)
-                 VALUES(?,?,'invitat-zi','comentariu','sesiune','tot','','mentiune','',0,?,?)""",
-              (sid, handle,
-               f"contract implicit minim la intrarea prin {sursa or 'API/MCP'}; "
-               "owner-ul ridică nivelul dacă e nevoie", core.now()))
-    core.bump(c)
+    core.contract_implicit_minim(c, sid, handle, sursa=sursa)
     return get_contract(c, sid, handle)
 
 

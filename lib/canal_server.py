@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
 import canal_api as api  # noqa: E402
 import canal_core as core  # noqa: E402
+import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_next as next_mod  # noqa: E402
@@ -408,6 +409,14 @@ class Handler(BaseHTTPRequestHandler):
                     if existent and existent["status"] == "eliminat":
                         raise core.CanalError(f"handle-ul «{h_join}» a fost eliminat — reactivarea o face owner-ul")
                     r = {"handle": core.join(c, sid, h_join, role=d.get("role") or "")}
+                    if not existent:
+                        # self-join pe ruta legacy = același contract implicit
+                        # minim «comentariu» ca API v1/MCP (val 2c): fără el,
+                        # extensia intra cu drepturi depline din lipsa contractului
+                        implicit = gandire.contract_implicit(c, sid, h_join,
+                                                             sursa="/api/join")
+                        if implicit:
+                            r["contract_implicit"] = implicit
                 elif self.path == "/api/leave":
                     de_leave = _de_explicit(d)
                     if de_leave not in ("owner", d.get("handle")):

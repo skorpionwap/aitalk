@@ -22,9 +22,11 @@ participant eliminat nu mai acționează, iar citirile cer participant activ.
 (decizie, acorduri, Proceed, contracte, mod, scoaterea participanților, control
 ACP) rămân pe CLI/UI/API, unde owner-ul e omul local — un client MCP nelegat
 care declara handle="owner" le obținea pe toate. Agentul pornit prin ACP
-primește MCP-ul cu identitatea legată în mediu (`CANAL_MCP_HANDLE`, setat doar
-în configul injectat lui, nu în fișierul partajat): nu poate declara alt
-handle și nu se poate relega prin canal_intra. Ce rămâne declarativ, onest:
+primește MCP-ul cu identitatea legată în mediu (`CANAL_MCP_HANDLE` +
+`CANAL_MCP_SESIUNE`, setate doar în configul injectat lui, nu în fișierul
+partajat): nu poate declara alt handle, nu se poate relega prin canal_intra
+și nu poate acționa în altă sesiune ca același handle cu puterea de acolo.
+Ce rămâne declarativ, onest:
 un client MCP local NELEGAT poate declara handle-ul existent al altui agent
 (non-owner) — nu există parolă care să-l oprească; e modelul cooperativ local,
 iar accesul la procesul MCP înseamnă deja acces local ca utilizatorul owner-ului.
@@ -361,9 +363,30 @@ TOOLS = [
 
 # ───────────────────────── implementarea uneltelor ─────────────────────────
 
+def _sesiune_legata_mediu():
+    """Sesiunea legată la pornire (agent ACP): `CANAL_MCP_SESIUNE` din mediul
+    procesului MCP, setat de supervizor doar în configul injectat agentului,
+    odată cu CANAL_MCP_HANDLE. Legătura fixează perechea (sesiune, handle):
+    același handle poate fi moderator/cu «rulari» în ALTĂ sesiune, iar agentul
+    legat nu ajunge acolo declarând alt «sesiune» în argumente (val 2c).
+    $CANAL_SESIUNE rămâne doar implicitul configurabil al clientului nelegat."""
+    return (os.environ.get("CANAL_MCP_SESIUNE") or "").strip()
+
+
 def resolve_sid(c, args):
-    """sesiunea din argument, altfel $CANAL_SESIUNE, altfel regula nucleului (singura deschisă / cea mai recentă)."""
-    return core.resolve_session(c, args.get("sesiune") or os.environ.get("CANAL_SESIUNE"))
+    """sesiunea din argument, altfel $CANAL_SESIUNE, altfel regula nucleului
+    (singura deschisă / cea mai recentă) — dar procesul MCP legat la pornire
+    (agent ACP) rămâne în sesiunea lui: un «sesiune» diferit e respins."""
+    legata = _sesiune_legata_mediu()
+    ceruta = (args.get("sesiune") or "").strip()
+    if legata:
+        if ceruta and ceruta != legata:
+            raise core.CanalError(
+                f"identitatea acestui proces MCP e legată la sesiunea «{legata}» "
+                f"(agent ACP) — nu poți acționa în sesiunea «{ceruta}» cu "
+                "handle-ul/puterea de acolo")
+        return core.resolve_session(c, legata)
+    return core.resolve_session(c, ceruta or os.environ.get("CANAL_SESIUNE"))
 
 
 def _handle_legat_mediu():
@@ -623,7 +646,9 @@ def tool_verifica(c, a):
 
 
 def tool_doctor(c, a):
-    randuri, sid = doctor.raport(c, a.get("sesiune") or None, a.get("handle") or None, a.get("client") or "")
+    # nici diagnosticul nu iese din sesiunea legată la pornire (val 2c)
+    sid_cerut = resolve_sid(c, a) if (a.get("sesiune") or _sesiune_legata_mediu()) else None
+    randuri, sid = doctor.raport(c, sid_cerut, a.get("handle") or None, a.get("client") or "")
     return {"iesire": 1 if any(r["stare"] == doctor.EROARE for r in randuri) else 0, "text": doctor.text(randuri, sid)}
 
 
@@ -662,6 +687,7 @@ def tool_cine(c, a):
     return {"sesiune": sid,
             "client": {"sesiune_client": cid, "legat_la": ident.lookup(cid, sid),
                        "legat_mediu": _handle_legat_mediu(),
+                       "legat_sesiune_mediu": _sesiune_legata_mediu(),
                        "subagent_al": ident.parintele(cid) if ident.mostenita(cid, sid) else "",
                        "mediu": {k: bool(os.environ.get(k)) for k in ident.ENV_KEYS},
                        "canal_de": os.environ.get("CANAL_DE", "")}}
@@ -712,7 +738,8 @@ def tool_acord(c, a):
 
 def tool_memorie(c, a):
     act = a.get("actiune")
-    sid = resolve_sid(c, a) if (a.get("sesiune") or os.environ.get("CANAL_SESIUNE")) else None
+    sid = resolve_sid(c, a) if (a.get("sesiune") or os.environ.get("CANAL_SESIUNE")
+                                or _sesiune_legata_mediu()) else None
     if act == "lista":
         _handle(c, a, sid or resolve_sid(c, a))
         return {"memorie": next_mod.list_memory(c, kind=a.get("tip"), project_dir=a.get("proiect"), sid=sid, all_projects=bool(a.get("toate")))}

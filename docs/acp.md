@@ -250,13 +250,19 @@ cerere (felii cu `line`/`limit`), iar fișierele sensibile (`.env*`, chei privat
 `.codex/config.toml`, orice nume cu `token`/`secret`) se citesc/scriu doar în
 modul `deplin` acordat de owner — un agent `plan` sau cu încredere mică nu
 citește secrete din workspace. Aceeași listă de căi sensibile dă `ask` la
-`session/request_permission`. Fetch-ul fără URL http(s) declarat sau cu schemă
-ne-http(s) (`file://` etc.) și fetch-ul extern cer owner-ul (`ask`); doar
-http(s) către localhost trece ca citire. Intrarea uneltelor (`rawInput`) se
-stochează și se arată owner-ului redactată: secretul de după
-`Authorization`/`Bearer`/`api-key`/`token=` etc. e mascat (`***`), nu doar
-cuvântul-cheie. MCP-ul injectat agentului poartă identitatea legată
-(`CANAL_MCP_HANDLE`): agentul nu poate declara alt handle prin unelte.
+`session/request_permission`. Fetch-ul fără URL http(s) declarat, URL-ul ne-http(s)
+(`file://` etc.) sau extern pe fetch/read/search/think și URL-ul către
+API-ul canalului însuși (`localhost:8766`) cer owner-ul (`ask`); doar
+http(s) către alt localhost trece ca citire. Căile sensibile se recunosc
+normalizate POSIX (`//`, `/./`), din titlu/comanda execute și din
+`filename`/`file`/`paths`/`input.path`/`target`. Intrarea uneltelor
+(`rawInput`), titlul, content-ul, evenimentele, postările supervizorului și
+cererea către owner se stochează/arată redactate: secretul de după
+`Authorization`/`Bearer:`/`Cookie:`/`--api-key X`/`--token X`/`api key:`/
+`?key=`/`?auth=` etc. e mascat (`***`), nu doar cuvântul-cheie. MCP-ul
+injectat agentului poartă identitatea legată (`CANAL_MCP_HANDLE` +
+`CANAL_MCP_SESIUNE`): agentul nu poate declara alt handle sau altă sesiune
+prin unelte.
 
 ## Idei evaluate din aplicațiile ACP existente (18 decembrie 2026)
 

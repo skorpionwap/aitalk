@@ -31,6 +31,7 @@ import argparse
 import fcntl
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -374,21 +376,39 @@ _CATEGORIE_NIVEL = {"citire": "citire", "scriere": "scriere-rezervata",
 # Redactarea secretelor din intrarea uneltelor (B-M8): owner-ul vede intrarea
 # reală, dar nu secretul. Vechea expresie redacta doar cuvântul «Bearer» și
 # lăsa tokenul de după el. Acoperim: Authorization (cu sau fără schemă
-# Bearer/Basic/Token), Bearer/Basic de sine stătător, perechi cheie=valoare /
-# "cheie": "valoare" pentru token/secret/password/api-key/etc. și userinfo
-# în URL. Valoarea redactată e tot ce urmează până la spațiu/ghilimea/virgulă.
-_CHEI_SECRETE = (r"(?:x-)?(?:api[_-]?key|access[_-]?key|secret[_-]?key|"
-                 r"client[_-]?secret|private[_-]?key|auth[_-]?token|access[_-]?token|"
+# Bearer/Basic/Token), Bearer/Basic de sine stătător (inclusiv «Bearer: X»),
+# Cookie/Set-Cookie, flag-uri CLI cu spațiu sau «=» (--api-key X, --token X),
+# perechi cheie=valoare / "cheie": "valoare" pentru token/secret/password/
+# api-key/«api key»/etc., parametri de query (?key=, ?auth=, &token=…) și
+# userinfo în URL (val 2c: formele cu spațiu/două puncte/query scăpau).
+# Valoarea redactată e tot ce urmează până la spațiu/ghilimea/virgulă
+# (la Cookie: până la capătul liniei/ghilimelei — toată valoarea e secretă).
+_CHEI_SECRETE = (r"(?:x-)?(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|"
+                 r"client[_-]?secret|private[ _-]?key|auth[_-]?token|access[_-]?token|"
                  r"refresh[_-]?token|token|secret|password|passwd)")
 _REDACT_RE = [
     (re.compile(r"(?i)(authorization[\"'\s:=]+)(?:bearer|basic|token)?\s*[^\"'\s,}]+"),
+     r"\1***"),
+    # Cookie/Set-Cookie: toată valoarea (perechi nume=valoare cu «;») e secretă
+    (re.compile(r"(?i)((?:set-)?cookie[\"']?\s*[:=]\s*[\"']?)[^\"'\r\n]+"),
+     r"\1***"),
+    # flag CLI: --api-key X / --token=X / --password: X (valoare citată sau nu)
+    (re.compile(r"(?i)(--(?:api[-_]?key|access[-_]?token|auth[-_]?token|"
+                r"refresh[-_]?token|client[-_]?secret|token|secret|password|"
+                r"passwd|auth|key)(?:\s*[:=]\s*|\s+))"
+                r"(?:\"[^\"]*\"|'[^']*'|[^\s\"',}\]]+)"),
+     r"\1***"),
+    # parametri de query cu secret: ?key=… &auth=… ?api_key=… &token=…
+    (re.compile(r"(?i)([?&](?:key|auth|api[_-]?key|access[_-]?token|"
+                r"auth[_-]?token|refresh[_-]?token|token|secret|password|"
+                r"passwd|signature|sig)=)[^&\s\"'#,}]+"),
      r"\1***"),
     # valoare între ghilimele (poate conține spații): se maschează întreagă
     (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*\")[^\"]*(\")"),
      r"\1***\2"),
     (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*')[^']*(')"),
      r"\1***\2"),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[^\"'\s,}]+"), r"\1 ***"),
+    (re.compile(r"(?i)\b(bearer|basic)(?:\s*[:=]\s*|\s+)[^\"'\s,}]+"), r"\1 ***"),
     (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*[\"']?)"
                 r"[^\"'\s,}]+"),
      r"\1***"),
@@ -404,6 +424,103 @@ def redacteaza(text):
     return out
 
 
+def _redacteaza_obiect(obj):
+    """Obiect JSON-abil cu secretele mascate în toate șirurile lui (content/
+    date de eveniment/locations): serializăm, redactăm, parsăm înapoi —
+    tiparele păstrează ghilimelele/structură; la eșec de parsare întoarcem
+    forma redactată ca text, niciodată originalul."""
+    if obj is None:
+        return None
+    brut = json.dumps(obj, ensure_ascii=False)
+    redactat = redacteaza(brut)
+    if redactat == brut:
+        return obj
+    try:
+        return json.loads(redactat)
+    except ValueError:
+        return redactat
+
+
+def _cale_normalizata(cale):
+    """Normalizare POSIX înainte de regex-ul de căi sensibile (val 2c):
+    «repo//.git//config», «x/.git/./config», «./.env», «a/../.env» sunt
+    aceeași cale ca forma canonică — fără normalizare, «//» și «/./»
+    ocoleau _SENSIBIL_RE (care cere «.git/config» cu un singur «/»)."""
+    p = str(cale or "").strip().replace(os.sep, "/")
+    p = re.sub(r"/+", "/", p)  # normpath POSIX păstrează «//» inițial
+    return posixpath.normpath(p) if p else p
+
+
+def _cale_sensibila(cale):
+    return bool(_SENSIBIL_RE.search(_cale_normalizata(cale)))
+
+
+# nume sensibile fără punct/slash, recunoscute și ca token singur în comandă
+_NUME_SENSIBILE_EXACTE = {".env", ".netrc", ".npmrc", "credentials",
+                          ".git-credentials", "id_rsa", "id_ed25519",
+                          "id_ecdsa", "id_dsa"}
+
+
+def _cai_sensibile_din_text(text):
+    """Căile sensibile dintr-un text liber (titlul uneltei / comanda execute):
+    «cat .env», «citește repo//.git//config», «--file=.ssh/id_rsa» nu mai
+    trec doar pentru că unealta n-a declarat locations/path (val 2c).
+    Tokenul trebuie să arate a cale (slash, punct sau nume sensibil exact),
+    ca menționarea cuvântului «token» într-un titlu să nu blocheze degeaba."""
+    gasite = []
+    for brut in re.split(r"[\s\"'`<>()\[\]{}|;&]+", text or ""):
+        token = brut.lstrip(",:").rstrip(",.:").split("=", 1)[-1].strip(",")
+        # «path:.env» / «--file:.ssh/id_rsa»: candidatul e și sufixul după «:»
+        for candidat in {token, token.rsplit(":", 1)[-1]}:
+            if not candidat:
+                continue
+            baza = candidat.rstrip("/").rsplit("/", 1)[-1].lower()
+            if "/" not in candidat and "." not in candidat \
+                    and baza not in _NUME_SENSIBILE_EXACTE:
+                continue
+            if _cale_sensibila(candidat) and candidat not in gasite:
+                gasite.append(candidat)
+    return gasite
+
+
+# cheile sub care agenții declară căi în rawInput (val 2c: filename/file/
+# paths/input.path/target scăpau — doar path/file_path/cwd erau citite)
+_CHEI_CALE = ("path", "file_path", "filePath", "filename", "file_name", "file",
+              "target", "cwd", "directory", "dir")
+_CHEI_URL = ("url", "href", "uri")
+
+
+def _colecteaza_din_raw(raw, cai, urluri, comenzi):
+    """Parcurge recursiv rawInput (input/args imbricate): căi din cheile de
+    cale + lista «paths», URL-uri din url/href/uri, texte de comandă din
+    command/cmd/args/argv/script (pentru scanarea execute)."""
+    if isinstance(raw, dict):
+        for cheie, valoare in raw.items():
+            k = str(cheie).lower()
+            if k in _CHEI_CALE and isinstance(valoare, str) and valoare:
+                if valoare not in cai:
+                    cai.append(valoare)
+            elif k == "paths" and isinstance(valoare, (list, tuple)):
+                for item in valoare:
+                    if isinstance(item, str) and item and item not in cai:
+                        cai.append(item)
+                    else:
+                        _colecteaza_din_raw(item, cai, urluri, comenzi)
+            elif k in _CHEI_URL and isinstance(valoare, str) and valoare:
+                if valoare not in urluri:
+                    urluri.append(valoare)
+            elif k in ("command", "cmd", "script") and isinstance(valoare, str):
+                comenzi.append(valoare)
+            elif k in ("command", "cmd", "args", "argv") \
+                    and isinstance(valoare, (list, tuple)):
+                comenzi.append(" ".join(str(a) for a in valoare))
+            if isinstance(valoare, (dict, list, tuple)):
+                _colecteaza_din_raw(valoare, cai, urluri, comenzi)
+    elif isinstance(raw, (list, tuple)):
+        for item in raw:
+            _colecteaza_din_raw(item, cai, urluri, comenzi)
+
+
 def classify_tool(tool_call):
     tc = tool_call or {}
     kind = (tc.get("kind") or "other").strip().lower()
@@ -412,16 +529,30 @@ def classify_tool(tool_call):
     text = " ".join(str(x) for x in (tc.get("title"), json.dumps(raw, ensure_ascii=False)))
     ireversibil = bool(_IREVERSIBIL_RE.search(text)) or kind == "delete"
     cai = [loc.get("path") for loc in (tc.get("locations") or []) if isinstance(loc, dict) and loc.get("path")]
-    if isinstance(raw, dict):
-        for cheie in ("path", "file_path", "filePath", "cwd"):
-            if isinstance(raw.get(cheie), str) and raw[cheie] not in cai:
-                cai.append(raw[cheie])
-    url = ""
-    if isinstance(raw, dict):
-        url = str(raw.get("url") or raw.get("href") or "")
+    urluri, comenzi = [], []
+    _colecteaza_din_raw(raw, cai, urluri, comenzi)
+    for url_titlu in re.findall(r"(?:https?|file|ftp)://[^\s\"'<>]+",
+                                tc.get("title") or "", flags=re.I):
+        if url_titlu not in urluri:
+            urluri.append(url_titlu)
+    if isinstance(raw, str) and kind == "execute":
+        comenzi.append(raw)
+    # titlul ajunge în evenimente/postări/cererea owner: redactat de la sursă
+    titlu = redacteaza((tc.get("title") or kind or "unealtă").strip())
+    # căi sensibile din titlu (orice unealtă de lucru) și din comanda execute,
+    # nu doar din căile declarate structurat (val 2c)
+    sensibile_text = []
+    if kind != "think":
+        sensibile_text = _cai_sensibile_din_text(tc.get("title") or "")
+    if kind == "execute":
+        for cmd in comenzi:
+            for cale in _cai_sensibile_din_text(cmd):
+                if cale not in sensibile_text:
+                    sensibile_text.append(cale)
     return {"kind": kind, "categorie": categorie, "ireversibil": ireversibil, "cai": cai,
-            "url": url, "raw": raw,
-            "titlu": (tc.get("title") or kind or "unealtă").strip()}
+            "url": urluri[0] if urluri else "", "urluri": urluri, "raw": raw,
+            "cai_sensibile_text": sensibile_text,
+            "titlu": titlu}
 
 
 # Moduri de permisiune impuse de canal (inspirat de aplicațiile ACP existente,
@@ -455,19 +586,42 @@ def evaluate_permission(c, sid, handle, params):
     if tc["kind"] not in _KIND_CATEGORIE or tc["kind"] in ("other", "switch_mode"):
         return "ask", (f"unealtă de tip «{tc['kind']}» ({tc['titlu']}) — tip necunoscut/"
                        "schimbare de mod nu trece automat; decide owner-ul")
-    if tc["kind"] == "fetch":
-        # B-M1: fetch fără URL declarat sau cu schemă ne-http(s) (file:// =
-        # citire locală deghizată) nu e «citire» automată, nici la încredere
-        # mică, nici mare — doar http(s) către localhost trece mai departe
-        url = (tc["url"] or "").strip()
-        if not re.match(r"https?://", url, re.I):
-            return "ask", (f"fetch fără URL http(s) declarat ({tc['titlu']}"
-                           + (f", url: {url[:80]}" if url else "")
-                           + ") — destinația necunoscută o aprobă owner-ul")
-        gazda = re.sub(r"^https?://", "", url, flags=re.I).split("/")[0].split(":")[0].lower()
-        if gazda not in ("localhost", "127.0.0.1", "::1"):
-            return "ask", f"fetch extern către {gazda} ({tc['titlu']}) — ieșirea la rețea o aprobă owner-ul"
-    sensibile = [cale for cale in tc["cai"] if _SENSIBIL_RE.search(str(cale).replace(os.sep, "/"))]
+    if tc["kind"] in ("fetch", "read", "search", "think"):
+        # B-M1 + val 2c: garda URL nu e doar pentru fetch — read/search/think
+        # cu URL extern sau file:// sunt aceeași ieșire la rețea / citire
+        # locală deghizată. Fetch fără URL declarat nu trece automat; celelalte
+        # fără URL sunt citire obișnuită. http(s) către localhost trece, MAI
+        # PUȚIN API-ul canalului însuși (8766): un agent nu-și citește/scrie
+        # singur canalul prin fetch «local» ocolind politicile — owner-ul decide.
+        if tc["kind"] == "fetch" and not tc["urluri"]:
+            return "ask", (f"fetch fără URL http(s) declarat ({tc['titlu']})"
+                           " — destinația necunoscută o aprobă owner-ul")
+        for url_brut in tc["urluri"]:
+            url = url_brut.strip()
+            parti = urllib.parse.urlsplit(url)
+            if parti.scheme.lower() not in ("http", "https") or not parti.hostname:
+                return "ask", (f"{tc['kind']} cu URL ne-http(s) ({tc['titlu']}, "
+                               f"url: {redacteaza(url[:80])}) — destinația o aprobă owner-ul")
+            gazda = parti.hostname.lower().rstrip(".")
+            try:
+                port = parti.port
+            except ValueError:
+                return "ask", (f"{tc['kind']} cu URL invalid ({tc['titlu']}, "
+                               f"url: {redacteaza(url[:80])}) — destinația o aprobă owner-ul")
+            local = (gazda == "localhost" or gazda.endswith(".localhost")
+                     or gazda == "::1" or gazda.startswith("127."))
+            if not local:
+                return "ask", (f"{tc['kind']} extern către {gazda} ({tc['titlu']})"
+                               " — ieșirea la rețea o aprobă owner-ul")
+            if port == 8766:
+                return "ask", (f"{tc['kind']} către API-ul canalului ({gazda}:8766, "
+                               f"{tc['titlu']}) — canalul nu se accesează prin fetch "
+                               "«local» automat; decide owner-ul")
+            if parti.username or parti.password:
+                return "ask", (f"{tc['kind']} cu credențiale în URL ({tc['titlu']})"
+                               " — decide owner-ul")
+    sensibile = [cale for cale in tc["cai"] if _cale_sensibila(cale)]
+    sensibile += [cale for cale in tc["cai_sensibile_text"] if cale not in sensibile]
     if sensibile and mod_perm != "deplin":
         return "ask", (f"cale sensibilă ({', '.join(map(str, sensibile[:3]))}) — secrete/hook-uri/"
                        "config de agent se ating doar cu acordul owner-ului sau mod «deplin»")
@@ -639,6 +793,7 @@ def mediu_curat(extra=None):
     # legătura de identitate MCP e doar în configul injectat agentului (D1),
     # nu moștenită prin mediul supervizorului/agentului spre alte procese
     env.pop("CANAL_MCP_HANDLE", None)
+    env.pop("CANAL_MCP_SESIUNE", None)
     if extra:
         env.update(extra)
     return env
@@ -1112,9 +1267,12 @@ def canal_mcp_server(sid, handle, db_path=None):
     Identitatea e LEGATĂ la pornire prin CANAL_MCP_HANDLE (D1): configul ăsta e
     per-agent, spre deosebire de fișierul MCP partajat al proiectului, deci
     agentul nu poate declara alt handle (nici «owner») prin uneltele MCP și nu
-    are nevoie să dea handle explicit."""
+    are nevoie să dea handle explicit. Legătura fixează și SESIUNEA
+    (CANAL_MCP_SESIUNE, val 2c): același handle poate avea putere în altă
+    sesiune, iar agentul legat nu acționează acolo declarând alt «sesiune»."""
     env = [{"name": "CANAL_DATA", "value": core.DATA},
            {"name": "CANAL_SESIUNE", "value": sid},
+           {"name": "CANAL_MCP_SESIUNE", "value": sid},
            {"name": "CANAL_MCP_HANDLE", "value": handle}]
     if db_path:
         env.append({"name": "CANAL_DB", "value": db_path})
@@ -1158,6 +1316,8 @@ def agent_view(c, d):
     d["comenzi_slash"] = _loads(d.get("comenzi_slash_json"), [])
     consum = _loads(d.get("consum_json"), {})
     d["consum"] = consum or None
+    d["titlu"] = redacteaza(d.get("titlu") or "")
+    d["detalii"] = redacteaza(d.get("detalii") or "")
     d["contract"] = gandire.get_contract(c, d["session"], d["handle"])
     d["rol_activ"] = gandire.role_of(c, d["session"], d["handle"]) or None
     return d
@@ -1180,7 +1340,7 @@ def _set_status(c, sid, handle, status, detalii=None, **campuri):
     vals = [status, core.now()]
     if detalii is not None:
         sets.append("detalii=?")
-        vals.append(detalii[:500])
+        vals.append(redacteaza(detalii)[:500])
     for k, v in campuri.items():
         sets.append(f"{k}=?")
         vals.append(v)
@@ -1190,9 +1350,13 @@ def _set_status(c, sid, handle, status, detalii=None, **campuri):
 
 
 def _event(c, sid, handle, tip, text="", date=None):
+    # evenimentele sunt suprafață de afișare (API/MCP/UI): textul ȘI datele
+    # structurate se stochează redactate (val 2c — titlul uneltei cu
+    # --api-key X ajungea nefiltrat în eveniment)
     c.execute("INSERT INTO acp_events(session,handle,tip,text,ts,date_json) VALUES(?,?,?,?,?,?)",
-              (sid, handle, tip, (text or "")[:2000], core.now(),
-               json.dumps(date, ensure_ascii=False)[:8000] if date is not None else ""))
+              (sid, handle, tip, redacteaza(text or "")[:2000], core.now(),
+               redacteaza(json.dumps(date, ensure_ascii=False))[:8000]
+               if date is not None else ""))
     core.bump(c)
 
 
@@ -1203,7 +1367,8 @@ def list_events(c, sid, handle, limit=30, dupa=0):
             "SELECT * FROM acp_events WHERE session=? AND handle=? AND id>? ORDER BY id DESC LIMIT ?",
             (sid, handle, int(dupa or 0), int(limit))):
         d = _row(r)
-        d["date"] = _loads(d.pop("date_json", ""), {}) or None
+        d["text"] = redacteaza(d.get("text") or "")
+        d["date"] = _redacteaza_obiect(_loads(d.pop("date_json", ""), {}) or None)
         out.append(d)
     return out
 
@@ -1215,27 +1380,40 @@ def list_tool_calls(c, sid, handle, limit=50):
             "SELECT * FROM acp_tool_calls WHERE session=? AND handle=? ORDER BY actualizat DESC LIMIT ?",
             (sid, handle, int(limit))):
         d = _row(r)
-        d["locations"] = _loads(d.pop("locations_json"), [])
-        d["content"] = _loads(d.pop("content_json"), [])
-        d["raw_input"] = _loads(d["raw_input"], {}) if d["raw_input"] else None
-        d["raw_output"] = _loads(d["raw_output"], {}) if d["raw_output"] else None
+        d["titlu"] = redacteaza(d.get("titlu") or "")
+        d["locations"] = _redacteaza_obiect(_loads(d.pop("locations_json"), []))
+        d["content"] = _redacteaza_obiect(_loads(d.pop("content_json"), []))
+        d["raw_input"] = _redacteaza_obiect(
+            _loads(d["raw_input"], {}) if d["raw_input"] else None)
+        d["raw_output"] = _redacteaza_obiect(
+            _loads(d["raw_output"], {}) if d["raw_output"] else None)
         out.append(d)
     return out
 
 
 def list_terminals(c, sid, handle):
     ensure_schema(c)
-    return [_row(r) for r in c.execute(
-        "SELECT * FROM acp_terminals WHERE session=? AND handle=? ORDER BY ts DESC",
-        (sid, handle))]
+    out = []
+    for r in c.execute(
+            "SELECT * FROM acp_terminals WHERE session=? AND handle=? ORDER BY ts DESC",
+            (sid, handle)):
+        d = _row(r)
+        d["comanda"] = redacteaza(d.get("comanda") or "")
+        out.append(d)
+    return out
 
 
 def list_acp_sessions(c, sid, handle):
     """Maparea sesiunilor ACP pe sesiunea de canal (istoric persistent)."""
     ensure_schema(c)
-    return [_row(r) for r in c.execute(
-        "SELECT * FROM acp_agent_sessions WHERE session=? AND handle=? "
-        "ORDER BY activa DESC, actualizat_la DESC, ts DESC", (sid, handle))]
+    out = []
+    for r in c.execute(
+            "SELECT * FROM acp_agent_sessions WHERE session=? AND handle=? "
+            "ORDER BY activa DESC, actualizat_la DESC, ts DESC", (sid, handle)):
+        d = _row(r)
+        d["titlu"] = redacteaza(d.get("titlu") or "")
+        out.append(d)
+    return out
 
 
 def _map_acp_session(c, sid, handle, acp_session_id, cwd="", titlu="", sursa="new",
@@ -1253,7 +1431,7 @@ def _map_acp_session(c, sid, handle, acp_session_id, cwd="", titlu="", sursa="ne
                  sursa=excluded.sursa, activa=excluded.activa,
                  actualizat_la=CASE WHEN excluded.actualizat_la<>''
                    THEN excluded.actualizat_la ELSE acp_agent_sessions.actualizat_la END""",
-              (sid, handle, acp_session_id, cwd or "", titlu or "", sursa,
+              (sid, handle, acp_session_id, cwd or "", redacteaza(titlu or ""), sursa,
                1 if activa else 0, actualizat_la or core.now(), core.now()))
     core.bump(c)
 
@@ -1266,7 +1444,10 @@ def list_elicitations(c, sid, doar_asteapta=True):
     out = []
     for r in c.execute(q, (sid,)):
         d = _row(r)
-        d["schema"] = _loads(d.pop("schema_json"), {})
+        d["mesaj"] = redacteaza(d.get("mesaj") or "")
+        # url-ul elicitation rămâne întreg DOAR aici (interfața owner-ului îl
+        # deschide); în canal/evenimente ajunge redactat prin _post/_event
+        d["schema"] = _redacteaza_obiect(_loads(d.pop("schema_json"), {}))
         raspuns = _loads(d.pop("raspuns_json"), {})
         d["raspuns"] = raspuns or None
         out.append(d)
@@ -1485,9 +1666,21 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
     if existent and existent["status"] == "eliminat":
         raise core.CanalError(f"handle-ul «{handle}» a fost eliminat din sesiune — reactivarea o face owner-ul")
     curent = get_agent(c, sid, handle)
-    if curent and de != "owner" and curent.get("pornit_de") not in ("", de):
-        pereche = (curent.get("contract") or {}).get("pereche") or ""
-        if pereche != de:
+    if de != "owner":
+        pereche = ((curent or {}).get("contract") or {}).get("pereche") or ""
+        # val 2c: un non-owner nu pornește agent sub handle-ul unui participant
+        # DEJA existent — pornirea rescrie contractul, rolul și `pornit_de`,
+        # adică deturnează identitatea altuia (inclusiv a lui însuși ca
+        # participant obișnuit). Singura excepție: repornirea propriului agent
+        # ACP (pornit de el sau cu el ca pereche de verificare în contract).
+        if existent and not (curent and (curent.get("pornit_de") == de
+                                         or pereche == de)):
+            raise core.CanalError(
+                f"«{handle}» e deja participant în sesiune — un agent ACP sub "
+                "handle-ul unui participant existent îl pornește doar owner-ul "
+                "(altfel i-ai rescrie rolul/contractul/`pornit_de`); pornește "
+                "un handle nou sau cere owner-ului")
+        if curent and curent.get("pornit_de") not in ("", de) and pereche != de:
             raise core.CanalError(
                 f"handle-ul ACP «{handle}» a fost pornit de «{curent['pornit_de']}» — "
                 "repornirea/preluarea lui o face proprietarul, perechea sau owner-ul")
@@ -1763,7 +1956,7 @@ def decide_permission(c, sid, de, perm_id, allow):
     core.bump(c)
     try:
         core.post(c, sid, "owner", f"{'✅' if allow else '⛔'} Permisiune ACP #{perm_id} {status} "
-                                   f"pentru `{r['handle']}`: {r['titlu']}", tip="info")
+                                   f"pentru `{r['handle']}`: {redacteaza(r['titlu'] or '')}", tip="info")
     except core.CanalError:
         pass  # decizia e comisă (A2)
     return {"id": perm_id, "status": status, "handle": r["handle"]}
@@ -1773,7 +1966,13 @@ def list_permissions(c, sid, doar_asteapta=True):
     ensure_schema(c)
     q = "SELECT * FROM acp_permissions WHERE session=?" + (" AND status='asteapta'" if doar_asteapta else "") \
         + " ORDER BY id DESC LIMIT 30"
-    return [_row(r) for r in c.execute(q, (sid,))]
+    out = []
+    for r in c.execute(q, (sid,)):
+        d = _row(r)
+        d["titlu"] = redacteaza(d.get("titlu") or "")
+        d["detalii"] = redacteaza(d.get("detalii") or "")
+        out.append(d)
+    return out
 
 
 # ───────────────────────── terminal gestionat (terminal/*) ─────────────────────────
@@ -1920,7 +2119,7 @@ class TerminalManager:
             raise AcpError(f"terminalul nu a pornit: {e}")
         pk = None
         try:
-            pk = core.run_start(sup.db(), sup.sid, sup.handle, "acp-terminal", linie[:300],
+            pk = core.run_start(sup.db(), sup.sid, sup.handle, "acp-terminal", redacteaza(linie)[:300],
                                 pid=proc.pid, ppid=os.getpid())
         except Exception:  # noqa: BLE001 — jurnalul nu blochează rularea deja pornită
             pk = None
@@ -1944,7 +2143,7 @@ class TerminalManager:
         sup.db().execute(
             "INSERT INTO acp_terminals(session,handle,terminal_id,comanda,cwd,pid,status,ts,actualizat) "
             "VALUES(?,?,?,?,?,?,'ruleaza',?,?)",
-            (sup.sid, sup.handle, tid, linie[:500], cwd, proc.pid, core.now(), core.now()))
+            (sup.sid, sup.handle, tid, redacteaza(linie)[:500], cwd, proc.pid, core.now(), core.now()))
         core.bump(sup.db())
         _event(sup.db(), sup.sid, sup.handle, "terminal", f"pornit {tid}: {linie[:200]}")
         threading.Thread(target=self._citeste, args=(t,), daemon=True).start()
@@ -2052,7 +2251,8 @@ def build_transfer_context(c, sid, de_la, limita_mesaje=20):
     if mesaje:
         linii.append(f"\n### Ultimele {len(mesaje)} mesaje din canal")
         for m in mesaje:
-            linii.append(f"- [{m['n']}] {m['de']} ({m['tip']}): {m['text'][:400]}")
+            linii.append(f"- [{m['n']}] {m['de']} ({m['tip']}): "
+                         f"{redacteaza(m['text'])[:400]}")
     tool_calls = list_tool_calls(c, sid, de_la, limit=10) if sursa else []
     if tool_calls:
         linii.append("\n### Ultimele tool calls ale agentului sursă")
@@ -2147,11 +2347,16 @@ def delete_routing(c, de, tip_sarcina):
 
 
 def _start_cu_comanda_owner(c, sid, de, handle, regula, comanda, tip, sarcina):
-    """Delegarea după regula owner-ului: comanda din regulă e autorizarea lui,
-    deci pornirea se face ca owner, dar `pornit_de` rămâne apelantul real —
-    altfel regula de rutare cu comandă custom ar fi moartă pentru ne-owneri,
-    sau, mai rău, comanda arbitrară ar trece fără gardă (B-C1)."""
-    if not comanda or de == "owner":
+    """Delegarea după regula owner-ului: comanda ȘI rolul din regulă sunt
+    autorizarea lui, deci pornirea se face ca owner, dar `pornit_de` rămâne
+    apelantul real — altfel regula de rutare cu comandă custom ar fi moartă
+    pentru ne-owneri (B-C1), iar regula cu rol de putere (moderator etc.)
+    funcționa doar dacă avea întâmplător și comandă custom (val 2c: aceeași
+    autorizare a owner-ului, recunoscută consistent). Încrederea/modul de
+    permisiune din regulă rămân verificate contra apelantului în
+    delegate_task, înainte de pornirea ca owner."""
+    rol_putere = (regula["rol"] or "") in gandire.ROLURI_PUTERE
+    if de == "owner" or not (comanda or rol_putere):
         return start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
                            tip=tip, rol=regula["rol"] or None,
                            incredere=regula["incredere"] or None, sarcina=sarcina,
@@ -2187,6 +2392,19 @@ def delegate_task(c, sid, de, tip_sarcina, sarcina, handle=None, tip="executor")
         rezultat = prompt_agent(c, sid, de, handle, text=sarcina)
         return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
                 "mod": "prompt", "regula": regula, "rezultat": rezultat}
+    if de != "owner":
+        # delegarea nu deturnează un participant existent (val 2c): pornirea
+        # ca owner după regulă ar ocoli garda din start_agent, deci verificăm
+        # aici, pe apelantul real — excepție doar repornirea propriului agent
+        part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                         (sid, handle)).fetchone()
+        pereche = ((existent or {}).get("contract") or {}).get("pereche") or ""
+        if part and not (existent and (existent.get("pornit_de") == de
+                                       or pereche == de)):
+            raise core.CanalError(
+                f"«{handle}» e deja participant în sesiune — delegarea nu "
+                "pornește un agent sub handle-ul altuia (i-ar rescrie rolul/"
+                "contractul/`pornit_de`); folosește alt handle sau owner-ul")
     # încrederea și modul de permisiune sunt cele din REGULA de rutare (setată de
     # owner), nu cele cerute de apelant; garda anti-escaladare le verifică pe acelea
     verifica_pornire(c, sid, de, tip, regula["incredere"] or None,
@@ -2280,8 +2498,11 @@ class Supervisor:
 
     # — ieșiri spre canal —
     def _post(self, text, tip="info"):
+        # postările supervizorului în canal (titluri de unelte, cereri către
+        # owner, răspunsul agentului, notice) se redactează central (val 2c):
+        # secretul din titlu/content nu ajunge în istoricul canalului
         try:
-            core.post(self.db(), self.sid, self.handle, text, tip=tip)
+            core.post(self.db(), self.sid, self.handle, redacteaza(text), tip=tip)
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
@@ -2298,7 +2519,7 @@ class Supervisor:
              json.dumps(cl.config_options, ensure_ascii=False),
              json.dumps(cl.modes, ensure_ascii=False),
              json.dumps(cl.available_commands, ensure_ascii=False),
-             cl.title or "", core.now(), self.sid, self.handle))
+             redacteaza(cl.title or ""), core.now(), self.sid, self.handle))
         core.bump(self.db())
 
     # — update-uri ACP -> evenimente + stare —
@@ -2367,7 +2588,7 @@ class Supervisor:
         c = self.db()
         tc_id = upd.get("toolCallId") or ""
         stare = upd.get("status") or ""
-        titlu = (upd.get("title") or upd.get("kind") or "unealtă").strip()
+        titlu = redacteaza((upd.get("title") or upd.get("kind") or "unealtă").strip())
         # structurat în bază: diff-uri/locații/conținut, pentru interfață (merge pe update)
         existent = c.execute(
             "SELECT * FROM acp_tool_calls WHERE session=? AND handle=? AND tool_call_id=?",
@@ -2382,13 +2603,15 @@ class Supervisor:
                      raw_input=excluded.raw_input, raw_output=excluded.raw_output,
                      actualizat=excluded.actualizat""",
                   (self.sid, self.handle, tc_id,
-                   titlu if upd.get("title") else vechi.get("titlu", titlu),
+                   titlu if upd.get("title") else redacteaza(vechi.get("titlu", titlu)),
                    upd.get("kind") or vechi.get("kind", ""),
                    stare or vechi.get("status", ""),
-                   json.dumps(upd["locations"], ensure_ascii=False) if upd.get("locations") is not None
-                   else vechi.get("locations_json", "[]"),
-                   json.dumps(upd["content"], ensure_ascii=False)[:20000] if upd.get("content") is not None
-                   else vechi.get("content_json", "[]"),
+                   redacteaza(json.dumps(upd["locations"], ensure_ascii=False))
+                   if upd.get("locations") is not None
+                   else redacteaza(vechi.get("locations_json", "[]")),
+                   redacteaza(json.dumps(upd["content"], ensure_ascii=False))[:20000]
+                   if upd.get("content") is not None
+                   else redacteaza(vechi.get("content_json", "[]")),
                    # B-M8: rawInput/rawOutput se stochează redactate — secretul
                    # nu ajunge în bază, de unde l-ar citi API-ul/MCP-ul/UI-ul
                    redacteaza(json.dumps(upd["rawInput"], ensure_ascii=False))[:4000]
@@ -2453,6 +2676,7 @@ class Supervisor:
                 brut = str(raw)
             brut = redacteaza(brut)
             motiv = motiv + f"\nIntrare: {brut[:800]}"
+        titlu, motiv = redacteaza(titlu), redacteaza(motiv)
         cur = self.db().execute(
             "INSERT INTO acp_permissions(session,handle,titlu,detalii,ts) VALUES(?,?,?,?,?)",
             (self.sid, self.handle, titlu, motiv, core.now()))
@@ -2608,7 +2832,7 @@ class Supervisor:
                 or baza.endswith(self._FS_SENSIBIL_EXT)
                 or "secret" in baza or "token" in baza
                 or bool(parti & self._FS_SENSIBIL_DIR)
-                or bool(_SENSIBIL_RE.search(ap.replace(os.sep, "/"))))
+                or _cale_sensibila(ap))
 
     def _fs_read(self, params):
         ap = self._cale_in_workspace(params.get("path") or "")
@@ -2654,7 +2878,7 @@ class Supervisor:
                                                            "locations": [{"path": ap}]}})
         if decizie != "allow":
             raise AcpError(f"scriere refuzată de politicile canalului: {motiv}")
-        if _SENSIBIL_RE.search(ap.replace(os.sep, "/")) and \
+        if _cale_sensibila(ap) and \
                 mod_permisiune_agent(self.db(), self.sid, self.handle) != "deplin":
             raise AcpError(f"fișierul «{rel}» e sensibil (secrete/hook-uri/config de agent) — "
                            "scrierea lui cere mod de permisiune «deplin» acordat de owner")

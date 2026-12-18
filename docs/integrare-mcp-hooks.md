@@ -65,9 +65,9 @@ eliminați nu acționează, iar citirile cer un participant activ. (1) `owner` e
 uneltele MCP: privilegiile owner-ului (decizie, aprobare acorduri, Proceed, contracte, schimbarea
 modului, scoaterea participanților, comandă custom, aprobare permisiuni, config permisiv) nu se
 obțin prin MCP; ele rămân pe CLI/UI/API, unde owner-ul e omul local. (2) Agentul pornit prin ACP
-primește serverul MCP cu identitatea legată în mediu (`CANAL_MCP_HANDLE`, doar în configul
-injectat lui, nu în fișierul partajat): nu poate declara alt handle și nu se poate relega prin
-`canal_intra`. Ce rămâne declarativ, onest: un client MCP local nelegat poate declara handle-ul
+primește serverul MCP cu identitatea legată în mediu (`CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`,
+doar în configul injectat lui, nu în fișierul partajat): nu poate declara alt handle, nu se
+poate relega prin `canal_intra` și nu acționează în altă sesiune ca același handle. Ce rămâne declarativ, onest: un client MCP local nelegat poate declara handle-ul
 existent al altui agent (non-owner) — nu există parolă; accesul la procesul MCP înseamnă deja
 acces local ca utilizatorul owner-ului. Participantul nou intrat singur prin `canal_intra`
 primește contract implicit minim `comentariu` (owner-ul ridică nivelul).

@@ -248,7 +248,7 @@ class TestPermisiuniPartiale(Baza):
                     {"url": "https://evil.example/x"}):
             self.assertEqual(self.ev("fetch", raw)[0], "ask", raw)
         self.assertEqual(
-            self.ev("fetch", {"url": "http://127.0.0.1:8766/x"})[0], "allow")
+            self.ev("fetch", {"url": "http://127.0.0.1:8766/x"})[0], "ask")  # val 2c: API-ul canalului
         # nici încrederea mare nu face fetch-ul necunoscut automat
         self.contract("B", "rulari")
         self.assertEqual(self.ev("fetch", {}, handle="B")[0], "ask")
