@@ -1153,6 +1153,7 @@ def cmd_acp(a):
     if a.act == "presetari":
         for nume, p in sorted(acp.PRESETS.items()):
             print(f"{nume:<12} {' '.join(p['comanda']):<55} {p['descriere']}")
+        print("agy          alias pentru antigravity")
         print("custom       --comanda \"…\" la agent adauga --via acp")
         return
     c = core.connect()
@@ -1559,7 +1560,7 @@ def main():
     q.add_argument("--integrat", action="store_true")
     q.add_argument("--limite")
     q.add_argument("--via", choices=["acp"], help="pornește agentul prin ACP (Agent Client Protocol)")
-    q.add_argument("--preset", choices=sorted(acp.PRESETS), help="presetare ACP: claude | gemini | opencode | codex")
+    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | gemini | opencode | codex | antigravity (alias agy) | zcode")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")
     q.add_argument("--rol", choices=sorted(gandire.ROLURI), help="rolul agentului ACP")
     q.add_argument("--mod", choices=list(gandire.MODURI), help="modul de lucru setat la pornire")

@@ -195,8 +195,30 @@ class Presetari(Baza):
         self.assertIn("@agentclientprotocol/codex-acp", acp.preset_command("codex"))
         self.assertEqual(acp.preset_command("custom", "python3 agent.py --acp"),
                          ["python3", "agent.py", "--acp"])
+        # Antigravity: ACP nativ oficial (agy acp, din v1.5.0), alias agy
+        self.assertEqual(acp.preset_command("antigravity"),
+                         ["agy", "acp", "--process-per-session"])
+        self.assertEqual(acp.preset_command("agy"), acp.preset_command("antigravity"))
+        self.assertEqual(acp.canonical_preset("AGY"), "antigravity")
+        # ZCode: punte terță neoficială implicit, alternativa prin --comanda
+        self.assertEqual(acp.preset_command("zcode"), ["zcode-agent", "acp"])
+        self.assertIn("neoficială", acp.PRESETS["zcode"]["descriere"])
+        self.assertEqual(acp.preset_command("zcode", "zcode-acp-server"),
+                         ["zcode-acp-server"])
         with self.assertRaises(core.CanalError):
-            acp.preset_command("antigravity")  # fără ACP: rămâne pe invitație manuală
+            acp.preset_command("necunoscut")
+
+    def test_presetari_binar_lipsa_eroare_clara(self):
+        # binar absent din PATH -> eroare clară înainte de contract, pentru ambele presetări noi
+        import unittest.mock as mock
+        for preset, binar in (("antigravity", "agy"), ("agy", "agy"),
+                              ("zcode", "zcode-agent")):
+            with mock.patch.object(acp.shutil, "which", return_value=None):
+                with self.assertRaises(acp.AcpError) as ctx:
+                    acp.start_agent(self.c, self.sid, "owner", f"lipsa-{preset}",
+                                    preset=preset, spawn=False)
+            self.assertIn(binar, str(ctx.exception))
+            self.assertIn("nu e în PATH", str(ctx.exception))
 
 
 class Politici(Baza):
@@ -398,6 +420,9 @@ class CliAcp(Baza):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("claude", r.stdout)
         self.assertIn("gemini", r.stdout)
+        self.assertIn("antigravity", r.stdout)
+        self.assertIn("agy acp --process-per-session", r.stdout)
+        self.assertIn("zcode-agent acp", r.stdout)
         # baza CLI-ului e TMP/canal.db, alta decât baza de test: creăm sesiunea acolo prin CLI
         r = self.canal("sesiune", "nou", "acp-cli", "--scop", "test")
         self.assertEqual(r.returncode, 0, r.stderr)

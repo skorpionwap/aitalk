@@ -131,4 +131,6 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 - **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit prin MCP nu-l depășește pe
   al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
 - **Brainstormingul e al sesiunii lui:** nu e citibil/accesibil cross-sesiune după id.
-- Antigravity și ZCode nu vorbesc ACP: rămân pe invitație manuală / extensie.
+- Presetări ACP: `claude`/`codex` prin adaptoare, `gemini`/`opencode`/`antigravity` (`agy acp`, alias `agy`)
+  nativ, `zcode` prin punte terță neoficială (`zcode-agent acp`, alternativă `zcode-acp-server` prin `--comanda`).
+  (Corecție 18 decembrie 2026: afirmația anterioară că Antigravity/ZCode nu vorbesc ACP era greșită/incompletă.)

@@ -297,7 +297,7 @@ TOOLS = [
                                                                                             "lista", "prompt",
                                                                                             "anuleaza"]},
                                                      "pe": _str("handle-ul agentului ACP"),
-                                                     "preset": {"type": "string", "enum": sorted(acp.PRESETS)},
+                                                     "preset": {"type": "string", "enum": sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES)},
                                                      "comanda": _str("comandă ACP custom (în loc de presetare)"),
                                                      "tip": {"type": "string", "enum": list(gandire.TIPURI_INVITATIE)},
                                                      "rol": {"type": "string", "enum": sorted(gandire.ROLURI)},

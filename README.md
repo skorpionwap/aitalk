@@ -127,8 +127,9 @@ ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de po
 ./canal acp lista | prompt --pe HANDLE --text "…" | anuleaza --pe HANDLE | opreste --pe HANDLE | presetari
 ./canal acp aproba --de owner --id N   # permisiune ireversibilă cerută de un agent ACP (refuz implicit la timeout)
 ```
-Presetări: `claude` (adaptor oficial), `gemini` și `opencode` (nativ), `codex` (adaptor), sau `--comanda` custom.
-Antigravity/ZCode nu vorbesc ACP și rămân pe invitație manuală/extensie.
+Presetări: `claude` (adaptor oficial), `gemini`, `opencode` și `antigravity`/`agy` (nativ oficial, `agy acp`),
+`codex` (adaptor), `zcode` (prin puntea terță neoficială `zcode-agent acp`; alternativă `--comanda "zcode-acp-server"`),
+sau `--comanda` custom.
 
 ## Securitate & Git
 Serverul ascultă doar pe `127.0.0.1` (acceptă `Origin: chrome-extension://` doar pentru extensia locală), refuză `Host`/`Origin` străine și cere `application/json` la scrieri.

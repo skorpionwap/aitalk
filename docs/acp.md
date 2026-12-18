@@ -36,14 +36,36 @@ supervizorului e în `data/acp-<sesiune>-<handle>.log`.
 | `gemini` | `gemini --acp` | Gemini CLI, ACP nativ |
 | `opencode` | `opencode acp` | OpenCode, ACP nativ |
 | `codex` | `npx -y @agentclientprotocol/codex-acp` | Codex prin adaptorul ACP |
+| `antigravity` (alias `agy`) | `agy acp --process-per-session` | Antigravity CLI, ACP **nativ oficial** (din v1.5.0, protocol v1 pe stdio) |
+| `zcode` | `zcode-agent acp` | ZCode prin punte **terță, neoficială** (vezi mai jos) |
 | custom | `--comanda "…"` | orice agent care vorbește ACP v1 pe stdio |
 
 Fără chei în cod sau config versionat: autentificarea e a fiecărei unelte (login-ul ei,
 contul/abonamentul owner-ului). Dacă binarul lipsește din PATH, pornirea eșuează clar,
 înainte de a scrie contractul.
 
-**Limite:** Antigravity și ZCode nu vorbesc ACP (verificat decembrie 2026) — rămân pe
-invitație manuală / extensie, ca până acum. `terminal/*` nu e declarat ca capability:
+**Corecție (18 decembrie 2026):** o versiune anterioară a acestui document spunea că
+Antigravity și ZCode nu vorbesc ACP. Era greșit pentru Antigravity și incomplet pentru
+ZCode; starea verificată în documentație:
+
+- **Antigravity CLI vorbește ACP nativ și oficial**: `agy acp` pornește serverul ACP
+  (JSON-RPC pe stdio, protocol v1, din v1.5.0). Presetarea adaugă `--process-per-session`
+  (cum îl lansează registrul ACP în Zed/JetBrains), ca fiecare agent din canal să aibă
+  procesul lui izolat; `agy acp` simplu merge la fel prin `--comanda`. Login: o dată,
+  cu o sesiune interactivă `agy` sau `agy acp --login`; credențialele sunt refolosite.
+  Sesiunile au moduri proprii (`default` / `accept-edits` / `plan`), distincte de modurile
+  canalului — permisiunile trec în continuare prin politicile canalului. Modelele terțe
+  (Claude/GPT) apar doar în anumiți clienți, după surse secundare; nu te baza pe ele aici.
+- **ZCode nu are ACP oficial de la Z.ai** (CLI-ul lui vorbește protocolul intern
+  `zcode app-server --stdio`, iar registrul ACP nu are intrare ZCode), dar există punți
+  terțe mature. Presetarea implicită e cea mai simplă: `zcode-agent acp` (pachetul npm
+  `zcode-agent`, motor headless ZCode, citește cheia din aplicația ZCode fără s-o afișeze).
+  Alternativa, care conduce harness-ul oficial prin `zcode app-server --stdio`, se dă prin
+  `--comanda "zcode-acp-server"` (pachetele npm `zcode-acp-server` / `acp-extension-zcode`).
+  Ambele sunt proiecte independente, nu Z.ai: pot întârzia față de actualizările ZCode,
+  deci fixează versiunea testată. Invitația manuală/extensia rămân valabile ca rezervă.
+
+`terminal/*` nu e declarat ca capability:
 rulările trec prin poarta serială a canalului sau prin uneltele proprii ale agentului,
 cu permisiune. Autentificarea ACP (`authenticate`) nu e condusă de canal; metodele anunțate
 de agent se jurnalizează, login-ul se face în unealta lui.

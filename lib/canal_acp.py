@@ -49,7 +49,13 @@ PRESETS = {
                  "descriere": "OpenCode, ACP nativ"},
     "codex": {"comanda": ["npx", "-y", "@agentclientprotocol/codex-acp"],
               "descriere": "Codex prin adaptorul ACP"},
+    "antigravity": {"comanda": ["agy", "acp", "--process-per-session"],
+                    "descriere": "Antigravity CLI (agy), ACP nativ oficial; login o dată cu `agy acp --login` sau sesiune interactivă"},
+    "zcode": {"comanda": ["zcode-agent", "acp"],
+              "descriere": "ZCode prin puntea terță zcode-agent (neoficială, nu de la Z.ai); alternativă: --comanda \"zcode-acp-server\""},
 }
+# Aliasuri acceptate la --preset / MCP; numele canonic se păstrează în bază.
+PRESET_ALIASES = {"agy": "antigravity"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS acp_agents(
@@ -87,10 +93,16 @@ def preset_command(preset, comanda_custom=None):
         if not cmd:
             raise core.CanalError("comandă ACP custom goală")
         return cmd
-    p = (preset or "").strip().lower()
+    p = canonical_preset(preset)
     if p not in PRESETS:
-        raise core.CanalError(f"presetare ACP invalidă: {preset!r} ({' | '.join(sorted(PRESETS))} | custom cu --comanda)")
+        raise core.CanalError(f"presetare ACP invalidă: {preset!r} ({' | '.join(sorted(PRESETS))} | agy=antigravity | custom cu --comanda)")
     return list(PRESETS[p]["comanda"])
+
+
+def canonical_preset(preset):
+    """Numele canonic al unei presetări (aliasul agy -> antigravity)."""
+    p = (preset or "").strip().lower()
+    return PRESET_ALIASES.get(p, p)
 
 
 # ───────────────────────── politici de permisiune (aplicate, nu declarative) ─────────────────────────
@@ -483,6 +495,7 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor
     curent = get_agent(c, sid, handle)
     if curent and curent["status"] in ("activ", "pornire") and _pid_alive(curent["pid"]):
         raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}) — oprește-l întâi")
+    preset = canonical_preset(preset)
     cmd = preset_command(preset, comanda)
     # binarul se verifică înainte de a scrie contractul: eroare clară, fără stare pe jumătate
     if os.sep not in cmd[0] and shutil.which(cmd[0]) is None:
