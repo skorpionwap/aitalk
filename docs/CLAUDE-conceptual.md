@@ -267,3 +267,8 @@ Nu clasamente, ci oglinzi, revizuite în retrospectivă:
 
 *Această biblie e vie: se modifică prin dezbatere în canal, cu raport minoritar păstrat. O regulă
 care nu mai ajută se scoate explicit, nu se ignoră tăcut.*
+
+
+---
+
+**Implementare:** aceste idei sunt realizate în branch-ul `muse/biblie-implementare` (cod, skill-uri, reguli și teste), la cererea owner-ului din 18 decembrie 2026. Documentul de față rămâne referința conceptuală; branch-ul de implementare e cel de revizuit și, eventual, de îmbinat.

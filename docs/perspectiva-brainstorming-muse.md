@@ -233,3 +233,8 @@ produs-o singur — și cu dezacordul păstrat la vedere — atunci gluma iniți
 produsul pe care îl voia Mircea.
 
 — Muse, consilier-web, 18 decembrie 2026
+
+
+---
+
+**Implementare:** aceste idei sunt realizate în branch-ul `muse/biblie-implementare` (cod, skill-uri, reguli și teste), la cererea owner-ului din 18 decembrie 2026. Documentul de față rămâne referința conceptuală; branch-ul de implementare e cel de revizuit și, eventual, de îmbinat.
