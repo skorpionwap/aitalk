@@ -17,9 +17,17 @@ Rulare:  python3 lib/canal_mcp.py      (env util: CANAL_DATA, CANAL_SESIUNE)
 Model de încredere (D1, asumat și documentat): identitatea MCP e DECLARATIVĂ —
 model local fără parole, pentru cercul mic de încredere al owner-ului. Handle-ul
 legat sesiunii de client nu poate fi contrazis de un handle explicit, un
-participant eliminat nu mai acționează, iar citirile cer participant activ;
-dar cine are acces local la procesul MCP poate declara un handle existent.
-Privilegiile owner-ului (deplin, control ACP, decizii) rămân pe CLI/UI/API.
+participant eliminat nu mai acționează, iar citirile cer participant activ.
+«owner» e respins în `_handle` pe TOATE uneltele: privilegiile owner-ului
+(decizie, acorduri, Proceed, contracte, mod, scoaterea participanților, control
+ACP) rămân pe CLI/UI/API, unde owner-ul e omul local — un client MCP nelegat
+care declara handle="owner" le obținea pe toate. Agentul pornit prin ACP
+primește MCP-ul cu identitatea legată în mediu (`CANAL_MCP_HANDLE`, setat doar
+în configul injectat lui, nu în fișierul partajat): nu poate declara alt
+handle și nu se poate relega prin canal_intra. Ce rămâne declarativ, onest:
+un client MCP local NELEGAT poate declara handle-ul existent al altui agent
+(non-owner) — nu există parolă care să-l oprească; e modelul cooperativ local,
+iar accesul la procesul MCP înseamnă deja acces local ca utilizatorul owner-ului.
 """
 import json
 import os
@@ -133,7 +141,8 @@ TOOLS = [
                      "additionalProperties": False}},
     {"name": "canal_intra",
      "description": "Te înregistrezi în sesiune din clienți fără shell (workspace extern, MCP-only): participant nou "
-                    "+ legarea identității, ca la `canal intra`. Fără el, uneltele operaționale resping handle-ul nou.",
+                    "+ legarea identității, ca la `canal intra`, cu contract implicit minim «comentariu» "
+                    "(owner-ul ridică nivelul). Fără el, uneltele operaționale resping handle-ul nou.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP,
                                                       "handle": _str("handle-ul cu care vrei să vorbești (obligatoriu)"),
                                                       "rol": _str("ce faci tu în această sesiune"),
@@ -254,7 +263,9 @@ TOOLS = [
                                                      "motiv": _str("motivul schimbării")},
                      "required": ["actiune"], "additionalProperties": False}},
     {"name": "canal_rol",
-     "description": "Roluri rotative (execuție/gândire/proces): lista | atribuie | roteste. Nimeni nu e permanent criticul.",
+     "description": "Roluri rotative (execuție/gândire/proces): lista | atribuie | roteste. Nimeni nu e permanent criticul. "
+                    "Rolurile cu putere (moderator/sintetizator/arbitru/pastrator-minoritate) le atribuie doar "
+                    "owner-ul sau un moderator existent — nu se auto-atribuie.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["lista", "atribuie", "roteste"]},
                                                      "pe": _str("handle sau handle-uri separate prin virgulă (roteste)"),
@@ -274,7 +285,8 @@ TOOLS = [
                      "required": ["actiune"], "additionalProperties": False}},
     {"name": "canal_agent",
      "description": "Contracte de intrare ale agenților (tip invitație, încredere, durată, vizibilitate, buget, "
-                    "trezire, pereche): lista | adauga. «owner» și reactivarea eliminatului nu trec prin MCP.",
+                    "trezire, pereche): lista | adauga. «owner», reactivarea eliminatului și contractul unui "
+                    "participant deja existent nu trec prin MCP (le face owner-ul pe CLI/UI/API).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["lista", "adauga"]},
                                                      "pe": _str("handle-ul agentului adăugat"),
@@ -354,14 +366,35 @@ def resolve_sid(c, args):
     return core.resolve_session(c, args.get("sesiune") or os.environ.get("CANAL_SESIUNE"))
 
 
+def _handle_legat_mediu():
+    """Identitatea legată la pornire (agent ACP): `CANAL_MCP_HANDLE` din mediul
+    procesului MCP, setat de supervizor doar în configul injectat agentului.
+    Spre deosebire de $CANAL_DE (ignorat: fișierul MCP partajat l-ar impune
+    tuturor sesiunilor), ăsta e per-agent și leagă, nu doar sugerează."""
+    return (os.environ.get("CANAL_MCP_HANDLE") or "").strip()
+
+
 def _handle(c, a, sid):
     """Handle-ul cu care vorbește unealta: dat explicit; fără el, cel legat sesiunii clientului din mediul procesului MCP.
     NU se folosește $CANAL_DE (și-l ignorăm explicit cu env={}): config-ul MCP e un fișier partajat de toate sesiunile
-    de agent ale proiectului, iar un CANAL_DE din el ar face ca toate să semneze cu același handle."""
-    me = (ident.resolve(a.get("handle"), sid, env={}) or "").strip()
+    de agent ale proiectului, iar un CANAL_DE din el ar face ca toate să semneze cu același handle.
+    «owner» nu vorbește prin MCP deloc (D1), iar identitatea legată la pornire
+    (CANAL_MCP_HANDLE, agent ACP) nu poate fi contrazisă de un handle explicit."""
+    legat = _handle_legat_mediu()
+    explicit = (a.get("handle") or "").strip()
+    if legat and explicit and explicit != legat:
+        raise core.CanalError(
+            f"identitatea acestui proces MCP e legată la «{legat}» (agent ACP) — "
+            f"nu poți semna ca «{explicit}»")
+    me = legat or (ident.resolve(a.get("handle"), sid, env={}) or "").strip()
     if not me:
         raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
     me = core.check_handle(me)
+    if me == "owner":
+        raise core.CanalError(
+            "«owner» nu acționează prin MCP — deciziile, acordurile, Proceed, "
+            "contractele, modul și controlul agenților sunt ale owner-ului pe "
+            "CLI/UI/API; prin MCP vorbești cu handle-ul tău de agent")
     bound = ident.lookup(ident.client_id(), sid)
     if bound and bound != me:
         raise core.CanalError(
@@ -523,25 +556,34 @@ def tool_intra(c, a):
     h = core.check_handle(a.get("handle") or "")
     if h == "owner":
         raise core.CanalError("«owner» nu se poate înregistra prin canal_intra — owner-ul intră prin CLI/UI")
+    legat_mediu = _handle_legat_mediu()
+    if legat_mediu and h != legat_mediu:
+        raise core.CanalError(
+            f"identitatea acestui proces MCP e legată la «{legat_mediu}» (agent ACP) — "
+            f"nu te poți înregistra/relega ca «{h}» prin canal_intra")
     existent = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, h)).fetchone()
     if existent and existent["status"] == "eliminat":
         raise core.CanalError(f"handle-ul «{h}» a fost eliminat din sesiune — reactivarea o face owner-ul (CLI/UI), nu canal_intra")
     h = core.join(c, sid, h, role=a.get("rol") or "")
+    # participant nou intrat singur prin MCP: contract implicit minim
+    # «comentariu» (B-C2), nu drepturi depline din lipsa contractului
+    implicit = gandire.contract_implicit(c, sid, h, sursa="MCP") if not existent else None
+    extra = {"contract_implicit": implicit} if implicit else {}
     cid = ident.client_id()
     if not cid:
-        return {"ok": True, "sesiune": sid, "handle": h,
+        return {"ok": True, "sesiune": sid, "handle": h, **extra,
                 "identitate": "fără id de client în mediu: trimite «handle» la fiecare unealtă (nu există ce să leg)"}
     vechi = ident.lookup(cid)
     if vechi and vechi != h and not a.get("releaga"):
-        return {"ok": True, "sesiune": sid, "handle": h,
+        return {"ok": True, "sesiune": sid, "handle": h, **extra,
                 "identitate": f"sesiunea clientului e deja legată de «{vechi}» și rămâne așa; pentru a o relega, trimite releaga: true"}
     legat = ident.bind(h, sid, cid, fara_suprascriere=not a.get("releaga"))
     if not legat and ident.lookup(cid) not in (None, h):
-        return {"ok": True, "sesiune": sid, "handle": h,
+        return {"ok": True, "sesiune": sid, "handle": h, **extra,
                 "identitate": f"sesiunea clientului a fost legată între timp de «{ident.lookup(cid)}» și rămâne așa"}
     if legat:
         ident.pending_clear(cid)
-    return {"ok": True, "sesiune": sid, "handle": h,
+    return {"ok": True, "sesiune": sid, "handle": h, **extra,
             "identitate": f"legată la «{h}» (de acum uneltele te găsesc singură)" if legat else "era deja legată așa"}
 
 
@@ -619,6 +661,7 @@ def tool_cine(c, a):
     cid = ident.client_id()
     return {"sesiune": sid,
             "client": {"sesiune_client": cid, "legat_la": ident.lookup(cid, sid),
+                       "legat_mediu": _handle_legat_mediu(),
                        "subagent_al": ident.parintele(cid) if ident.mostenita(cid, sid) else "",
                        "mediu": {k: bool(os.environ.get(k)) for k in ident.ENV_KEYS},
                        "canal_de": os.environ.get("CANAL_DE", "")}}

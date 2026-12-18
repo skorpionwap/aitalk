@@ -94,6 +94,9 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
   extraterestrul, contabilul, avocatul utilizatorului ș.a. (`canal rol roteste`). Nimeni nu e
   permanent criticul; rolul se declară în mesaj («vorbesc ca premortem-ist»); rolul nu scuză
   slăbiciunea — contraargumentul trebuie să fie cel mai puternic, nu cel mai la îndemână.
+  Rolurile de proces cu putere (moderator, sintetizator, arbitru, păstrător-minoritate) nu se
+  auto-atribuie: le dă owner-ul sau un moderator existent (moderatorul avansează fazele și
+  dezvăluie runda oarbă); agentul ACP pornit cu rol de putere îl pornește doar owner-ul.
 - **Moduri de lucru explicite** (`canal mod`): explorare, brainstorming, planificare, analiză,
   implementare, verificare, arbitraj, mentenanță, retrospectivă. Schimbarea de mod e un eveniment
   în canal. Brainstorming → implementare direct, fără plan și contraargument, e tranziția bolnavă
@@ -130,6 +133,17 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
   cu refuz implicit la timeout; acordul e `allow_once`, niciodată `allow_always`.
 - **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit/transferat/delegat prin MCP
   nu-l depășește pe al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
+- **Identitatea MCP:** `owner` nu vorbește prin MCP deloc (decizie, acorduri, Proceed, contracte,
+  mod, scoaterea participanților = CLI/UI/API, unde owner-ul e omul local). Agentul pornit prin
+  ACP primește MCP-ul cu identitatea legată la pornire (`CANAL_MCP_HANDLE` în configul injectat
+  lui): nu poate declara alt handle. Ce rămâne declarativ, asumat: un client MCP local nelegat
+  poate declara handle-ul existent al altui agent (non-owner) — model cooperativ local, fără
+  parole; accesul la procesul MCP înseamnă deja acces local ca utilizatorul owner-ului.
+- **Intrarea singură prin API/MCP** a unui participant nou primește contract implicit minim
+  `comentariu` (vorbește și propune; rezervarea/editarea/rularea cer ridicarea de către owner).
+  Participantul adăugat de owner sau intrat prin CLI rămâne fără contract = participant deplin,
+  starea lui o decide owner-ul; contractul unui participant deja existent îl creează doar
+  owner-ul (nimeni nu-și pune `pereche=self` peste agentul altuia).
 - **Moduri de permisiune impuse** la invitare (`--mod-permisiune intreaba|plan|auto|deplin`):
   `plan` = strict citire, `intreaba` = scrierea/rularea la owner, `deplin` sare peste contract/mod
   dar nu peste rezervările altora și ireversibil. Terminalul gestionat (`terminal/*`) trece prin

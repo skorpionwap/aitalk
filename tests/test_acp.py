@@ -300,8 +300,9 @@ class GarziAplicat(Baza):
             g.brainstorm_state(self.c, bs["id"], sid=alta)
         with self.assertRaises(core.CanalError):
             g.thinking_hooks(self.c, alta, bid=bs["id"])
+        core.join(self.c, alta, "A")
         with self.assertRaises(core.CanalError):
-            mcp.tool_brainstorm(self.c, {"sesiune": alta, "handle": "owner",
+            mcp.tool_brainstorm(self.c, {"sesiune": alta, "handle": "A",
                                          "actiune": "stare", "id": bs["id"]})
 
 

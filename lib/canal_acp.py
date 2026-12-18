@@ -356,15 +356,52 @@ _IREVERSIBIL_RE = re.compile(
     r"shutdown|reboot|poweroff|docker\s+(rm|rmi|system\s+prune|volume\s+rm)|"
     r"kubectl\s+delete|terraform\s+(destroy|apply)|helm\s+(uninstall|delete)|"
     r"gh\s+(release|repo\s+delete)|aws\s+\w+\s+(delete|terminate)|gcloud\s+.*\bdelete\b)\b)", re.I)
-# căi sensibile (secrete/hook-uri/config de agent): atingerea lor nu trece automat
+# căi sensibile (secrete/hook-uri/config de agent): atingerea lor nu trece automat.
+# B-M4: și .git/config (remote-uri cu credențiale, core.hooksPath), hook-urile
+# ca fișier (.agents/hooks.json, nu doar directorul), configul Codex
+# (.codex/config.toml) și orice nume cu token/secret.
 _SENSIBIL_RE = re.compile(
     r"(^|/)(\.env(\..*)?|\.netrc|\.npmrc|credentials(\.json)?|\.git-credentials|"
     r"id_(rsa|ed25519|ecdsa|dsa)|\.ssh/|\.aws/|\.gnupg/|\.kube/|\.azure/|"
-    r"\.agents/hooks/|\.claude/settings|\.zcode/config|\.mcp\.json|\.git/hooks/|"
-    r"check_rezerva\.sh|[^/]*secret[^/]*|[^/]*\.(pem|key|p12|pfx|keystore))", re.I)
+    r"\.agents/hooks(\.json|/)|\.claude/settings|\.zcode/config|\.codex/config|"
+    r"\.mcp\.json|\.git/(hooks/|config\b)|"
+    r"check_rezerva\.sh|[^/]*(secret|token)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore))", re.I)
 # nivelul de încredere minim per categorie (contractul de intrare leagă cu adevărat)
 _CATEGORIE_NIVEL = {"citire": "citire", "scriere": "scriere-rezervata",
                     "rulare": "rulari", "altul": "comentariu"}
+
+
+# Redactarea secretelor din intrarea uneltelor (B-M8): owner-ul vede intrarea
+# reală, dar nu secretul. Vechea expresie redacta doar cuvântul «Bearer» și
+# lăsa tokenul de după el. Acoperim: Authorization (cu sau fără schemă
+# Bearer/Basic/Token), Bearer/Basic de sine stătător, perechi cheie=valoare /
+# "cheie": "valoare" pentru token/secret/password/api-key/etc. și userinfo
+# în URL. Valoarea redactată e tot ce urmează până la spațiu/ghilimea/virgulă.
+_CHEI_SECRETE = (r"(?:x-)?(?:api[_-]?key|access[_-]?key|secret[_-]?key|"
+                 r"client[_-]?secret|private[_-]?key|auth[_-]?token|access[_-]?token|"
+                 r"refresh[_-]?token|token|secret|password|passwd)")
+_REDACT_RE = [
+    (re.compile(r"(?i)(authorization[\"'\s:=]+)(?:bearer|basic|token)?\s*[^\"'\s,}]+"),
+     r"\1***"),
+    # valoare între ghilimele (poate conține spații): se maschează întreagă
+    (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*\")[^\"]*(\")"),
+     r"\1***\2"),
+    (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*')[^']*(')"),
+     r"\1***\2"),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[^\"'\s,}]+"), r"\1 ***"),
+    (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*[\"']?)"
+                r"[^\"'\s,}]+"),
+     r"\1***"),
+    (re.compile(r"(?i)(https?://)[^/@\s:]+:[^/@\s]+@"), r"\1***@"),
+]
+
+
+def redacteaza(text):
+    """Textul cu secretele mascate (***), pentru afișare/stocare sigură."""
+    out = text or ""
+    for rx, repl in _REDACT_RE:
+        out = rx.sub(repl, out)
+    return out
 
 
 def classify_tool(tool_call):
@@ -418,8 +455,16 @@ def evaluate_permission(c, sid, handle, params):
     if tc["kind"] not in _KIND_CATEGORIE or tc["kind"] in ("other", "switch_mode"):
         return "ask", (f"unealtă de tip «{tc['kind']}» ({tc['titlu']}) — tip necunoscut/"
                        "schimbare de mod nu trece automat; decide owner-ul")
-    if tc["kind"] == "fetch" and re.match(r"https?://", tc["url"] or ""):
-        gazda = re.sub(r"^https?://", "", tc["url"]).split("/")[0].split(":")[0].lower()
+    if tc["kind"] == "fetch":
+        # B-M1: fetch fără URL declarat sau cu schemă ne-http(s) (file:// =
+        # citire locală deghizată) nu e «citire» automată, nici la încredere
+        # mică, nici mare — doar http(s) către localhost trece mai departe
+        url = (tc["url"] or "").strip()
+        if not re.match(r"https?://", url, re.I):
+            return "ask", (f"fetch fără URL http(s) declarat ({tc['titlu']}"
+                           + (f", url: {url[:80]}" if url else "")
+                           + ") — destinația necunoscută o aprobă owner-ul")
+        gazda = re.sub(r"^https?://", "", url, flags=re.I).split("/")[0].split(":")[0].lower()
         if gazda not in ("localhost", "127.0.0.1", "::1"):
             return "ask", f"fetch extern către {gazda} ({tc['titlu']}) — ieșirea la rețea o aprobă owner-ul"
     sensibile = [cale for cale in tc["cai"] if _SENSIBIL_RE.search(str(cale).replace(os.sep, "/"))]
@@ -591,6 +636,9 @@ def mediu_curat(extra=None):
     env = {k: v for k, v in os.environ.items()
            if k in _ENV_PASTRATE or not _ENV_SECRET_RE.search(k)}
     env.pop("SSH_AUTH_SOCK", None)
+    # legătura de identitate MCP e doar în configul injectat agentului (D1),
+    # nu moștenită prin mediul supervizorului/agentului spre alte procese
+    env.pop("CANAL_MCP_HANDLE", None)
     if extra:
         env.update(extra)
     return env
@@ -1061,9 +1109,13 @@ def _db_path(c):
 
 def canal_mcp_server(sid, handle, db_path=None):
     """Serverul MCP al canalului, injectat în session/new: colaborarea agentului pornit.
-    CANAL_DE nu e folosit de MCP (config partajat) — invitația îi spune să dea handle explicit."""
+    Identitatea e LEGATĂ la pornire prin CANAL_MCP_HANDLE (D1): configul ăsta e
+    per-agent, spre deosebire de fișierul MCP partajat al proiectului, deci
+    agentul nu poate declara alt handle (nici «owner») prin uneltele MCP și nu
+    are nevoie să dea handle explicit."""
     env = [{"name": "CANAL_DATA", "value": core.DATA},
-           {"name": "CANAL_SESIUNE", "value": sid}]
+           {"name": "CANAL_SESIUNE", "value": sid},
+           {"name": "CANAL_MCP_HANDLE", "value": handle}]
     if db_path:
         env.append({"name": "CANAL_DB", "value": db_path})
     return {"name": "canal", "command": sys.executable,
@@ -1411,6 +1463,12 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
     if tip not in gandire.TIPURI_INVITATIE:
         raise core.CanalError(f"tip invitație invalid: {tip!r} ({' | '.join(gandire.TIPURI_INVITATIE)})")
     rol = gandire.norm_rol(rol) if rol else None
+    if rol in gandire.ROLURI_PUTERE and de != "owner":
+        # C-M7: agent presetat pornit cu rol de putere atribuit «ca owner» era
+        # auto-atribuirea deghizată — rolul de putere la pornire îl dă owner-ul
+        raise core.CanalError(
+            f"agentul pornit cu rol de proces cu putere («{rol}») îl pornește "
+            "doar owner-ul; pornește-l cu un rol fără putere sau cere owner-ului")
     mod = gandire.norm_mod(mod) if mod else None
     verifica_pornire(c, sid, de, tip, incredere, mod_permisiune, comanda=comanda,
                      cwd=cwd, config=config, mod_acp=mod_acp)  # anti-escaladare + B-C1/B-M9
@@ -1470,9 +1528,10 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
                                     limite=f"agent ACP ({preset}); permisiunile trec prin politicile canalului",
                                     _intern=True)  # garda e verifica_pornire, mai sus
     if rol:
-        # rolul agentului nou îl atribuie cel care-l pornește (validat mai sus)
-        gandire.assign_role(c, sid, "owner" if de != "owner" else de, handle, rol,
-                            motiv=f"adăugat prin ACP de {de}")
+        # rolul agentului nou îl atribuie cel care-l pornește, semnat ca el
+        # (nu deghizat ca owner); garda de putere e mai sus + în assign_role
+        gandire.assign_role(c, sid, de, handle, rol,
+                            motiv=f"adăugat prin ACP de {de}", _intern=True)
     if mod:
         gandire.set_mode(c, sid, de, mod, motiv=f"agent {handle} adăugat prin ACP")
     dorita = {"config": dict(config or {}), "mod_acp": mod_acp or ""}
@@ -2330,10 +2389,12 @@ class Supervisor:
                    else vechi.get("locations_json", "[]"),
                    json.dumps(upd["content"], ensure_ascii=False)[:20000] if upd.get("content") is not None
                    else vechi.get("content_json", "[]"),
-                   json.dumps(upd["rawInput"], ensure_ascii=False)[:4000] if upd.get("rawInput") is not None
-                   else vechi.get("raw_input", ""),
-                   json.dumps(upd["rawOutput"], ensure_ascii=False)[:4000] if upd.get("rawOutput") is not None
-                   else vechi.get("raw_output", ""),
+                   # B-M8: rawInput/rawOutput se stochează redactate — secretul
+                   # nu ajunge în bază, de unde l-ar citi API-ul/MCP-ul/UI-ul
+                   redacteaza(json.dumps(upd["rawInput"], ensure_ascii=False))[:4000]
+                   if upd.get("rawInput") is not None else vechi.get("raw_input", ""),
+                   redacteaza(json.dumps(upd["rawOutput"], ensure_ascii=False))[:4000]
+                   if upd.get("rawOutput") is not None else vechi.get("raw_output", ""),
                    vechi.get("ts") or core.now(), core.now()))
         core.bump(c)
         cheie = (tc_id, stare)
@@ -2390,8 +2451,7 @@ class Supervisor:
                 brut = json.dumps(raw, ensure_ascii=False)
             except (TypeError, ValueError):
                 brut = str(raw)
-            brut = re.sub(r"(?i)(token|secret|password|api[_-]?key|authorization)"
-                          r'(["\'\s:=]+)[^"\'\s,}]+', r'\1\2***', brut)
+            brut = redacteaza(brut)
             motiv = motiv + f"\nIntrare: {brut[:800]}"
         cur = self.db().execute(
             "INSERT INTO acp_permissions(session,handle,titlu,detalii,ts) VALUES(?,?,?,?,?)",
@@ -2542,9 +2602,13 @@ class Supervisor:
     def _fs_sensibil(self, ap):
         baza = os.path.basename(ap).lower()
         parti = {p.lower() for p in ap.split(os.sep)}
+        # aceeași listă ca la permisiuni (B-M4): .git/config, .agents/hooks.json,
+        # .codex/config.toml, token/secret în nume — citirea nu e mai laxă ca scrierea
         return (baza in self._FS_SENSIBIL_BAZA or baza.startswith(".env.")
                 or baza.endswith(self._FS_SENSIBIL_EXT)
-                or "secret" in baza or bool(parti & self._FS_SENSIBIL_DIR))
+                or "secret" in baza or "token" in baza
+                or bool(parti & self._FS_SENSIBIL_DIR)
+                or bool(_SENSIBIL_RE.search(ap.replace(os.sep, "/"))))
 
     def _fs_read(self, params):
         ap = self._cale_in_workspace(params.get("path") or "")

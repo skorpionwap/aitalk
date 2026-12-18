@@ -65,6 +65,10 @@ ROLURI = {
     "sintetizator": ("proces", "sinteza ca hartă, de către ne-autorul variantei câștigătoare"),
     "pastrator-minoritate": ("proces", "raportul minoritar nu se pierde la sinteză/decizie"),
 }
+# Roluri cu putere de proces (C-M7): moderatorul avansează fazele și dezvăluie
+# runda oarbă; sintetizatorul/arbitrul/păstrătorul-minoritate țin închiderea
+# dezbaterii. Nu se auto-atribuie: le dă owner-ul sau un moderator existent.
+ROLURI_PUTERE = ("moderator", "sintetizator", "arbitru", "pastrator-minoritate")
 
 # ───────────────────────── invitații: tipuri și contract ─────────────────────────
 TIPURI_INVITATIE = ("executor", "consilier", "reviewer", "brainstormer", "arbitru",
@@ -213,15 +217,27 @@ def norm_rol(rol):
     return r
 
 
-def assign_role(c, sid, de, handle, rol, motiv=""):
+def assign_role(c, sid, de, handle, rol, motiv="", _intern=False):
+    """Atribuirea unui rol. Auto-atribuirea e liberă doar pentru roluri fără
+    putere; rolurile de proces cu putere (ROLURI_PUTERE) le atribuie doar
+    owner-ul sau un moderator existent (C-M7: altfel oricine se făcea singur
+    moderator și dezvăluia runda oarbă). `_intern` e doar pentru start_agent,
+    după garda lui proprie (rol de putere la pornire = doar owner): sare peste
+    cerința de încredere pentru rolurile altora, NU peste garda de putere."""
     ensure_schema(c)
     de = _actor(c, sid, de)
     handle = _actor(c, sid, handle)
-    if de != "owner" and de != handle and not trust_allows(c, sid, de, "scriere-rezervata"):
+    rol = norm_rol(rol)
+    if rol in ROLURI_PUTERE and de != "owner" and role_of(c, sid, de) != "moderator":
+        raise core.CanalError(
+            f"rolul «{rol}» e rol de proces cu putere — îl atribuie owner-ul sau un "
+            "moderator existent, nu se auto-atribuie")
+    if not _intern and de != "owner" and de != handle \
+            and role_of(c, sid, de) != "moderator" \
+            and not trust_allows(c, sid, de, "scriere-rezervata"):
         raise core.CanalError(
             "rolurile altora le atribuie owner-ul sau un participant cu «scriere-rezervata»; "
-            "îți poți atribui singur un rol")
-    rol = norm_rol(rol)
+            "îți poți atribui singur un rol fără putere")
     c.execute("UPDATE role_assignments SET activ=0, incheiat_la=? WHERE session=? AND handle=? AND activ=1",
               (core.now(), sid, handle))
     cur = c.execute("INSERT INTO role_assignments(session,handle,rol,atribuit_de,motiv,ts) VALUES(?,?,?,?,?,?)",
@@ -259,6 +275,13 @@ def rotate_roles(c, sid, de, handles, roluri=None, seed=None):
     pool = [norm_rol(r) for r in roluri] if roluri else \
         ["avocatul-diavolului", "premortem-ist", "steelman", "contabil", "arheolog",
          "extraterestru", "avocat-utilizator", "cartograf"]
+    # rotația nu e o portiță spre rolurile cu putere (C-M7): verificăm tot
+    # pool-ul ÎNAINTE de prima atribuire, ca să nu rămână rotație pe jumătate
+    if any(r in ROLURI_PUTERE for r in pool) and de != "owner" \
+            and role_of(c, sid, de) != "moderator":
+        raise core.CanalError(
+            "rotația cu roluri de proces cu putere (moderator/sintetizator/arbitru/"
+            "pastrator-minoritate) o face owner-ul sau un moderator existent")
     rng = random.Random(seed)
     pool = pool[:]
     rng.shuffle(pool)
@@ -296,8 +319,11 @@ def set_contract(c, sid, de, handle, tip_invitatie, incredere=None, durata="sesi
     rescrie contractul altui agent (în special `pereche`, care dă drept de control
     ACP — deturnarea agentului altuia) și nu reactivează un eliminat. Poate invita
     un agent NOU cu încredere cel mult cât a lui și pereche cel mult el însuși,
-    sau își poate coborî propria încredere. `_intern` e doar pentru start_agent,
-    după verifica_pornire (garda anti-escaladare a pornirii)."""
+    sau își poate coborî propria încredere. Participantului DEJA existent fără
+    contract nu-i creează contract un ne-owner (nici cu pereche=self: ar câștiga
+    control ACP peste un agent pe care nu l-a invitat el) — contractul lui îl
+    setează owner-ul. `_intern` e doar pentru start_agent, după verifica_pornire
+    (garda anti-escaladare a pornirii)."""
     ensure_schema(c)
     de = _actor(c, sid, de)
     handle = core.check_handle(handle)
@@ -337,6 +363,11 @@ def set_contract(c, sid, de, handle, tip_invitatie, incredere=None, durata="sesi
             raise core.CanalError(
                 f"contractul lui «{handle}» există deja — îl modifică owner-ul "
                 "(altfel oricine s-ar pune pereche și i-ar deturna controlul ACP)")
+        elif existent_part is not None:
+            raise core.CanalError(
+                f"«{handle}» e deja participant fără contract — contractul lui îl "
+                "creează owner-ul (altfel ți-ai pune pereche=self și ai câștiga "
+                "control ACP peste un agent pe care nu l-ai invitat tu)")
         else:
             if not trust_allows(c, sid, de, inc):
                 raise core.CanalError(
@@ -356,6 +387,27 @@ def set_contract(c, sid, de, handle, tip_invitatie, incredere=None, durata="sesi
                  integrat=excluded.integrat, limite=excluded.limite, ts=excluded.ts""",
               (sid, handle, tip, inc, durata, vizibilitate, (buget or "").strip(), trezire,
                pereche or "", 1 if integrat else 0, (limite or "").strip(), core.now()))
+    core.bump(c)
+    return get_contract(c, sid, handle)
+
+
+def contract_implicit(c, sid, handle, sursa=""):
+    """Contractul minim al unui participant NOU intrat singur prin API/MCP
+    (B-C2): «comentariu» — poate vorbi și propune, nu rezervă/editează/rulează
+    până când owner-ul îi ridică nivelul. Fără el, «fără contract = participant
+    deplin» făcea self-join-ul o intrare cu drepturi depline. Nu atinge un
+    contract existent și nu se aplică participantului deja existent (invitat
+    de owner / intrat prin CLI — starea lui o decide owner-ul). Întoarce
+    contractul creat sau None."""
+    ensure_schema(c)
+    if handle == "owner" or get_contract(c, sid, handle):
+        return None
+    c.execute("""INSERT INTO agent_contracts(session,handle,tip_invitatie,incredere,durata,
+                 vizibilitate,buget,trezire,pereche,integrat,limite,ts)
+                 VALUES(?,?,'invitat-zi','comentariu','sesiune','tot','','mentiune','',0,?,?)""",
+              (sid, handle,
+               f"contract implicit minim la intrarea prin {sursa or 'API/MCP'}; "
+               "owner-ul ridică nivelul dacă e nevoie", core.now()))
     core.bump(c)
     return get_contract(c, sid, handle)
 

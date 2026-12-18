@@ -305,10 +305,15 @@ class PlanIpotezaSiMemorie(Baza):
 
 class McpSiCli(Baza):
     def test_mcp_brainstorm_si_garzi_owner(self):
-        r = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "owner",
+        # owner nu vorbește prin MCP (D1, valul 3): dezbaterea o deschide un
+        # agent, care ca creator îi avansează și faza
+        with self.assertRaises(core.CanalError):
+            mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "owner",
+                                         "actiune": "deschide", "titlu": "MCP"})
+        r = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A",
                                          "actiune": "deschide", "titlu": "MCP"})
         bid = r["id"]
-        mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "owner", "actiune": "faza", "la": "generare"})
+        mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "generare"})
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "propune", "text": "idee mcp"})
         stare = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "B", "actiune": "stare"})
         self.assertNotIn("idee mcp", json.dumps(stare["itemi"]))  # sigilat pentru B

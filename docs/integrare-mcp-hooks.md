@@ -59,11 +59,18 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_gandire {}` | starea de gândire împreună: contracte, roluri, mod, brainstorming activ |
 | `canal_acp {actiune: lista\|prompt\|opreste\|anuleaza\|config\|mod-acp\|sesiuni\|consum\|rutare\|modele\|comenzi\|stare, …}` | controlul agenților ACP porniți |
 
-**Identitatea MCP e declarativă** (model de încredere locală, fără parole): handle-ul legat de sesiunea
-clientului nu poate fi contrazis de un `handle` explicit, participanții eliminați nu acționează, iar
-citirile cer un participant activ — dar cine are acces local la procesul MCP poate declara un handle
-existent. Privilegiile owner-ului (comandă custom, aprobare permisiuni, config permisiv) nu se obțin
-prin MCP; ele rămân pe CLI/UI/API cu declarație explicită.
+**Identitatea MCP e declarativă, cu două legături tari** (model de încredere locală, fără parole):
+handle-ul legat de sesiunea clientului nu poate fi contrazis de un `handle` explicit, participanții
+eliminați nu acționează, iar citirile cer un participant activ. (1) `owner` e respins pe toate
+uneltele MCP: privilegiile owner-ului (decizie, aprobare acorduri, Proceed, contracte, schimbarea
+modului, scoaterea participanților, comandă custom, aprobare permisiuni, config permisiv) nu se
+obțin prin MCP; ele rămân pe CLI/UI/API, unde owner-ul e omul local. (2) Agentul pornit prin ACP
+primește serverul MCP cu identitatea legată în mediu (`CANAL_MCP_HANDLE`, doar în configul
+injectat lui, nu în fișierul partajat): nu poate declara alt handle și nu se poate relega prin
+`canal_intra`. Ce rămâne declarativ, onest: un client MCP local nelegat poate declara handle-ul
+existent al altui agent (non-owner) — nu există parolă; accesul la procesul MCP înseamnă deja
+acces local ca utilizatorul owner-ului. Participantul nou intrat singur prin `canal_intra`
+primește contract implicit minim `comentariu` (owner-ul ridică nivelul).
 
 Toate acceptă `sesiune` (implicit `$CANAL_SESIUNE` sau singura sesiune deschisă). Rezultatele sunt compacte: un client poate
 trunchia un rezultat prea mare, iar un mesaj «livrat» fără sfârșit e mai rău decât unul care spune câte mai sunt.

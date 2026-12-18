@@ -320,7 +320,15 @@ def handle(c, method, path, query, body, port=8766):
         if existent and existent["status"] == "eliminat" and d.get("de") != "owner":
             raise core.CanalError(f"handle-ul «{handle_nou}» a fost eliminat — "
                                   "reactivarea o face owner-ul")
-        return 201, {"handle": core.join(c, sid, handle_nou, role=d.get("role") or "")}
+        handle = core.join(c, sid, handle_nou, role=d.get("role") or "")
+        rasp = {"handle": handle}
+        if not existent and de_join == handle_nou and handle_nou != "owner":
+            # self-join prin API: contract implicit minim «comentariu» (B-C2);
+            # participantul adăugat DE owner rămâne fără contract (decizia lui)
+            implicit = gandire.contract_implicit(c, sid, handle, sursa="API")
+            if implicit:
+                rasp["contract_implicit"] = implicit
+        return 201, rasp
     if len(rest) == 3 and rest[0] == "participanti" and rest[2] == "stare" and method == "POST":
         _cere_owner(d, "schimbarea stării unui participant")
         core.set_participant_status(c, sid, rest[1], d.get("status"))
