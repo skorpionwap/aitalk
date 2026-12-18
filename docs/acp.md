@@ -1,9 +1,12 @@
 # ACP — agenți porniți de canal (Agent Client Protocol)
 
-*Implementat 18 decembrie 2026, la cererea owner-ului. Protocol: **ACP v1**
+*Implementat 18 decembrie 2026, la cererea owner-ului; completat în aceeași zi la
+tot ACP v1 + API local pentru aplicația nativă. Protocol: **ACP v1**
 (`protocolVersion: 1`, JSON-RPC 2.0 peste stdio, NDJSON), specificația
-[agentclientprotocol.com](https://agentclientprotocol.com). Client stdlib propriu
-(`lib/canal_acp.py`), fără dependență nouă — proiectul rămâne stdlib + SQLite.*
+[agentclientprotocol.com](https://agentclientprotocol.com/protocol/v1/schema)
+(verificată la implementare; v2 e Preview, nu se implementează). Client stdlib
+propriu (`lib/canal_acp.py`), fără dependență nouă — proiectul rămâne
+stdlib + SQLite, schema aditivă.*
 
 ## Ideea: ACP = control, MCP = colaborare
 
@@ -12,37 +15,130 @@ Antigravity) și primea invitația lipită de mână. Cu ACP, **canalul porneșt
 îl lansează ca subproces, îi deschide sesiunea, îi dă contractul/rolul/modul și invitația
 tipizată ca prim prompt, îi vede activitatea în timp real și îi arbitrează permisiunile.
 
-Cele două protocoale nu se concurează:
-
-- **ACP — planul de control.** Canalul → agent: `initialize`, `session/new`,
-  `session/prompt`, `session/cancel`. Agent → canal: `session/update` (text, tool calls,
-  plan), `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`.
-- **MCP — planul de colaborare.** În `session/new`, canalul injectează serverul MCP al
-  canalului (`lib/canal_mcp.py`, cu `CANAL_DATA`/`CANAL_DB`/`CANAL_SESIUNE`), ca agentul
-  pornit să vorbească cu ceilalți, să rezerve fișiere, să-și declare sarcina și să participe
-  la brainstorming. Invitația îi spune să dea handle-ul explicit la uneltele MCP.
+- **ACP — planul de control.** Canalul → agent: `initialize`, sesiuni, prompt, config,
+  autentificare. Agent → canal: `session/update`, `session/request_permission`,
+  `fs/*`, `terminal/*`, `elicitation/create`.
+- **MCP — planul de colaborare.** În `session/new` (și load/resume/fork), canalul
+  injectează serverul MCP al canalului (`lib/canal_mcp.py`, cu
+  `CANAL_DATA`/`CANAL_DB`/`CANAL_SESIUNE`), ca agentul pornit să vorbească cu ceilalți,
+  să rezerve fișiere, să-și declare sarcina și să participe la brainstorming.
+  Invitația îi spune să dea handle-ul explicit la uneltele MCP.
 
 Un agent ACP trăiește într-un **proces supervizor detașat** (`lib/canal_acp.py serve`),
-care deține subprocesul agentului. CLI-ul și MCP-ul îi trimit comenzi prin SQLite
-(`acp_commands`: prompt/cancel/stop) și citesc starea din `acp_agents`/`acp_events`.
-Fără daemon central; agentul supraviețuiește comenzii care l-a pornit, iar logul
-supervizorului e în `data/acp-<sesiune>-<handle>.log`.
+care deține subprocesul agentului. CLI-ul, MCP-ul și API-ul local îi trimit comenzi prin
+SQLite (`acp_commands`, cu rezultat/eroare persistate) și citesc starea din
+`acp_agents`/`acp_events` + tabelele de detaliu. Fără daemon central; agentul
+supraviețuiește comenzii care l-a pornit, iar logul supervizorului e în
+`data/acp-<sesiune>-<handle>.log`.
 
-## Presetări
+**Capabilități negociate cinstit:** o funcție se activează doar dacă agentul o anunță
+la `initialize` (sau în răspunsurile de sesiune). Clientul declară doar ce implementează:
+`fs.readTextFile/writeTextFile`, `terminal`, `elicitation.form/url`, `plan`,
+`session.configOptions.boolean`, `session.compaction`, `session.notices`.
+Nu declară `subagents` (neimplementat) și nu conduce login interactiv
+(`auth.terminal: false`).
 
-| Presetare | Comandă | Note |
+## Suprafața de protocol implementată
+
+| Zonă | Metode / update-uri | Gating (anunțul agentului) |
 |---|---|---|
-| `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | Claude Code prin adaptorul oficial ACP |
-| `gemini` | `gemini --acp` | Gemini CLI, ACP nativ |
-| `opencode` | `opencode acp` | OpenCode, ACP nativ |
-| `codex` | `npx -y @agentclientprotocol/codex-acp` | Codex prin adaptorul ACP |
-| `antigravity` (alias `agy`) | `agy acp --process-per-session` | Antigravity CLI, ACP **nativ oficial** (din v1.5.0, protocol v1 pe stdio) |
-| `zcode` | `zcode-agent acp` | ZCode prin punte **terță, neoficială** (vezi mai jos) |
-| custom | `--comanda "…"` | orice agent care vorbește ACP v1 pe stdio |
+| Ciclu de viață | `initialize`, `session/new`, `session/prompt`, `session/cancel` (notificare) | bază v1 |
+| Sesiuni | `session/list`, `session/load` (istoric rejucat ca eveniment, nu ca mesaje), `session/resume`, `session/close`, `session/delete`, `session/set_title`, `session/options` | `sessionCapabilities.{list,close,delete,title,options,resume}`; load pe `loadSession: true` |
+| Bifurcare | `session/fork` | `sessionCapabilities.fork` — **instabil/draft în spec**, implementat gated, marcat ca atare |
+| Configurare | `session/set_config_option` (select + boolean), `session/set_mode`, `config_option_update`, `current_mode_update` | opțiunile/modurile anunțate în răspunsul de sesiune; validare client-side înainte de fir |
+| Comenzi slash | `available_commands_update` colectat + expus; trimitere prin prompt (`/nume argumente`) | anunțate de agent; comanda necunoscută e refuzată înainte de coadă |
+| Elicitation | `elicitation/create` form + url, `elicitation/complete`, `$/cancel_request` | clientul declară form/url; răspunsul e al owner-ului, timeout = cancel implicit |
+| Terminal gestionat | `terminal/create|output|wait_for_exit|kill|release` | clientul declară `terminal: true`; politicile canalului (mai jos) |
+| Conținut bogat | prompt: text, `resource_link` (bază), image/audio/`resource` încorporat | `promptCapabilities.{image,audio,embeddedContext}` |
+| Tool calls | `tool_call`/`tool_call_update` cu diff-uri, locații, raw input/output — stocate structurat (`acp_tool_calls`) | — |
+| Actualizări fine | `agent_thought_chunk` (eveniment `gandire`, nu mesaj), `usage_update` (consum + buget), `compaction_update`/`compaction_summary_chunk`, `session_info_update` (titlu), `notice`, `plan`/`plan_update`/`plan_removed` | plan/notice/compactare declarate de client |
+| Autentificare | `authMethods` anunțate, `authenticate`, `logout`, `auth/status`, `auth/status_update` | `auth.{logout,status}`; metodele de tip `terminal` nu se conduc prin canal |
+
+Maparea sesiunilor ACP pe sesiunile canalului stă în `acp_agent_sessions`
+(handle ↔ `acp_session_id`, sursă new/load/resume/fork/list, care e activă).
+
+### Modele, efort, moduri — descoperite, nu presupuse
+
+Modelele vin din opțiunea de configurare cu `category: "model"` (fallback: id/nume
+conține `model`); efortul din `thought_level`, modurile de aprobare/sandbox din
+opțiuni `category: "mode"` sau din `modes` (`availableModes`/`currentModeId`).
+Dacă agentul nu anunță opțiuni, lista e goală și rămâne modelul implicit al uneltei —
+interfața nu inventează liste. Selecția se face la invitare (`--model`,
+`--config-acp id=valoare`, `--mod-acp`) și în timpul sesiunii (`canal acp config`,
+`canal acp mod-acp`, API, MCP); ce nu e anunțat produce avertisment vizibil în canal,
+agentul rămâne pornit. Sondarea unei presetări (`canal acp sondeaza`, doar owner)
+face `initialize` + `session/options` (sau `session/new` fără prompt + close) și
+cache-uiește modelele/opțiunile — fără prompt, fără consum de model.
+
+### Elicitation
+
+Formularul (schema plată ACP) sau cererea URL ajung la owner: rând în
+`acp_elicitations`, mesaj în canal cu instrucțiuni, răspuns prin
+`canal acp elicitare --id N --actiune accept|decline|cancel [--continut JSON]`,
+API sau aplicație. Doar owner-ul răspunde. Timeout (`--timeout-permisiune`) =
+`cancel` implicit + status expirat. La URL, `accept` = consimțământ de deschidere,
+nu finalizare; `elicitation/complete` marchează completarea. Datele de formular
+sunt nesensibile prin spec; secretele merg pe URL/OAuth, nu prin canal.
+
+### Terminal gestionat
+
+`terminal/*` e implementat de canal, nu de agent: aceeași evaluare de permisiune ca
+o unealtă `execute` (contract + mod + rezervări; ireversibilul la owner), plus:
+modurile fără cod refuză terminalul (shell-ul poate scrie), înghețarea refuză,
+`cwd` doar în workspace-ul agentului, mediu cu denylist (`PATH`, `LD_*`, `DYLD_*`,
+`PYTHONPATH`, `NODE_OPTIONS` etc.), ieșire trunchiată de la început la limită
+(implicit 1 MB, clamp 1 KB–4 MB), proces în grup propriu (kill = SIGTERM→SIGKILL
+pe grup), jurnal de rulări (`acp-terminal`) și **poarta serială**: un singur terminal
+ACP rulează o dată (flock ținut de la create până la ieșirea procesului; al doilea
+create așteaptă). Limite: fără stdin interactiv (procesele care cer intrare nu merg),
+create blocant până la eliberarea porții.
+
+Terminalul cere încredere `rulari` în contract (categoria `rulare`) — un executor
+implicit (`scriere-rezervata`) e refuzat; dă-i `--incredere rulari` la invitare dacă
+vrei terminal.
+
+### Consum și bugete
+
+`usage_update` (tokeni în context + cost cumulat) se stochează pe agent și în
+`acp_usage`. Bugetul din contract (`--buget "50000 tokeni"`, `"50k tokeni"`,
+`"2 USD"`, `"$1,5"`) se compară cu consumul: avertizare în canal o singură dată per
+prag (80% info, 100% blocaj). Bugetul **nu oprește automat** agentul — decizia e a
+owner-ului. Moneda diferită de bugetul declarat → procent necunoscut, afișat cinstit.
+
+### Autentificare
+
+Metodele anunțate (`authMethods`) se persistă și se expun în API/CLI. La
+`auth_required` (`-32000`) la deschiderea sesiunii, agentul intră în
+`autentificare_necesara`, canalul postează metodele + instrucțiunile, iar owner-ul
+conduce `canal acp autentifica --pe H --metoda ID` (sau API/aplicație); după succes,
+sesiunea se deschide și invitația pleacă. Metodele de tip `terminal` nu se conduc
+prin canal: login-ul se face o dată, interactiv, în unealta agentului. Niciun secret
+nu trece prin canal sau bază; `auth/status` e doar stare + conturi de afișat.
+Prin MCP nu se face autentificare și nu se decid permisiuni/elicitation — sunt ale
+owner-ului.
+
+## Presetări și matrice de capabilități
+
+| Presetare | Comandă | Fel | Login | Ce se descoperă la runtime |
+|---|---|---|---|---|
+| `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | Claude Code prin adaptorul oficial ACP | în Claude Code | modele/config/moduri/comenzi anunțate de adaptor |
+| `codex` | `npx -y @agentclientprotocol/codex-acp` | Codex prin adaptorul ACP | în Codex | idem, anunțate de adaptor |
+| `gemini` | `gemini --acp` | Gemini CLI, ACP nativ | în Gemini CLI | anunțate de CLI |
+| `opencode` | `opencode acp` | OpenCode, ACP nativ | în OpenCode | anunțate de OpenCode (garda fail-closed existentă rămâne) |
+| `antigravity` (alias `agy`) | `agy acp --process-per-session` | Antigravity CLI, ACP **nativ oficial** | o dată, `agy` interactiv sau `agy acp --login` | moduri proprii (`default`/`accept-edits`/`plan`); modelele terțe pot fi restricționate per client |
+| `zcode` | `zcode-agent acp` | ZCode prin punte **terță, neoficială** | cheia din aplicația ZCode, neafișată | anunțate de punte; poate întârzia față de ZCode |
+| custom | `--comanda "…"` | orice agent ACP v1 pe stdio | al uneltei | anunțate de agent |
+
+Matricea e cinstită: canalul nu promite per presetare ce nu a verificat live.
+Capabilitățile reale ale fiecărui agent (sesiuni list/load/fork, opțiuni de model,
+comenzi slash, elicitation, usage) se citesc din anunțul lui la `initialize`/sondare
+și se afișează ca atare în API/aplicație. Adaptoarele și puntea ZCode pot diferi de
+spec; erorile lor apar ca erori ACP clare, nu ca eșecuri tăcute.
 
 Fără chei în cod sau config versionat: autentificarea e a fiecărei unelte (login-ul ei,
 contul/abonamentul owner-ului). Dacă binarul lipsește din PATH, pornirea eșuează clar,
-înainte de a scrie contractul.
+înainte de a scrie contractul. Detectarea lansatoarelor + skill-urilor locale:
+`GET /api/v1/acp/lansatoare`, `canal acp presetari`.
 
 **Corecție (18 decembrie 2026):** o versiune anterioară a acestui document spunea că
 Antigravity și ZCode nu vorbesc ACP. Era greșit pentru Antigravity și incomplet pentru
@@ -65,48 +161,70 @@ ZCode; starea verificată în documentație:
   Ambele sunt proiecte independente, nu Z.ai: pot întârzia față de actualizările ZCode,
   deci fixează versiunea testată. Invitația manuală/extensia rămân valabile ca rezervă.
 
-`terminal/*` nu e declarat ca capability:
-rulările trec prin poarta serială a canalului sau prin uneltele proprii ale agentului,
-cu permisiune. Autentificarea ACP (`authenticate`) nu e condusă de canal; metodele anunțate
-de agent se jurnalizează, login-ul se face în unealta lui.
-
 ## Folosire
 
 ```bash
-# pornește un reviewer Claude, în modul verificare, cu sarcină declarată
+# pornește un reviewer Claude, cu model și buget alese la invitare
 ./canal agent adauga --de owner --pe claude-rev --via acp --preset claude \
-    --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR #1"
+    --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR #1" \
+    --model <id-model> --buget "50000 tokeni"
 
-./canal acp lista                                  # agenți ACP + permisiuni în așteptare
-./canal acp prompt --de owner --pe claude-rev --text "verifică și testele"
-./canal acp anuleaza --de owner --pe claude-rev     # session/cancel pe turul curent
-./canal acp stare --de owner --pe claude-rev        # stare + ultimele evenimente
+./canal acp lista                       # agenți + permisiuni/elicitation în așteptare
+./canal acp presetari                   # presetări, instalare, modele sondate, lansatoare
+./canal acp sondeaza --de owner --preset antigravity   # descoperă modele/opțiuni, fără prompt
+./canal acp prompt --de owner --pe claude-rev --text "verifică și testele" [--imagine f.png]
+./canal acp slash --de owner --pe claude-rev --nume compact
+./canal acp modele --de owner --pe claude-rev
+./canal acp config --de owner --pe claude-rev --config-id model --valoare <id> --asteapta 30
+./canal acp mod-acp --de owner --pe claude-rev --mod-id plan
+./canal acp sesiuni --de owner --pe claude-rev --lista-acp
+./canal acp bifurca --de owner --pe claude-rev
+./canal acp autentifica --de owner --pe claude-rev --metoda <id>
+./canal acp consum
+./canal acp transfera --de owner --pe claude-rev --la codex-rev --preset codex
+./canal acp rutare seteaza --de owner --tip-sarcina review --preset codex
+./canal acp deleaga --de owner --tip-sarcina review --text "recenzează diff-ul"
+./canal acp anuleaza --de owner --pe claude-rev
 ./canal acp opreste --de owner --pe claude-rev
-./canal acp presetari
 ```
 
-Din MCP: unealta `canal_acp` (`porneste | opreste | lista | prompt | anuleaza`), cu aceleași
-gărzi ca `canal_intra`/`canal_agent`: `owner` nu se pornește, eliminatul nu se reactivează,
-și **nu-ți poți ridica permisiunile pornind un agent** — nivelul noului agent nu-l depășește
-pe al celui care îl pornește.
+Din MCP: unealta `canal_acp` (`porneste | opreste | lista | prompt | slash | anuleaza |
+config | mod_acp | modele | comenzi | sesiuni | sesiune | consum | stare | transfera |
+deleaga | rutare`), cu aceleași gărzi: `owner` nu se pornește, eliminatul nu se
+reactivează, **nu-ți poți ridica permisiunile pornind/transferând/delegând un agent**.
+Autentificarea, deciziile de permisiune/elicitation, sondarea și regulile de rutare
+sunt ale owner-ului (CLI/API/aplicație), nu prin MCP.
 
-Activitatea agentului e vizibilă în canal, fără zgomot: pornirea, tool call-urile (titlu),
-răspunsul de la finalul turului, `stopReason`-ul, permisiunile refuzate/cerute și picajele
-(`blocaj`). Detaliul fin (plan, update-uri) stă în `acp_events` (`canal acp stare`).
+API-ul local complet (contractul cu aplicația nativă) e în `docs/api-local.md`:
+HTTP JSON pe `127.0.0.1:8766`, `/api/v1/…` + SSE `event: state` cu instantaneu
+complet; endpoint-urile vechi ale panoului web rămân funcționale.
+
+Activitatea agentului e vizibilă în canal, fără zgomot: pornirea (cu modelul curent),
+tool call-urile (titlu), răspunsul de la finalul turului, `stopReason`-ul,
+permisiunile refuzate/cerute, elicitation, notificările, avertizările de buget și
+picajele (`blocaj`). Detaliul fin (gânduri, plan, diff-uri, consum) stă în evenimente
+și tabelele de detaliu (`canal acp stare`, API).
 
 ## Permisiuni aplicate, nu declarative
 
-Fiecare `session/request_permission` trece prin politicile canalului, în ordinea asta:
+Fiecare `session/request_permission` (și fiecare `terminal/create`, și scrierea prin
+`fs/write_text_file`) trece prin politicile canalului, în ordinea asta:
 
-1. **Ireversibil/exterior** (push, `rm -rf`, deploy, ștergeri, …) → **owner-ul decide**.
-   Cererea apare în canal cu id; owner-ul răspunde `canal acp aproba --id N` /
-   `canal acp refuza --id N`. Fără decizie în `--timeout-permisiune` secunde (implicit 120):
-   **refuz implicit**. Acordul e mereu `allow_once`, niciodată `allow_always`.
-2. **Nivelul de încredere din contract** acoperă categoria uneltei
+1. **Ireversibil/exterior** (push, `rm -rf`, deploy, ștergeri, …) → **owner-ul decide**,
+   în toate modurile de permisiune. Cererea apare în canal cu id; owner-ul răspunde
+   `canal acp aproba --id N` / `canal acp refuza --id N` sau din aplicație. Fără decizie
+   în `--timeout-permisiune` secunde (implicit 120): **refuz implicit**. Acordul e mereu
+   `allow_once` (fallback `allow_always` doar dacă agentul nu oferă altceva).
+2. **Modul de permisiune impus** la invitare (`--mod-permisiune`):
+   `plan` = strict citire (scrierea/rularea refuzate); `intreaba` = scrierea/rularea
+   cer owner-ul, citirea trece; `auto` = politicile de mai jos (implicit);
+   `deplin` = acces acordat de owner, sare peste contract/mod, dar rezervările altora
+   și ireversibilul rămân.
+3. **Nivelul de încredere din contract** acoperă categoria uneltei
    (citire < comentariu < scriere-rezervata < rulari). Un consilier nu scrie cod.
-3. **Modul de lucru**: în brainstorming/planificare/analiză/explorare/arbitraj/retrospectivă
+4. **Modul de lucru**: în brainstorming/planificare/analiză/explorare/arbitraj/retrospectivă
    nu se scrie cod — doar documente de planificare.
-4. **Rezervările altora** blochează scrierea/rularea pe căile rezervate.
+5. **Rezervările altora** blochează scrierea/rularea pe căile rezervate.
 
 Aceleași gărzi sunt impuse și în restul canalului (închid mediul din review-ul din
 18 decembrie 2026): nivelul `citire` nu postează, `decizie` o postează doar owner-ul
@@ -114,14 +232,87 @@ Aceleași gărzi sunt impuse și în restul canalului (închid mediul din review
 (`guard_reserve`, CLI + MCP), hook-ul de editare blochează după contract + mod
 (`guard_edit`), iar brainstormingul nu mai e citibil/accesibil cross-sesiune după id.
 
-`fs/read_text_file` / `fs/write_text_file` sunt implementate cu aceleași gărzi: căi doar în
-workspace-ul agentului (`--cwd`, implicit proiectul sesiunii), scrierea trece prin aceeași
-evaluare de permisiune ca o unealtă `edit`.
+`fs/read_text_file` / `fs/write_text_file`: căi doar în workspace-ul agentului
+(`--cwd`, implicit proiectul sesiunii), scrierea trece prin aceeași evaluare.
+
+## Idei evaluate din aplicațiile ACP existente (18 decembrie 2026)
+
+La cererea owner-ului, am studiat aplicațiile ACP deja făcute și am luat tiparele
+utile — **idei și tipare, niciun cod copiat**. Licențe verificate pentru documentare:
+Poracode (Porabuild/Poracode) Apache-2.0, kana (HarpeLm/kana) Apache-2.0,
+acpc (AkaraChen/acpc) MIT; acp-hub (cfrs2005/acp-hub) și OneAgent
+(RaspberryCola/OneAgent) neverificate → doar inspirație de design.
+Diferențiatorul nostru rămâne canalul comun cu reguli, brainstorming cu dezacord,
+memorie și calibrare — nu devenim o copie a lor.
+
+**Luate și implementate, adaptate canalului:**
+
+- **Quota relay cu transfer de context** (kana): supervizorul detectează erorile de
+  cotă/rate limit, postează blocaj cu propunerea de transfer; owner-ul predă contextul
+  altui agent (`canal acp transfera`, API `…/transfer`, MCP `transfera`). Contextul e
+  starea canalului (tablou, rezervări, mesaje recente, tool calls, consum), nu
+  transcriptul brut al furnizorului. **Nu e automat** — abonamentele sunt ale
+  owner-ului, nimic nu pornește fără cererea lui (spre deosebire de relay-ul automat).
+- **Fork de conversație pe alt agent** (acpc): același mecanism de transfer; fork-ul
+  nativ pe același agent rămâne `session/fork` gated.
+- **Rutare/delegare per tip de sarcină** (Poracode): reguli ale owner-ului
+  tip de sarcină → presetare/model/rol/încredere/mod de permisiune/buget
+  (`canal acp rutare`, `canal acp deleaga`, API, MCP). Regulile le setează doar
+  owner-ul; delegarea nu ridică permisiunile celui care cere.
+- **Moduri de permisiune impuse** (kana Ask/Plan/Auto/Full Access): `intreaba / plan /
+  auto / deplin`, impuse de canal peste contract+mod+rezervări; diferența față de
+  Full Access: ireversibilul și rezervările altora rămân și în `deplin`.
+- **Detectare de lansatoare și skill-uri locale** (acp-hub, OneAgent):
+  `GET /api/v1/acp/lansatoare` + `canal acp presetari` arată binarele cunoscute din
+  PATH și inventarul `.agents/skills`, fără să pornească nimic.
+- **Erori de autentificare cu metodele anunțate** (acp-hub): la `auth_required`,
+  canalul postează metodele anunțate de agent și instrucțiunile; autentificarea se
+  conduce prin CLI/API/aplicație, fără secrete în canal.
+- **MCP încorporat ca agenții să se orchestreze** (Poracode): deja arhitectura noastră
+  — serverul MCP al canalului e injectat în fiecare sesiune ACP, iar `canal_acp`
+  prin MCP permite pornire/prompt/transfer/delegare cu gărzi.
+- **Stare unificată SQLite desktop+CLI** (kana), **izolare pe workspace-uri și istoric**
+  (OneAgent), **selecție model/efort** (kana, acpc): deja în arhitectură — o singură
+  bază pentru CLI/API/aplicație, `cwd` per agent + mapare sesiuni ACP, opțiuni de
+  configurare descoperite.
+
+**Respinse sau amânate, cu motiv:**
+
+- **Quota relay automat** (kana): respins — ar consuma alt abonament fără decizia
+  owner-ului; rămâne propunere + transfer manual.
+- **Cross-review A→B→C ca pipeline dedicat** (kana): amânat — canalul are deja
+  recenzii pe tablou, contraargumente și brainstorming cu dezacord; un pipeline fix
+  ar dubla mecanismele. Se poate compune din delegare + recenzii.
+- **`/advisor` care recomandă furnizorul** (kana): amânat — regulile de rutare ale
+  owner-ului sunt deterministe și verificabile; recomandarea automată ar cere date
+  de calitate/cost pe care nu le avem măsurate.
+- **Layout flexibil terminal+chat, registru ACP în setări** (Poracode): zona
+  aplicației native (Subagentul B); dinspre protocol, registrul e acoperit de
+  presetări + sondare cache-uită + reguli de rutare în API.
+- **Fără transcript local / fără sandbox propriu** (acpc, „nothing extra”): respins
+  pentru noi — canalul e sursa de adevăr comună, istoricul și politicile sunt
+  diferențiatorul.
+- **Cloud/companion mobil, browser condus de agent, artefacte vizuale** (kana):
+  în afara scopului; nucleul rămâne local, stdlib + SQLite.
+
+## Limite cunoscute
+
+- Agenții reali (adaptoare, native, puntea ZCode) **nu au fost testați live** în
+  această implementare — doar agent fals scriptat pe tot protocolul. Prima pornire
+  reală rămâne a owner-ului; diferențele adaptoarelor față de spec vor apărea atunci.
+- `session/fork` e instabil în spec; forma implementată e cea din draft.
+- Sondarea pe agenți fără `session/options` creează o sesiune reală (fără prompt),
+  închisă dacă agentul anunță `session/close`.
+- Terminalul: fără stdin interactiv; create blocant la poarta serială.
+- Modelele terțe prin Antigravity pot fi restricționate per client; UI-ul arată ce
+  anunță agentul, nu promite.
 
 ## Teste
 
-`tests/test_acp.py`: agent ACP fals scriptat (subproces Python, protocol v1) pentru
-handshake, sesiune cu MCP injectat, prompt + update-uri, permisiune aprobată/refuzată/
-expirată, cancel, binar lipsă, fs citire/scriere + evadare din workspace, presetări,
-politici (contract/mod/rezervări/ireversibil), gărzi aplicate, flux complet de supervizor
-(contract + rol + mod + invitație), MCP și CLI. Nu se rulează agenți reali în teste.
+`tests/test_acp.py` (existent, actualizat la noile capabilități declarate) +
+`tests/test_acp_complet.py`: agent fals complet (sesiuni list/load/resume/fork/close/
+delete/set_title/options, config/modele/moduri, comenzi slash, elicitation form/url,
+terminal + gărzi, conținut bogat, usage/buget, compactare/notice, autentificare,
+limită de cotă) la nivel de client, supervizor, API local, server HTTP/SSE/origini,
+CLI și MCP; moduri de permisiune, transfer, rutare/delegare, lansatoare.
+Nu se rulează agenți reali în teste, nu se consumă abonamente.

@@ -8,11 +8,19 @@ agentul pornit prin ACP primește serverul MCP al canalului în session/new, ca 
 cu ceilalți, să rezerve fișiere și să-și declare sarcina.
 
 Protocol: ACP v1 (protocolVersion=1, JSON-RPC 2.0 peste stdio, NDJSON), specificația
-agentclientprotocol.com. Implementare stdlib proprie a subsetului necesar (initialize,
-session/new, session/prompt, session/update, session/request_permission, fs/read_text_file,
-fs/write_text_file, session/cancel) — proiectul e stdlib + SQLite, fără dependență nouă.
-terminal/* NU e declarat ca capability: rulările trec prin poarta serială a canalului sau
-prin uneltele proprii ale agentului, cu permisiune.
+agentclientprotocol.com (schema v1 verificată 18 decembrie 2026). Implementare stdlib
+proprie a protocolului complet — proiectul e stdlib + SQLite, fără dependență nouă:
+initialize + autentificare (authenticate/logout/auth/status), sesiuni
+(new/list/load/resume/fork/close/delete/set_title/options), configurare per sesiune
+(session/set_config_option, session/set_mode; modelele vin din opțiunea category=model),
+prompt cu conținut bogat după promptCapabilities, comenzi slash
+(available_commands_update), update-uri fine (gânduri, usage, compactare, notice,
+session_info, plan), permisiuni prin politici, fs cu gărzi, terminal gestionat
+(terminal/* prin poarta serială + jurnalul de rulări) și elicitation (formular/URL
+către owner). Fiecare funcție se activează doar dacă agentul o anunță în
+agentCapabilities; clientul declară doar ce implementează (fs, terminal, elicitation
+form+url, plan, session.configOptions.boolean, session.compaction, session.notices;
+NU subagents, NU auth terminal interactiv).
 
 Un agent ACP trăiește într-un proces supervizor detașat (`canal_acp.py serve`), care deține
 subprocesul agentului; CLI-ul/MCP-ul îi trimit comenzi prin SQLite (acp_commands) și citesc
@@ -20,15 +28,18 @@ starea/evenimentele din acp_agents/acp_events. Așa agentul supraviețuiește co
 l-a pornit, fără daemon central.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -78,12 +89,91 @@ CREATE TABLE IF NOT EXISTS acp_permissions(
   titlu TEXT NOT NULL DEFAULT '', detalii TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'asteapta', decis_de TEXT NOT NULL DEFAULT '',
   ts TEXT NOT NULL, decis_la TEXT);
+-- ACP complet (18 decembrie 2026): tabele noi, schema rămâne aditivă
+CREATE TABLE IF NOT EXISTS acp_agent_sessions(
+  session TEXT NOT NULL, handle TEXT NOT NULL, acp_session_id TEXT NOT NULL,
+  cwd TEXT NOT NULL DEFAULT '', titlu TEXT NOT NULL DEFAULT '',
+  sursa TEXT NOT NULL DEFAULT 'new', activa INTEGER NOT NULL DEFAULT 0,
+  actualizat_la TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,
+  PRIMARY KEY(session, handle, acp_session_id));
+CREATE TABLE IF NOT EXISTS acp_elicitations(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, handle TEXT NOT NULL,
+  mod TEXT NOT NULL DEFAULT 'form', mesaj TEXT NOT NULL DEFAULT '',
+  schema_json TEXT NOT NULL DEFAULT '{}', url TEXT NOT NULL DEFAULT '',
+  elicitation_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'asteapta', raspuns_json TEXT NOT NULL DEFAULT '',
+  decis_de TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL, decis_la TEXT);
+CREATE TABLE IF NOT EXISTS acp_tool_calls(
+  session TEXT NOT NULL, handle TEXT NOT NULL, tool_call_id TEXT NOT NULL,
+  titlu TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '', locations_json TEXT NOT NULL DEFAULT '[]',
+  content_json TEXT NOT NULL DEFAULT '[]', raw_input TEXT NOT NULL DEFAULT '',
+  raw_output TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL, actualizat TEXT NOT NULL,
+  PRIMARY KEY(session, handle, tool_call_id));
+CREATE TABLE IF NOT EXISTS acp_terminals(
+  session TEXT NOT NULL, handle TEXT NOT NULL, terminal_id TEXT NOT NULL,
+  comanda TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '', pid INTEGER,
+  status TEXT NOT NULL DEFAULT 'ruleaza', exit_code INTEGER, semnal TEXT,
+  ts TEXT NOT NULL, actualizat TEXT NOT NULL,
+  PRIMARY KEY(session, handle, terminal_id));
+CREATE TABLE IF NOT EXISTS acp_usage(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, handle TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+  cost_amount REAL, cost_currency TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS acp_routing(
+  tip_sarcina TEXT PRIMARY KEY, preset TEXT NOT NULL DEFAULT 'claude',
+  comanda TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  rol TEXT NOT NULL DEFAULT '', incredere TEXT NOT NULL DEFAULT '',
+  mod_permisiune TEXT NOT NULL DEFAULT 'auto', buget TEXT NOT NULL DEFAULT '',
+  setat_de TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS acp_preset_probe(
+  cheie TEXT PRIMARY KEY, preset TEXT NOT NULL DEFAULT '', comanda TEXT NOT NULL DEFAULT '[]',
+  agent_info_json TEXT NOT NULL DEFAULT '{}', capabilitati_json TEXT NOT NULL DEFAULT '{}',
+  metode_autentificare_json TEXT NOT NULL DEFAULT '[]',
+  optiuni_config_json TEXT NOT NULL DEFAULT '[]', moduri_acp_json TEXT NOT NULL DEFAULT '{}',
+  ts TEXT NOT NULL);
 """
+
+# coloane adăugate aditiv peste bazele existente (nu ștergem nimic)
+_MIGRARI = [
+    ("acp_agents", "titlu", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "agent_info_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("acp_agents", "capabilitati_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("acp_agents", "metode_autentificare_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("acp_agents", "stare_autentificare_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "optiuni_config_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("acp_agents", "moduri_acp_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("acp_agents", "comenzi_slash_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("acp_agents", "consum_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "config_dorita_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("acp_agents", "buget_prag_atins", "INTEGER NOT NULL DEFAULT 0"),
+    ("acp_agents", "buget_avertisment", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "mod_permisiune", "TEXT NOT NULL DEFAULT 'auto'"),
+    ("acp_events", "date_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_commands", "rezultat_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_commands", "eroare", "TEXT NOT NULL DEFAULT ''"),
+]
 
 
 def ensure_schema(c):
     gandire.ensure_schema(c)
     c.executescript(SCHEMA)
+    for tabel, coloana, decl in _MIGRARI:
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({tabel})")}
+        if coloana not in cols:
+            try:
+                c.execute(f"ALTER TABLE {tabel} ADD COLUMN {coloana} {decl}")
+            except Exception as e:  # cursă între procese: altul a adăugat-o între timp
+                if "duplicate column name" not in str(e):
+                    raise
+
+
+def _loads(text, implicit):
+    try:
+        v = json.loads(text) if text else implicit
+    except (ValueError, TypeError):
+        return implicit
+    return v if isinstance(v, type(implicit)) else implicit
 
 
 def preset_command(preset, comanda_custom=None):
@@ -103,6 +193,145 @@ def canonical_preset(preset):
     """Numele canonic al unei presetări (aliasul agy -> antigravity)."""
     p = (preset or "").strip().lower()
     return PRESET_ALIASES.get(p, p)
+
+
+# ───────────────────────── capabilități, modele, buget, conținut ─────────────────────────
+def cap_supports(caps, cale):
+    """Capabilitatea anunțată de agent la o cale punctată (ex. sessionCapabilities.list,
+    auth.logout, promptCapabilities.image). Marker {} = suportat; boolean true = suportat;
+    lipsă/null/false = nesuportat. Cinstit: fără anunț, funcția nu se cheamă."""
+    nod = caps or {}
+    for parte in cale.split("."):
+        if not isinstance(nod, dict) or parte not in nod:
+            return False
+        nod = nod[parte]
+    return nod is not None and nod is not False
+
+
+def _opt_id(opt):
+    return (opt or {}).get("id") or (opt or {}).get("configId") or ""
+
+
+def flatten_select_options(opt):
+    """Valorile unei opțiuni select, plate sau grupate (v1: options[] sau grupuri
+    {group, name, options[]}; tolerăm și groupId din drafturi)."""
+    out = []
+    for o in (opt or {}).get("options") or []:
+        if not isinstance(o, dict):
+            continue
+        if isinstance(o.get("options"), list):  # grup
+            for sub in o["options"]:
+                if isinstance(sub, dict) and sub.get("value") is not None:
+                    out.append({"value": sub["value"], "name": sub.get("name") or str(sub["value"]),
+                                "description": sub.get("description") or "",
+                                "grup": o.get("name") or ""})
+        elif o.get("value") is not None:
+            out.append({"value": o["value"], "name": o.get("name") or str(o["value"]),
+                        "description": o.get("description") or "", "grup": ""})
+    return out
+
+
+def model_option(optiuni_config):
+    """Opțiunea de configurare a modelului: category=model, altfel id/nume cu «model»."""
+    for opt in optiuni_config or []:
+        if isinstance(opt, dict) and opt.get("category") == "model":
+            return opt
+    for opt in optiuni_config or []:
+        if isinstance(opt, dict) and "model" in (_opt_id(opt) + " " + (opt.get("name") or "")).lower():
+            return opt
+    return None
+
+
+def models_from_config(optiuni_config):
+    """Modelele disponibile anunțate de agent: [{id, nume, descriere, curent}].
+    Gol dacă agentul nu anunță opțiuni — nu inventăm liste de modele."""
+    opt = model_option(optiuni_config)
+    if not opt:
+        return []
+    curent = opt.get("currentValue")
+    return [{"id": o["value"], "nume": o["name"], "descriere": o["description"],
+             "grup": o["grup"], "curent": o["value"] == curent}
+            for o in flatten_select_options(opt)]
+
+
+_BUGET_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(k|m|mii|milioane)?\s*"
+                       r"(tokeni|tokens|usd|eur|\$|€|credite|credits)?", re.I)
+
+
+def parse_budget(buget):
+    """Bugetul din contract (text liber) -> {tip: tokeni|cost, valoare, moneda} sau None.
+    Forme recunoscute: «50000 tokeni», «50k tokeni», «2 USD», «$2», «1,5 €», număr simplu
+    = tokeni. Fără număr recunoscut = fără prag numeric (doar text declarativ)."""
+    text = (buget or "").strip()
+    if not text:
+        return None
+    m = re.search(r"(\$|€)\s*(\d+(?:[.,]\d+)?)", text)
+    if m:
+        return {"tip": "cost", "valoare": float(m.group(2).replace(",", ".")),
+                "moneda": "USD" if m.group(1) == "$" else "EUR"}
+    m = _BUGET_RE.search(text)
+    if not m or not m.group(1):
+        return None
+    valoare = float(m.group(1).replace(",", "."))
+    multiplicator = {"k": 1_000, "mii": 1_000, "m": 1_000_000, "milioane": 1_000_000}
+    valoare *= multiplicator.get((m.group(2) or "").lower(), 1)
+    unitate = (m.group(3) or "").lower()
+    if unitate in ("usd", "$"):
+        return {"tip": "cost", "valoare": valoare, "moneda": "USD"}
+    if unitate in ("eur", "€"):
+        return {"tip": "cost", "valoare": valoare, "moneda": "EUR"}
+    if unitate in ("credite", "credits"):
+        return {"tip": "cost", "valoare": valoare, "moneda": "credits"}
+    return {"tip": "tokeni", "valoare": valoare, "moneda": ""}
+
+
+def budget_percent(buget_parsat, consum):
+    """Procentul din buget consumat, sau None dacă nu se poate compara cinstit
+    (monedă diferită de cea raportată de agent, consum lipsă)."""
+    if not buget_parsat or not consum or not buget_parsat.get("valoare"):
+        return None
+    if buget_parsat["tip"] == "tokeni":
+        folosit = consum.get("used")
+    else:
+        cost = consum.get("cost") or {}
+        if (cost.get("currency") or "").upper() != (buget_parsat.get("moneda") or "").upper():
+            return None
+        folosit = cost.get("amount")
+    if folosit is None:
+        return None
+    return round(100.0 * float(folosit) / float(buget_parsat["valoare"]), 1)
+
+
+# blocuri de conținut ACP și capabilitatea care le permite în prompt
+_BLOC_CAP = {"image": "promptCapabilities.image", "audio": "promptCapabilities.audio",
+             "resource": "promptCapabilities.embeddedContext"}
+
+
+def validate_content_blocks(blocuri, caps=None):
+    """Validează blocurile de prompt contra schemei ACP v1 și a promptCapabilities
+    anunțate (dacă sunt cunoscute). text/resource_link sunt mereu permise."""
+    if not isinstance(blocuri, list) or not blocuri:
+        raise AcpError("promptul are nevoie de cel puțin un bloc de conținut")
+    for b in blocuri:
+        if not isinstance(b, dict) or not b.get("type"):
+            raise AcpError(f"bloc de conținut invalid: {b!r}")
+        tip = b["type"]
+        if tip == "text" and not isinstance(b.get("text"), str):
+            raise AcpError("blocul text are nevoie de câmpul «text»")
+        elif tip in ("image", "audio") and not (b.get("data") and b.get("mimeType")):
+            raise AcpError(f"blocul {tip} are nevoie de «data» (base64) și «mimeType»")
+        elif tip == "resource_link" and not (b.get("uri") and b.get("name")):
+            raise AcpError("blocul resource_link are nevoie de «uri» și «name»")
+        elif tip == "resource":
+            res = b.get("resource") or {}
+            if not res.get("uri") or not ("text" in res or "blob" in res):
+                raise AcpError("blocul resource are nevoie de resource.uri și resource.text/blob")
+        elif tip not in ("text", "image", "audio", "resource", "resource_link"):
+            raise AcpError(f"tip de bloc necunoscut în ACP v1: {tip!r} "
+                           "(text | image | audio | resource | resource_link)")
+        if caps is not None and tip in _BLOC_CAP and not cap_supports(caps, _BLOC_CAP[tip]):
+            raise AcpError(f"agentul nu anunță {_BLOC_CAP[tip]} — blocul «{tip}» nu se trimite")
+    return blocuri
 
 
 # ───────────────────────── politici de permisiune (aplicate, nu declarative) ─────────────────────────
@@ -131,6 +360,24 @@ def classify_tool(tool_call):
             "titlu": (tc.get("title") or kind or "unealtă").strip()}
 
 
+# Moduri de permisiune impuse de canal (inspirat de aplicațiile ACP existente,
+# ex. kana Ask/Plan/Auto/Full Access; adaptat regulilor canalului):
+#   intreaba = scrierea/rularea cer owner-ul; citirea trece
+#   plan     = strict citire: scrierea și rularea sunt refuzate
+#   auto     = politicile canalului (contract + mod + rezervări) — implicit
+#   deplin   = owner-ul a acordat acces deplin: sare peste contract/mod,
+#              dar rezervările altora și ireversibilul rămân (coordonare, nu frână)
+MODURI_PERMISIUNE = ("intreaba", "plan", "auto", "deplin")
+
+
+def mod_permisiune_agent(c, sid, handle):
+    ensure_schema(c)
+    row = c.execute("SELECT mod_permisiune FROM acp_agents WHERE session=? AND handle=?",
+                    (sid, handle)).fetchone()
+    mod = (row["mod_permisiune"] if row else "auto") or "auto"
+    return mod if mod in MODURI_PERMISIUNE else "auto"
+
+
 def evaluate_permission(c, sid, handle, params):
     """Decizia canalului pentru un session/request_permission: ('allow'|'reject'|'ask', motiv).
 
@@ -141,12 +388,19 @@ def evaluate_permission(c, sid, handle, params):
     tc = classify_tool((params or {}).get("toolCall"))
     if tc["ireversibil"]:
         return "ask", f"operație ireversibilă/exterioară ({tc['titlu']}) — doar cu acordul owner-ului"
+    mod_perm = mod_permisiune_agent(c, sid, handle)
+    if mod_perm == "plan" and tc["categorie"] in ("scriere", "rulare"):
+        return "reject", (f"modul de permisiune «plan» e strict citire — "
+                          f"«{tc['titlu']}» ({tc['categorie']}) e refuzat")
+    if mod_perm == "intreaba" and tc["categorie"] != "citire":
+        return "ask", (f"modul de permisiune «intreaba»: «{tc['titlu']}» "
+                       f"({tc['categorie']}) cere acordul owner-ului")
     nivel = _CATEGORIE_NIVEL[tc["categorie"]]
-    if not gandire.trust_allows(c, sid, handle, nivel):
+    if mod_perm != "deplin" and not gandire.trust_allows(c, sid, handle, nivel):
         contract = gandire.get_contract(c, sid, handle)
         return "reject", (f"nivelul de încredere din contract ({contract['incredere']}) nu acoperă "
                           f"categoria «{tc['categorie']}» (cere {nivel})")
-    if tc["categorie"] == "scriere" and not gandire.mode_allows_code(c, sid):
+    if mod_perm != "deplin" and tc["categorie"] == "scriere" and not gandire.mode_allows_code(c, sid):
         import canal_plan as plan_mod
         nepermise = [p for p in tc["cai"] if not plan_mod.is_planning_doc_path(gandire._relativ(p))]
         if nepermise or not tc["cai"]:
@@ -186,12 +440,16 @@ class AcpError(core.CanalError):
 
 
 class AcpClient:
-    """Client ACP v1 minimal și onest: declară doar ce implementează (fs read/write;
-    fără terminal). Notificările session/update merg la on_update; cererile agentului
-    (request_permission, fs/*) la handlerele date, pe fire separate ca să nu blocheze fluxul."""
+    """Client ACP v1 complet și onest: declară doar ce implementează (fs read/write,
+    terminal, elicitation form+url, plan, config boolean, compactare, notice — fiecare
+    doar dacă handlerul e dat). Notificările session/update merg la on_update; cererile
+    agentului (request_permission, fs/*, terminal/*, elicitation/create) la handlerele
+    date, pe fire separate ca să nu blocheze fluxul. Metodele opționale se cheamă doar
+    dacă agentul le anunță (vezi supports())."""
 
     def __init__(self, comanda, cwd, env=None, on_update=None, on_permission=None,
-                 on_fs_read=None, on_fs_write=None, timeout=30):
+                 on_fs_read=None, on_fs_write=None, on_elicitation=None, on_terminal=None,
+                 on_notification=None, timeout=30):
         self.comanda = list(comanda)
         self.cwd = cwd
         self.env = env
@@ -199,11 +457,20 @@ class AcpClient:
         self.on_permission = on_permission  # (params) -> outcome dict; implicit: refuz
         self.on_fs_read = on_fs_read
         self.on_fs_write = on_fs_write
+        self.on_elicitation = on_elicitation  # (params, request_id) -> {action, content?}
+        self.on_terminal = on_terminal  # (method, params) -> result dict
+        self.on_notification = on_notification  # (method, params) pentru restul notificărilor
         self.timeout = timeout
         self.proc = None
         self.session_id = ""
         self.agent_info = {}
         self.agent_capabilities = {}
+        self.auth_methods = []
+        self.config_options = []
+        self.modes = {}
+        self.available_commands = []
+        self.usage = None
+        self.title = ""
         self._next_id = 0
         self._pending = {}
         self._lock = threading.Lock()
@@ -211,6 +478,13 @@ class AcpClient:
         self._reader = None
         self._stderr_linii = []
         self._inchis = threading.Event()
+
+    def supports(self, cale):
+        return cap_supports(self.agent_capabilities, cale)
+
+    def require(self, cale, metoda):
+        if not self.supports(cale):
+            raise AcpError(f"agentul nu anunță capabilitatea «{cale}» — {metoda} nu se cheamă")
 
     # — transport —
     def start(self):
@@ -288,11 +562,14 @@ class AcpClient:
                     # cerere de la agent (request_permission, fs/*): fir separat, poate aștepta owner-ul
                     threading.Thread(target=self._handle_agent_request, args=(msg,), daemon=True).start()
                 elif "method" in msg:
-                    if msg["method"] == "session/update":
-                        try:
+                    try:
+                        if msg["method"] == "session/update":
+                            self._track_update(msg.get("params") or {})
                             self.on_update(msg.get("params") or {})
-                        except Exception:  # noqa: BLE001 — jurnalizarea nu are voie să rupă fluxul
-                            pass
+                        elif self.on_notification:
+                            self.on_notification(msg["method"], msg.get("params") or {})
+                    except Exception:  # noqa: BLE001 — jurnalizarea nu are voie să rupă fluxul
+                        pass
                 elif "id" in msg:
                     with self._lock:
                         slot_ev = self._pending.pop(msg["id"], None)
@@ -329,6 +606,21 @@ class AcpClient:
                     raise AcpError("fs/write_text_file nedeclarat")
                 self.on_fs_write(params)
                 result = {}
+            elif method == "elicitation/create":
+                if not self.on_elicitation:
+                    # fără capabilitate anunțată: -32601, ca orice metodă negated
+                    self._send({"jsonrpc": "2.0", "id": msg["id"],
+                                "error": {"code": -32601,
+                                          "message": "elicitation nedeclarat de client"}})
+                    return
+                result = self.on_elicitation(params, msg["id"])
+            elif method.startswith("terminal/"):
+                if not self.on_terminal:
+                    self._send({"jsonrpc": "2.0", "id": msg["id"],
+                                "error": {"code": -32601,
+                                          "message": "terminal nedeclarat de client"}})
+                    return
+                result = self.on_terminal(method, params)
             else:
                 self._send({"jsonrpc": "2.0", "id": msg["id"],
                             "error": {"code": -32601, "message": f"metodă neimplementată de client: {method}"}})
@@ -341,14 +633,43 @@ class AcpClient:
             except Exception:
                 pass
 
+    # — starea urmărită din update-uri (config/moduri/comenzi/consum/titlu) —
+    def _track_update(self, params):
+        upd = params.get("update") or {}
+        fel = upd.get("sessionUpdate") or ""
+        if fel == "config_option_update":
+            self.config_options = upd.get("configOptions") or []
+        elif fel == "current_mode_update":
+            self.modes = {**self.modes, "currentModeId": upd.get("currentModeId") or ""}
+        elif fel == "available_commands_update":
+            self.available_commands = upd.get("availableCommands") or []
+        elif fel == "usage_update":
+            self.usage = {"used": upd.get("used"), "size": upd.get("size"),
+                          "cost": upd.get("cost")}
+        elif fel == "session_info_update" and "title" in upd:
+            self.title = upd.get("title") or ""
+
+    def _adopt_session_state(self, result):
+        """Config/modurile din răspunsul de setup înlocuiesc lista clientului (spec)."""
+        if isinstance(result.get("configOptions"), list):
+            self.config_options = result["configOptions"]
+        if isinstance(result.get("modes"), dict):
+            self.modes = result["modes"]
+
     # — ciclul de viață ACP —
     def initialize(self):
+        caps = {
+            "fs": {"readTextFile": bool(self.on_fs_read), "writeTextFile": bool(self.on_fs_write)},
+            "terminal": bool(self.on_terminal),
+            "auth": {"terminal": False},  # login interactiv nu conducem: îl face owner-ul în unealtă
+            "plan": {},
+            "session": {"configOptions": {"boolean": {}}, "compaction": {}, "notices": {}},
+        }
+        if self.on_elicitation:
+            caps["elicitation"] = {"form": {}, "url": {}}
         result = self.request("initialize", {
             "protocolVersion": PROTOCOL_VERSION,
-            "clientCapabilities": {
-                "fs": {"readTextFile": bool(self.on_fs_read), "writeTextFile": bool(self.on_fs_write)},
-                "terminal": False,
-            },
+            "clientCapabilities": caps,
             "clientInfo": {"name": "multi-agent-hub", "title": "Canal agenți (multi-agent-hub)",
                            "version": "1.0"},
         })
@@ -360,19 +681,159 @@ class AcpClient:
         self.auth_methods = result.get("authMethods") or []
         return result
 
-    def new_session(self, mcp_servers=None):
-        result = self.request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers or []})
+    # — autentificare (fără secrete: doar methodId anunțate de agent) —
+    def authenticate(self, method_id, timeout=None):
+        metoda = next((m for m in self.auth_methods if m.get("id") == method_id), None)
+        if metoda is None:
+            raise AcpError(f"metoda de autentificare «{method_id}» nu e anunțată de agent "
+                           f"(anunțate: {', '.join(str(m.get('id')) for m in self.auth_methods) or 'niciuna'})")
+        if (metoda.get("type") or "agent") == "terminal":
+            args = " ".join(metoda.get("args") or [])
+            raise AcpError("metoda e de tip terminal: login-ul se face interactiv, o dată, "
+                           f"în unealta agentului ({' '.join(self.comanda)} {args}) — "
+                           "canalul nu conduce login-uri și nu vede secrete")
+        return self.request("authenticate", {"methodId": method_id}, timeout=timeout or 300)
+
+    def logout(self, timeout=None):
+        self.require("auth.logout", "logout")
+        return self.request("logout", {}, timeout=timeout)
+
+    def auth_status(self, timeout=None):
+        self.require("auth.status", "auth/status")
+        return self.request("auth/status", {}, timeout=timeout)
+
+    # — sesiuni ACP —
+    def new_session(self, mcp_servers=None, cwd=None):
+        result = self.request("session/new", {"cwd": cwd or self.cwd,
+                                              "mcpServers": mcp_servers or []})
         self.session_id = result.get("sessionId") or ""
         if not self.session_id:
             raise AcpError("session/new n-a întors sessionId")
+        self._adopt_session_state(result)
         return self.session_id
 
-    def prompt(self, text, timeout=None):
+    def list_sessions(self, cwd=None, cursor=None, timeout=None):
+        self.require("sessionCapabilities.list", "session/list")
+        params = {}
+        if cwd:
+            params["cwd"] = cwd
+        if cursor:
+            params["cursor"] = cursor
+        return self.request("session/list", params, timeout=timeout)
+
+    def load_session(self, session_id, mcp_servers=None, cwd=None, timeout=None):
+        """session/load: agentul reia istoricul prin session/update înainte de răspuns."""
+        if not self.supports("loadSession"):
+            raise AcpError("agentul nu anunță capabilitatea «loadSession» — session/load nu se cheamă")
+        result = self.request("session/load", {
+            "sessionId": session_id, "cwd": cwd or self.cwd,
+            "mcpServers": mcp_servers or []}, timeout=timeout or 300)
+        self.session_id = session_id
+        self._adopt_session_state(result)
+        return result
+
+    def resume_session(self, session_id, mcp_servers=None, cwd=None, timeout=None):
+        self.require("sessionCapabilities.resume", "session/resume")
+        result = self.request("session/resume", {
+            "sessionId": session_id, "cwd": cwd or self.cwd,
+            "mcpServers": mcp_servers or []}, timeout=timeout or 300)
+        self.session_id = session_id
+        self._adopt_session_state(result)
+        return result
+
+    def fork_session(self, session_id=None, mcp_servers=None, cwd=None, timeout=None):
+        """session/fork (instabil în specificație, gated pe sessionCapabilities.fork):
+        sesiune nouă din istoricul sursei; sursa rămâne neschimbată."""
+        self.require("sessionCapabilities.fork", "session/fork")
+        result = self.request("session/fork", {
+            "sessionId": session_id or self.session_id, "cwd": cwd or self.cwd,
+            "mcpServers": mcp_servers or []}, timeout=timeout or 300)
+        nou = result.get("sessionId") or ""
+        if not nou:
+            raise AcpError("session/fork n-a întors sessionId")
+        self.session_id = nou
+        self._adopt_session_state(result)
+        return result
+
+    def close_session(self, session_id=None, timeout=None):
+        self.require("sessionCapabilities.close", "session/close")
+        tinta = session_id or self.session_id
+        result = self.request("session/close", {"sessionId": tinta}, timeout=timeout)
+        if tinta == self.session_id:
+            self.session_id = ""
+        return result
+
+    def delete_session(self, session_id, timeout=None):
+        self.require("sessionCapabilities.delete", "session/delete")
+        result = self.request("session/delete", {"sessionId": session_id}, timeout=timeout)
+        if session_id == self.session_id:
+            self.session_id = ""
+        return result
+
+    def set_title(self, session_id, title, timeout=None):
+        self.require("sessionCapabilities.title", "session/set_title")
+        result = self.request("session/set_title",
+                              {"sessionId": session_id, "title": title}, timeout=timeout)
+        if session_id == self.session_id:
+            self.title = result.get("title") or title
+        return result
+
+    def session_options(self, cwd=None, session_id=None, timeout=None):
+        """session/options: opțiunile cu care ar porni o sesiune, fără a crea una."""
+        self.require("sessionCapabilities.options", "session/options")
+        params = {"cwd": cwd or self.cwd}
+        if session_id:
+            params["sessionId"] = session_id
+        return self.request("session/options", params, timeout=timeout)
+
+    # — configurare per sesiune —
+    def set_config_option(self, config_id, value, timeout=None):
+        """session/set_config_option: doar id-uri anunțate, valori permise (spec: altfel
+        agentul respinge cu -32602; noi verificăm înainte, ca eroarea să fie clară)."""
+        if not self.session_id:
+            raise AcpError("nicio sesiune ACP activă pentru configurare")
+        opt = next((o for o in self.config_options if _opt_id(o) == config_id), None)
+        if self.config_options and opt is None:
+            raise AcpError(f"opțiunea «{config_id}» nu e anunțată de agent "
+                           f"(anunțate: {', '.join(_opt_id(o) for o in self.config_options)})")
+        params = {"sessionId": self.session_id, "configId": config_id, "value": value}
+        if isinstance(value, bool):
+            params["type"] = "boolean"
+        elif opt is not None and opt.get("type") == "select":
+            permise = [o["value"] for o in flatten_select_options(opt)]
+            if permise and value not in permise:
+                raise AcpError(f"valoarea «{value}» nu e permisă pentru «{config_id}» "
+                               f"(permise: {', '.join(map(str, permise))})")
+        result = self.request("session/set_config_option", params, timeout=timeout)
+        if isinstance(result.get("configOptions"), list):
+            self.config_options = result["configOptions"]
+        return result
+
+    def set_mode(self, mode_id, timeout=None):
+        if not self.session_id:
+            raise AcpError("nicio sesiune ACP activă pentru schimbarea modului")
+        disponibile = [m.get("id") for m in (self.modes.get("availableModes") or [])]
+        if disponibile and mode_id not in disponibile:
+            raise AcpError(f"modul ACP «{mode_id}» nu e anunțat (disponibile: "
+                           f"{', '.join(map(str, disponibile))})")
+        if not disponibile and not self.config_options:
+            raise AcpError("agentul nu anunță moduri de sesiune (modes) — session/set_mode nu se cheamă")
+        result = self.request("session/set_mode",
+                              {"sessionId": self.session_id, "modeId": mode_id}, timeout=timeout)
+        self.modes = {**self.modes, "currentModeId": mode_id}
+        return result
+
+    # — prompt —
+    def prompt_blocks(self, blocuri, timeout=None):
+        if not self.session_id:
+            raise AcpError("nicio sesiune ACP activă — deschide una (noua/incarca/reia) înainte de prompt")
+        validate_content_blocks(blocuri, self.agent_capabilities)
         result = self.request("session/prompt", {
-            "sessionId": self.session_id,
-            "prompt": [{"type": "text", "text": text}],
-        }, timeout=timeout)
+            "sessionId": self.session_id, "prompt": blocuri}, timeout=timeout)
         return result.get("stopReason") or "end_turn"
+
+    def prompt(self, text, timeout=None):
+        return self.prompt_blocks([{"type": "text", "text": text}], timeout=timeout)
 
     def cancel(self):
         if self.session_id and self.proc and self.proc.poll() is None:
@@ -435,21 +896,42 @@ def _pid_alive(pid):
         return False
 
 
+def agent_view(c, d):
+    """Rândul agentului + câmpurile parsate pentru API/CLI/MCP: capabilități anunțate,
+    opțiuni de configurare, modele disponibile, moduri ACP, comenzi slash, consum,
+    contract și rol activ. Coloanele *_json rămân pentru supervizor."""
+    if d is None:
+        return None
+    d = dict(d)
+    if d["status"] in ("activ", "pornire", "autentificare_necesara") and not _pid_alive(d["pid"]):
+        d["status"] = "mort"
+    d["supervizor_viu"] = _pid_alive(d["pid"])
+    d["agent_info"] = _loads(d.get("agent_info_json"), {})
+    d["capabilitati"] = _loads(d.get("capabilitati_json"), {})
+    d["metode_autentificare"] = _loads(d.get("metode_autentificare_json"), [])
+    stare_auth = _loads(d.get("stare_autentificare_json"), {})
+    d["stare_autentificare"] = stare_auth or None
+    d["optiuni_config"] = _loads(d.get("optiuni_config_json"), [])
+    d["modele"] = models_from_config(d["optiuni_config"])
+    d["moduri_acp"] = _loads(d.get("moduri_acp_json"), {})
+    d["comenzi_slash"] = _loads(d.get("comenzi_slash_json"), [])
+    consum = _loads(d.get("consum_json"), {})
+    d["consum"] = consum or None
+    d["contract"] = gandire.get_contract(c, d["session"], d["handle"])
+    d["rol_activ"] = gandire.role_of(c, d["session"], d["handle"]) or None
+    return d
+
+
 def get_agent(c, sid, handle):
     ensure_schema(c)
-    return _row(c.execute("SELECT * FROM acp_agents WHERE session=? AND handle=?",
-                          (sid, handle)).fetchone())
+    return agent_view(c, _row(c.execute(
+        "SELECT * FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()))
 
 
 def list_agents(c, sid):
     ensure_schema(c)
-    out = []
-    for r in c.execute("SELECT * FROM acp_agents WHERE session=? ORDER BY handle", (sid,)):
-        d = _row(r)
-        if d["status"] in ("activ", "pornire") and not _pid_alive(d["pid"]):
-            d["status"] = "mort"
-        out.append(d)
-    return out
+    return [agent_view(c, _row(r)) for r in c.execute(
+        "SELECT * FROM acp_agents WHERE session=? ORDER BY handle", (sid,))]
 
 
 def _set_status(c, sid, handle, status, detalii=None, **campuri):
@@ -466,24 +948,222 @@ def _set_status(c, sid, handle, status, detalii=None, **campuri):
     core.bump(c)
 
 
-def _event(c, sid, handle, tip, text=""):
-    c.execute("INSERT INTO acp_events(session,handle,tip,text,ts) VALUES(?,?,?,?,?)",
-              (sid, handle, tip, (text or "")[:2000], core.now()))
+def _event(c, sid, handle, tip, text="", date=None):
+    c.execute("INSERT INTO acp_events(session,handle,tip,text,ts,date_json) VALUES(?,?,?,?,?,?)",
+              (sid, handle, tip, (text or "")[:2000], core.now(),
+               json.dumps(date, ensure_ascii=False)[:8000] if date is not None else ""))
+    core.bump(c)
 
 
-def list_events(c, sid, handle, limit=30):
+def list_events(c, sid, handle, limit=30, dupa=0):
+    ensure_schema(c)
+    out = []
+    for r in c.execute(
+            "SELECT * FROM acp_events WHERE session=? AND handle=? AND id>? ORDER BY id DESC LIMIT ?",
+            (sid, handle, int(dupa or 0), int(limit))):
+        d = _row(r)
+        d["date"] = _loads(d.pop("date_json", ""), {}) or None
+        out.append(d)
+    return out
+
+
+def list_tool_calls(c, sid, handle, limit=50):
+    ensure_schema(c)
+    out = []
+    for r in c.execute(
+            "SELECT * FROM acp_tool_calls WHERE session=? AND handle=? ORDER BY actualizat DESC LIMIT ?",
+            (sid, handle, int(limit))):
+        d = _row(r)
+        d["locations"] = _loads(d.pop("locations_json"), [])
+        d["content"] = _loads(d.pop("content_json"), [])
+        d["raw_input"] = _loads(d["raw_input"], {}) if d["raw_input"] else None
+        d["raw_output"] = _loads(d["raw_output"], {}) if d["raw_output"] else None
+        out.append(d)
+    return out
+
+
+def list_terminals(c, sid, handle):
     ensure_schema(c)
     return [_row(r) for r in c.execute(
-        "SELECT * FROM acp_events WHERE session=? AND handle=? ORDER BY id DESC LIMIT ?",
-        (sid, handle, limit))]
+        "SELECT * FROM acp_terminals WHERE session=? AND handle=? ORDER BY ts DESC",
+        (sid, handle))]
+
+
+def list_acp_sessions(c, sid, handle):
+    """Maparea sesiunilor ACP pe sesiunea de canal (istoric persistent)."""
+    ensure_schema(c)
+    return [_row(r) for r in c.execute(
+        "SELECT * FROM acp_agent_sessions WHERE session=? AND handle=? "
+        "ORDER BY activa DESC, actualizat_la DESC, ts DESC", (sid, handle))]
+
+
+def _map_acp_session(c, sid, handle, acp_session_id, cwd="", titlu="", sursa="new",
+                     activa=True, actualizat_la=""):
+    if not acp_session_id:
+        return
+    if activa:
+        c.execute("UPDATE acp_agent_sessions SET activa=0 WHERE session=? AND handle=?",
+                  (sid, handle))
+    c.execute("""INSERT INTO acp_agent_sessions(session,handle,acp_session_id,cwd,titlu,sursa,
+                 activa,actualizat_la,ts) VALUES(?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(session,handle,acp_session_id) DO UPDATE SET
+                 cwd=CASE WHEN excluded.cwd<>'' THEN excluded.cwd ELSE acp_agent_sessions.cwd END,
+                 titlu=CASE WHEN excluded.titlu<>'' THEN excluded.titlu ELSE acp_agent_sessions.titlu END,
+                 sursa=excluded.sursa, activa=excluded.activa,
+                 actualizat_la=CASE WHEN excluded.actualizat_la<>''
+                   THEN excluded.actualizat_la ELSE acp_agent_sessions.actualizat_la END""",
+              (sid, handle, acp_session_id, cwd or "", titlu or "", sursa,
+               1 if activa else 0, actualizat_la or core.now(), core.now()))
+    core.bump(c)
+
+
+# ───────────────────────── elicitation (formular/URL către owner) ─────────────────────────
+def list_elicitations(c, sid, doar_asteapta=True):
+    ensure_schema(c)
+    q = "SELECT * FROM acp_elicitations WHERE session=?" \
+        + (" AND status='asteapta'" if doar_asteapta else "") + " ORDER BY id DESC LIMIT 30"
+    out = []
+    for r in c.execute(q, (sid,)):
+        d = _row(r)
+        d["schema"] = _loads(d.pop("schema_json"), {})
+        raspuns = _loads(d.pop("raspuns_json"), {})
+        d["raspuns"] = raspuns or None
+        out.append(d)
+    return out
+
+
+def answer_elicitation(c, sid, de, elicitation_pk, actiune, continut=None):
+    """Răspunsul owner-ului la elicitation: accept (cu conținut de formular) |
+    decline | cancel. Doar owner-ul răspunde; supervizorul îl întoarce agentului."""
+    ensure_schema(c)
+    if de != "owner":
+        raise core.CanalError("la elicitation răspunde doar owner-ul")
+    if actiune not in ("accept", "decline", "cancel"):
+        raise core.CanalError("acțiune invalidă (accept | decline | cancel)")
+    r = c.execute("SELECT * FROM acp_elicitations WHERE id=? AND session=?",
+                  (elicitation_pk, sid)).fetchone()
+    if r is None:
+        raise core.CanalError(f"elicitation #{elicitation_pk} nu există în sesiune")
+    if r["status"] != "asteapta":
+        raise core.CanalError(f"elicitation #{elicitation_pk} e deja închisă ({r['status']})")
+    if actiune == "accept" and r["mod"] == "form" and continut is not None \
+            and not isinstance(continut, dict):
+        raise core.CanalError("conținutul formularului e un obiect JSON")
+    status = {"accept": "acceptata", "decline": "refuzata", "cancel": "anulata"}[actiune]
+    c.execute("UPDATE acp_elicitations SET status=?, raspuns_json=?, decis_de=?, decis_la=? WHERE id=?",
+              (status, json.dumps(continut or {}, ensure_ascii=False), de, core.now(), elicitation_pk))
+    core.bump(c)
+    core.post(c, sid, "owner", f"📋 Elicitation #{elicitation_pk} {status} pentru `{r['handle']}`.",
+              tip="info")
+    return {"id": elicitation_pk, "status": status, "handle": r["handle"]}
+
+
+# ───────────────────────── consum și bugete ─────────────────────────
+def consum_sesiune(c, sid):
+    """Consumul per agent (din usage_update) raportat la bugetul din contract."""
+    ensure_schema(c)
+    agenti, total = [], {}
+    for a in list_agents(c, sid):
+        buget = (a["contract"] or {}).get("buget", "") if a["contract"] else ""
+        parsat = parse_budget(buget)
+        procent = budget_percent(parsat, a["consum"])
+        agenti.append({"handle": a["handle"], "preset": a["preset"], "status": a["status"],
+                       "consum": a["consum"], "buget": buget, "buget_parsat": parsat,
+                       "procent": procent, "avertisment": a.get("buget_avertisment") or ""})
+        cost = (a["consum"] or {}).get("cost") or {}
+        if cost.get("amount") is not None and cost.get("currency"):
+            total[cost["currency"]] = round(total.get(cost["currency"], 0) + float(cost["amount"]), 6)
+    return {"agenti": agenti,
+            "total_cost": [{"currency": k, "amount": v} for k, v in sorted(total.items())]}
+
+
+# ───────────────────────── presetări: detectare + sondare modele ─────────────────────────
+def _probe_view(r):
+    if r is None:
+        return None
+    d = _row(r)
+    optiuni = _loads(d["optiuni_config_json"], [])
+    return {"ts": d["ts"], "agent_info": _loads(d["agent_info_json"], {}),
+            "capabilitati": _loads(d["capabilitati_json"], {}),
+            "metode_autentificare": _loads(d["metode_autentificare_json"], []),
+            "optiuni_config": optiuni, "modele": models_from_config(optiuni),
+            "moduri_acp": _loads(d["moduri_acp_json"], {})}
+
+
+def list_presets(c=None):
+    """Presetările cu detectare (binar în PATH) și ultima sondă cache-uită (modele)."""
+    out = []
+    for nume, p in sorted(PRESETS.items()):
+        binar = p["comanda"][0]
+        sonda = None
+        if c is not None:
+            ensure_schema(c)
+            sonda = _probe_view(c.execute(
+                "SELECT * FROM acp_preset_probe WHERE cheie=?", (nume,)).fetchone())
+        out.append({"nume": nume, "descriere": p["descriere"], "comanda": list(p["comanda"]),
+                    "aliasuri": [a for a, tinta in PRESET_ALIASES.items() if tinta == nume],
+                    "binar": binar, "instalat": shutil.which(binar) is not None,
+                    "sonda": sonda})
+    return out
+
+
+def probe_preset(c, preset="claude", comanda=None, cwd=None, timeout=30):
+    """Sondare explicită (doar la cererea owner-ului): pornește procesul agentului pentru
+    initialize + descoperirea opțiunilor/modelelor, fără prompt (nu se consumă modelul),
+    apoi îl oprește și cache-uiește rezultatul. session/options dacă e anunțat, altfel
+    session/new fără prompt + session/close dacă e anunțat."""
+    ensure_schema(c)
+    cmd = preset_command(preset, comanda)
+    cheie = "custom:" + json.dumps(cmd) if comanda else canonical_preset(preset)
+    cwd = os.path.abspath(cwd or core.ROOT)
+    client = AcpClient(cmd, cwd, timeout=timeout)
+    try:
+        client.start()
+        client.initialize()
+        if client.supports("sessionCapabilities.options"):
+            rezultat = client.session_options(cwd=cwd)
+            optiuni = rezultat.get("configOptions") or []
+            moduri = rezultat.get("modes") or {}
+        else:
+            client.new_session([], cwd=cwd)
+            optiuni, moduri = client.config_options, client.modes
+            if client.supports("sessionCapabilities.close"):
+                try:
+                    client.close_session()
+                except AcpError:
+                    pass
+    finally:
+        client.close(grace=2)
+    c.execute("""INSERT INTO acp_preset_probe(cheie,preset,comanda,agent_info_json,
+                 capabilitati_json,metode_autentificare_json,optiuni_config_json,
+                 moduri_acp_json,ts) VALUES(?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(cheie) DO UPDATE SET comanda=excluded.comanda,
+                 agent_info_json=excluded.agent_info_json,
+                 capabilitati_json=excluded.capabilitati_json,
+                 metode_autentificare_json=excluded.metode_autentificare_json,
+                 optiuni_config_json=excluded.optiuni_config_json,
+                 moduri_acp_json=excluded.moduri_acp_json, ts=excluded.ts""",
+              (cheie, canonical_preset(preset) if not comanda else "custom", json.dumps(cmd),
+               json.dumps(client.agent_info, ensure_ascii=False),
+               json.dumps(client.agent_capabilities, ensure_ascii=False),
+               json.dumps(client.auth_methods, ensure_ascii=False),
+               json.dumps(optiuni, ensure_ascii=False),
+               json.dumps(moduri, ensure_ascii=False), core.now()))
+    core.bump(c)
+    return _probe_view(c.execute("SELECT * FROM acp_preset_probe WHERE cheie=?",
+                                 (cheie,)).fetchone())
 
 
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor", rol=None,
                 mod=None, incredere=None, sarcina="", cwd=None, timeout_permisiune=120,
-                spawn=True):
+                spawn=True, buget="", model=None, config=None, mod_acp=None, mod_permisiune="auto"):
     """Adaugă un agent prin ACP: contract de intrare + rol + mod + supervizor detașat.
-    Agentul primește invitația tipizată ca prim prompt și serverul MCP al canalului."""
+    Agentul primește invitația tipizată ca prim prompt și serverul MCP al canalului.
+    model/config/mod_acp se aplică după deschiderea sesiunii ACP, doar dacă agentul
+    anunță opțiunea/modul (altfel avertisment vizibil, agentul rămâne pornit)."""
     ensure_schema(c)
+    if mod_permisiune not in MODURI_PERMISIUNE:
+        raise core.CanalError(f"mod de permisiune invalid ({' | '.join(MODURI_PERMISIUNE)})")
     de = gandire._actor(c, sid, de)
     handle = core.check_handle(handle)
     if handle == "owner":
@@ -505,20 +1185,29 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor
     if not os.path.isdir(cwd):
         raise core.CanalError(f"cwd inexistent pentru agentul ACP: {cwd}")
     contract = gandire.set_contract(c, sid, de, handle, tip, incredere=incredere,
+                                    buget=buget or "",
                                     limite=f"agent ACP ({preset}); permisiunile trec prin politicile canalului")
     if rol:
         gandire.assign_role(c, sid, de, handle, rol, motiv="adăugat prin ACP")
     if mod:
         gandire.set_mode(c, sid, de, mod, motiv=f"agent {handle} adăugat prin ACP")
+    dorita = {"config": dict(config or {}), "mod_acp": mod_acp or ""}
+    if model:
+        dorita["model"] = model
     c.execute("""INSERT INTO acp_agents(session,handle,preset,comanda,cwd,status,tip,rol,mod,sarcina,
-                 pornit_de,timeout_permisiune,ts,actualizat) VALUES(?,?,?,?,?,'pornire',?,?,?,?,?,?,?,?)
+                 pornit_de,timeout_permisiune,ts,actualizat,config_dorita_json,buget_prag_atins,
+                 buget_avertisment,mod_permisiune) VALUES(?,?,?,?,?,'pornire',?,?,?,?,?,?,?,?,?,0,'',?)
                  ON CONFLICT(session,handle) DO UPDATE SET preset=excluded.preset, comanda=excluded.comanda,
                  cwd=excluded.cwd, status='pornire', tip=excluded.tip, rol=excluded.rol, mod=excluded.mod,
                  sarcina=excluded.sarcina, pornit_de=excluded.pornit_de,
-                 timeout_permisiune=excluded.timeout_permisiune, detalii='', actualizat=excluded.actualizat""",
+                 timeout_permisiune=excluded.timeout_permisiune, detalii='',
+                 config_dorita_json=excluded.config_dorita_json, buget_prag_atins=0,
+                 buget_avertisment='', mod_permisiune=excluded.mod_permisiune,
+                 actualizat=excluded.actualizat""",
               (sid, handle, preset if not comanda else "custom", json.dumps(cmd), cwd, tip,
                rol or "", mod or gandire.get_mode(c, sid), sarcina or "", de,
-               int(timeout_permisiune), core.now(), core.now()))
+               int(timeout_permisiune), core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
+               mod_permisiune))
     core.bump(c)
     if spawn:
         env = dict(os.environ, CANAL_DATA=core.DATA, CANAL_DB=_db_path(c))
@@ -534,23 +1223,80 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, tip="executor
     return {**get_agent(c, sid, handle), "contract": contract}
 
 
-def _command(c, sid, de, handle, actiune, text=""):
+def _command(c, sid, de, handle, actiune, payload=None):
+    """Comandă în coada supervizorului. Payload-ul e JSON în coloana text (promptul
+    vechi, text simplu, rămâne citibil de supervizor pentru compatibilitate)."""
     ensure_schema(c)
     de = gandire._actor(c, sid, de)
     agent = get_agent(c, sid, handle)
     if not agent:
         raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
+    text = payload if isinstance(payload, str) else json.dumps(payload or {}, ensure_ascii=False)
     cur = c.execute("INSERT INTO acp_commands(session,handle,actiune,text,creat_de,ts) VALUES(?,?,?,?,?,?)",
-                    (sid, handle, actiune, text or "", de, core.now()))
+                    (sid, handle, actiune, text, de, core.now()))
     core.bump(c)
-    return {"id": int(cur.lastrowid), "actiune": actiune, "handle": handle,
+    return {"id": int(cur.lastrowid), "comanda_id": int(cur.lastrowid), "actiune": actiune,
+            "handle": handle, "status": "in_coada",
             "supervizor_viu": _pid_alive(agent["pid"])}
 
 
-def prompt_agent(c, sid, de, handle, text):
-    if not (text or "").strip():
-        raise core.CanalError("prompt fără text")
-    return _command(c, sid, de, handle, "prompt", text.strip())
+def get_command(c, sid, command_id):
+    ensure_schema(c)
+    r = c.execute("SELECT * FROM acp_commands WHERE id=? AND session=?",
+                  (command_id, sid)).fetchone()
+    if r is None:
+        raise core.CanalError(f"comanda ACP #{command_id} nu există în sesiune")
+    d = _row(r)
+    rezultat = _loads(d.pop("rezultat_json", ""), {})
+    d["rezultat"] = rezultat or None
+    d.pop("text", None)
+    return d
+
+
+def wait_command(c, sid, command_id, timeout):
+    """Așteaptă rezultatul supervizorului până la timeout secunde (poll pe bază)."""
+    termen = time.time() + max(0.0, min(float(timeout or 0), 120.0))
+    while True:
+        d = get_command(c, sid, command_id)
+        if d["status"] in ("procesata", "eroare"):
+            return {**d, "comanda_id": d["id"]}
+        if time.time() >= termen:
+            return {"id": command_id, "comanda_id": command_id, "actiune": d["actiune"],
+                    "handle": d["handle"], "status": "in_coada", "supervizor_viu": True}
+        time.sleep(0.2)
+
+
+def _maybe_wait(c, sid, r, asteapta):
+    return wait_command(c, sid, r["id"], asteapta) if asteapta else r
+
+
+def prompt_agent(c, sid, de, handle, text=None, continut=None, asteapta=0):
+    """Prompt text simplu sau blocuri de conținut ACP (validate contra capabilităților
+    anunțate, dacă sunt deja cunoscute; altfel validează supervizorul)."""
+    if continut:
+        agent = get_agent(c, sid, handle)
+        caps = agent["capabilitati"] if agent and agent["capabilitati"] else None
+        validate_content_blocks(continut, caps)
+        payload = {"continut": continut}
+    else:
+        if not (text or "").strip():
+            raise core.CanalError("prompt fără text")
+        payload = {"text": text.strip()}
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "prompt", payload), asteapta)
+
+
+def slash_agent(c, sid, de, handle, nume, argumente="", asteapta=0):
+    nume = (nume or "").strip().lstrip("/")
+    if not nume:
+        raise core.CanalError("comanda slash are nevoie de nume")
+    agent = get_agent(c, sid, handle)
+    if agent and agent["comenzi_slash"]:
+        disponibile = [x.get("name") for x in agent["comenzi_slash"]]
+        if nume not in disponibile:
+            raise core.CanalError(f"comanda /{nume} nu e anunțată de agent "
+                                  f"(disponibile: {', '.join('/' + str(x) for x in disponibile)})")
+    text = "/" + nume + ((" " + argumente.strip()) if (argumente or "").strip() else "")
+    return prompt_agent(c, sid, de, handle, text=text, asteapta=asteapta)
 
 
 def cancel_agent(c, sid, de, handle):
@@ -562,6 +1308,67 @@ def stop_agent(c, sid, de, handle):
     if not r["supervizor_viu"]:
         _set_status(c, sid, handle, "oprit", detalii="supervizorul nu mai trăia")
     return r
+
+
+def config_agent(c, sid, de, handle, config_id, valoare, asteapta=0):
+    agent = get_agent(c, sid, handle)
+    if agent and agent["optiuni_config"]:
+        opt = next((o for o in agent["optiuni_config"] if _opt_id(o) == config_id), None)
+        if opt is None:
+            raise core.CanalError(f"opțiunea «{config_id}» nu e anunțată de agent "
+                                  f"(anunțate: {', '.join(_opt_id(o) for o in agent['optiuni_config'])})")
+        if opt.get("type") == "boolean" and not isinstance(valoare, bool):
+            raise core.CanalError(f"opțiunea «{config_id}» e boolean — valoarea trebuie true/false")
+        if opt.get("type") == "select":
+            permise = [o["value"] for o in flatten_select_options(opt)]
+            if permise and valoare not in permise:
+                raise core.CanalError(f"valoarea «{valoare}» nu e permisă pentru «{config_id}» "
+                                      f"(permise: {', '.join(map(str, permise))})")
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "config",
+                                        {"config_id": config_id, "valoare": valoare}), asteapta)
+
+
+def mode_agent(c, sid, de, handle, mod_id, asteapta=0):
+    agent = get_agent(c, sid, handle)
+    disponibile = [m.get("id") for m in ((agent or {}).get("moduri_acp") or {}).get("availableModes") or []]
+    if disponibile and mod_id not in disponibile:
+        raise core.CanalError(f"modul ACP «{mod_id}» nu e anunțat (disponibile: "
+                              f"{', '.join(map(str, disponibile))})")
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "mod_acp", {"mod_id": mod_id}), asteapta)
+
+
+def session_op_agent(c, sid, de, handle, operatie, acp_session_id=None, titlu=None,
+                     cwd=None, cursor=None, asteapta=0):
+    """Operațiile pe sesiunile ACP ale agentului: lista|noua|incarca|reia|bifurca|
+    inchide|sterge|titlu|optiuni. Gated pe capabilitățile anunțate (supervizorul verifică
+    din nou, pe conexiunea vie)."""
+    if operatie not in ("lista", "noua", "incarca", "reia", "bifurca", "inchide",
+                        "sterge", "titlu", "optiuni"):
+        raise core.CanalError(f"operație de sesiune ACP invalidă: {operatie!r}")
+    if operatie in ("incarca", "reia", "sterge") and not acp_session_id:
+        raise core.CanalError(f"operația «{operatie}» are nevoie de acp_session_id")
+    if operatie == "titlu" and not (titlu or "").strip():
+        raise core.CanalError("titlul nu poate fi gol")
+    payload = {"operatie": operatie, "acp_session_id": acp_session_id or "",
+               "titlu": titlu or "", "cwd": cwd or "", "cursor": cursor or ""}
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "sesiune_acp", payload), asteapta)
+
+
+def auth_agent(c, sid, de, handle, method_id, asteapta=0):
+    if de != "owner":
+        raise core.CanalError("autentificarea ACP o conduce doar owner-ul")
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "autentifica",
+                                        {"method_id": method_id}), asteapta)
+
+
+def logout_agent(c, sid, de, handle, asteapta=0):
+    if de != "owner":
+        raise core.CanalError("deconectarea ACP o conduce doar owner-ul")
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "deconecteaza", {}), asteapta)
+
+
+def auth_status_agent(c, sid, de, handle, asteapta=0):
+    return _maybe_wait(c, sid, _command(c, sid, de, handle, "auth_stare", {}), asteapta)
 
 
 def decide_permission(c, sid, de, perm_id, allow):
@@ -590,11 +1397,408 @@ def list_permissions(c, sid, doar_asteapta=True):
     return [_row(r) for r in c.execute(q, (sid,))]
 
 
+# ───────────────────────── terminal gestionat (terminal/*) ─────────────────────────
+# Variabile de mediu pe care agentul nu le poate injecta în terminalul canalului:
+# ar schimba încărcarea de biblioteci/cod înainte de orice politică.
+_ENV_INTERZISE = ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+                  "DYLD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "NODE_OPTIONS",
+                  "BASH_ENV", "ENV", "ZDOTDIR", "RUBYOPT", "PERL5OPT")
+
+
+class TerminalManager:
+    """Terminalele create de agent prin canal: fiecare rulare trece prin politicile de
+    permisiune (contract + mod + rezervări; ireversibilul la owner), prin poarta serială
+    (flock, un singur terminal odată) și prin jurnalul de rulări (vizibil în `rulari`).
+    În modurile fără cod terminalul e refuzat: shell-ul poate scrie, deci e scriere."""
+
+    def __init__(self, supervisor):
+        self.sup = supervisor
+        self.terminale = {}
+        self._lock = threading.Lock()
+
+    def handle(self, method, params):
+        if method == "terminal/create":
+            return self.create(params)
+        tid = params.get("terminalId") or ""
+        with self._lock:
+            t = self.terminale.get(tid)
+        if t is None:
+            raise AcpError(f"terminal necunoscut: {tid!r} (eliberat sau necreat)")
+        if method == "terminal/output":
+            return {"output": t["output_text"](), "truncated": t["truncated"],
+                    "exitStatus": t["exit_status"]()}
+        if method == "terminal/wait_for_exit":
+            t["proc"].wait()
+            st = t["exit_status"]() or {}
+            return {"exitCode": st.get("exitCode"), "signal": st.get("signal")}
+        if method == "terminal/kill":
+            self._kill(t)
+            return {}
+        if method == "terminal/release":
+            self._kill(t)
+            with self._lock:
+                self.terminale.pop(tid, None)
+            self._set_status(t, "eliberat")
+            return {}
+        raise AcpError(f"metodă terminal necunoscută: {method}")
+
+    def _set_status(self, t, status):
+        try:
+            c = self.sup.db()
+            c.execute("UPDATE acp_terminals SET status=?, exit_code=?, semnal=?, actualizat=? "
+                      "WHERE session=? AND handle=? AND terminal_id=?",
+                      (status, t.get("exit_code"), t.get("semnal"), core.now(),
+                       self.sup.sid, self.sup.handle, t["id"]))
+            core.bump(c)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _kill(self, t):
+        proc = t["proc"]
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                proc.wait(timeout=3)
+
+    def create(self, params):
+        sup = self.sup
+        comanda = params.get("command") or ""
+        args = [str(a) for a in (params.get("args") or [])]
+        if not comanda:
+            raise AcpError("terminal/create fără command")
+        cwd = sup._cale_in_workspace(params.get("cwd") or sup.cwd)
+        linie = " ".join([comanda] + args)
+        # politici: aceeași evaluare ca la o unealtă execute + modul fără cod refuză shell-ul
+        decizie, motiv = evaluate_permission(sup.db(), sup.sid, sup.handle, {"toolCall": {
+            "kind": "execute", "title": linie, "locations": [{"path": cwd}],
+            "rawInput": {"command": comanda, "args": args}}})
+        if decizie == "allow" and not gandire.mode_allows_code(sup.db(), sup.sid):
+            decizie, motiv = "reject", (f"modul de lucru «{gandire.get_mode(sup.db(), sup.sid)}» "
+                                        "nu permite terminal (shell-ul poate scrie cod)")
+        if decizie == "reject":
+            sup._post(f"⛔ ACP `{sup.handle}`: terminal refuzat automat — {motiv}.")
+            raise AcpError(f"terminal refuzat de politicile canalului: {motiv}")
+        if decizie == "ask" and not sup._asteapta_owner(f"terminal: {linie}", motiv):
+            raise AcpError("terminal refuzat de owner (sau expirat fără decizie)")
+        inghetat = core.get_freeze(sup.db())
+        if inghetat:
+            raise AcpError(f"build-urile sunt înghețate: {inghetat}")
+        env = dict(os.environ)
+        for pereche in params.get("env") or []:
+            nume = (pereche or {}).get("name") or ""
+            if nume in _ENV_INTERZISE or nume.startswith(("LD_", "DYLD_")):
+                raise AcpError(f"variabila de mediu «{nume}» nu se injectează în terminalul canalului")
+            if nume:
+                env[nume] = str(pereche.get("value") or "")
+        limita = params.get("outputByteLimit")
+        limita = int(limita) if limita else 1_000_000
+        limita = max(1024, min(limita, 4_000_000))
+        # poarta serială: un singur terminal gestionat odată, ca `canal serial`
+        os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
+        lock_f = open(os.path.join(core.DATA, "locks", "acp-terminal.lock"), "w")
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        tid = "term-" + uuid.uuid4().hex[:12]
+        t0 = time.time()
+        try:
+            proc = subprocess.Popen([comanda] + args, cwd=cwd, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+        except (FileNotFoundError, PermissionError) as e:
+            lock_f.close()
+            raise AcpError(f"terminalul nu a pornit: {e}")
+        pk = None
+        try:
+            pk = core.run_start(sup.db(), sup.sid, sup.handle, "acp-terminal", linie[:300],
+                                pid=proc.pid, ppid=os.getpid())
+        except Exception:  # noqa: BLE001 — jurnalul nu blochează rularea deja pornită
+            pk = None
+        t = {"id": tid, "proc": proc, "lock_f": lock_f, "pk": pk, "t0": t0,
+             "buffer": bytearray(), "truncated": False, "limita": limita,
+             "exit_code": None, "semnal": None}
+
+        def output_text():
+            return bytes(t["buffer"]).decode("utf-8", errors="replace")
+
+        def exit_status():
+            if proc.poll() is None:
+                return None
+            return {"exitCode": t["exit_code"], "signal": t["semnal"]}
+
+        t["output_text"], t["exit_status"] = output_text, exit_status
+        with self._lock:
+            self.terminale[tid] = t
+        sup.db().execute(
+            "INSERT INTO acp_terminals(session,handle,terminal_id,comanda,cwd,pid,status,ts,actualizat) "
+            "VALUES(?,?,?,?,?,?,'ruleaza',?,?)",
+            (sup.sid, sup.handle, tid, linie[:500], cwd, proc.pid, core.now(), core.now()))
+        core.bump(sup.db())
+        _event(sup.db(), sup.sid, sup.handle, "terminal", f"pornit {tid}: {linie[:200]}")
+        threading.Thread(target=self._citeste, args=(t,), daemon=True).start()
+        threading.Thread(target=self._monitor, args=(t,), daemon=True).start()
+        return {"terminalId": tid}
+
+    def _citeste(self, t):
+        try:
+            while True:
+                bucata = t["proc"].stdout.read(65536)
+                if not bucata:
+                    break
+                t["buffer"].extend(bucata)
+                if len(t["buffer"]) > t["limita"]:
+                    # trunchiere de la început, la graniță de caracter (spec)
+                    exces = len(t["buffer"]) - t["limita"]
+                    del t["buffer"][:exces]
+                    while t["buffer"] and (t["buffer"][0] & 0xC0) == 0x80:
+                        del t["buffer"][0]
+                    t["truncated"] = True
+        except (ValueError, OSError):
+            pass
+
+    def _monitor(self, t):
+        cod = t["proc"].wait()
+        if cod is not None and cod < 0:
+            t["semnal"] = signal.Signals(-cod).name
+            t["exit_code"] = None
+        else:
+            t["exit_code"] = cod
+        if t["pk"] is not None:
+            try:
+                core.run_end(self.sup.db(), t["pk"],
+                             cod if cod is not None else core.EXIT_INTRERUPT,
+                             time.time() - t["t0"])
+            except Exception:  # noqa: BLE001
+                pass
+        self._set_status(t, "ucis" if t["semnal"] else "incheiat")
+        _event(self.sup.db(), self.sup.sid, self.sup.handle, "terminal",
+               f"{t['id']} încheiat: exit={t['exit_code']} semnal={t['semnal']}")
+        try:
+            t["lock_f"].close()  # eliberează poarta serială
+        except Exception:  # noqa: BLE001
+            pass
+
+    def close_all(self):
+        with self._lock:
+            terminale = list(self.terminale.values())
+            self.terminale.clear()
+        for t in terminale:
+            self._kill(t)
+            self._set_status(t, "eliberat")
+
+
 # ───────────────────────── supervizorul (proces detașat per agent) ─────────────────────────
+# ───────────────── tipare din aplicațiile ACP existente (18 decembrie 2026) ─────────────────
+# Idei evaluate din Poracode/kana/acpc/acp-hub/OneAgent (doar inspirație de
+# design, niciun cod copiat; licențe și respingeri în docs/acp.md). Ce se
+# potrivește canalului: quota relay cu transfer de context (decis de owner,
+# nu automat — abonamentele sunt ale lui), fork de conversație pe alt agent,
+# rutare/delegare per tip de sarcină, detectare de lansatoare și skill-uri.
+
+_SEMNALE_COTA = ("rate limit", "rate_limit", "ratelimit", "429", "quota",
+                 "usage limit", "too many requests", "limită de utilizare",
+                 "limita de utilizare", "overloaded", "capacity")
+
+
+def is_quota_error(text):
+    """Eroarea pare limită de cotă/rate-limit a furnizorului? (quota relay)"""
+    t = (text or "").lower()
+    return any(s in t for s in _SEMNALE_COTA)
+
+
+def build_transfer_context(c, sid, de_la, limita_mesaje=20):
+    """Contextul de predare între agenți (fork pe alt agent / quota relay):
+    starea canalului, nu transcriptul brut al furnizorului — canalul e sursa
+    de adevăr comună, deci noul agent pornește de la ce văd toți."""
+    ensure_schema(c)
+    sesiune = core.get_session(c, sid)
+    sursa = get_agent(c, sid, de_la) or {}
+    linii = [f"## Predare de context de la `{de_la}`",
+             f"Sesiunea canalului: «{sesiune['name']}» — scop: {sesiune['goal'] or '—'}",
+             f"Mod de lucru: {gandire.get_mode(c, sid)}"]
+    if sursa:
+        model_curent = next((m["id"] for m in sursa.get("modele", []) if m.get("curent")), "")
+        linii.append(f"Agentul sursă: presetare {sursa.get('preset')}"
+                     + (f", model {model_curent}" if model_curent else "")
+                     + (f", titlu sesiune ACP «{sursa['titlu']}»" if sursa.get("titlu") else "")
+                     + f", status {sursa.get('status')}")
+        if sursa.get("consum"):
+            linii.append(f"Consum raportat: {json.dumps(sursa['consum'], ensure_ascii=False)}")
+    tasks, reviews = core.derive(core.board_events(c, sid))
+    if tasks:
+        linii.append("\n### Tablou (sarcini)")
+        for t in tasks.values():
+            linii.append(f"- {t.get('task')}: {t.get('titlu') or ''} "
+                         f"[{t.get('stare') or t.get('status') or ''}] pista {t.get('pista') or '—'}")
+    rezervari = core.reservations(c, sid)
+    if rezervari:
+        linii.append("\n### Rezervări active")
+        for r in rezervari:
+            linii.append(f"- {r['path']} — {r['handle']}")
+    mesaje = core.messages(c, sid, last=max(1, min(int(limita_mesaje), 60)))
+    if mesaje:
+        linii.append(f"\n### Ultimele {len(mesaje)} mesaje din canal")
+        for m in mesaje:
+            linii.append(f"- [{m['n']}] {m['de']} ({m['tip']}): {m['text'][:400]}")
+    tool_calls = list_tool_calls(c, sid, de_la, limit=10) if sursa else []
+    if tool_calls:
+        linii.append("\n### Ultimele tool calls ale agentului sursă")
+        for tc in tool_calls:
+            linii.append(f"- {tc['titlu']} [{tc['status']}]")
+    linii.append("\nContinuă lucrul de unde a rămas. Citește canalul prin uneltele MCP "
+                 "(canal_citeste/canal_tablou) pentru starea completă și postează "
+                 "progresul în canal, nu doar în răspunsul ACP.")
+    return "\n".join(linii)
+
+
+def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
+                   tip="executor", rol=None, incredere=None, buget="",
+                   mod_permisiune="auto", sarcina_extra=""):
+    """Fork de conversație pe alt agent / quota relay manual: contextul
+    canalului merge la agentul țintă — prompt dacă rulează, invitare nouă
+    (contract+rol) dacă nu. Nu pornește nimic fără cererea explicită."""
+    ensure_schema(c)
+    de = gandire._actor(c, sid, de)
+    la = core.check_handle(la)
+    if la == "owner":
+        raise core.CanalError("«owner» nu primește transfer ACP — owner-ul e omul")
+    if la == de_la:
+        raise core.CanalError("transferul cere un agent țintă diferit de sursă")
+    context = build_transfer_context(c, sid, de_la)
+    if sarcina_extra:
+        context += f"\n\n### Sarcina suplimentară\n{sarcina_extra}"
+    tinta = get_agent(c, sid, la)
+    if tinta and tinta["status"] in ("activ", "pornire", "autentificare_necesara") \
+            and tinta.get("supervizor_viu"):
+        rezultat = prompt_agent(c, sid, de, la, text=context)
+        mod_transfer = "prompt"
+    else:
+        rezultat = start_agent(c, sid, de, la, preset=preset or "claude", comanda=comanda,
+                               tip=tip, rol=rol, incredere=incredere, sarcina=context,
+                               buget=buget, model=model, mod_permisiune=mod_permisiune)
+        mod_transfer = "invitare"
+    _event(c, sid, de_la, "transfer",
+           f"context predat către `{la}` ({mod_transfer}) de {de}")
+    core.post(c, sid, de,
+              f"🔀 Transfer de context: `{de_la}` → `{la}` ({mod_transfer}). "
+              "Noul agent pornește de la starea canalului (tablou, rezervări, mesaje recente).",
+              tip="info")
+    return {"de_la": de_la, "la": la, "mod_transfer": mod_transfer, "rezultat": rezultat}
+
+
+# — rutare/delegare per tip de sarcină (tipar Poracode, reguli ale owner-ului) —
+def list_routing(c):
+    ensure_schema(c)
+    return [dict(r) for r in c.execute(
+        "SELECT * FROM acp_routing ORDER BY tip_sarcina")]
+
+
+def set_routing(c, de, tip_sarcina, preset="claude", comanda="", model="", rol="",
+                incredere="", mod_permisiune="auto", buget=""):
+    """Regulile de rutare le setează doar owner-ul (sunt setări, nu decizii de agent)."""
+    ensure_schema(c)
+    if de != "owner":
+        raise core.CanalError("regulile de rutare ACP le setează doar owner-ul")
+    tip_sarcina = (tip_sarcina or "").strip().lower()
+    if not tip_sarcina:
+        raise core.CanalError("lipsește tipul de sarcină (ex. implementare, review, cercetare)")
+    if mod_permisiune not in MODURI_PERMISIUNE:
+        raise core.CanalError(f"mod de permisiune invalid ({' | '.join(MODURI_PERMISIUNE)})")
+    preset = canonical_preset(preset) if not comanda else "custom"
+    c.execute("""INSERT INTO acp_routing(tip_sarcina,preset,comanda,model,rol,incredere,
+                 mod_permisiune,buget,setat_de,ts) VALUES(?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(tip_sarcina) DO UPDATE SET preset=excluded.preset,
+                 comanda=excluded.comanda, model=excluded.model, rol=excluded.rol,
+                 incredere=excluded.incredere, mod_permisiune=excluded.mod_permisiune,
+                 buget=excluded.buget, setat_de=excluded.setat_de, ts=excluded.ts""",
+              (tip_sarcina, preset, comanda or "", model or "", rol or "", incredere or "",
+               mod_permisiune, buget or "", de, core.now()))
+    core.bump(c)
+    return {"tip_sarcina": tip_sarcina, "preset": preset, "model": model or "",
+            "rol": rol or "", "incredere": incredere or "",
+            "mod_permisiune": mod_permisiune, "buget": buget or ""}
+
+
+def delete_routing(c, de, tip_sarcina):
+    ensure_schema(c)
+    if de != "owner":
+        raise core.CanalError("regulile de rutare ACP le șterge doar owner-ul")
+    cur = c.execute("DELETE FROM acp_routing WHERE tip_sarcina=?",
+                    ((tip_sarcina or "").strip().lower(),))
+    core.bump(c)
+    return {"sters": cur.rowcount == 1, "tip_sarcina": tip_sarcina}
+
+
+def delegate_task(c, sid, de, tip_sarcina, sarcina, handle=None, tip="executor"):
+    """Delegare după regula de rutare: agentul potrivit tipului de sarcină
+    primește invitația (sau prompt, dacă rulează deja sub handle-ul implicit)."""
+    ensure_schema(c)
+    de = gandire._actor(c, sid, de)
+    reguli = {r["tip_sarcina"]: r for r in list_routing(c)}
+    regula = reguli.get((tip_sarcina or "").strip().lower())
+    if not regula:
+        raise core.CanalError(
+            f"nicio regulă de rutare pentru «{tip_sarcina}» "
+            f"(reguli: {', '.join(sorted(reguli)) or 'niciuna'} — owner-ul le setează "
+            "cu `canal acp rutare seteaza`)")
+    handle = handle or f"{regula['preset']}-{regula['tip_sarcina']}"
+    existent = get_agent(c, sid, handle)
+    if existent and existent["status"] in ("activ", "pornire") and existent.get("supervizor_viu"):
+        rezultat = prompt_agent(c, sid, de, handle, text=sarcina)
+        return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
+                "mod": "prompt", "regula": regula, "rezultat": rezultat}
+    comanda = regula["comanda"] or None
+    rezultat = start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
+                           tip=tip, rol=regula["rol"] or None,
+                           incredere=regula["incredere"] or None, sarcina=sarcina,
+                           buget=regula["buget"] or "", model=regula["model"] or None,
+                           mod_permisiune=regula["mod_permisiune"] or "auto")
+    return {"tip_sarcina": regula["tip_sarcina"], "handle": handle,
+            "mod": "invitare", "regula": regula, "rezultat": rezultat}
+
+
+# — detectare lansatoare + skill-uri locale (tipar acp-hub/OneAgent) —
+LANSATOARE_CUNOSCUTE = (
+    ("claude", "claude"), ("codex", "codex"), ("gemini", "gemini"),
+    ("opencode", "opencode"), ("agy", "antigravity"), ("zcode-agent", "zcode"),
+    ("zcode-acp-server", "zcode"), ("npx", None),
+)
+
+
+def detect_launchers():
+    """Ce lansatoare ACP cunoscute sunt în PATH. Doar detectare — nu pornește nimic."""
+    out = []
+    for binar, preset in LANSATOARE_CUNOSCUTE:
+        cale = shutil.which(binar)
+        out.append({"binar": binar, "instalat": bool(cale), "cale": cale or "",
+                    "preset": preset or ""})
+    return out
+
+
+def local_skills(project_dir=None):
+    """Skill-urile locale ale proiectului (.agents/skills), fără conținut —
+    doar inventar pentru UI/owner (conținutul rămâne pe disc)."""
+    import canal_next as next_mod
+    try:
+        skills = next_mod.list_skills(project_dir or core.ROOT)
+    except Exception:
+        return []
+    return [{"id": s["id"], "name": s["name"], "description": s["description"],
+             "path": s["path"]} for s in skills]
+
+
 class Supervisor:
     """Deține subprocesul agentului ACP și traduce între protocol și canal:
-    update-uri -> evenimente + mesaje scurte; permisiuni -> politici + owner;
-    comenzi din SQLite -> prompt/cancel/stop."""
+    update-uri -> evenimente structurate + mesaje scurte; permisiuni/terminal ->
+    politici + owner; elicitation -> formular la owner; comenzi din SQLite ->
+    prompt/cancel/stop/config/mod/sesiuni ACP/autentificare, cu rezultat persistat."""
 
     def __init__(self, sid, handle):
         self.sid, self.handle = sid, handle
@@ -605,8 +1809,13 @@ class Supervisor:
             raise AcpError(f"agent ACP necunoscut: {sid}/{handle}")
         self.cwd = self.agent["cwd"] or core.ROOT
         self.client = None
+        self.terminale = TerminalManager(self)
         self._text_curent = []
+        self._ganduri = []
+        self._replay = False
+        self._replay_text = []
         self._tool_vazute = set()
+        self._elicitari_deschise = {}  # request_id JSON-RPC -> id elicitation în bază
         self._prompt_activ = threading.Event()
         self._stop = threading.Event()
 
@@ -628,61 +1837,276 @@ class Supervisor:
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
+    def _salveaza_starea_clientului(self):
+        """Capabilitățile/opțiunile/modurile/comenzile anunțate, persistate pentru API."""
+        cl = self.client
+        self.db().execute(
+            "UPDATE acp_agents SET agent_info_json=?, capabilitati_json=?, "
+            "metode_autentificare_json=?, optiuni_config_json=?, moduri_acp_json=?, "
+            "comenzi_slash_json=?, titlu=?, actualizat=? WHERE session=? AND handle=?",
+            (json.dumps(cl.agent_info, ensure_ascii=False),
+             json.dumps(cl.agent_capabilities, ensure_ascii=False),
+             json.dumps(cl.auth_methods, ensure_ascii=False),
+             json.dumps(cl.config_options, ensure_ascii=False),
+             json.dumps(cl.modes, ensure_ascii=False),
+             json.dumps(cl.available_commands, ensure_ascii=False),
+             cl.title or "", core.now(), self.sid, self.handle))
+        core.bump(self.db())
+
+    # — update-uri ACP -> evenimente + stare —
     def _on_update(self, params):
         upd = params.get("update") or {}
         fel = upd.get("sessionUpdate") or ""
+        c = self.db()
         if fel == "agent_message_chunk":
             continut = upd.get("content") or {}
             if continut.get("type") == "text":
-                self._text_curent.append(continut.get("text") or "")
+                (self._replay_text if self._replay else self._text_curent).append(
+                    continut.get("text") or "")
+        elif fel == "user_message_chunk":
+            if self._replay:
+                continut = upd.get("content") or {}
+                if continut.get("type") == "text":
+                    self._replay_text.append("[utilizator] " + (continut.get("text") or ""))
+        elif fel == "agent_thought_chunk":
+            continut = upd.get("content") or {}
+            if continut.get("type") == "text" and not self._replay:
+                self._ganduri.append(continut.get("text") or "")
         elif fel in ("tool_call", "tool_call_update"):
-            tc_id = upd.get("toolCallId") or ""
-            stare = upd.get("status") or ""
-            cheie = (tc_id, stare)
-            if cheie in self._tool_vazute:
-                return
-            self._tool_vazute.add(cheie)
-            titlu = (upd.get("title") or upd.get("kind") or "unealtă").strip()
-            _event(self.db(), self.sid, self.handle, "tool", f"{titlu} [{stare or 'pornit'}]")
-            if fel == "tool_call":
-                self._post(f"🔧 ACP `{self.handle}`: {titlu}")
+            self._tool_call(upd, fel)
         elif fel == "plan":
             intrari = upd.get("entries") or []
             rezumat = "; ".join(f"{e.get('status', '')}: {e.get('content', '')}" for e in intrari[:8])
-            _event(self.db(), self.sid, self.handle, "plan", rezumat)
+            _event(c, self.sid, self.handle, "plan", rezumat, date={"entries": intrari})
+        elif fel in ("plan_update", "plan_removed"):
+            _event(c, self.sid, self.handle, "plan", fel, date=upd)
+        elif fel == "available_commands_update":
+            comenzi = upd.get("availableCommands") or []
+            _event(c, self.sid, self.handle, "comenzi_slash",
+                   ", ".join("/" + str(x.get("name")) for x in comenzi), date={"comenzi": comenzi})
+            self._salveaza_starea_clientului()
+        elif fel == "config_option_update":
+            _event(c, self.sid, self.handle, "config", "opțiuni de configurare actualizate",
+                   date={"optiuni_config": upd.get("configOptions") or []})
+            self._salveaza_starea_clientului()
+        elif fel == "current_mode_update":
+            _event(c, self.sid, self.handle, "mod_acp",
+                   f"mod ACP curent: {upd.get('currentModeId')}", date=upd)
+            self._salveaza_starea_clientului()
+        elif fel == "session_info_update":
+            _event(c, self.sid, self.handle, "sesiune_info",
+                   f"titlu: {upd.get('title') or '—'}", date=upd)
+            if self.client.session_id and upd.get("title"):
+                _map_acp_session(c, self.sid, self.handle, self.client.session_id,
+                                 cwd=self.cwd, titlu=upd["title"], sursa="info",
+                                 actualizat_la=upd.get("updatedAt") or "")
+            self._salveaza_starea_clientului()
+        elif fel == "usage_update":
+            self._usage(upd)
+        elif fel in ("compaction_update", "compaction_summary_chunk"):
+            _event(c, self.sid, self.handle, "compactare",
+                   f"{upd.get('compactionId', '')} {upd.get('status', '')}".strip(), date=upd)
+        elif fel == "notice":
+            _event(c, self.sid, self.handle, "notificare",
+                   f"[{upd.get('severity', '')}] {upd.get('title', '')}", date=upd)
+            self._post(f"ℹ️ ACP `{self.handle}`: {upd.get('title', '')}"
+                       + (f" — {upd['description']}" if upd.get("description") else ""))
         elif fel:
-            _event(self.db(), self.sid, self.handle, fel, json.dumps(upd, ensure_ascii=False)[:500])
+            _event(c, self.sid, self.handle, fel, json.dumps(upd, ensure_ascii=False)[:500],
+                   date=upd)
+
+    def _tool_call(self, upd, fel):
+        c = self.db()
+        tc_id = upd.get("toolCallId") or ""
+        stare = upd.get("status") or ""
+        titlu = (upd.get("title") or upd.get("kind") or "unealtă").strip()
+        # structurat în bază: diff-uri/locații/conținut, pentru interfață (merge pe update)
+        existent = c.execute(
+            "SELECT * FROM acp_tool_calls WHERE session=? AND handle=? AND tool_call_id=?",
+            (self.sid, self.handle, tc_id)).fetchone()
+        vechi = _row(existent) if existent else {}
+        c.execute("""INSERT INTO acp_tool_calls(session,handle,tool_call_id,titlu,kind,status,
+                     locations_json,content_json,raw_input,raw_output,ts,actualizat)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                     ON CONFLICT(session,handle,tool_call_id) DO UPDATE SET
+                     titlu=excluded.titlu, kind=excluded.kind, status=excluded.status,
+                     locations_json=excluded.locations_json, content_json=excluded.content_json,
+                     raw_input=excluded.raw_input, raw_output=excluded.raw_output,
+                     actualizat=excluded.actualizat""",
+                  (self.sid, self.handle, tc_id,
+                   titlu if upd.get("title") else vechi.get("titlu", titlu),
+                   upd.get("kind") or vechi.get("kind", ""),
+                   stare or vechi.get("status", ""),
+                   json.dumps(upd["locations"], ensure_ascii=False) if upd.get("locations") is not None
+                   else vechi.get("locations_json", "[]"),
+                   json.dumps(upd["content"], ensure_ascii=False)[:20000] if upd.get("content") is not None
+                   else vechi.get("content_json", "[]"),
+                   json.dumps(upd["rawInput"], ensure_ascii=False)[:4000] if upd.get("rawInput") is not None
+                   else vechi.get("raw_input", ""),
+                   json.dumps(upd["rawOutput"], ensure_ascii=False)[:4000] if upd.get("rawOutput") is not None
+                   else vechi.get("raw_output", ""),
+                   vechi.get("ts") or core.now(), core.now()))
+        core.bump(c)
+        cheie = (tc_id, stare)
+        if cheie in self._tool_vazute:
+            return
+        self._tool_vazute.add(cheie)
+        _event(c, self.sid, self.handle, "tool", f"{titlu} [{stare or 'pornit'}]",
+               date={"toolCallId": tc_id, "kind": upd.get("kind"), "status": stare,
+                     "locations": upd.get("locations") or []})
+        if fel == "tool_call" and not self._replay:
+            self._post(f"🔧 ACP `{self.handle}`: {titlu}")
+
+    def _usage(self, upd):
+        c = self.db()
+        consum = {"used": upd.get("used"), "size": upd.get("size"),
+                  "cost": upd.get("cost"), "ts": core.now()}
+        cost = upd.get("cost") or {}
+        c.execute("INSERT INTO acp_usage(session,handle,used,size,cost_amount,cost_currency,ts) "
+                  "VALUES(?,?,?,?,?,?,?)",
+                  (self.sid, self.handle, int(upd.get("used") or 0), int(upd.get("size") or 0),
+                   cost.get("amount"), cost.get("currency") or "", core.now()))
+        c.execute("UPDATE acp_agents SET consum_json=?, actualizat=? WHERE session=? AND handle=?",
+                  (json.dumps(consum, ensure_ascii=False), core.now(), self.sid, self.handle))
+        core.bump(c)
+        _event(c, self.sid, self.handle, "consum",
+               f"{consum['used']}/{consum['size']} tokeni"
+               + (f", cost {cost.get('amount')} {cost.get('currency')}" if cost else ""),
+               date=consum)
+        # buget din contract: avertizare o singură dată per prag (80%, 100%), fără oprire automată
+        contract = gandire.get_contract(c, self.sid, self.handle)
+        parsat = parse_budget((contract or {}).get("buget", ""))
+        procent = budget_percent(parsat, consum)
+        if procent is None:
+            return
+        prag = 100 if procent >= 100 else 80 if procent >= 80 else 0
+        agent = get_agent(c, self.sid, self.handle)
+        if prag and prag > int(agent.get("buget_prag_atins") or 0):
+            avertisment = (f"buget {procent}% consumat din «{contract['buget']}» "
+                           f"({consum['used']} tokeni"
+                           + (f", {cost.get('amount')} {cost.get('currency')}" if cost else "") + ")")
+            c.execute("UPDATE acp_agents SET buget_prag_atins=?, buget_avertisment=? "
+                      "WHERE session=? AND handle=?", (prag, avertisment, self.sid, self.handle))
+            core.bump(c)
+            _event(c, self.sid, self.handle, "buget", avertisment,
+                   date={"procent": procent, "prag": prag})
+            self._post(f"💸 ACP `{self.handle}`: {avertisment}. "
+                       "Nu opresc singur — decizia e a owner-ului.", tip="blocaj" if prag >= 100 else "info")
 
     # — permisiuni: politicile canalului, owner pentru ireversibil —
-    def _on_permission(self, params):
-        decizie, motiv = evaluate_permission(self.db(), self.sid, self.handle, params)
-        tc = classify_tool(params.get("toolCall"))
-        _event(self.db(), self.sid, self.handle, "permisiune", f"{tc['titlu']}: {decizie} ({motiv})")
-        if decizie == "allow":
-            return choose_option(params.get("options"), True)
-        if decizie == "reject":
-            self._post(f"⛔ ACP `{self.handle}`: refuzat automat — {motiv}.")
-            return choose_option(params.get("options"), False)
-        # ask: cerere vizibilă în canal, așteaptă owner-ul, refuz implicit la timeout
+    def _asteapta_owner(self, titlu, motiv):
+        """Cerere vizibilă în canal + așteptare decizie owner; refuz implicit la timeout."""
         cur = self.db().execute(
             "INSERT INTO acp_permissions(session,handle,titlu,detalii,ts) VALUES(?,?,?,?,?)",
-            (self.sid, self.handle, tc["titlu"], motiv, core.now()))
+            (self.sid, self.handle, titlu, motiv, core.now()))
         perm_id = int(cur.lastrowid)
         core.bump(self.db())
         timeout = int(self.agent["timeout_permisiune"] or 120)
-        self._post(f"🛑 ACP `{self.handle}` cere permisiune #{perm_id}: **{tc['titlu']}** ({motiv}).\n"
+        self._post(f"🛑 ACP `{self.handle}` cere permisiune #{perm_id}: **{titlu}** ({motiv}).\n"
                    f"Owner: `canal acp aproba --id {perm_id}` sau `canal acp refuza --id {perm_id}` "
                    f"(refuz implicit după {timeout}s).", tip="întrebare")
         termen = time.time() + timeout
         while time.time() < termen and not self._stop.is_set():
             r = self.db().execute("SELECT status FROM acp_permissions WHERE id=?", (perm_id,)).fetchone()
             if r and r["status"] != "asteapta":
-                return choose_option(params.get("options"), r["status"] == "aprobata")
+                return r["status"] == "aprobata"
             time.sleep(0.5)
         self.db().execute("UPDATE acp_permissions SET status='expirata', decis_la=? WHERE id=? AND status='asteapta'",
-                       (core.now(), perm_id))
+                          (core.now(), perm_id))
+        core.bump(self.db())
         self._post(f"⏱️ Permisiunea ACP #{perm_id} a expirat fără decizie — refuz implicit.")
-        return choose_option(params.get("options"), False)
+        return False
+
+    def _on_permission(self, params):
+        decizie, motiv = evaluate_permission(self.db(), self.sid, self.handle, params)
+        tc = classify_tool(params.get("toolCall"))
+        _event(self.db(), self.sid, self.handle, "permisiune", f"{tc['titlu']}: {decizie} ({motiv})",
+               date={"kind": tc["kind"], "categorie": tc["categorie"],
+                     "ireversibil": tc["ireversibil"], "cai": tc["cai"]})
+        if decizie == "allow":
+            return choose_option(params.get("options"), True)
+        if decizie == "reject":
+            self._post(f"⛔ ACP `{self.handle}`: refuzat automat — {motiv}.")
+            return choose_option(params.get("options"), False)
+        aprobat = self._asteapta_owner(tc["titlu"], motiv)
+        return choose_option(params.get("options"), aprobat)
+
+    # — elicitation: formular/URL către owner, răspuns întors agentului —
+    def _on_elicitation(self, params, request_id):
+        mod = params.get("mode") or "form"
+        if mod not in ("form", "url"):
+            raise AcpError(f"mod de elicitation neacceptat de client: {mod!r}")
+        cur = self.db().execute(
+            "INSERT INTO acp_elicitations(session,handle,mod,mesaj,schema_json,url,elicitation_id,ts) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (self.sid, self.handle, mod, params.get("message") or "",
+             json.dumps(params.get("requestedSchema") or {}, ensure_ascii=False),
+             params.get("url") or "", params.get("elicitationId") or "", core.now()))
+        eid = int(cur.lastrowid)
+        core.bump(self.db())
+        self._elicitari_deschise[request_id] = eid
+        _event(self.db(), self.sid, self.handle, "elicitare",
+               f"#{eid} ({mod}): {params.get('message') or ''}"[:300],
+               date={"id": eid, "mod": mod, "url": params.get("url") or ""})
+        timeout = int(self.agent["timeout_permisiune"] or 120)
+        if mod == "url":
+            detaliu = f"deschide URL-ul: {params.get('url') or ''}"
+        else:
+            campuri = list(((params.get("requestedSchema") or {}).get("properties") or {}).keys())
+            detaliu = "formular cu câmpurile: " + (", ".join(campuri) or "—")
+        self._post(f"📋 ACP `{self.handle}` cere informații (elicitation #{eid}): "
+                   f"{params.get('message') or ''}\n{detaliu}\n"
+                   f"Owner: răspunde din aplicație sau `canal acp elicitare --id {eid} "
+                   f"--actiune accept|decline|cancel` (anulare implicită după {timeout}s).",
+                   tip="întrebare")
+        termen = time.time() + timeout
+        try:
+            while time.time() < termen and not self._stop.is_set():
+                r = self.db().execute(
+                    "SELECT status, raspuns_json FROM acp_elicitations WHERE id=?", (eid,)).fetchone()
+                if r and r["status"] != "asteapta":
+                    if r["status"] == "acceptata":
+                        continut = _loads(r["raspuns_json"], {})
+                        return {"action": "accept", "content": continut} if continut \
+                            else {"action": "accept"}
+                    if r["status"] == "refuzata":
+                        return {"action": "decline"}
+                    return {"action": "cancel"}
+                time.sleep(0.5)
+            self.db().execute(
+                "UPDATE acp_elicitations SET status='expirata', decis_la=? WHERE id=? AND status='asteapta'",
+                (core.now(), eid))
+            core.bump(self.db())
+            self._post(f"⏱️ Elicitation #{eid} a expirat fără răspuns — anulare implicită.")
+            return {"action": "cancel"}
+        finally:
+            self._elicitari_deschise.pop(request_id, None)
+
+    def _on_notification(self, method, params):
+        if method == "elicitation/complete":
+            eid_acp = params.get("elicitationId") or ""
+            self.db().execute(
+                "UPDATE acp_elicitations SET status='completata', decis_la=? "
+                "WHERE session=? AND handle=? AND elicitation_id=? AND status='acceptata'",
+                (core.now(), self.sid, self.handle, eid_acp))
+            core.bump(self.db())
+            _event(self.db(), self.sid, self.handle, "elicitare",
+                   f"completată de agent: {eid_acp}", date=params)
+        elif method == "auth/status_update":
+            self.db().execute(
+                "UPDATE acp_agents SET stare_autentificare_json=?, actualizat=? "
+                "WHERE session=? AND handle=?",
+                (json.dumps(params, ensure_ascii=False), core.now(), self.sid, self.handle))
+            core.bump(self.db())
+            _event(self.db(), self.sid, self.handle, "auth",
+                   f"stare autentificare: {params.get('state') or params}", date=params)
+        elif method == "$/cancel_request":
+            eid = self._elicitari_deschise.get(params.get("requestId"))
+            if eid:
+                self.db().execute(
+                    "UPDATE acp_elicitations SET status='anulata', decis_la=? "
+                    "WHERE id=? AND status='asteapta'", (core.now(), eid))
+                core.bump(self.db())
 
     # — fs/* cu aceleași gărzi —
     def _cale_in_workspace(self, path):
@@ -714,65 +2138,331 @@ class Supervisor:
             f.write(params.get("content") or "")
         _event(self.db(), self.sid, self.handle, "fs_write", rel)
 
-    # — ciclul de viață —
-    def _ruleaza_prompt(self, text, eticheta="prompt"):
+    # — prompturi —
+    def _ruleaza_prompt(self, blocuri, eticheta="prompt"):
         self._text_curent = []
+        self._ganduri = []
         self._prompt_activ.set()
         try:
             timeout = int(os.environ.get("CANAL_ACP_PROMPT_TIMEOUT", "1800"))
-            stop = self.client.prompt(text, timeout=timeout)
+            stop = self.client.prompt_blocks(blocuri, timeout=timeout)
+        except AcpError as e:
+            if is_quota_error(str(e)):
+                _event(self.db(), self.sid, self.handle, "limita_cota", str(e)[:500])
+                self._post(
+                    f"⛔ ACP `{self.handle}` a lovit limita furnizorului (cotă/rate limit): "
+                    f"{str(e)[:200]}\nQuota relay: owner-ul poate preda contextul altui agent cu "
+                    f"`canal acp transfera --pe {self.handle} --la <handle-nou> --preset <presetare>` "
+                    "sau din aplicație. Nimic nu pornește automat — abonamentele sunt ale owner-ului.",
+                    tip="blocaj")
+            raise
         finally:
             self._prompt_activ.clear()
         raspuns = "".join(self._text_curent).strip()
+        ganduri = "".join(self._ganduri).strip()
+        if ganduri:
+            _event(self.db(), self.sid, self.handle, "gandire", ganduri[:2000],
+                   date={"lungime": len(ganduri)})
         _event(self.db(), self.sid, self.handle, "prompt_gata", f"{eticheta}: stopReason={stop}")
         if raspuns:
             self._post(raspuns[:3500] + ("…" if len(raspuns) > 3500 else ""))
         self._post(f"🏁 ACP `{self.handle}`: tur încheiat (stopReason: `{stop}`).")
         return stop
 
+    # — comenzi din coadă —
+    def _revendica(self, row):
+        cur = self.db().execute(
+            "UPDATE acp_commands SET status='in_lucru' WHERE id=? AND status='asteapta'",
+            (row["id"],))
+        return cur.rowcount == 1
+
+    def _incheie_comanda(self, row, rezultat=None, eroare=""):
+        self.db().execute(
+            "UPDATE acp_commands SET status=?, rezultat_json=?, eroare=?, procesat_la=? WHERE id=?",
+            ("eroare" if eroare else "procesata",
+             json.dumps(rezultat or {}, ensure_ascii=False)[:20000], eroare[:1000],
+             core.now(), row["id"]))
+        core.bump(self.db())
+
+    def _executa_comanda(self, row):
+        """Execută o comandă revendicată; întoarce rezultatul (dict) sau ridică."""
+        actiune = row["actiune"]
+        payload = _loads(row["text"], {})
+        if not payload and row["text"] and actiune == "prompt":
+            payload = {"text": row["text"]}  # compatibilitate: prompt text simplu vechi
+        cl = self.client
+        if actiune == "prompt":
+            blocuri = payload.get("continut") or [{"type": "text", "text": payload.get("text") or ""}]
+            self._post(f"▶️ ACP `{self.handle}`: prompt nou de la `{row['creat_de']}`.")
+            stop = self._ruleaza_prompt(blocuri)
+            return {"stopReason": stop}
+        if actiune == "cancel":
+            cl.cancel()
+            _event(self.db(), self.sid, self.handle, "cancel", f"de {row['creat_de']}")
+            return {"anulat": True}
+        if actiune == "stop":
+            self._stop.set()
+            cl.cancel()
+            return {"oprire": True}
+        if actiune == "config":
+            rezultat = cl.set_config_option(payload.get("config_id"), payload.get("valoare"))
+            self._salveaza_starea_clientului()
+            _event(self.db(), self.sid, self.handle, "config",
+                   f"{payload.get('config_id')} = {payload.get('valoare')!r}")
+            return {"optiuni_config": cl.config_options, "modele": models_from_config(cl.config_options)}
+        if actiune == "mod_acp":
+            cl.set_mode(payload.get("mod_id"))
+            self._salveaza_starea_clientului()
+            _event(self.db(), self.sid, self.handle, "mod_acp",
+                   f"mod ACP setat: {payload.get('mod_id')}")
+            return {"moduri_acp": cl.modes}
+        if actiune == "autentifica":
+            cl.authenticate(payload.get("method_id") or "")
+            _event(self.db(), self.sid, self.handle, "auth",
+                   f"autentificat prin metoda {payload.get('method_id')}")
+            self._post(f"🔑 ACP `{self.handle}`: autentificare reușită "
+                       f"(metoda `{payload.get('method_id')}`).")
+            return {"autentificat": True, "method_id": payload.get("method_id")}
+        if actiune == "deconecteaza":
+            cl.logout()
+            _event(self.db(), self.sid, self.handle, "auth", "deconectat (logout)")
+            return {"deconectat": True}
+        if actiune == "auth_stare":
+            stare = cl.auth_status()
+            self.db().execute(
+                "UPDATE acp_agents SET stare_autentificare_json=?, actualizat=? "
+                "WHERE session=? AND handle=?",
+                (json.dumps(stare, ensure_ascii=False), core.now(), self.sid, self.handle))
+            core.bump(self.db())
+            return {"stare_autentificare": stare}
+        if actiune == "sesiune_acp":
+            return self._sesiune_acp(payload)
+        raise AcpError(f"acțiune de comandă necunoscută: {actiune!r}")
+
+    def _sesiune_acp(self, payload):
+        cl = self.client
+        operatie = payload.get("operatie")
+        tinta = payload.get("acp_session_id") or ""
+        mcp = [canal_mcp_server(self.sid, self.handle, db_path=_db_path(self.db()))]
+        if operatie == "lista":
+            rezultat = cl.list_sessions(cwd=payload.get("cwd") or None,
+                                        cursor=payload.get("cursor") or None)
+            sesiuni = rezultat.get("sessions") or []
+            for s in sesiuni:
+                _map_acp_session(self.db(), self.sid, self.handle, s.get("sessionId"),
+                                 cwd=s.get("cwd") or "", titlu=s.get("title") or "",
+                                 sursa="lista", activa=s.get("sessionId") == cl.session_id,
+                                 actualizat_la=s.get("updatedAt") or "")
+            return {"sesiuni": sesiuni, "next_cursor": rezultat.get("nextCursor")}
+        if operatie == "optiuni":
+            rezultat = cl.session_options(cwd=payload.get("cwd") or None,
+                                          session_id=tinta or None)
+            optiuni = rezultat.get("configOptions") or []
+            return {"optiuni_config": optiuni, "modele": models_from_config(optiuni),
+                    "moduri_acp": rezultat.get("modes") or {}}
+        if operatie == "noua":
+            nou = cl.new_session(mcp)
+            _map_acp_session(self.db(), self.sid, self.handle, nou, cwd=self.cwd, sursa="new")
+            self._dupa_schimbare_sesiune(nou)
+            return {"acp_session_id": nou, "optiuni_config": cl.config_options,
+                    "modele": models_from_config(cl.config_options), "moduri_acp": cl.modes}
+        if operatie == "incarca":
+            self._replay, self._replay_text = True, []
+            try:
+                cl.load_session(tinta, mcp)
+            finally:
+                self._replay = False
+            istoric = "".join(self._replay_text).strip()
+            if istoric:
+                _event(self.db(), self.sid, self.handle, "istoric", istoric[:2000],
+                       date={"lungime": len(istoric), "acp_session_id": tinta})
+            _map_acp_session(self.db(), self.sid, self.handle, tinta, cwd=self.cwd, sursa="load")
+            self._dupa_schimbare_sesiune(tinta)
+            self._post(f"↩️ ACP `{self.handle}`: sesiunea ACP `{tinta[:12]}…` încărcată cu istoric.")
+            return {"acp_session_id": tinta, "istoric_lungime": len(istoric),
+                    "optiuni_config": cl.config_options, "moduri_acp": cl.modes}
+        if operatie == "reia":
+            cl.resume_session(tinta, mcp)
+            _map_acp_session(self.db(), self.sid, self.handle, tinta, cwd=self.cwd, sursa="resume")
+            self._dupa_schimbare_sesiune(tinta)
+            self._post(f"↩️ ACP `{self.handle}`: sesiunea ACP `{tinta[:12]}…` reluată.")
+            return {"acp_session_id": tinta, "optiuni_config": cl.config_options,
+                    "moduri_acp": cl.modes}
+        if operatie == "bifurca":
+            sursa = tinta or cl.session_id
+            rezultat = cl.fork_session(sursa, mcp)
+            nou = rezultat.get("sessionId") or cl.session_id
+            _map_acp_session(self.db(), self.sid, self.handle, nou, cwd=self.cwd, sursa="fork")
+            self._dupa_schimbare_sesiune(nou)
+            self._post(f"🍴 ACP `{self.handle}`: sesiune bifurcată din `{sursa[:12]}…` "
+                       f"în `{nou[:12]}…`.")
+            return {"acp_session_id": nou, "sursa": sursa,
+                    "optiuni_config": cl.config_options, "moduri_acp": cl.modes}
+        if operatie == "inchide":
+            tinta = tinta or cl.session_id
+            cl.close_session(tinta)
+            self.db().execute(
+                "UPDATE acp_agent_sessions SET activa=0 WHERE session=? AND handle=? "
+                "AND acp_session_id=?", (self.sid, self.handle, tinta))
+            _set_status(self.db(), self.sid, self.handle, "activ",
+                        detalii="sesiune ACP închisă; agentul așteaptă una nouă",
+                        acp_session_id="")
+            _event(self.db(), self.sid, self.handle, "sesiune_acp", f"închisă {tinta}")
+            return {"inchisa": tinta}
+        if operatie == "sterge":
+            cl.delete_session(tinta)
+            self.db().execute(
+                "DELETE FROM acp_agent_sessions WHERE session=? AND handle=? AND acp_session_id=?",
+                (self.sid, self.handle, tinta))
+            core.bump(self.db())
+            _event(self.db(), self.sid, self.handle, "sesiune_acp", f"ștearsă {tinta}")
+            return {"stearsa": tinta}
+        if operatie == "titlu":
+            tinta = tinta or cl.session_id
+            rezultat = cl.set_title(tinta, payload.get("titlu") or "")
+            titlu = rezultat.get("title") or payload.get("titlu") or ""
+            _map_acp_session(self.db(), self.sid, self.handle, tinta, titlu=titlu,
+                             sursa="titlu", activa=tinta == cl.session_id)
+            self._salveaza_starea_clientului()
+            return {"acp_session_id": tinta, "titlu": titlu}
+        raise AcpError(f"operație de sesiune ACP necunoscută: {operatie!r}")
+
+    def _dupa_schimbare_sesiune(self, acp_session_id):
+        _set_status(self.db(), self.sid, self.handle, "activ", pid=os.getpid(),
+                    acp_session_id=acp_session_id,
+                    detalii=f"ACP v{PROTOCOL_VERSION}, agent {self.client.agent_info.get('name', '?')}")
+        self._salveaza_starea_clientului()
+
     def _poller_comenzi(self):
-        """Cancel/stop trebuie să funcționeze și în timpul unui prompt blocant."""
+        """Cancel/stop/config/mod/auth-stare trebuie să funcționeze și în timpul unui
+        prompt blocant (JSON-RPC multiplexat); restul le ia bucla principală."""
         while not self._stop.is_set():
             try:
                 rows = self.db().execute(
                     "SELECT * FROM acp_commands WHERE session=? AND handle=? AND status='asteapta' "
-                    "AND actiune IN ('cancel','stop') ORDER BY id", (self.sid, self.handle)).fetchall()
+                    "AND actiune IN ('cancel','stop','config','mod_acp','auth_stare') ORDER BY id",
+                    (self.sid, self.handle)).fetchall()
                 for r in rows:
-                    self.db().execute("UPDATE acp_commands SET status='procesata', procesat_la=? WHERE id=?",
-                                   (core.now(), r["id"]))
-                    if r["actiune"] == "cancel":
-                        self.client.cancel()
-                        _event(self.db(), self.sid, self.handle, "cancel", f"de {r['creat_de']}")
-                    else:
-                        self._stop.set()
-                        self.client.cancel()
+                    if not self._revendica(r):
+                        continue
+                    try:
+                        self._incheie_comanda(r, rezultat=self._executa_comanda(r))
+                    except Exception as e:  # noqa: BLE001
+                        self._incheie_comanda(r, eroare=str(e))
             except Exception:  # noqa: BLE001
                 pass
             time.sleep(0.5)
+
+    def _aplica_config_dorita(self):
+        """Modelul/configul/modul alese la invitare, aplicate cinstit după session/new."""
+        dorita = _loads(self.agent.get("config_dorita_json"), {})
+        cl = self.client
+        config = dict(dorita.get("config") or {})
+        if dorita.get("model"):
+            opt = model_option(cl.config_options)
+            if opt:
+                config[_opt_id(opt)] = dorita["model"]
+            else:
+                self._post(f"⚠️ ACP `{self.handle}`: modelul ales (`{dorita['model']}`) nu se poate "
+                           "seta — agentul nu anunță opțiune de model; rămâne modelul implicit.")
+                _event(self.db(), self.sid, self.handle, "config",
+                       f"model dorit nesetat (neanunțat): {dorita['model']}")
+        for config_id, valoare in config.items():
+            try:
+                cl.set_config_option(config_id, valoare)
+                _event(self.db(), self.sid, self.handle, "config",
+                       f"la invitare: {config_id} = {valoare!r}")
+            except AcpError as e:
+                self._post(f"⚠️ ACP `{self.handle}`: configurarea aleasă la invitare nu s-a "
+                           f"aplicat ({config_id}={valoare!r}): {e}")
+                _event(self.db(), self.sid, self.handle, "config", f"nesetat {config_id}: {e}")
+        if dorita.get("mod_acp"):
+            try:
+                cl.set_mode(dorita["mod_acp"])
+                _event(self.db(), self.sid, self.handle, "mod_acp",
+                       f"la invitare: {dorita['mod_acp']}")
+            except AcpError as e:
+                self._post(f"⚠️ ACP `{self.handle}`: modul ACP ales la invitare nu s-a aplicat: {e}")
+        self._salveaza_starea_clientului()
+
+    def _deschide_sesiune(self):
+        """session/new cu MCP injectat; la auth_required așteaptă autentificarea owner-ului
+        (comenzi autentifica/deconecteaza/auth_stare/stop), apoi reîncearcă."""
+        mcp = [canal_mcp_server(self.sid, self.handle, db_path=_db_path(self.db()))]
+        while not self._stop.is_set():
+            try:
+                acp_sid = self.client.new_session(mcp)
+                _map_acp_session(self.db(), self.sid, self.handle, acp_sid,
+                                 cwd=self.cwd, sursa="new")
+                return acp_sid
+            except AcpError as e:
+                if "-32000" not in str(e) and "auth" not in str(e).lower():
+                    raise
+                metode = ", ".join(f"{m.get('id')} ({m.get('name')})"
+                                   for m in self.client.auth_methods) or "nicio metodă anunțată"
+                _set_status(self.db(), self.sid, self.handle, "autentificare_necesara",
+                            pid=os.getpid(), detalii=f"auth_required; metode: {metode}")
+                _event(self.db(), self.sid, self.handle, "auth",
+                       f"autentificare necesară; metode anunțate: {metode}")
+                self._post(f"🔑 ACP `{self.handle}` cere autentificare înainte de sesiune. "
+                           f"Metode anunțate: {metode}. Owner: `canal acp autentifica "
+                           f"--pe {self.handle} --metoda ID` (metodele terminal se fac manual "
+                           "în unealtă).", tip="întrebare")
+                while not self._stop.is_set():
+                    rows = self.db().execute(
+                        "SELECT * FROM acp_commands WHERE session=? AND handle=? "
+                        "AND status='asteapta' AND actiune IN "
+                        "('autentifica','deconecteaza','auth_stare','stop') ORDER BY id",
+                        (self.sid, self.handle)).fetchall()
+                    gata = False
+                    for r in rows:
+                        if not self._revendica(r):
+                            continue
+                        try:
+                            self._incheie_comanda(r, rezultat=self._executa_comanda(r))
+                            if r["actiune"] == "autentifica":
+                                gata = True
+                        except Exception as ex:  # noqa: BLE001
+                            self._incheie_comanda(r, eroare=str(ex))
+                    if gata:
+                        break
+                    if not self.client.alive():
+                        raise AcpError("procesul agentului ACP s-a închis în așteptarea autentificării")
+                    time.sleep(0.5)
+        return ""
 
     def run(self):
         cmd = json.loads(self.agent["comanda"] or "[]")
         self.client = AcpClient(cmd, self.cwd, on_update=self._on_update,
                                 on_permission=self._on_permission,
-                                on_fs_read=self._fs_read, on_fs_write=self._fs_write)
+                                on_fs_read=self._fs_read, on_fs_write=self._fs_write,
+                                on_elicitation=self._on_elicitation,
+                                on_terminal=self.terminale.handle,
+                                on_notification=self._on_notification)
         try:
             self.client.start()
-            init = self.client.initialize()
+            self.client.initialize()
+            self._salveaza_starea_clientului()
             if self.client.auth_methods:
                 _event(self.db(), self.sid, self.handle, "auth",
                        "agentul anunță metode de autentificare: "
-                       + ", ".join(str(m.get("id") or m.get("name")) for m in self.client.auth_methods)
-                       + " (autentificarea e a uneltei, prin login-ul ei)")
-            acp_sid = self.client.new_session(
-                [canal_mcp_server(self.sid, self.handle, db_path=_db_path(self.db()))])
-            _set_status(self.db(), self.sid, self.handle, "activ", pid=os.getpid(),
-                        acp_session_id=acp_sid,
-                        detalii=f"ACP v{PROTOCOL_VERSION}, agent {self.client.agent_info.get('name', '?')}")
+                       + ", ".join(str(m.get("id") or m.get("name"))
+                                   for m in self.client.auth_methods))
+            threading.Thread(target=self._poller_comenzi, daemon=True).start()
+            acp_sid = self._deschide_sesiune()
+            if self._stop.is_set() or not acp_sid:
+                _set_status(self.db(), self.sid, self.handle, "oprit",
+                            detalii="oprit înainte de deschiderea sesiunii")
+                return 0
+            self._dupa_schimbare_sesiune(acp_sid)
+            self._aplica_config_dorita()
+            modele = models_from_config(self.client.config_options)
+            model_curent = next((m["nume"] for m in modele if m["curent"]), "")
             self._post(f"🤖 Agent ACP `{self.handle}` pornit ({self.agent['preset']}, "
                        f"tip {self.agent['tip']}" + (f", rol {self.agent['rol']}" if self.agent["rol"] else "")
-                       + f", mod {gandire.get_mode(self.db(), self.sid)}). Sesiune ACP `{acp_sid[:12]}…`, "
-                         "serverul MCP al canalului injectat.")
-            threading.Thread(target=self._poller_comenzi, daemon=True).start()
+                       + f", mod {gandire.get_mode(self.db(), self.sid)}"
+                       + (f", model {model_curent}" if model_curent else "")
+                       + f"). Sesiune ACP `{acp_sid[:12]}…`, serverul MCP al canalului injectat.")
             # primul prompt: invitația tipizată (rol, mod, reguli, ce nu știe) + sarcina
             import canal_invitatie as inv
             contract = gandire.get_contract(self.db(), self.sid, self.handle)
@@ -781,22 +2471,34 @@ class Supervisor:
                                         sarcina=self.agent["sarcina"] or "")
             invitatie += (f"\nEști pornit prin ACP de canal. Handle-ul tău e `{self.handle}` — la uneltele "
                           "MCP ale canalului dă-l explicit ca `handle`. Activitatea ta e vizibilă în canal; "
-                          "permisiunile pentru unelte trec prin politicile canalului (contract, mod, "
-                          "rezervări; ireversibilul cere acordul owner-ului). Confirmă scurt că ești în "
+                          "permisiunile pentru unelte și terminal trec prin politicile canalului (contract, "
+                          "mod, rezervări; ireversibilul cere acordul owner-ului). Confirmă scurt că ești în "
                           "canal și ce ai înțeles din sarcină, apoi lucrează.")
-            self._ruleaza_prompt(invitatie, eticheta="invitație")
+            self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
             while not self._stop.is_set():
                 if not self.client.alive():
                     raise AcpError("procesul agentului ACP s-a închis neașteptat")
                 rows = self.db().execute(
                     "SELECT * FROM acp_commands WHERE session=? AND handle=? AND status='asteapta' "
-                    "AND actiune='prompt' ORDER BY id", (self.sid, self.handle)).fetchall()
+                    "ORDER BY id", (self.sid, self.handle)).fetchall()
                 for r in rows:
-                    self.db().execute("UPDATE acp_commands SET status='procesata', procesat_la=? WHERE id=?",
-                                   (core.now(), r["id"]))
-                    self._post(f"▶️ ACP `{self.handle}`: prompt nou de la `{r['creat_de']}`.")
-                    self._ruleaza_prompt(r["text"])
+                    if self._stop.is_set():
+                        break
+                    if not self._revendica(r):
+                        continue
+                    try:
+                        self._incheie_comanda(r, rezultat=self._executa_comanda(r))
+                    except Exception as e:  # noqa: BLE001 — eroarea comenzii nu omoară agentul
+                        self._incheie_comanda(r, eroare=str(e))
+                        _event(self.db(), self.sid, self.handle, "eroare",
+                               f"comanda {r['actiune']}: {e}")
                 time.sleep(0.5)
+            # oprire curată: session/close dacă e anunțat, apoi procesul
+            if self.client.session_id and self.client.supports("sessionCapabilities.close"):
+                try:
+                    self.client.close_session()
+                except AcpError:
+                    pass
             _set_status(self.db(), self.sid, self.handle, "oprit", detalii="oprit la cerere")
             self._post(f"👋 Agent ACP `{self.handle}` oprit.")
             return 0
@@ -806,6 +2508,7 @@ class Supervisor:
             self._post(f"🛑 Agent ACP `{self.handle}` a picat: {e}", tip="blocaj")
             return 1
         finally:
+            self.terminale.close_all()
             if self.client:
                 self.client.close()
             self.db().close()

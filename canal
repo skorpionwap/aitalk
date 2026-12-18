@@ -1132,10 +1132,19 @@ def cmd_agent(a):
         sys.exit("lipsește --pe HANDLE")
     if getattr(a, "via", None) == "acp":
         # agent pornit de canal prin ACP: contract + rol + mod + supervizor + invitație ca prim prompt
+        config_acp = {}
+        for pereche in (a.config_acp or []):
+            if "=" not in pereche:
+                sys.exit(f"eroare: --config-acp cere id=valoare, nu {pereche!r}")
+            k, v = pereche.split("=", 1)
+            config_acp[k.strip()] = v.strip() not in ("false",) if v.strip() in ("true", "false") else v.strip()
         r = acp.start_agent(c, sid, de, a.pe, preset=a.preset or "claude", comanda=a.comanda,
                             tip=a.tip or "executor", rol=a.rol, mod=a.mod, incredere=a.incredere,
                             sarcina=a.sarcina or "", cwd=a.cwd,
-                            timeout_permisiune=a.timeout_permisiune or 120)
+                            timeout_permisiune=a.timeout_permisiune or 120,
+                            buget=a.buget or "", model=a.model,
+                            config=config_acp or None, mod_acp=a.mod_acp,
+                            mod_permisiune=a.mod_permisiune or "auto")
         print(f"ok agent ACP {r['handle']} pornit ({r['preset']}, tip {r['tip']}"
               + (f", rol {r['rol']}" if r["rol"] else "") + f", mod {r['mod']}, pid {r['pid']}). "
               f"Stare: canal acp lista · prompt: canal acp prompt --pe {r['handle']} --text … · "
@@ -1149,53 +1158,228 @@ def cmd_agent(a):
     print(f"ok contract {r['handle']}: {r['tip_invitatie']} · încredere {r['incredere']} · {r['durata']}")
 
 
+def _acp_rezultat(r):
+    """Tipărește rezultatul unei comenzi ACP (în coadă sau procesată cu --asteapta)."""
+    if r.get("status") == "in_coada":
+        print(f"ok comandă #{r['id']} ({r['actiune']}) în coadă pentru {r['handle']}"
+              + ("" if r.get("supervizor_viu") else " (⚠️ supervizorul nu mai trăiește — vezi canal acp lista)"))
+    elif r.get("status") == "eroare":
+        sys.exit(f"eroare: {r.get('eroare')}")
+    else:
+        print(json.dumps(r.get("rezultat") or {}, ensure_ascii=False, indent=2))
+
+
 def cmd_acp(a):
     if a.act == "presetari":
-        for nume, p in sorted(acp.PRESETS.items()):
-            print(f"{nume:<12} {' '.join(p['comanda']):<55} {p['descriere']}")
+        c = core.connect()
+        for p in acp.list_presets(c):
+            stare = "instalat" if p["instalat"] else "NEINSTALAT (lipsește din PATH)"
+            print(f"{p['nume']:<12} {' '.join(p['comanda']):<55} {p['descriere']} [{stare}]")
+            if p["sonda"]:
+                modele = p["sonda"]["modele"]
+                print(f"             modele (sondate {p['sonda']['ts']}): "
+                      + (", ".join(m["id"] + ("*" if m["curent"] else "") for m in modele)
+                         or "agentul nu anunță opțiune de model"))
+            else:
+                print("             modele: nesondate (canal acp sondeaza --preset "
+                      f"{p['nume']}, doar owner)")
         print("agy          alias pentru antigravity")
         print("custom       --comanda \"…\" la agent adauga --via acp")
+        print("lansatoare în PATH: " + (", ".join(
+            l["binar"] for l in acp.detect_launchers() if l["instalat"]) or "niciunul"))
+        skills = acp.local_skills()
+        if skills:
+            print("skill-uri locale (.agents/skills): " + ", ".join(s["id"] for s in skills))
         return
     c = core.connect()
     sid = sess(c, a)
+    if a.act == "sondeaza":
+        de = cine(a, obligatoriu=True, c=c, sid=sid)
+        if de != "owner":
+            sys.exit("eroare: sondarea presetărilor o face doar owner-ul")
+        sonda = acp.probe_preset(c, preset=a.preset or "claude", comanda=a.comanda,
+                                 cwd=a.cwd or next_mod.session_project_dir(c, sid))
+        print(json.dumps(sonda, ensure_ascii=False, indent=2))
+        return
     if a.act == "lista":
         rows = acp.list_agents(c, sid)
         for r in rows:
+            model = next((m["nume"] for m in r["modele"] if m["curent"]), "")
             print(f"{r['handle']:<20} {r['status']:<8} {r['preset']} · tip {r['tip']}"
                   + (f" · rol {r['rol']}" if r["rol"] else "") + f" · mod {r['mod']}"
+                  + (f" · model {model}" if model else "")
                   + (f" · pid {r['pid']}" if r["pid"] else "")
                   + (f" · {r['detalii']}" if r["detalii"] else ""))
         if not rows:
             print("(niciun agent ACP; adaugă: canal agent adauga --via acp --preset claude --pe HANDLE)")
-        perm = acp.list_permissions(c, sid)
-        for p in perm:
+        for p in acp.list_permissions(c, sid):
             print(f"🛑 permisiune #{p['id']} în așteptare: {p['handle']} — {p['titlu']} "
                   f"(canal acp aproba --id {p['id']} | canal acp refuza --id {p['id']})")
+        for e in acp.list_elicitations(c, sid):
+            print(f"📋 elicitation #{e['id']} în așteptare: {e['handle']} ({e['mod']}) — {e['mesaj']} "
+                  f"(canal acp elicitare --id {e['id']} --actiune accept|decline|cancel)")
+        return
+    if a.act == "consum":
+        print(json.dumps(acp.consum_sesiune(c, sid), ensure_ascii=False, indent=2))
+        return
+    if a.act == "rutare":
+        if a.subact == "seteaza":
+            de = cine(a, obligatoriu=True, c=c, sid=sid)
+            r = acp.set_routing(c, de, a.tip_sarcina, preset=a.preset or "claude",
+                                comanda=a.comanda or "", model=a.model or "",
+                                rol=a.rol or "", incredere=a.incredere or "",
+                                mod_permisiune=a.mod_permisiune or "auto",
+                                buget=a.buget or "")
+            print(f"ok rutare {r['tip_sarcina']} -> {r['preset']}"
+                  + (f" model {r['model']}" if r["model"] else ""))
+        elif a.subact == "sterge":
+            de = cine(a, obligatoriu=True, c=c, sid=sid)
+            print(json.dumps(acp.delete_routing(c, de, a.tip_sarcina), ensure_ascii=False))
+        else:
+            reguli = acp.list_routing(c)
+            for r in reguli:
+                print(f"{r['tip_sarcina']:<16} -> {r['preset']}"
+                      + (f" model {r['model']}" if r["model"] else "")
+                      + (f" rol {r['rol']}" if r["rol"] else "")
+                      + (f" încredere {r['incredere']}" if r["incredere"] else "")
+                      + f" permisiuni {r['mod_permisiune']}")
+            if not reguli:
+                print("(nicio regulă de rutare; setează: canal acp rutare seteaza "
+                      "--tip-sarcina review --preset codex, doar owner)")
         return
     de = cine(a, obligatoriu=True, c=c, sid=sid)
+    if a.act == "deleaga":
+        if not a.tip_sarcina:
+            sys.exit("lipsește --tip-sarcina TIP (regula de rutare)")
+        r = acp.delegate_task(c, sid, de, a.tip_sarcina, read_text(a), handle=a.pe)
+        print(f"ok delegat «{r['tip_sarcina']}» către {r['handle']} ({r['mod']}, "
+              f"presetare {r['regula']['preset']})")
+        return
     if a.act in ("aproba", "refuza"):
         if a.id is None:
             sys.exit("lipsește --id PERMISIUNE")
         r = acp.decide_permission(c, sid, de, a.id, allow=a.act == "aproba")
         print(f"ok permisiune #{r['id']} {r['status']} pentru {r['handle']}")
         return
+    if a.act == "elicitare":
+        if a.id is None or not a.actiune:
+            sys.exit("lipsește --id ELICITATION sau --actiune accept|decline|cancel")
+        continut = json.loads(a.continut) if a.continut else None
+        r = acp.answer_elicitation(c, sid, de, a.id, a.actiune, continut=continut)
+        print(f"ok elicitation #{r['id']} {r['status']} pentru {r['handle']}")
+        return
     if not a.pe:
         sys.exit("lipsește --pe HANDLE")
+    asteapta = a.asteapta or 0
     if a.act == "prompt":
-        r = acp.prompt_agent(c, sid, de, a.pe, read_text(a))
-        print(f"ok prompt #{r['id']} în coadă pentru {a.pe}"
-              + ("" if r["supervizor_viu"] else " (⚠️ supervizorul nu mai trăiește — vezi canal acp lista)"))
+        continut = None
+        if a.imagine or a.audio or a.context or a.link:
+            import base64 as b64
+            import mimetypes
+            continut = []
+            text = read_text(a) if (a.text or a.fisier) else ""
+            if text:
+                continut.append({"type": "text", "text": text})
+            for cale, fel in ((a.imagine, "image"), (a.audio, "audio")):
+                if cale:
+                    with open(cale, "rb") as f:
+                        date = b64.b64encode(f.read()).decode("ascii")
+                    continut.append({"type": fel, "data": date,
+                                     "mimeType": mimetypes.guess_type(cale)[0] or "application/octet-stream"})
+            if a.context:
+                with open(a.context, encoding="utf-8", errors="replace") as f:
+                    continut.append({"type": "resource", "resource": {
+                        "uri": "file://" + os.path.abspath(a.context), "text": f.read(),
+                        "mimeType": "text/plain"}})
+            if a.link:
+                continut.append({"type": "resource_link", "uri": a.link,
+                                 "name": os.path.basename(a.link) or a.link})
+        _acp_rezultat(acp.prompt_agent(c, sid, de, a.pe,
+                                       text=None if continut else read_text(a),
+                                       continut=continut, asteapta=asteapta))
+    elif a.act == "slash":
+        if not a.nume:
+            sys.exit("lipsește --nume COMANDA (fără /)")
+        _acp_rezultat(acp.slash_agent(c, sid, de, a.pe, a.nume, a.argumente or "",
+                                      asteapta=asteapta))
     elif a.act == "anuleaza":
         acp.cancel_agent(c, sid, de, a.pe)
         print(f"ok cancel trimis lui {a.pe}")
     elif a.act == "opreste":
         acp.stop_agent(c, sid, de, a.pe)
         print(f"ok oprire cerută pentru {a.pe}")
+    elif a.act == "config":
+        if not a.config_id or a.valoare is None:
+            sys.exit("lipsește --config-id ID sau --valoare VALOARE")
+        valoare = a.valoare
+        if valoare in ("true", "false"):
+            valoare = valoare == "true"
+        _acp_rezultat(acp.config_agent(c, sid, de, a.pe, a.config_id, valoare,
+                                       asteapta=asteapta))
+    elif a.act == "mod-acp":
+        if not a.mod_id:
+            sys.exit("lipsește --mod-id MOD")
+        _acp_rezultat(acp.mode_agent(c, sid, de, a.pe, a.mod_id, asteapta=asteapta))
+    elif a.act == "modele":
+        r = acp.get_agent(c, sid, a.pe)
+        if not r:
+            sys.exit(f"nu există agent ACP «{a.pe}» în sesiune")
+        if not r["modele"]:
+            print("(agentul nu anunță opțiune de model — rămâne modelul implicit al uneltei)")
+        for m in r["modele"]:
+            print(f"{'*' if m['curent'] else ' '} {m['id']:<40} {m['nume']}"
+                  + (f" — {m['descriere']}" if m["descriere"] else ""))
+        print("schimbare: canal acp config --pe " + a.pe + " --config-id <id opțiune> --valoare <model>")
+    elif a.act == "comenzi":
+        r = acp.get_agent(c, sid, a.pe)
+        if not r:
+            sys.exit(f"nu există agent ACP «{a.pe}» în sesiune")
+        if not r["comenzi_slash"]:
+            print("(agentul n-a anunțat comenzi slash încă)")
+        for x in r["comenzi_slash"]:
+            hint = ((x.get("input") or {}).get("hint") or "")
+            print(f"/{x.get('name'):<24} {x.get('description') or ''}"
+                  + (f" [{hint}]" if hint else ""))
+    elif a.act == "sesiuni":
+        for s in acp.list_acp_sessions(c, sid, a.pe):
+            print(f"{'*' if s['activa'] else ' '} {s['acp_session_id']} · {s['sursa']} · "
+                  f"{s['titlu'] or '—'} · {s['cwd']} · {s['actualizat_la']}")
+        if a.lista_acp:
+            _acp_rezultat(acp.session_op_agent(c, sid, de, a.pe, "lista",
+                                               cwd=a.cwd, asteapta=asteapta or 30))
+    elif a.act in ("sesiune-noua", "incarca", "reia", "bifurca", "inchide-sesiune",
+                   "sterge-sesiune", "titlu", "optiuni"):
+        operatie = {"sesiune-noua": "noua", "incarca": "incarca", "reia": "reia",
+                    "bifurca": "bifurca", "inchide-sesiune": "inchide",
+                    "sterge-sesiune": "sterge", "titlu": "titlu",
+                    "optiuni": "optiuni"}[a.act]
+        _acp_rezultat(acp.session_op_agent(
+            c, sid, de, a.pe, operatie, acp_session_id=a.acp_sesiune, titlu=a.titlu,
+            cwd=a.cwd, asteapta=asteapta))
+    elif a.act == "autentifica":
+        if not a.metoda:
+            r = acp.get_agent(c, sid, a.pe)
+            metode = (r or {}).get("metode_autentificare") or []
+            print("metode anunțate: " + (", ".join(
+                f"{m.get('id')} ({m.get('name')}, tip {m.get('type') or 'agent'})"
+                for m in metode) or "niciuna"))
+            sys.exit("lipsește --metoda ID")
+        _acp_rezultat(acp.auth_agent(c, sid, de, a.pe, a.metoda, asteapta=asteapta))
+    elif a.act == "deconecteaza":
+        _acp_rezultat(acp.logout_agent(c, sid, de, a.pe, asteapta=asteapta))
+    elif a.act == "auth-stare":
+        _acp_rezultat(acp.auth_status_agent(c, sid, de, a.pe, asteapta=asteapta or 30))
+    elif a.act == "transfera":
+        if not a.la:
+            sys.exit("lipsește --la HANDLE-ȚINTĂ")
+        r = acp.transfer_agent(c, sid, de, a.pe, a.la, preset=a.preset, comanda=a.comanda,
+                               model=a.model, sarcina_extra=a.sarcina or "")
+        print(f"ok context predat {r['de_la']} -> {r['la']} ({r['mod_transfer']})")
     elif a.act == "stare":
         r = acp.get_agent(c, sid, a.pe)
         if not r:
             sys.exit(f"nu există agent ACP «{a.pe}» în sesiune")
-        print(json.dumps(r, ensure_ascii=False, indent=2))
+        print(json.dumps(r, ensure_ascii=False, indent=2, default=str))
         for e in acp.list_events(c, sid, a.pe, limit=15):
             print(f"  [{e['ts']}] {e['tip']}: {e['text'][:160]}")
 
@@ -1568,16 +1752,66 @@ def main():
     q.add_argument("--cwd", help="directorul de lucru al agentului ACP (implicit: proiectul sesiunii)")
     q.add_argument("--timeout-permisiune", type=int, default=120,
                    help="secunde de așteptare a deciziei owner-ului la permisiuni ireversibile (refuz implicit)")
+    q.add_argument("--model", help="modelul ales la invitare (din opțiunea category=model anunțată de agent)")
+    q.add_argument("--config-acp", action="append", metavar="ID=VALOARE",
+                   help="opțiune de configurare ACP la invitare (repetabil; ex. thought_level=high)")
+    q.add_argument("--mod-acp", help="modul ACP al sesiunii la invitare (session/set_mode)")
+    q.add_argument("--mod-permisiune", choices=list(acp.MODURI_PERMISIUNE), default="auto",
+                   help="modul de permisiune impus de canal: intreaba | plan (citire) | auto | deplin")
 
-    q = with_sess(sub("acp", cmd_acp, "agenți porniți prin ACP: lista | presetari | prompt | anuleaza | "
-                                       "opreste | stare | aproba | refuza"))
-    q.add_argument("act", choices=["lista", "presetari", "prompt", "anuleaza", "opreste", "stare",
-                                   "aproba", "refuza"])
+    q = with_sess(sub("acp", cmd_acp, "agenți porniți prin ACP: lista | presetari | sondeaza | prompt | slash | "
+                                       "anuleaza | opreste | stare | config | mod-acp | modele | comenzi | "
+                                       "sesiuni | sesiune-noua | incarca | reia | bifurca | inchide-sesiune | "
+                                       "sterge-sesiune | titlu | optiuni | autentifica | deconecteaza | "
+                                       "auth-stare | aproba | refuza | elicitare | consum | "
+                                       "transfera | rutare | deleaga"))
+    q.add_argument("act", choices=["lista", "presetari", "sondeaza", "prompt", "slash", "anuleaza",
+                                   "opreste", "stare", "config", "mod-acp", "modele", "comenzi",
+                                   "sesiuni", "sesiune-noua", "incarca", "reia", "bifurca",
+                                   "inchide-sesiune", "sterge-sesiune", "titlu", "optiuni",
+                                   "autentifica", "deconecteaza", "auth-stare",
+                                   "aproba", "refuza", "elicitare", "consum",
+                                   "transfera", "rutare", "deleaga"])
+    q.add_argument("subact", nargs="?", choices=["lista", "seteaza", "sterge"],
+                   help="rutare: lista | seteaza | sterge")
     q.add_argument("--de")
     q.add_argument("--pe", help="handle-ul agentului ACP")
-    q.add_argument("--id", type=int, help="id permisiune (aproba/refuza)")
+    q.add_argument("--id", type=int, help="id permisiune (aproba/refuza) sau elicitation")
     q.add_argument("--text", help="promptul, sau «-» pentru stdin")
     q.add_argument("--fisier")
+    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES),
+                   help="presetarea de sondat (sondeaza)")
+    q.add_argument("--comanda", help="comandă ACP custom de sondat (sondeaza)")
+    q.add_argument("--cwd", help="directorul de lucru (sondeaza/sesiuni/optiuni)")
+    q.add_argument("--asteapta", type=float, default=0,
+                   help="așteaptă rezultatul supervizorului atâtea secunde (max 120)")
+    q.add_argument("--imagine", help="prompt: imagine atașată (cale; cere promptCapabilities.image)")
+    q.add_argument("--audio", help="prompt: audio atașat (cale; cere promptCapabilities.audio)")
+    q.add_argument("--context", help="prompt: fișier încorporat ca resource (cere embeddedContext)")
+    q.add_argument("--link", help="prompt: resource_link (URI)")
+    q.add_argument("--nume", help="comanda slash, fără / (slash)")
+    q.add_argument("--argumente", help="argumentele comenzii slash")
+    q.add_argument("--config-id", help="id-ul opțiunii de configurare (config)")
+    q.add_argument("--valoare", help="valoarea opțiunii (config; true/false pentru boolean)")
+    q.add_argument("--mod-id", help="modul ACP de setat (mod-acp)")
+    q.add_argument("--acp-sesiune", help="id-ul sesiunii ACP (incarca/reia/bifurca/inchide/sterge/titlu)")
+    q.add_argument("--titlu", help="titlul sesiunii ACP (titlu)")
+    q.add_argument("--lista-acp", action="store_true",
+                   help="sesiuni: cere și session/list de la agent")
+    q.add_argument("--metoda", help="id-ul metodei de autentificare anunțate (autentifica)")
+    q.add_argument("--actiune", choices=["accept", "decline", "cancel"],
+                   help="răspunsul la elicitation")
+    q.add_argument("--continut", help="conținutul formularului de elicitation, JSON")
+    q.add_argument("--la", help="handle-ul țintă (transfera: fork/quota relay pe alt agent)")
+    q.add_argument("--model", help="modelul țintei (transfera) sau al regulii (rutare seteaza)")
+    q.add_argument("--sarcina", help="sarcină suplimentară la transfer")
+    q.add_argument("--tip-sarcina", help="tipul de sarcină (rutare/deleaga: implementare, review, cercetare…)")
+    q.add_argument("--rol", choices=sorted(gandire.ROLURI), help="rolul din regula de rutare")
+    q.add_argument("--incredere", choices=list(gandire.NIVELURI_INCREDERE),
+                   help="încrederea din regula de rutare")
+    q.add_argument("--buget", help="bugetul din regula de rutare (ex. «50000 tokeni»)")
+    q.add_argument("--mod-permisiune", choices=list(acp.MODURI_PERMISIUNE),
+                   help="modul de permisiune impus (rutare seteaza)")
 
     q = with_sess(sub("brainstorm", cmd_brainstorm,
                       "brainstorming cu dezacord productiv: deschide | faza | propune | cartografie | contraargument | "

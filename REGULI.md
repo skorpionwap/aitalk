@@ -128,8 +128,15 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 - **Permisiunile ACP** (`session/request_permission`) trec prin aceleași politici: contract,
   mod, rezervările altora. Ireversibilul/exteriorul îl decide doar owner-ul, vizibil în canal,
   cu refuz implicit la timeout; acordul e `allow_once`, niciodată `allow_always`.
-- **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit prin MCP nu-l depășește pe
-  al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
+- **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit/transferat/delegat prin MCP
+  nu-l depășește pe al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
+- **Moduri de permisiune impuse** la invitare (`--mod-permisiune intreaba|plan|auto|deplin`):
+  `plan` = strict citire, `intreaba` = scrierea/rularea la owner, `deplin` sare peste contract/mod
+  dar nu peste rezervările altora și ireversibil. Terminalul gestionat (`terminal/*`) trece prin
+  aceleași politici + poarta serială + jurnalul de rulări; cere încredere `rulari`.
+- **Ale owner-ului, nu ale agenților:** autentificarea ACP, deciziile de permisiune/elicitation,
+  sondarea presetărilor și regulile de rutare per tip de sarcină. Quota relay nu e automat:
+  la limită de cotă canalul propune transferul, owner-ul decide (abonamentele sunt ale lui).
 - **Brainstormingul e al sesiunii lui:** nu e citibil/accesibil cross-sesiune după id.
 - Presetări ACP: `claude`/`codex` prin adaptoare, `gemini`/`opencode`/`antigravity` (`agy acp`, alias `agy`)
   nativ, `zcode` prin punte terță neoficială (`zcode-agent acp`, alternativă `zcode-acp-server` prin `--comanda`).

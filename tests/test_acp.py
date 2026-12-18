@@ -38,7 +38,9 @@ for line in sys.stdin:
     method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
     if method == "initialize":
         assert params["protocolVersion"] == 1, params
-        assert params["clientCapabilities"]["terminal"] is False
+        # clientul declară ce implementează: terminal gestionat + elicitation form/url
+        assert params["clientCapabilities"]["terminal"] is True
+        assert params["clientCapabilities"]["elicitation"] == {"form": {}, "url": {}}
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": 1, "agentCapabilities": {"loadSession": False},
             "agentInfo": {"name": "fake-acp", "version": "0.1"}, "authMethods": []}})
@@ -116,6 +118,8 @@ class Baza(unittest.TestCase):
     def client(self, mode="normal", **kw):
         env = dict(os.environ, FAKE_ACP_MODE=mode)
         updates = []
+        kw.setdefault("on_elicitation", lambda p, rid: {"action": "cancel"})
+        kw.setdefault("on_terminal", lambda m, p: {})
         cl = acp.AcpClient([sys.executable, self.fake], self.dir, env=env,
                            on_update=lambda p: updates.append(p.get("update") or {}), **kw)
         cl.start()
@@ -379,7 +383,7 @@ class Supervizor(Baza):
 class McpAcp(Baza):
     def test_lista_si_garzi(self):
         r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "lista"})
-        self.assertIn("claude", r["presetari"])
+        self.assertIn("claude", [p["nume"] for p in r["presetari"]])
         with self.assertRaises(core.CanalError):
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
                                   "pe": "owner", "preset": "gemini"})

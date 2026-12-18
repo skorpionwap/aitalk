@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Permisiunile ferestrei principale: comenzi proprii (notify, stare nucleu) + notificări de sistem","identifier":"default","permissions":["core:default","notification:default"],"windows":["main"]}

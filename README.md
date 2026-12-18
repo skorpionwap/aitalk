@@ -123,10 +123,19 @@ ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de po
 (agentul pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 
 ```bash
-./canal agent adauga --de owner --pe claude-rev --via acp --preset claude --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR"
-./canal acp lista | prompt --pe HANDLE --text "…" | anuleaza --pe HANDLE | opreste --pe HANDLE | presetari
+./canal agent adauga --de owner --pe claude-rev --via acp --preset claude --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR" --model <id> --buget "50000 tokeni"
+./canal acp lista | prompt --pe HANDLE --text "…" | slash --pe HANDLE --nume compact | anuleaza --pe HANDLE | opreste --pe HANDLE
+./canal acp presetari | sondeaza --de owner --preset antigravity   # modele/opțiuni descoperite, fără prompt
+./canal acp modele|config|mod-acp|sesiuni|bifurca|autentifica --de owner --pe HANDLE …
 ./canal acp aproba --de owner --id N   # permisiune ireversibilă cerută de un agent ACP (refuz implicit la timeout)
+./canal acp transfera --de owner --pe HANDLE --la HANDLE2 --preset codex   # fork/quota relay pe alt agent
+./canal acp rutare seteaza --de owner --tip-sarcina review --preset codex && ./canal acp deleaga --de owner --tip-sarcina review --text "…"
 ```
+Tot ACP v1: sesiuni list/load/resume/fork/close, configurare per sesiune (model/efort/mod),
+comenzi slash, elicitation către owner, terminal gestionat prin poarta serială, conținut
+bogat, consum/bugete, autentificare condusă de owner — toate gated pe capabilitățile
+anunțate de agent. API-ul local pentru aplicația nativă: `docs/api-local.md`
+(`/api/v1/…` + SSE pe același server 127.0.0.1:8766, panoul web rămâne).
 Presetări: `claude` (adaptor oficial), `gemini`, `opencode` și `antigravity`/`agy` (nativ oficial, `agy acp`),
 `codex` (adaptor), `zcode` (prin puntea terță neoficială `zcode-agent acp`; alternativă `--comanda "zcode-acp-server"`),
 sau `--comanda` custom.
@@ -144,7 +153,8 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `lib/canal_doctor.py` (`canal doctor`: verificarea conectării și «ce rulează de fapt», din `data/hook.log`),
 `lib/canal_invitatie.py` (invitații cu status actual + cache cald + șabloane tipizate versionate),
 `lib/canal_gandire.py` (brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare, predicții/calibrare, hook-uri de gândire),
-`lib/canal_acp.py` (client ACP v1 stdlib + supervizor per agent + politici de permisiune aplicate),
+`lib/canal_acp.py` (client ACP v1 complet stdlib + supervizor per agent + politici de permisiune aplicate),
+`lib/canal_api.py` (API-ul local v1 pentru aplicația nativă, contract în `docs/api-local.md`),
 `lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
 `.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
 `canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),

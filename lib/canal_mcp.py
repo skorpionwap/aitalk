@@ -288,14 +288,24 @@ TOOLS = [
                      "additionalProperties": False}},
     {"name": "canal_acp",
      "description": "Agenți porniți de canal prin ACP (Agent Client Protocol): porneste | opreste | lista | "
-                    "prompt | anuleaza. Presetări: claude (adaptor), gemini, opencode, codex, sau comanda custom. "
-                    "Agentul primește contract, rol, mod, invitația tipizată ca prim prompt și serverul MCP al "
-                    "canalului; permisiunile lui trec prin politicile canalului. Nu-ți poți ridica propriile "
-                    "permisiuni pornind un agent, iar «owner»/eliminatul nu trec prin MCP.",
+                    "prompt | slash | anuleaza | config | mod_acp | modele | comenzi | sesiuni | sesiune | "
+                    "consum | stare. Presetări: claude/codex (adaptoare), gemini/opencode/antigravity "
+                    "(native), zcode (punte terță neoficială), sau comanda custom. Agentul primește contract, "
+                    "rol, mod, invitația tipizată ca prim prompt și serverul MCP al canalului; permisiunile "
+                    "și terminalul lui trec prin politicile canalului. Modelele/configul se setează doar "
+                    "dacă agentul le anunță. Autentificarea și deciziile de permisiune/elicitation sunt ale "
+                    "owner-ului (CLI/aplicație), nu prin MCP. Nu-ți poți ridica propriile permisiuni pornind "
+                    "un agent, iar «owner»/eliminatul nu trec prin MCP.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["porneste", "opreste",
                                                                                             "lista", "prompt",
-                                                                                            "anuleaza"]},
+                                                                                            "slash", "anuleaza",
+                                                                                            "config", "mod_acp",
+                                                                                            "modele", "comenzi",
+                                                                                            "sesiuni", "sesiune",
+                                                                                            "consum", "stare",
+                                                                                            "transfera", "deleaga",
+                                                                                            "rutare"]},
                                                      "pe": _str("handle-ul agentului ACP"),
                                                      "preset": {"type": "string", "enum": sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES)},
                                                      "comanda": _str("comandă ACP custom (în loc de presetare)"),
@@ -304,8 +314,26 @@ TOOLS = [
                                                      "mod": {"type": "string", "enum": list(gandire.MODURI)},
                                                      "incredere": {"type": "string",
                                                                    "enum": list(gandire.NIVELURI_INCREDERE)},
+                                                     "buget": _str("buget din contract (ex. «50000 tokeni», «2 USD»)"),
+                                                     "model": _str("modelul ales la pornire (din opțiunea anunțată)"),
                                                      "sarcina": _str("sarcina din invitație"),
-                                                     "text": _str("promptul (la actiune=prompt)")},
+                                                     "text": _str("promptul (la actiune=prompt)"),
+                                                     "nume": _str("comanda slash fără / (la actiune=slash)"),
+                                                     "argumente": _str("argumentele comenzii slash"),
+                                                     "config_id": _str("id opțiune configurare (config)"),
+                                                     "valoare": {"description": "valoarea opțiunii (șir sau boolean)"},
+                                                     "mod_id": _str("modul ACP (mod_acp)"),
+                                                     "operatie": {"type": "string",
+                                                                  "enum": ["lista", "noua", "incarca", "reia",
+                                                                           "bifurca", "inchide", "sterge",
+                                                                           "titlu", "optiuni"]},
+                                                     "acp_sesiune": _str("id sesiune ACP (sesiune)"),
+                                                     "titlu": _str("titlu nou (sesiune/titlu)"),
+                                                     "mod_permisiune": {"type": "string",
+                                                                        "enum": list(acp.MODURI_PERMISIUNE)},
+                                                     "la": _str("handle-ul țintă (transfera)"),
+                                                     "tip_sarcina": _str("tipul de sarcină (deleaga/rutare)"),
+                                                     "asteapta": _num("secunde de așteptare a rezultatului (max 120)")},
                      "required": ["actiune"], "additionalProperties": False}},
 ]
 
@@ -750,7 +778,28 @@ def tool_acp(c, a):
     if act == "lista":
         return {"agenti_acp": acp.list_agents(c, sid),
                 "permisiuni_in_asteptare": acp.list_permissions(c, sid),
-                "presetari": {k: v["descriere"] for k, v in sorted(acp.PRESETS.items())}}
+                "elicitari_in_asteptare": acp.list_elicitations(c, sid),
+                "presetari": acp.list_presets(c)}
+    if act == "consum":
+        return acp.consum_sesiune(c, sid)
+    if act == "rutare":
+        return {"reguli_rutare": acp.list_routing(c),
+                "lansatoare": acp.detect_launchers()}
+    if act in ("modele", "comenzi", "sesiuni", "stare"):
+        # citiri: nu cer handle legat, ca lista
+        pe_citire = (a.get("pe") or "").strip()
+        agent = acp.get_agent(c, sid, pe_citire)
+        if not agent:
+            raise core.CanalError(f"nu există agent ACP «{pe_citire}» în sesiune")
+        if act == "modele":
+            return {"modele": agent["modele"], "optiuni_config": agent["optiuni_config"]}
+        if act == "comenzi":
+            return {"comenzi_slash": agent["comenzi_slash"]}
+        if act == "sesiuni":
+            return {"sesiuni_acp": acp.list_acp_sessions(c, sid, pe_citire)}
+        return {**agent, "evenimente": acp.list_events(c, sid, pe_citire, limit=15),
+                "tool_calls": acp.list_tool_calls(c, sid, pe_citire),
+                "terminale": acp.list_terminals(c, sid, pe_citire)}
     me = _handle(c, a, sid)
     pe = (a.get("pe") or "").strip()
     if act == "porneste":
@@ -771,14 +820,53 @@ def tool_acp(c, a):
         return acp.start_agent(c, sid, me, pe, preset=a.get("preset") or "claude",
                                comanda=a.get("comanda"), tip=tip, rol=a.get("rol"),
                                mod=a.get("mod"), incredere=a.get("incredere"),
-                               sarcina=a.get("sarcina") or "")
+                               sarcina=a.get("sarcina") or "", buget=a.get("buget") or "",
+                               model=a.get("model"),
+                               mod_permisiune=a.get("mod_permisiune") or "auto")
+    asteapta = a.get("asteapta") or 0
+    if act in ("transfera", "deleaga"):
+        # pornirea unui agent nou nu ridică permisiunile celui care cere
+        tinta = a.get("la") if act == "transfera" else a.get("pe")
+        existent = acp.get_agent(c, sid, tinta) if tinta else None
+        if not (existent and existent["status"] in ("activ", "pornire")):
+            tip_cerut = a.get("tip") or "executor"
+            cerut = a.get("incredere") or gandire.INCREDERE_IMPLICITA.get(tip_cerut, "comentariu")
+            if me != "owner" and not gandire.trust_allows(c, sid, me, cerut):
+                raise core.CanalError(
+                    f"nu poți porni un agent cu încredere «{cerut}» peste nivelul tău "
+                    "prin transfer/delegare")
+        if act == "transfera":
+            return acp.transfer_agent(c, sid, me, pe, a.get("la"),
+                                      preset=a.get("preset"), comanda=a.get("comanda"),
+                                      model=a.get("model"), tip=a.get("tip") or "executor",
+                                      rol=a.get("rol"), incredere=a.get("incredere"),
+                                      buget=a.get("buget") or "",
+                                      mod_permisiune=a.get("mod_permisiune") or "auto",
+                                      sarcina_extra=a.get("sarcina") or "")
+        return acp.delegate_task(c, sid, me, a.get("tip_sarcina"),
+                                 a.get("sarcina") or a.get("text") or "",
+                                 handle=a.get("pe"), tip=a.get("tip") or "executor")
     if act == "prompt":
-        return acp.prompt_agent(c, sid, me, pe, a.get("text") or "")
+        return acp.prompt_agent(c, sid, me, pe, text=a.get("text") or "", asteapta=asteapta)
+    if act == "slash":
+        return acp.slash_agent(c, sid, me, pe, a.get("nume"), a.get("argumente") or "",
+                               asteapta=asteapta)
     if act == "anuleaza":
         return acp.cancel_agent(c, sid, me, pe)
     if act == "opreste":
         return acp.stop_agent(c, sid, me, pe)
-    raise core.CanalError(f"acțiune invalidă: {act!r} (porneste | opreste | lista | prompt | anuleaza)")
+    if act == "config":
+        return acp.config_agent(c, sid, me, pe, a.get("config_id"), a.get("valoare"),
+                                asteapta=asteapta)
+    if act == "mod_acp":
+        return acp.mode_agent(c, sid, me, pe, a.get("mod_id"), asteapta=asteapta)
+    if act == "sesiune":
+        return acp.session_op_agent(c, sid, me, pe, a.get("operatie"),
+                                    acp_session_id=a.get("acp_sesiune"),
+                                    titlu=a.get("titlu"), asteapta=asteapta)
+    raise core.CanalError(f"acțiune invalidă: {act!r} (porneste | opreste | lista | prompt | "
+                          "slash | anuleaza | config | mod_acp | modele | comenzi | sesiuni | "
+                          "sesiune | consum | stare | transfera | deleaga | rutare)")
 
 
 

@@ -1,23 +1,38 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Canal Agenți",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "local.canal.agenti",
   "build": {
-    "frontendDist": "./dist"
+    "frontendDist": "./dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
-        "title": "Canal Agenți — Command Center",
-        "width": 1380,
-        "height": 880,
-        "minWidth": 960,
+        "label": "main",
+        "title": "Canal Agenți",
+        "width": 1440,
+        "height": 920,
+        "minWidth": 1024,
         "minHeight": 640
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://127.0.0.1:8766; script-src 'self' 'unsafe-inline' http://127.0.0.1:8766; style-src 'self' 'unsafe-inline' http://127.0.0.1:8766; connect-src 'self' http://127.0.0.1:8766; img-src 'self' data: http://127.0.0.1:8766"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8766 http://127.0.0.1:5173 ws://127.0.0.1:5173; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "icon": ["icons/icon.png"],
+    "category": "DeveloperTool",
+    "shortDescription": "Canal Agenți — coordonare agenți AI prin ACP",
+    "longDescription": "Aplicația nativă Canal Agenți: aplicații și modele ACP (Claude Code, Antigravity, OpenCode, ZCode, Codex, Gemini), invitare și gestionare agenți, canal viu, tablou, brainstorming, consum și bugete. Client al nucleului Python local pe 127.0.0.1:8766.",
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "python3"] }
     }
   }
 }

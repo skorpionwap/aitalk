@@ -219,7 +219,9 @@ def delete_session(c, sid):
         for tbl in ("approvals", "plans", "plan_comments", "project_memory",
                     "brainstorms", "brainstorm_items", "predictions",
                     "role_assignments", "mode_history", "agent_contracts",
-                    "acp_agents", "acp_events", "acp_commands", "acp_permissions"):
+                    "acp_agents", "acp_events", "acp_commands", "acp_permissions",
+                    "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
+                    "acp_terminals", "acp_usage"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:

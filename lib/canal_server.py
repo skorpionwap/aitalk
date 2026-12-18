@@ -6,6 +6,8 @@
   GET  /api/state?s=ID&c=N&b=M&r=K&t=S → mesaje (după N), evenimente tablou (după M), participanți, rezervări; așteaptă până se schimbă ceva (long-poll, ≤25s)
   GET  /api/invitatie?s=ID&handle=H&role=R → textul invitației
   POST /api/post | /api/board | /api/session | /api/join | /api/rules   (doar application/json)
+  GET|POST /api/v1/…              → API-ul local complet (docs/api-local.md, lib/canal_api.py)
+  GET  /api/v1/evenimente?s=ID    → SSE cu instantaneul complet la fiecare schimbare
 """
 import argparse
 import json
@@ -19,6 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
+import canal_acp as acp  # noqa: E402
+import canal_api as api  # noqa: E402
 import canal_core as core  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
@@ -41,42 +45,9 @@ def _docs_sig(sid):
 
 
 def state(c, sid, cm, cb, cr, cv=None, dsig=None):
-    s = core.get_session(c, sid)
-    cnt = core.counts(c, sid)
-    ver = core.version(c)
-    docs = core.list_docs(sid)
-    cur_dsig = [(d["name"], d["size"], d["mtime_ns"]) for d in docs]
-    tasks, reviews = core.derive(core.board_events(c, sid))  # derive() unic: serverul calculează, interfața doar randează
-    rc = rulari.compact(rulari.stare(c))
-    return {
-        "session": {"id": s["id"], "name": s["name"], "goal": s["goal"],
-                    "phase": s["phase"] if "phase" in s.keys() else "implementare",
-                    "project_dir": next_mod.session_project_dir(c, sid),
-                    "closed": bool(s["closed_at"])},
-        "participants": core.participants(c, sid),
-        "messages": core.messages(c, sid, after=cm),
-        "events": core.board_events(c, sid, after=cb),
-        "tasks": tasks,
-        "reviews": reviews,
-        "acks": core.acks(c, sid),
-        "runs": core.list_runs(c, sid),
-        "docs": docs,
-        "docs_sig": cur_dsig,
-        "plans": plan_mod.list_plans(c, sid),
-        "approvals": next_mod.list_approvals(c, sid),
-        "memory": next_mod.list_memory(c, sid=sid),
-        "projects": next_mod.list_known_projects(c),
-        "dod": next_mod.definition_of_done(c, sid),
-        "freeze": rc["inghetat"] or core.get_freeze(c),
-        "ruleaza_acum": rc["ruleaza_acum"],
-        "subagents": core.active_subagents(c, sid),
-        "reservations": core.reservations(c, sid),
-        "counts": cnt,
-        "version": ver,
-        "changed": (cnt["c"] != cm or cnt["b"] != cb or cnt["r"] != cr
-                    or (cv is not None and ver != cv)
-                    or (dsig is not None and cur_dsig != dsig)),
-    }
+    # instantaneul complet din canal_api: câmpurile vechi neschimbate (panoul web),
+    # plus extinderile v1 (agenți ACP, permisiuni, elicitation, brainstorming, consum…)
+    return api.snapshot(c, sid, cm, cb, cr, cv, dsig)
 
 
 def wait_state(c, sid, cm, cb, cr, timeout, cv=None):
@@ -98,9 +69,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    # origin-uri de încredere pe lângă același host: extensia Chrome și aplicația
+    # nativă Tauri (webview-ul ei nu e pe 127.0.0.1:8766)
+    ORIGINURI_PERMISE = ("tauri://localhost", "http://tauri.localhost",
+                         "https://tauri.localhost")
+
     def _cors(self):
         origin = self.headers.get("Origin") or ""
-        if origin.startswith("chrome-extension://"):
+        if origin.startswith("chrome-extension://") or origin in self.ORIGINURI_PERMISE:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -125,7 +101,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return (origin is None
                 or origin == "http://" + (self.headers.get("Host") or "")
-                or origin.startswith("chrome-extension://"))
+                or origin.startswith("chrome-extension://")
+                or origin in self.ORIGINURI_PERMISE)
 
     def do_OPTIONS(self):
         if not self._trusted():
@@ -133,6 +110,50 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204)
         self._cors()
         self.end_headers()
+
+
+    def _sse(self, c, sid, q):
+        """Flux SSE: instantaneul complet la conectare și la fiecare schimbare."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self._cors()
+        self.end_headers()
+        cm = int(q.get("c", 0))
+        cb = int(q.get("b", 0))
+        cr = int(q.get("r", -1))
+        cv = int(q["v"]) if "v" in q and q["v"] != "" else None
+        dsig = _docs_sig(sid)
+        ping_at = time.time() + 15.0
+        try:
+            while True:
+                now_t = time.time()
+                cnt = core.counts(c, sid)
+                ver = core.version(c)
+                cur_dsig = _docs_sig(sid)
+                dirty = (cv is None or cnt["c"] != cm or cnt["b"] != cb
+                         or cnt["r"] != cr or ver != cv or cur_dsig != dsig)
+                if dirty:
+                    st_obj = state(c, sid, cm, cb, cr, cv, dsig)
+                    if st_obj["changed"] or cv is None:
+                        payload = json.dumps(st_obj, ensure_ascii=False).encode("utf-8")
+                        self.wfile.write(b"event: state\ndata: " + payload + b"\n\n")
+                        self.wfile.flush()
+                        cm = st_obj["counts"]["c"]
+                        cb = st_obj["counts"]["b"]
+                        cr = st_obj["counts"]["r"]
+                        cv = st_obj["version"]
+                        dsig = st_obj["docs_sig"]
+                        ping_at = now_t + 15.0
+                if now_t >= ping_at:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    ping_at = now_t + 15.0
+                with NOTIFY:
+                    NOTIFY.wait(0.35)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def do_GET(self):
         if not self._trusted():
@@ -158,49 +179,16 @@ class Handler(BaseHTTPRequestHandler):
                     t = min(25.0, max(0.0, float(q.get("t", "25"))))
                     cv = int(q["v"]) if "v" in q and q["v"] != "" else None
                     return self._json(200, wait_state(c, sid, int(q.get("c", 0)), int(q.get("b", 0)), int(q.get("r", -1)), t, cv))
-                if u.path == "/api/events":
+                if u.path in ("/api/events", "/api/v1/evenimente"):
                     sid = core.resolve_session(c, q.get("s"))
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("X-Accel-Buffering", "no")
-                    self._cors()
-                    self.end_headers()
-                    cm = int(q.get("c", 0))
-                    cb = int(q.get("b", 0))
-                    cr = int(q.get("r", -1))
-                    cv = int(q["v"]) if "v" in q and q["v"] != "" else None
-                    dsig = _docs_sig(sid)
-                    ping_at = time.time() + 15.0
+                    return self._sse(c, sid, q)
+                if u.path.startswith("/api/v1/"):
                     try:
-                        while True:
-                            now_t = time.time()
-                            cnt = core.counts(c, sid)
-                            ver = core.version(c)
-                            cur_dsig = _docs_sig(sid)
-                            dirty = (cv is None or cnt["c"] != cm or cnt["b"] != cb
-                                     or cnt["r"] != cr or ver != cv or cur_dsig != dsig)
-                            if dirty:
-                                st_obj = state(c, sid, cm, cb, cr, cv, dsig)
-                                if st_obj["changed"] or cv is None:
-                                    payload = json.dumps(st_obj, ensure_ascii=False).encode("utf-8")
-                                    self.wfile.write(b"event: state\ndata: " + payload + b"\n\n")
-                                    self.wfile.flush()
-                                    cm = st_obj["counts"]["c"]
-                                    cb = st_obj["counts"]["b"]
-                                    cr = st_obj["counts"]["r"]
-                                    cv = st_obj["version"]
-                                    dsig = st_obj["docs_sig"]
-                                    ping_at = now_t + 15.0
-                            if now_t >= ping_at:
-                                self.wfile.write(b": ping\n\n")
-                                self.wfile.flush()
-                                ping_at = now_t + 15.0
-                            with NOTIFY:
-                                NOTIFY.wait(0.35)
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        pass
-                    return
+                        cod, obiect = api.handle(c, "GET", urllib.parse.unquote(u.path), q, {},
+                                                 port=self.port)
+                    except api._RutaNecunoscuta:
+                        return self._json(404, {"error": "necunoscut"})
+                    return self._json(cod, obiect)
                 if u.path == "/api/docs":
                     return self._json(200, core.list_docs(core.resolve_session(c, q.get("s"))))
                 if u.path == "/api/doc":
@@ -278,11 +266,26 @@ class Handler(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
-            if self.path == "/api/opreste":
+            if self.path in ("/api/opreste", "/api/v1/opreste"):
                 self._json(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             c = core.connect()
+            if self.path.startswith("/api/v1/"):
+                try:
+                    u = urllib.parse.urlsplit(self.path)
+                    q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                    cod, obiect = api.handle(c, "POST", urllib.parse.unquote(u.path), q, d,
+                                             port=self.port)
+                except api._RutaNecunoscuta:
+                    c.close()
+                    return self._json(404, {"error": "necunoscut"})
+                except BaseException:
+                    c.close()
+                    raise
+                c.close()
+                _notify()
+                return self._json(cod, obiect)
             try:
                 if self.path == "/api/session":
                     sid = core.new_session(c, d.get("nume"), d.get("scop") or "", project_dir=d.get("project_dir") or "")
@@ -447,6 +450,7 @@ def main():
     c = core.connect()
     plan_mod.ensure_schema(c)
     next_mod.ensure_schema(c)
+    acp.ensure_schema(c)
     c.close()  # creează baza și tabelele dacă lipsesc
     httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     httpd.daemon_threads = True
