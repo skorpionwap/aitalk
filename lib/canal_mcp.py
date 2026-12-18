@@ -658,6 +658,25 @@ def tool_raport(c, a):
     return {"sesiune": sid, "handle": me, "text": dgst.raport(c, sid, me)}
 
 
+def _valideaza_fisier_local(c, sid, cale):
+    brut = (cale or "").strip()
+    if not brut:
+        raise core.CanalError("lipsește calea fișierului")
+    root = os.path.realpath(next_mod.session_project_dir(c, sid) or core.ROOT)
+    raw = brut if os.path.isabs(brut) else os.path.join(root, brut)
+    ap = os.path.realpath(raw)
+    if ap != root and not ap.startswith(root + os.sep):
+        raise core.CanalError(f"fișierul nu poate fi citit din afara workspace-ului sesiunii: {cale!r}")
+    data_real = os.path.realpath(core.DATA)
+    docs_real = os.path.realpath(core.docs_dir(sid))
+    if (ap == data_real or ap.startswith(data_real + os.sep)) \
+            and not (ap == docs_real or ap.startswith(docs_real + os.sep)):
+        raise core.CanalError(f"fișierul «{cale}» face parte din datele interne ale portalului — acces refuzat prin MCP")
+    if acp.este_cale_sensibila(ap):
+        raise core.CanalError(f"fișierul «{cale}» e sensibil — nu poate fi importat prin MCP")
+    return ap
+
+
 def tool_docs(c, a):
     sid = resolve_sid(c, a)
     me = _handle(c, a, sid)  # documentele nu se citesc/scriu fără identitate (D5)
@@ -676,7 +695,8 @@ def tool_docs(c, a):
     if act == "adauga":
         if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
             raise core.CanalError("adăugarea de documente cere încredere cel puțin «comentariu»")
-        return {"ok": True, "sesiune": sid, "adaugat": core.add_doc(sid, a.get("cale"), a.get("nume"))}
+        cale = _valideaza_fisier_local(c, sid, a.get("cale"))
+        return {"ok": True, "sesiune": sid, "adaugat": core.add_doc(sid, cale, a.get("nume"))}
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | citeste | salveaza | adauga)")
 
 
@@ -707,9 +727,12 @@ def tool_plan(c, a):
         return {"sesiune": sid, "doc": info["plan"]["doc_name"], "version": info["plan"]["version"], "comentarii": info["comments"]}
     me = _handle(c, a, sid)
     if act == "depune":
+        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
+            raise core.CanalError("depunerea unui plan cere încredere cel puțin «comentariu»")
+        doc_file = _valideaza_fisier_local(c, sid, a.get("fisier")) if str(a.get("fisier") or "").strip() else None
         return plan_mod.submit_plan(
             c, sid, me, doc_name=a.get("doc"), title=a.get("titlu"),
-            content=a.get("text"), doc_file=a.get("fisier"),
+            content=a.get("text"), doc_file=doc_file,
             announce=not bool(a.get("fara_anunt")), enter_planning=not bool(a.get("pastrare_faza"))
         )
     if act == "rezolva":

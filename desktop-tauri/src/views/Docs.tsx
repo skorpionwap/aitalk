@@ -71,12 +71,14 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const meta = snap.docs.find((d) => d.name === docName);
   const isPlanDoc = docName ? Boolean(planOf(docName)) : false;
 
+  const planDocNames = React.useMemo(() => new Set(snap.plans.map((p) => p.doc)), [snap.plans]);
+
   const load = React.useCallback(async (name: string, ver?: number) => {
     const mine = ++loadToken.current;
     try {
       const [text, pl] = await Promise.all([
         ctx.api.readDoc(sid, name),
-        planOf(name) ? ctx.api.planDetail(sid, name, ver).catch(() => null) : Promise.resolve(null),
+        planDocNames.has(name) ? ctx.api.planDetail(sid, name, ver).catch(() => null) : Promise.resolve(null),
       ]);
       if (mine !== loadToken.current) return;
       setDocText(text); setPlan(pl); setLoadedFor(name);
@@ -85,8 +87,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
         setDocText(null); setPlan(null); setLoadedFor(null); ctx.toast((e as Error).message);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sid, snap.plans.length]);
+  }, [sid, ctx.api, ctx.toast, planDocNames]);
 
   React.useEffect(() => {
     setEditing(false); setPlanVer(undefined); setShowDiff(false); setSelPop(null);
@@ -96,12 +97,13 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
 
   // reîncarcă la schimbarea documentului pe disc (mtime/size), fără a pierde drafturi/editarea
   const metaSig = meta ? `${meta.mtimeNs || meta.mtime}:${meta.size}` : "";
-  const prevSig = React.useRef("");
+  const prevSig = React.useRef<{ doc: string | null; sig: string }>({ doc: null, sig: "" });
   React.useEffect(() => {
-    if (docName && metaSig && prevSig.current && prevSig.current !== metaSig && !editing) load(docName, planVer);
-    prevSig.current = metaSig;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metaSig]);
+    if (docName && metaSig && prevSig.current.doc === docName && prevSig.current.sig && prevSig.current.sig !== metaSig && !editing) {
+      load(docName, planVer);
+    }
+    prevSig.current = { doc: docName, sig: metaSig };
+  }, [docName, metaSig, editing, planVer, load]);
 
   React.useEffect(() => {
     if (docName && loadedFor === docName && readerRef.current) {
@@ -234,17 +236,31 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const readerHtml = React.useMemo(() => {
     if (!isMd) return "";
     let html = md(src, true, true);
-    // highlight citate (mark.plan-hl) — prima apariție a citatului, ca web
+    // highlight citate (mark.plan-hl) — doar în noduri text, niciodată în atribute HTML
     for (const cm of plan?.comments || []) {
       const q = (cm.quote || "").trim();
       if (q.length < 2) continue;
       const eq = esc(q);
-      const idx = html.indexOf(eq);
-      if (idx >= 0) {
-        html = html.slice(0, idx) +
-          `<mark class="plan-hl${cm.status === "rezolvat" ? " done" : ""}" data-cmid="${cm.id}" title="#${cm.id} (${esc(cm.author)}): ${esc(cm.text)}">${eq}</mark>` +
-          html.slice(idx + eq.length);
+      const markOpen = `<mark class="plan-hl${cm.status === "rezolvat" ? " done" : ""}" data-cmid="${cm.id}" title="#${cm.id} (${esc(cm.author)}): ${esc(cm.text)}">`;
+      const parts = html.split(/(<[^>]+>)/g);
+      let replaced = false;
+      let markDepth = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        if (part.startsWith("<")) {
+          if (/^<mark[\s>]/i.test(part)) markDepth++;
+          else if (/^<\/mark>/i.test(part) && markDepth > 0) markDepth--;
+          continue;
+        }
+        if (!replaced && markDepth === 0) {
+          const idx = part.indexOf(eq);
+          if (idx >= 0) {
+            parts[i] = part.slice(0, idx) + markOpen + eq + "</mark>" + part.slice(idx + eq.length);
+            replaced = true;
+          }
+        }
       }
+      if (replaced) html = parts.join("");
     }
     return html;
   }, [src, isMd, plan]);

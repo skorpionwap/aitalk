@@ -396,7 +396,8 @@ def submit_plan(c, sid, author, doc_name=None, title=None, content=None, doc_fil
         core.bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")
         raise
 
     msg = None
@@ -448,7 +449,8 @@ def add_comment(c, sid, doc_name, section_anchor="sec-general", section_title="G
         core.bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")
         raise
     saved = c.execute("SELECT * FROM plan_comments WHERE id=?", (cid,)).fetchone()
     return _comment_row(saved)
@@ -462,7 +464,6 @@ def resolve_comment(c, sid, comment_id, author, note=None, reopen=False):
     cm = c.execute("SELECT * FROM plan_comments WHERE session=? AND id=?", (sid, int(comment_id))).fetchone()
     if not cm:
         raise core.CanalError(f"comentariul #{comment_id} nu există în această sesiune")
-    new_status = "deschis" if reopen else "rezolvat"
     ts = core.now()
     reply = (note or "").strip() or None
     c.execute("BEGIN IMMEDIATE")
@@ -480,7 +481,8 @@ def resolve_comment(c, sid, comment_id, author, note=None, reopen=False):
         core.bump(c)
         c.execute("COMMIT")
     except BaseException:
-        c.execute("ROLLBACK")
+        if c.in_transaction:
+            c.execute("ROLLBACK")
         raise
     return _comment_row(c.execute("SELECT * FROM plan_comments WHERE id=?", (cm["id"],)).fetchone())
 

@@ -47,9 +47,14 @@ def _read(name):
 def _write(name, obj):
     os.makedirs(core.DATA, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=core.DATA, prefix=".ident-", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, _store(name))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, _store(name))
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def client_id(payload=None, env=None):

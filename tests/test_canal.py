@@ -1,5 +1,7 @@
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,7 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-test-")
+atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 core.DATA = TMP

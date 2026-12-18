@@ -92,7 +92,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _origin_permis(self, origin, cale):
         if origin.startswith("chrome-extension://"):
-            return cale in self.RUTE_EXTENSIE
+            if cale not in self.RUTE_EXTENSIE:
+                return False
+            allow_ids = (os.environ.get("CANAL_CHROME_EXTENSION_ID") or "").strip()
+            if allow_ids:
+                permise = {f"chrome-extension://{eid.strip()}" for eid in allow_ids.split(",") if eid.strip()}
+                return origin in permise
+            return True
         if origin in self.ORIGINURI_TAURI:
             return cale.startswith("/api/v1/")
         return False
@@ -235,19 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                         "dod": next_mod.definition_of_done(c, nsid),
                     })
                 if u.path == "/api/browse":
-                    rawp = (q.get("path") or "").strip() or os.path.dirname(core.ROOT)
-                    ap = os.path.abspath(os.path.expanduser(rawp))
-                    if not os.path.isdir(ap):
-                        ap = core.ROOT
-                    dirs = []
-                    try:
-                        for ent in sorted(os.scandir(ap), key=lambda x: x.name.lower()):
-                            if ent.is_dir() and not ent.name.startswith("."):
-                                dirs.append({"name": ent.name, "path": ent.path,
-                                             "is_git": os.path.isdir(os.path.join(ent.path, ".git"))})
-                    except OSError:
-                        pass
-                    return self._json(200, {"path": ap, "parent": os.path.dirname(ap), "dirs": dirs})
+                    return self._json(200, api.browse_folders(q.get("path")))
                 if u.path == "/api/settings":
                     ssid = core.resolve_session(c, q.get("s")) if q.get("s") else None
                     sroot = next_mod.session_project_dir(c, ssid) if ssid else core.ROOT
@@ -294,7 +288,8 @@ class Handler(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
-            if self._cale() in ("/api/opreste", "/api/v1/opreste"):
+            cale = self._cale()
+            if cale in ("/api/opreste", "/api/v1/opreste"):
                 if d.get("de") != "owner":
                     return self._json(403, {"error": "oprirea nucleului cere declarația "
                                                      "explicită de: \"owner\""})
@@ -302,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             c = core.connect()
-            if self.path.startswith("/api/v1/"):
+            if cale.startswith("/api/v1/"):
                 try:
                     u = urllib.parse.urlsplit(self.path)
                     q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -318,13 +313,13 @@ class Handler(BaseHTTPRequestHandler):
                 _notify()
                 return self._json(cod, obiect)
             try:
-                if self.path == "/api/session":
+                if cale == "/api/session":
                     sid = core.new_session(c, d.get("nume"), d.get("scop") or "", project_dir=d.get("project_dir") or "")
                     if d.get("playbook"):
                         next_mod.apply_playbook(c, sid, d.get("playbook"))
                     _notify()
                     return self._json(200, {"id": sid})
-                if self.path == "/api/session/delete":
+                if cale == "/api/session/delete":
                     if d.get("de") != "owner":
                         raise core.CanalError("ștergerea sesiunii cere declarația explicită de: \"owner\"")
                     del_sid = (d.get("s") or "").strip()
@@ -335,17 +330,17 @@ class Handler(BaseHTTPRequestHandler):
                     r = {"ok": True, "deleted": del_sid}
                     _notify()
                     return self._json(200, r)
-                if self.path == "/api/skill":
+                if cale == "/api/skill":
                     if d.get("de") != "owner":
                         raise core.CanalError("salvarea unui skill cere declarația explicită de: \"owner\"")
                     r = next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
                     _notify()
                     return self._json(200, r)
                 sid = core.resolve_session(c, d.get("s"))
-                if self.path in ("/api/session/update", "/api/participant", "/api/freeze",
-                                 "/api/rules") and d.get("de") != "owner":
+                if cale in ("/api/session/update", "/api/participant", "/api/freeze",
+                            "/api/rules") and d.get("de") != "owner":
                     raise core.CanalError("operația cere declarația explicită de: \"owner\"")
-                if self.path == "/api/session/update":
+                if cale == "/api/session/update":
                     if "goal" in d and d.get("goal") is not None:
                         core.update_session(c, sid, goal=d.get("goal"))
                     if "project_dir" in d and d.get("project_dir") is not None:
@@ -357,25 +352,25 @@ class Handler(BaseHTTPRequestHandler):
                     if "closed" in d:
                         core.close_session(c, sid, reopen=not bool(d.get("closed")))
                     r = {"ok": True}
-                elif self.path == "/api/participant":
+                elif cale == "/api/participant":
                     core.set_participant_status(c, sid, d.get("handle"), d.get("status"))
                     r = {"ok": True}
-                elif self.path == "/api/freeze":
+                elif cale == "/api/freeze":
                     core.set_freeze(c, d.get("reason"))
                     r = {"freeze": core.get_freeze(c)}
-                elif self.path == "/api/doc":
+                elif cale == "/api/doc":
                     name = core.save_doc(c, sid, d.get("name"), d.get("text"))
                     if d.get("announce"):
                         core.post(c, sid, _de_explicit(d), f"📄 am atașat documentul `{name}`", tip="info")
                     r = {"ok": True, "name": name}
-                elif self.path == "/api/post":
+                elif cale == "/api/post":
                     if (self.headers.get("Origin") or "").startswith("chrome-extension://") \
                             and d.get("de") == "owner":
                         raise core.CanalError("extensia nu postează ca «owner» — folosește handle-ul consilierului")
                     rl = d.get("raspuns_la")
                     r = core.post(c, sid, d.get("de"), d.get("text"), d.get("catre") or "toți", d.get("tip") or "info",
                                   int(rl) if isinstance(rl, (int, float)) and rl > 0 else None)
-                elif self.path == "/api/board":
+                elif cale == "/api/board":
                     tip = d.get("tip")
                     if tip == "sarcina":
                         r = core.add_task(c, sid, d.get("de"), d.get("task"), d.get("titlu"), d.get("pista"), d.get("text"))
@@ -392,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                         r = core.ack(c, sid, d.get("de"), d.get("mesaj"), d.get("nota"))
                     else:
                         raise core.CanalError("tip necunoscut (sarcina | stare | nota | predare | recenzie | ack)")
-                elif self.path == "/api/rezervare":
+                elif cale == "/api/rezervare":
                     act = d.get("actiune") or "elibereaza"
                     if act == "elibereaza":
                         r = {"eliberate": core.release(c, sid, _de_explicit(d), d.get("cai"))}
@@ -400,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                         r = {"rezervate": core.reserve(c, sid, d.get("de"), d.get("cai") or [], d.get("scop") or "")}
                     else:
                         raise core.CanalError("acțiune necunoscută (rezerva | elibereaza)")
-                elif self.path == "/api/join":
+                elif cale == "/api/join":
                     h_join = core.check_handle(d.get("handle") or "")
                     if h_join == "owner":
                         raise core.CanalError("«owner» nu se înregistrează prin /api/join — owner-ul intră prin CLI/UI")
@@ -417,16 +412,16 @@ class Handler(BaseHTTPRequestHandler):
                                                              sursa="/api/join")
                         if implicit:
                             r["contract_implicit"] = implicit
-                elif self.path == "/api/leave":
+                elif cale == "/api/leave":
                     de_leave = _de_explicit(d)
                     if de_leave not in ("owner", d.get("handle")):
                         raise core.CanalError("ieșirea o face participantul însuși sau owner-ul")
                     r = core.leave(c, sid, d.get("handle"), by=de_leave)
                     ident.unbind(r["de"], sid)
-                elif self.path == "/api/rules":
+                elif cale == "/api/rules":
                     core.set_rules(c, sid, str(d.get("text") or ""))
                     r = {"ok": True}
-                elif self.path == "/api/plan/submit":
+                elif cale == "/api/plan/submit":
                     r = plan_mod.submit_plan(
                         c, sid, _de_explicit(d),
                         doc_name=d.get("doc") or d.get("doc_name"),
@@ -435,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                         announce=bool(d.get("announce", True)),
                         enter_planning=bool(d.get("enter_planning", True)),
                     )
-                elif self.path == "/api/plan/comment":
+                elif cale == "/api/plan/comment":
                     r = plan_mod.add_comment(
                         c, sid, d.get("doc") or d.get("doc_name"),
                         section_anchor=d.get("section_anchor") or "sec-general",
@@ -445,20 +440,20 @@ class Handler(BaseHTTPRequestHandler):
                         version=d.get("version") or d.get("v"),
                         quote=d.get("quote") or "",
                     )
-                elif self.path == "/api/plan/resolve":
+                elif cale == "/api/plan/resolve":
                     r = plan_mod.resolve_comment(
                         c, sid, d.get("id"), _de_explicit(d),
                         note=d.get("nota") or d.get("note"),
                         reopen=bool(d.get("reopen", False)),
                     )
-                elif self.path == "/api/plan/request_changes":
+                elif cale == "/api/plan/request_changes":
                     r = plan_mod.request_changes(
                         c, sid, d.get("doc") or d.get("doc_name"),
                         author=_de_explicit(d),
                         version=d.get("version") or d.get("v"),
                         summary=d.get("summary") or d.get("nota") or d.get("text"),
                     )
-                elif self.path == "/api/plan/proceed":
+                elif cale == "/api/plan/proceed":
                     r = plan_mod.proceed_plan(
                         c, sid, d.get("doc") or d.get("doc_name"),
                         author=_de_explicit(d),
@@ -467,26 +462,26 @@ class Handler(BaseHTTPRequestHandler):
                         create_tasks=bool(d.get("create_tasks", False)),
                         next_phase=d.get("next_phase") or "implementare",
                     )
-                elif self.path == "/api/memory/add":
+                elif cale == "/api/memory/add":
                     r = next_mod.add_memory(
                         c, d.get("kind") or "decizie", d.get("title"), d.get("text"),
                         author=_de_explicit(d), source_session=sid, project_dir=d.get("project_dir")
                     )
-                elif self.path == "/api/memory/promote":
+                elif cale == "/api/memory/promote":
                     r = next_mod.promote_message_to_memory(
                         c, sid, d.get("mesaj"), kind=d.get("kind") or "decizie",
                         title=d.get("title"), author=_de_explicit(d)
                     )
-                elif self.path == "/api/memory/delete":
+                elif cale == "/api/memory/delete":
                     if d.get("de") != "owner":
                         raise core.CanalError("ștergerea din memorie cere declarația explicită de: \"owner\"")
                     r = {"ok": next_mod.delete_memory(c, d.get("id"), author="owner")}
-                elif self.path == "/api/approval/request":
+                elif cale == "/api/approval/request":
                     r = next_mod.request_approval(
                         c, sid, d.get("de"), d.get("action_kind") or "altele",
                         d.get("scope"), d.get("reason") or ""
                     )
-                elif self.path == "/api/approval/decide":
+                elif cale == "/api/approval/decide":
                     if d.get("de") != "owner":
                         raise core.CanalError("decizia unui acord cere declarația explicită de: \"owner\"")
                     r = next_mod.decide_approval(
@@ -510,6 +505,7 @@ def main():
     p.add_argument("--port", type=int, default=8766)
     a = p.parse_args()
     Handler.port = a.port
+    os.environ["CANAL_PORT"] = str(a.port)
     c = core.connect()
     plan_mod.ensure_schema(c)
     next_mod.ensure_schema(c)

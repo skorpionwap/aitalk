@@ -3,8 +3,10 @@
 Agentul ACP e fals, scriptat (subproces Python care vorbește protocolul v1 pe stdio):
 nu se rulează agenți reali și nu se consumă abonamentele owner-ului.
 """
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-acp-")
+atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 core.DATA = TMP
@@ -248,7 +251,7 @@ class Politici(Baza):
             self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(self.dir, "lib/x.py")]))
         self.assertEqual(decizie, "reject")
         decizie, _ = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "note", [os.path.join(core.ROOT, "docs/plan.md")]))
+            self.c, self.sid, "A", self.perm("edit", "note", [os.path.join(self.dir, "docs/plan.md")]))
         self.assertEqual(decizie, "allow")
 
     def test_rezervarea_altuia_blocheaza(self):

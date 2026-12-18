@@ -53,6 +53,7 @@ class Baza(unittest.TestCase):
     def tearDown(self):
         self.c.close()
         core.DATA = self.vechi_data
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def env(self, **extra):
         e = dict(os.environ, CANAL_DATA=self.tmp)
@@ -168,12 +169,12 @@ class Iesire(Baza):
         core.add_task(self.c, self.sid, "B", "T9", "a lui B")
         with self.assertRaises(core.CanalError):  # B nu poate să scoată pe altcineva
             core.leave(self.c, self.sid, "A", by="B")
-        self.assertEqual([p["handle"] for p in core.participants(self.c, self.sid)], ["A", "B", "owner"])  # refuzul nu atinge nimic
+        self.assertEqual({p["handle"] for p in core.participants(self.c, self.sid)}, {"A", "B", "owner"})  # refuzul nu atinge nimic
         r = self.cli("iesi", "--sesiune", self.sid, "--de", "B")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"ok «B» a ieșit din sesiunea {self.sid} (rezervări eliberate: 1; legături de identitate scoase: 1)", r.stdout)
         self.assertIn("au rămas deschise pe tablou, cu pista «B»: T9", r.stdout)
-        self.assertEqual([p["handle"] for p in core.participants(self.c, self.sid)], ["A", "owner"])
+        self.assertEqual({p["handle"] for p in core.participants(self.c, self.sid)}, {"A", "owner"})
         self.assertEqual([x["handle"] for x in core.reservations(self.c, self.sid)], ["A"])
         self.assertEqual((ident.lookup("sess-B", self.sid), ident.session_of("sess-B")), ("", ""))
         self.assertIn("mesajul lui B", core.messages(self.c, self.sid)[0]["text"])
@@ -947,7 +948,8 @@ class Opencode(Baza):
         with open(os.path.join(self.tmp, ".opencode", "opencode.jsonc"), "w", encoding="utf-8") as f:
             json.dump({"mcp": {"canal": {"type": "local", "command": "python3", "args": ["x/canal_mcp.py"],
                                          "environment": {"CANAL_SESIUNE": self.sid}}}}, f)
-        cfg = json.load(open(os.path.join(self.tmp, ".opencode", "opencode.jsonc")))
+        with open(os.path.join(self.tmp, ".opencode", "opencode.jsonc"), encoding="utf-8") as f:
+            cfg = json.load(f)
         srv = cfg["mcp"]["canal"]
         self.assertEqual((srv["type"], srv["command"]), ("local", "python3"))
         self.assertEqual(srv["environment"]["CANAL_SESIUNE"], self.sid)

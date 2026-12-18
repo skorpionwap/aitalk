@@ -88,18 +88,19 @@ export default function App() {
   const initialLoad = React.useRef(true);
 
   const tab = layout.tab;
-  const setLayoutPersist = (next: Layout) => {
-    setLayout(next);
-    localStorage.setItem("canal.layout", JSON.stringify(next));
-  };
-  const goTab = React.useCallback((t: TabId) => {
-    setVisited((prev) => new Set(prev).add(t));
+  const setLayoutPersist = React.useCallback((next: Layout | ((prev: Layout) => Layout)) => {
     setLayout((prev) => {
-      const next = { ...prev, tab: t, workHidden: false };
-      localStorage.setItem("canal.layout", JSON.stringify(next));
-      return next;
+      const resolved = typeof next === "function" ? next(prev) : next;
+      localStorage.setItem("canal.layout", JSON.stringify(resolved));
+      return resolved;
     });
   }, []);
+  const goTab = React.useCallback((t: TabId) => {
+    setVisited((prev) => new Set(prev).add(t));
+    setLayoutPersist((prev) => ({ ...prev, tab: t, workHidden: false }));
+  }, [setLayoutPersist]);
+  const goTabRef = React.useRef(goTab);
+  goTabRef.current = goTab;
 
   React.useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -164,27 +165,37 @@ export default function App() {
   const refreshRef = React.useRef(refresh);
   refreshRef.current = refresh;
   const schedulerRef = React.useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
-  if (!schedulerRef.current) {
-    schedulerRef.current = createRefreshScheduler(() => refreshRef.current(undefined, true));
-  }
+  React.useEffect(() => {
+    const sch = createRefreshScheduler(() => refreshRef.current(undefined, true));
+    schedulerRef.current = sch;
+    return () => {
+      sch.dispose();
+      if (schedulerRef.current === sch) schedulerRef.current = null;
+    };
+  }, []);
 
-  React.useEffect(() => { refresh(); }, [activeApi]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (!sid) refresh(); }, [activeApi]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // E-M1: mock-ul nu e permanent — reîncercăm nucleul real periodic
   const onMock = !forcedMock && activeApi !== api;
   React.useEffect(() => {
     if (!onMock) return;
+    let alive = true;
+    let inFlight = false;
     const t = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         await api.getSnapshot(sid || undefined, { light: true });
-        setActiveApi(api); setError("");
+        if (alive) { setActiveApi(api); setError(""); }
       } catch { /* încă jos: rămânem pe mock cu banner */ }
+      finally { inFlight = false; }
     }, 15000);
-    return () => window.clearInterval(t);
+    return () => { alive = false; window.clearInterval(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onMock, sid]);
 
-  // E-M2: meniul nativ setează location.hash — îl ascultăm și navigăm
+  // E-M2: hash URL sau meniu nativ — ascultăm și navigăm
   React.useEffect(() => {
     const onHash = () => {
       const h = location.hash.replace(/^#\/?/, "") as TabId;
@@ -199,6 +210,7 @@ export default function App() {
     if (!sid) return;
     localStorage.setItem("canal.s", sid);
     initialLoad.current = true;
+    notificate.current.clear();
     try { setDismissedState(new Set(JSON.parse(localStorage.getItem(keyS(sid, "dismissedAtt")) || "[]"))); }
     catch { setDismissedState(new Set()); }
     setSeenBoardB(+(localStorage.getItem(keyS(sid, "seenBoardB")) ?? -1));
@@ -209,7 +221,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sid, activeApi]);
 
-  // Evenimente Rust (core-restarted/-error) + notificări native la permisiuni
+  // Evenimente Rust (navigate, core-restarted/-error) + notificări native la permisiuni
   // noi — doar în aplicația Tauri; în browser/mock nu există __TAURI__
   React.useEffect(() => {
     const t = (window as unknown as { __TAURI__?: {
@@ -217,7 +229,11 @@ export default function App() {
     } }).__TAURI__;
     if (!t?.event?.listen) return;
     const subs: Promise<() => void>[] = [
-      t.event.listen("core-restarted", () => { toast("Nucleul a repornit."); refresh(); }),
+      t.event.listen("navigate", (e) => {
+        const h = String(e.payload ?? "") as TabId;
+        if (TABS.some((x) => x.id === h)) goTabRef.current(h);
+      }),
+      t.event.listen("core-restarted", () => { toast("Nucleul a repornit."); refreshRef.current(); }),
       t.event.listen("core-restart-error", (e) =>
         toast("Repornirea nucleului a eșuat: " + String(e.payload ?? ""))),
     ];
@@ -281,36 +297,45 @@ export default function App() {
     goTab("docs");
   }, [goTab, setDocName]);
 
-  const ctx: ViewProps | null = snap ? {
+  const jumpMsg = React.useCallback((n: number) => {
+    setLayoutPersist((prev) => ({ ...prev, chatHidden: false }));
+    requestAnimationFrame(() => chatRef.current?.jump(n));
+  }, [setLayoutPersist]);
+
+  const replyTo = React.useCallback((n: number) => {
+    setLayoutPersist((prev) => ({ ...prev, chatHidden: false }));
+    requestAnimationFrame(() => chatRef.current?.reply(n));
+  }, [setLayoutPersist]);
+
+  const openDialog = React.useCallback((node: React.ReactNode, wide?: boolean) => setDialog({ node, wide }), []);
+  const closeDialog = React.useCallback(() => setDialog(null), []);
+  const ctxMenu = React.useCallback((e: React.MouseEvent, title: string, items: (CtxMenuItem | "---")[]) => {
+    e.preventDefault();
+    setCtxMenuState({
+      x: Math.min(e.clientX, window.innerWidth - 240),
+      y: Math.min(e.clientY, window.innerHeight - 40 - items.length * 34),
+      title, items,
+    });
+  }, []);
+  const setInspectorCb = React.useCallback((node: React.ReactNode | null) => {
+    setInspector(node);
+    setLayoutPersist((prev) => ({ ...prev, inspector: Boolean(node) }));
+  }, [setLayoutPersist]);
+  const refreshCb = React.useCallback(() => { refresh(); }, [refresh]);
+
+  const ctx: ViewProps | null = React.useMemo(() => snap ? {
     snap, api: activeApi, sid, act, toast, openDoc, goTab,
-    jumpMsg: (n) => {
-      setLayoutPersist({ ...layout, chatHidden: false });
-      requestAnimationFrame(() => chatRef.current?.jump(n));
-    },
-    replyTo: (n) => {
-      setLayoutPersist({ ...layout, chatHidden: false });
-      requestAnimationFrame(() => chatRef.current?.reply(n));
-    },
-    openDialog: (node, wide) => setDialog({ node, wide }),
-    closeDialog: () => setDialog(null),
-    ctxMenu: (e, title, items) => {
-      e.preventDefault();
-      setCtxMenuState({
-        x: Math.min(e.clientX, window.innerWidth - 240),
-        y: Math.min(e.clientY, window.innerHeight - 40 - items.length * 34),
-        title, items,
-      });
-    },
+    jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
-    docName, setDocName, wideRead,
-    setWideRead: (v) => setWideRead(v),
-    inspector,
-    setInspector: (node) => {
-      setInspector(node);
-      setLayoutPersist({ ...layout, inspector: Boolean(node) });
-    },
-    refresh: () => refresh(),
-  } : null;
+    docName, setDocName, wideRead, setWideRead,
+    inspector, setInspector: setInspectorCb,
+    refresh: refreshCb,
+  } : null, [
+    snap, activeApi, sid, act, toast, openDoc, goTab,
+    jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
+    dismissed, setDismissed, unreadDocs, markDocSeen,
+    docName, setDocName, wideRead, inspector, setInspectorCb, refreshCb,
+  ]);
 
   // badge-uri + titlu (N) ca web
   const att = snap ? pendingAttention(snap, dismissed) : null;
@@ -347,11 +372,11 @@ export default function App() {
       if (e.key === "Escape") { setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); return; }
       const target = e.target as HTMLElement;
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
-      if (mod && e.key === "1") { e.preventDefault(); setLayoutPersist({ ...layout, chatHidden: !layout.chatHidden }); }
-      else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist({ ...layout, workHidden: !layout.workHidden }); }
+      if (mod && e.key === "1") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, chatHidden: !prev.chatHidden })); }
+      else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, workHidden: !prev.workHidden })); }
       else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault();
-        setLayoutPersist({ ...layout, inspector: !layout.inspector });
+        setLayoutPersist((prev) => ({ ...prev, inspector: !prev.inspector }));
       } else if (!typing && e.altKey && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
         goTab(TABS[+e.key - 1].id);
@@ -359,7 +384,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [goTab, setLayoutPersist]);
 
   // splitter drag 24–60% persistat
   const onSplitterDown = (e: React.MouseEvent) => {
@@ -478,13 +503,13 @@ export default function App() {
         )}
         <div className="right">
           <button className="btn sm" title="Ascunde/arată coloana de chat (Ctrl+1)"
-            onClick={() => setLayoutPersist({ ...layout, chatHidden: !layout.chatHidden })}>
+            onClick={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: !prev.chatHidden }))}>
             {layout.chatHidden ? "▸ Chat" : "◂ Chat"}</button>
           <button className="btn sm" title="Ascunde/arată masa de lucru (Ctrl+2)"
-            onClick={() => setLayoutPersist({ ...layout, workHidden: !layout.workHidden })}>
+            onClick={() => setLayoutPersist((prev) => ({ ...prev, workHidden: !prev.workHidden }))}>
             {layout.workHidden ? "Lucru ▸" : "Lucru ▾"}</button>
           <button className="btn sm" title="Inspector extensibil (Ctrl+I)"
-            onClick={() => setLayoutPersist({ ...layout, inspector: !layout.inspector })}>🔎</button>
+            onClick={() => setLayoutPersist((prev) => ({ ...prev, inspector: !prev.inspector }))}>🔎</button>
           <button className="btn sm pri" title="Invită un agent ACP cu model, rol și mod"
             onClick={() => setDialog({ node: <InviteAgentDialog ctx={ctx} /> })}>+ Invită agent</button>
           <button className="btn sm" title="Reîncarcă interfața (F5 / Ctrl+R)"

@@ -4,6 +4,7 @@ Totul trăiește într-o bază SQLite locală (WAL): sesiuni persistente, partic
 (sarcini + recenzii) și rezervări de fișiere. CLI-ul (`canal`) și serverul HTTP folosesc EXACT aceste funcții.
 Mesajele și evenimentele sunt append-only (nu se editează; se răspunde cu un mesaj nou).
 """
+import contextlib
 import datetime
 import tempfile
 import json
@@ -99,6 +100,22 @@ def connect(path=None):
                 if "duplicate column name" not in str(e):
                     raise
     return c
+
+
+@contextlib.contextmanager
+def _tx(c):
+    """Rulează blocul într-o tranzacție BEGIN IMMEDIATE dacă nu e deja una activă."""
+    own = not c.in_transaction
+    if own:
+        c.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        if own and c.in_transaction:
+            c.execute("COMMIT")
+    except BaseException:
+        if own and c.in_transaction:
+            c.execute("ROLLBACK")
+        raise
 
 
 # ───────────────────────── contor de versiune (D9) ─────────────────────────
@@ -352,22 +369,23 @@ def contract_implicit_minim(c, sid, handle, sursa=""):
 def join(c, sid, handle, kind="agent", role=""):
     handle = check_handle(handle)
     get_session(c, sid)
-    r = c.execute("SELECT * FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
-    if r is None:
-        n = c.execute("SELECT COUNT(*) FROM participants WHERE session=?", (sid,)).fetchone()[0]
-        c.execute("INSERT INTO participants(session,handle,kind,role,color,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)",
-                  (sid, handle, kind, role, CULORI[n % len(CULORI)], now(), now()))
-        bump(c)
-    elif r["status"] == "eliminat":
-        c.execute("UPDATE participants SET status='activ', role=?, last_seen=? WHERE session=? AND handle=?",
-                  (role or r["role"], now(), sid, handle))
-        # reintrare după scoatere: contract implicit «comentariu», fără rolul/
-        # încrederea de dinainte (val 2c). Cine setează explicit un contract
-        # după join (set_contract/start_agent) îl suprascrie pe cel implicit.
-        contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
-        bump(c)
-    elif role and not r["role"]:
-        c.execute("UPDATE participants SET role=? WHERE session=? AND handle=?", (role, sid, handle))
+    with _tx(c):
+        r = c.execute("SELECT * FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
+        if r is None:
+            n = c.execute("SELECT COUNT(*) FROM participants WHERE session=?", (sid,)).fetchone()[0]
+            c.execute("INSERT INTO participants(session,handle,kind,role,color,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)",
+                      (sid, handle, kind, role, CULORI[n % len(CULORI)], now(), now()))
+            bump(c)
+        elif r["status"] == "eliminat":
+            c.execute("UPDATE participants SET status='activ', role=?, last_seen=? WHERE session=? AND handle=?",
+                      (role or r["role"], now(), sid, handle))
+            # reintrare după scoatere: contract implicit «comentariu», fără rolul/
+            # încrederea de dinainte (val 2c). Cine setează explicit un contract
+            # după join (set_contract/start_agent) îl suprascrie pe cel implicit.
+            contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
+            bump(c)
+        elif role and not r["role"]:
+            c.execute("UPDATE participants SET role=? WHERE session=? AND handle=?", (role, sid, handle))
     return handle
 
 
@@ -397,23 +415,24 @@ def set_participant_status(c, sid, handle, status):
     get_session(c, sid)
     if status not in ("activ", "inactiv", "eliminat"):
         raise CanalError("status invalid (activ | inactiv | eliminat)")
-    vechi = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
-                      (sid, handle)).fetchone()
-    if not vechi:
-        raise CanalError(f"participant inexistent: {handle}")
-    c.execute("UPDATE participants SET status=? WHERE session=? AND handle=?", (status, sid, handle))
-    eliberate = 0
-    if status == "eliminat":
-        c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle))
-        eliberate = c.execute("SELECT changes()").fetchone()[0]
-        # scoaterea încheie rolurile și șterge contractul (val 2c): puterea
-        # nu supraviețuiește eliminării, nici pentru o reactivare ulterioară
-        curata_putere_participant(c, sid, handle)
-    elif status == "activ" and vechi["status"] == "eliminat":
-        # reintrare după scoatere: contract implicit «comentariu», nu
-        # încrederea/rolul de dinainte (owner-ul ridică nivelul explicit)
-        contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
-    bump(c)
+    with _tx(c):
+        vechi = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                          (sid, handle)).fetchone()
+        if not vechi:
+            raise CanalError(f"participant inexistent: {handle}")
+        c.execute("UPDATE participants SET status=? WHERE session=? AND handle=?", (status, sid, handle))
+        eliberate = 0
+        if status == "eliminat":
+            c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle))
+            eliberate = c.execute("SELECT changes()").fetchone()[0]
+            # scoaterea încheie rolurile și șterge contractul (val 2c): puterea
+            # nu supraviețuiește eliminării, nici pentru o reactivare ulterioară
+            curata_putere_participant(c, sid, handle)
+        elif status == "activ" and vechi["status"] == "eliminat":
+            # reintrare după scoatere: contract implicit «comentariu», nu
+            # încrederea/rolul de dinainte (owner-ul ridică nivelul explicit)
+            contract_implicit_minim(c, sid, handle, sursa="reactivare după scoatere")
+        bump(c)
     if status == "eliminat" and handle != "owner":
         try:
             post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info")
@@ -762,39 +781,41 @@ def latest_run_for(c, sid, de=None):
 
 
 def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
-    de = _actor(c, sid, de)
-    if stare not in STARI:
-        raise CanalError(f"stare invalidă: {stare!r} ({' | '.join(STARI)})")
-    tasks, _ = derive(board_events(c, sid))
-    if not any(t["task"] == task for t in tasks):
-        raise CanalError(f"sarcina {task} nu există — declar-o întâi cu «tablou sarcina»")
-    if stare == "facut" and not (text or "").strip() and not fara_dovada:
-        raise CanalError("«facut» cere dovada: --text \"ce ai verificat și cum\" (sau --fara-dovada explicit)")
-    run_info = None
-    if stare == "facut":
-        own_run = latest_run_for(c, sid, de=de)
-        if not fara_dovada and own_run and _minute_de_la(own_run["ts_end"]) < 20 and own_run["exit"] not in (0, None):
-            raise CanalError(f"ultima rulare a lui «{de}» (#{own_run['pk']} {own_run['nume']}) a picat cu exit {own_run['exit']} — repară sau folosește --fara-dovada")
-        run_info = own_run or latest_run_for(c, sid)
-    return _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info})
+    with _tx(c):
+        de = _actor(c, sid, de)
+        if stare not in STARI:
+            raise CanalError(f"stare invalidă: {stare!r} ({' | '.join(STARI)})")
+        tasks, _ = derive(board_events(c, sid))
+        if not any(t["task"] == task for t in tasks):
+            raise CanalError(f"sarcina {task} nu există — declar-o întâi cu «tablou sarcina»")
+        if stare == "facut" and not (text or "").strip() and not fara_dovada:
+            raise CanalError("«facut» cere dovada: --text \"ce ai verificat și cum\" (sau --fara-dovada explicit)")
+        run_info = None
+        if stare == "facut":
+            own_run = latest_run_for(c, sid, de=de)
+            if not fara_dovada and own_run and _minute_de_la(own_run["ts_end"]) < 20 and own_run["exit"] not in (0, None):
+                raise CanalError(f"ultima rulare a lui «{de}» (#{own_run['pk']} {own_run['nume']}) a picat cu exit {own_run['exit']} — repară sau folosește --fara-dovada")
+            run_info = own_run or latest_run_for(c, sid)
+        return _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info})
 
 
 def add_review(c, sid, de, despre, verdict, text, task=None):
-    de = _actor(c, sid, de)
-    v = VERDICTE.get((verdict or "").strip().lower())
-    if v is None:
-        raise CanalError(f"verdict invalid: {verdict!r} (ok | obiecții | de_corectat)")
-    if not (text or "").strip():
-        raise CanalError("recenzia are nevoie de text")
-    despre = (despre or "").strip()
-    if not despre:
-        raise CanalError("recenzia are nevoie de «despre» (handle sau task:<id>)")
-    task = (task or "").strip()
-    # o recenzie legată de o sarcină care nu există rămânea agățată de tablou, fără nimeni să observe (s-a întâmplat)
-    if task and not any(t["task"] == task for t in derive(board_events(c, sid))[0]):
-        raise CanalError(f"sarcina {task} nu există")
-    return _board_write(c, sid, "recenzie", {"de": de, "despre": despre, "task": task or None, "verdict": v,
-                                             "text": text.strip(), "run": latest_run_for(c, sid)})
+    with _tx(c):
+        de = _actor(c, sid, de)
+        v = VERDICTE.get((verdict or "").strip().lower())
+        if v is None:
+            raise CanalError(f"verdict invalid: {verdict!r} (ok | obiecții | de_corectat)")
+        if not (text or "").strip():
+            raise CanalError("recenzia are nevoie de text")
+        despre = (despre or "").strip()
+        if not despre:
+            raise CanalError("recenzia are nevoie de «despre» (handle sau task:<id>)")
+        task = (task or "").strip()
+        # o recenzie legată de o sarcină care nu există rămânea agățată de tablou, fără nimeni să observe (s-a întâmplat)
+        if task and not any(t["task"] == task for t in derive(board_events(c, sid))[0]):
+            raise CanalError(f"sarcina {task} nu există")
+        return _board_write(c, sid, "recenzie", {"de": de, "despre": despre, "task": task or None, "verdict": v,
+                                                 "text": text.strip(), "run": latest_run_for(c, sid)})
 
 
 # ───────────────────────── confirmări ușoare (ACK) ─────────────────────────
@@ -813,40 +834,42 @@ def acks(c, sid, after=0):
 # ───────────────────────── note de progres și predare ─────────────────────────
 def add_note(c, sid, de, task, text, pas=None):
     """Notă pe sarcină, fără schimbare de stare: «făcut X, mai lipsește Y» (opțional cu etichetă `pas`)."""
-    de = _actor(c, sid, de)
-    if not (text or "").strip():
-        raise CanalError("nota are nevoie de text")
-    if not any(t["task"] == task for t in derive(board_events(c, sid))[0]):
-        raise CanalError(f"sarcina {task} nu există")
-    return _board_write(c, sid, "nota", {"de": de, "task": task, "pas": (pas or "").strip() or None, "text": text.strip()})
+    with _tx(c):
+        de = _actor(c, sid, de)
+        if not (text or "").strip():
+            raise CanalError("nota are nevoie de text")
+        if not any(t["task"] == task for t in derive(board_events(c, sid))[0]):
+            raise CanalError(f"sarcina {task} nu există")
+        return _board_write(c, sid, "nota", {"de": de, "task": task, "pas": (pas or "").strip() or None, "text": text.strip()})
 
 
 def handover(c, sid, de, task, catre, text=None, functii=None, stare_teste=None, buguri=None, strict=False):
     """Predarea unei sarcini către alt participant: include cache cald (pași, rezervări, ultimul run) și schemă tipată."""
-    de = _actor(c, sid, de)
-    catre = _actor(c, sid, catre)
-    tasks, _ = derive(board_events(c, sid))
-    t = next((x for x in tasks if x["task"] == task), None)
-    if not t:
-        raise CanalError(f"sarcina {task} nu există")
-    ultima = latest_run_for(c, sid, de=de) or latest_run_for(c, sid)
-    cache = {
-        "pasi_terminati": [{"pas": p.get("pas"), "text": p.get("text"), "ts": p.get("ts")} for p in t.get("pasi", [])],
-        "fisiere_rezervate": [r["path"] for r in reservations(c, sid) if r["handle"] == de],
-        "ultima_rulare": ultima,
-    }
-    schema = {
-        "functii": (functii or "").strip() or None,
-        "stare_teste": (stare_teste or "").strip() or (f"run #{ultima['pk']} ({ultima['nume']}) exit={ultima['exit']}" if ultima else None),
-        "buguri_cunoscute": (buguri or "").strip() or None,
-    }
-    if strict and (not schema["functii"] or not schema["stare_teste"]):
-        raise CanalError("canal preda cere --functii și --stare-teste (sau o rulare încheiată în runs)")
-    res = _board_write(c, sid, "predare", {
-        "de": de, "task": task, "catre": catre,
-        "text": (text or "").strip() or None, "cache": cache, "schema": schema,
-    })
-    return {**res, "task": task, "catre": catre, "cache": cache, "schema": schema}
+    with _tx(c):
+        de = _actor(c, sid, de)
+        catre = _actor(c, sid, catre)
+        tasks, _ = derive(board_events(c, sid))
+        t = next((x for x in tasks if x["task"] == task), None)
+        if not t:
+            raise CanalError(f"sarcina {task} nu există")
+        ultima = latest_run_for(c, sid, de=de) or latest_run_for(c, sid)
+        cache = {
+            "pasi_terminati": [{"pas": p.get("pas"), "text": p.get("text"), "ts": p.get("ts")} for p in t.get("pasi", [])],
+            "fisiere_rezervate": [r["path"] for r in reservations(c, sid) if r["handle"] == de],
+            "ultima_rulare": ultima,
+        }
+        schema = {
+            "functii": (functii or "").strip() or None,
+            "stare_teste": (stare_teste or "").strip() or (f"run #{ultima['pk']} ({ultima['nume']}) exit={ultima['exit']}" if ultima else None),
+            "buguri_cunoscute": (buguri or "").strip() or None,
+        }
+        if strict and (not schema["functii"] or not schema["stare_teste"]):
+            raise CanalError("canal preda cere --functii și --stare-teste (sau o rulare încheiată în runs)")
+        res = _board_write(c, sid, "predare", {
+            "de": de, "task": task, "catre": catre,
+            "text": (text or "").strip() or None, "cache": cache, "schema": schema,
+        })
+        return {**res, "task": task, "catre": catre, "cache": cache, "schema": schema}
 
 
 # ───────────────────────── rezervări de fișiere ─────────────────────────
@@ -887,7 +910,12 @@ def reserve(c, sid, handle, paths, scope=""):
     s = get_session(c, sid)
     if "phase" in s.keys() and s["phase"] in ("planificare", "analiza"):
         import canal_plan as plan_mod
-        blocked = [p for p in paths if not plan_mod.is_planning_doc_path(p)]
+        proj_real = os.path.realpath(s["project_dir"]) if ("project_dir" in s.keys() and s["project_dir"]) else os.path.realpath(ROOT)
+
+        def _rel_phase(cp):
+            return os.path.relpath(os.path.realpath(cp), proj_real) if os.path.isabs(cp) else cp
+
+        blocked = [p for p in paths if not plan_mod.is_planning_doc_path(_rel_phase(p))]
         if blocked:
             raise CanalError(
                 f"sesiunea e în faza «{s['phase']}»: nu poți rezerva cod ("
@@ -929,26 +957,27 @@ def release(c, sid, handle, paths=None):
     `check_handle` singur lăsa un eliminat să-și șteargă rezervările rămase."""
     handle = check_handle(handle)
     force = handle == "owner"
-    if not force:
-        _actor(c, sid, handle)  # participant activ, altfel eroare
-    else:
-        get_session(c, sid)
-    rows = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
-            c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
-    if paths:
-        tinta = {canon_path(p) for p in paths if (p or "").strip()}
-        de_sters = [raw for canon, raw, h in rows
-                    if canon in tinta and (force or h == handle)]
-    elif force:
-        de_sters = [raw for _canon, raw, _h in rows]
-    else:
-        de_sters = [raw for _canon, raw, h in rows if h == handle]
-    n = 0
-    for raw in de_sters:
-        n += c.execute("DELETE FROM reservations WHERE session=? AND path=?", (sid, raw)).rowcount
-    if n:
-        bump(c)
-    return n
+    with _tx(c):
+        if not force:
+            _actor(c, sid, handle)  # participant activ, altfel eroare
+        else:
+            get_session(c, sid)
+        rows = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
+                c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
+        if paths:
+            tinta = {canon_path(p) for p in paths if (p or "").strip()}
+            de_sters = [raw for canon, raw, h in rows
+                        if canon in tinta and (force or h == handle)]
+        elif force:
+            de_sters = [raw for _canon, raw, _h in rows]
+        else:
+            de_sters = [raw for _canon, raw, h in rows if h == handle]
+        n = 0
+        for raw in de_sters:
+            n += c.execute("DELETE FROM reservations WHERE session=? AND path=?", (sid, raw)).rowcount
+        if n:
+            bump(c)
+        return n
 
 
 def leave(c, sid, handle, by=None):
@@ -1141,7 +1170,6 @@ def add_doc(sid, src, name=None):
         raise CanalError(f"extensie neacceptată (doar {', '.join(DOC_EXT)})")
     if os.path.getsize(src) > DOC_MAX:
         raise CanalError("fișier prea mare (max 2 MB)")
-    import shutil
     d = docs_dir(sid)
     fd, tmp = tempfile.mkstemp(prefix=f".tmp.{name}.", dir=d)
     try:

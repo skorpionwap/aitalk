@@ -216,22 +216,23 @@ def request_approval(c, sid, requester, action_kind, scope, reason="", options=N
 def decide_approval(c, sid, approval_id, author="owner", approve=True, note=""):
     core.get_session(c, sid)
     ensure_schema(c)
-    author = core._actor(c, sid, author)
-    if author != "owner":
-        raise core.CanalError("doar owner-ul poate aproba sau refuza un acord")
-    row = c.execute("SELECT * FROM approvals WHERE session=? AND id=?", (sid, int(approval_id))).fetchone()
-    if not row:
-        raise core.CanalError(f"acordul #{approval_id} nu există în această sesiune")
-    if row["status"] != "in_asteptare":
-        raise core.CanalError(f"acordul #{approval_id} este deja {row['status']}")
     st = "aprobat" if approve else "refuzat"
     ts = core.now()
     note_clean = (note or "").strip() or None
-    c.execute(
-        "UPDATE approvals SET status=?, decided_by=?, decided_at=?, note=? WHERE id=?",
-        (st, "owner", ts, note_clean, row["id"])
-    )
-    core.bump(c)
+    with core._tx(c):
+        author = core._actor(c, sid, author)
+        if author != "owner":
+            raise core.CanalError("doar owner-ul poate aproba sau refuza un acord")
+        row = c.execute("SELECT * FROM approvals WHERE session=? AND id=?", (sid, int(approval_id))).fetchone()
+        if not row:
+            raise core.CanalError(f"acordul #{approval_id} nu există în această sesiune")
+        if row["status"] != "in_asteptare":
+            raise core.CanalError(f"acordul #{approval_id} este deja {row['status']}")
+        c.execute(
+            "UPDATE approvals SET status=?, decided_by=?, decided_at=?, note=? WHERE id=?",
+            (st, "owner", ts, note_clean, row["id"])
+        )
+        core.bump(c)
     try:
         core.post(
             c, sid, "owner",

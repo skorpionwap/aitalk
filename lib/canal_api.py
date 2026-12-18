@@ -34,6 +34,22 @@ def _bool(v):
     return v in (True, 1, "1", "true", "da")
 
 
+def browse_folders(raw_path=None):
+    rawp = (raw_path or "").strip() or os.path.dirname(core.ROOT)
+    ap = os.path.abspath(os.path.expanduser(rawp))
+    if not os.path.isdir(ap):
+        ap = core.ROOT
+    dirs = []
+    try:
+        for ent in sorted(os.scandir(ap), key=lambda x: x.name.lower()):
+            if ent.is_dir() and not ent.name.startswith("."):
+                dirs.append({"name": ent.name, "path": ent.path,
+                             "is_git": os.path.isdir(os.path.join(ent.path, ".git"))})
+    except OSError:
+        pass
+    return {"path": ap, "parent": os.path.dirname(ap), "dirs": dirs}
+
+
 def _cere_owner(d, actiune):
     """Rutele sensibile cer declarația EXPLICITĂ `de: "owner"` în corp — lipsa ei
     nu mai înseamnă owner implicit. (Identitatea rămâne declarație a clientului
@@ -225,6 +241,13 @@ def handle(c, method, path, query, body, port=8766):
             mod_permisiune=d.get("mod_permisiune") or "auto", buget=d.get("buget") or "")
     if len(seg) == 3 and seg[:2] == ["acp", "rutare"] and seg[2] == "sterge" and method == "POST":
         return 200, acp.delete_routing(c, d.get("de") or "", d.get("tip_sarcina"))
+
+    # ── răsfoire foldere + skill-uri (pentru Tauri /api/v1/*) ──
+    if seg == ["rasfoieste"] and method == "GET":
+        return 200, browse_folders(q.get("path"))
+    if seg == ["skill"] and method == "POST":
+        _cere_owner(d, "salvarea unui skill")
+        return 200, next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
 
     # ── sesiuni ──
     if seg == ["sesiuni"] and method == "GET":

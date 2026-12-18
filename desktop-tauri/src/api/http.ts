@@ -3,9 +3,8 @@
 // GET /api/v1/sesiuni/{s}/stare (același obiect pe care îl consumă web-ul din
 // /api/state, cu câmpurile ACP adiționale), evenimente SSE la /api/v1/evenimente,
 // presetări/modele la /api/v1/acp/presetari, enum-uri la /api/v1/capabilitati,
-// setări la /api/v1/setari, reguli la /api/v1/sesiuni/{s}/reguli.
-// Două operații fără echivalent v1 folosesc endpoint-urile vechi documentate:
-// răsfoirea folderelor (/api/browse) și salvarea skill-urilor (/api/skill).
+// setări la /api/v1/setari, reguli la /api/v1/sesiuni/{s}/reguli,
+// răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, Elicitation,
@@ -609,7 +608,7 @@ export class HttpApi implements CanalApi {
       plan: arr(planDate?.entries ?? planDate?.plan).map((p) => ({
         text: str(p.content ?? p.text),
         status: (str(p.status) === "completed" ? "completed"
-          : str(p.status) === "in_progress" ? "in_progress" : "pending") as "pending",
+          : str(p.status) === "in_progress" ? "in_progress" : "pending") as "completed" | "in_progress" | "pending",
       })),
       toolCalls: arr(d.tool_calls).map((tc) => {
         const content = arr(tc.content);
@@ -618,7 +617,7 @@ export class HttpApi implements CanalApi {
         return {
           id: str(tc.tool_call_id), title: str(tc.titlu), kind: str(tc.kind),
           status: (["pending", "in_progress", "completed", "failed"].includes(str(tc.status))
-            ? str(tc.status) : "pending") as "pending",
+            ? str(tc.status) : "pending") as "pending" | "in_progress" | "completed" | "failed",
           location: loc ? str(loc.path) + (loc.line ? `:${num(loc.line)}` : "") : undefined,
           diff: diff ? {
             path: str(diff.path),
@@ -796,16 +795,14 @@ export class HttpApi implements CanalApi {
       { de: "owner", la: toHandle, preset: preset ?? null, sarcina: task ?? null });
   }
   async browseFolders(path: string) {
-    // fără echivalent v1 — endpoint vechi documentat (același pe care îl folosește web-ul)
-    const r = (await getJson(`/api/browse${path ? `?path=${enc(path)}` : ""}`)) as Json;
+    const r = (await getJson(`/api/v1/rasfoieste${path ? `?path=${enc(path)}` : ""}`)) as Json;
     return {
       path: str(r.path), parent: str(r.parent),
       dirs: arr(r.dirs).map((d) => ({ name: str(d.name), path: str(d.path), isGit: Boolean(d.is_git) })),
     };
   }
   async saveSkill(s: string, skillId: string, text: string): Promise<void> {
-    // fără echivalent v1 — endpoint vechi documentat
-    await postJson("/api/skill", { s, de: "owner", name: skillId, text });
+    await postJson("/api/v1/skill", { s, de: "owner", name: skillId, text });
   }
   async stopPortal(): Promise<void> {
     await postJson("/api/v1/opreste", { de: "owner" });

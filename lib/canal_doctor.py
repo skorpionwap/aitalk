@@ -18,6 +18,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -427,16 +428,55 @@ def proba_mcp(client):
     if not isinstance(srv, dict):
         return AVERTISMENT, "serverul MCP «canal» nu e în configurația clientului", f"canal instalare --client {client} --scrie"
     comanda = srv.get("command")
+    args_raw = srv.get("args")
+    if args_raw is None:
+        args_raw = []
+    if (not isinstance(args_raw, list)
+            or (isinstance(comanda, list) and not comanda)
+            or (comanda is not None and not isinstance(comanda, (str, list)))):
+        scurta = os.path.relpath(cale, core.ROOT)
+        return EROARE, (f"comanda MCP «canal» din {scurta} are format invalid — refuz execuția"), f"canal instalare --client {client} --scrie"
     if isinstance(comanda, list):  # schema opencode permite command: ["python3", "…/canal_mcp.py"]
-        cmd = [str(x) for x in comanda] + [str(x) for x in (srv.get("args") or [])]
+        cmd = [str(x) for x in comanda] + [str(x) for x in args_raw]
     else:
-        cmd = [comanda or "python3", *(srv.get("args") or [])]
-    env = dict(os.environ, **(srv.get("env") or {}))
+        cmd = [str(comanda or "python3")] + [str(x) for x in args_raw]
+    extra_env = srv.get("env")
+    if extra_env is None:
+        extra_env = {}
+    exe = cmd[0] if cmd else ""
+    bare_python = (
+        os.sep not in exe
+        and (not os.altsep or os.altsep not in exe)
+        and (exe in ("python", "python3") or exe.startswith("python3."))
+    )
+    resolved_exe = shutil.which(exe) if bare_python else exe
+    resolved_real = os.path.realpath(resolved_exe) if resolved_exe else ""
+    root_real = os.path.realpath(core.ROOT)
+    cwd_real = os.path.realpath(os.getcwd())
+    inside_repo = bool(resolved_real) and (resolved_real == root_real or resolved_real.startswith(root_real + os.sep))
+    inside_cwd = bool(resolved_real) and (resolved_real == cwd_real or resolved_real.startswith(cwd_real + os.sep))
+    sys_real = os.path.realpath(sys.executable)
+    exe_ok = bool(resolved_real) and (
+        resolved_real == sys_real
+        or (bare_python and os.path.isabs(resolved_exe) and not inside_repo and not inside_cwd)
+    )
+    script_raw = cmd[1] if len(cmd) == 2 else ""
+    script_abs = script_raw if os.path.isabs(script_raw) else os.path.join(core.ROOT, script_raw)
+    script_ok = bool(script_raw) and (
+        os.path.realpath(script_abs) == os.path.realpath(os.path.join(core.ROOT, "lib", "canal_mcp.py"))
+    )
+    env_ok = isinstance(extra_env, dict) and all(isinstance(k, str) and k.startswith("CANAL_") for k in extra_env)
+    if len(cmd) != 2 or not exe_ok or not script_ok or not env_ok:
+        scurta = os.path.relpath(cale, core.ROOT)
+        return EROARE, (f"comanda MCP «canal» din {scurta} nu indică strict lib/canal_mcp.py al acestui "
+                       "portal — refuz execuția"), f"canal instalare --client {client} --scrie"
+    env = dict(os.environ, **{k: str(v) for k, v in extra_env.items()})
+    run_cmd_safe = [resolved_exe, script_abs]
     cereri = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
               {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
     iesire = ""
     try:
-        r = subprocess.run(cmd, input="".join(json.dumps(x) + "\n" for x in cereri), capture_output=True, text=True,
+        r = subprocess.run(run_cmd_safe, input="".join(json.dumps(x) + "\n" for x in cereri), capture_output=True, text=True,
                            timeout=30, env=env)
         iesire = (r.stdout[:200] + r.stderr[:200]).strip()
         raspunsuri = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]

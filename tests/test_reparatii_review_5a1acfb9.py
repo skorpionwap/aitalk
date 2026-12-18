@@ -7,9 +7,11 @@ identitate API (declarație explicită, origini restrânse, runda oarbă sigilat
 împachetarea Tauri (resurse) + bonusurile medii ieftine (terminal, prompt, SSE).
 Agentul ACP e fals; nu se pornesc agenți reali.
 """
+import atexit
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ from http.server import ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-reparatii-")
+atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 core.DATA = TMP

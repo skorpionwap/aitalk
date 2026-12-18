@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -112,8 +113,6 @@ def cmd_start(a):
     if a.sesiune and not any(s["id"] == a.sesiune for s in open_):
         core.get_session(c, a.sesiune)
     sid = a.sesiune or (open_[0]["id"] if open_ else core.new_session(c, a.nume or "Prima sesiune", a.scop or ""))
-    if open_ and a.scop and not a.sesiune:
-        pass  # sesiunea existentă își păstrează scopul; `canal sesiune nou` creează alta
     text = inv.build(c, sid, url=url(a.port))
     os.makedirs(core.DATA, exist_ok=True)
     path = os.path.join(core.DATA, f"INVITATIE-{sid}.md")
@@ -142,7 +141,8 @@ def cmd_start(a):
 
 def cmd_opreste(a):
     try:
-        pid = int(open(PID).read().strip())
+        with open(PID, encoding="utf-8") as f:
+            pid = int(f.read().strip())
         os.kill(pid, signal.SIGTERM)
         os.remove(PID)
         print(f"oprit (pid {pid})")
@@ -153,7 +153,10 @@ def cmd_opreste(a):
 def cmd_sesiune(a):
     c = core.connect()
     if a.act == "nou":
-        rules = open(a.fisier_reguli, encoding="utf-8").read() if a.fisier_reguli else None
+        rules = None
+        if a.fisier_reguli:
+            with open(a.fisier_reguli, encoding="utf-8") as f:
+                rules = f.read()
         sid = core.new_session(c, a.nume, a.scop or "", rules, project_dir=getattr(a, "proiect", "") or "")
         print(f"ok sesiune {sid}   (export CANAL_SESIUNE={sid})")
     elif a.act == "lista":
@@ -172,7 +175,8 @@ def cmd_sesiune(a):
         print(f"ok sesiune ștearsă: {a.nume}")
     elif a.act == "reguli":
         if a.fisier_reguli:
-            core.set_rules(c, a.nume, open(a.fisier_reguli, encoding="utf-8").read())
+            with open(a.fisier_reguli, encoding="utf-8") as f:
+                core.set_rules(c, a.nume, f.read())
             print("ok reguli actualizate")
         else:
             print(core.get_session(c, a.nume)["rules"])
@@ -292,18 +296,28 @@ def _hook_log(rezultat, **campuri):
     try:
         os.makedirs(core.DATA, exist_ok=True)
         p = os.path.join(core.DATA, HOOK_LOG)
-        if os.path.exists(p) and os.path.getsize(p) > HOOK_LOG_MAX:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                with open(p, "w", encoding="utf-8") as g:
-                    g.writelines(f.readlines()[-2000:])
-        parts = []
-        for k, v in campuri.items():
-            if v in (None, ""):
-                continue
-            v = str(v).replace("\n", " ").replace("\t", " ")[:300]
-            parts.append(f"{k}={v!r}" if " " in v else f"{k}={v}")
-        with open(p, "a", encoding="utf-8") as f:
-            f.write(f"{core.now()} {rezultat} " + " ".join(parts) + "\n")
+        with open(p + ".lock", "w", encoding="utf-8") as lock_f:
+            fcntl.flock(lock_f, fcntl.LOCK_EX)
+            if os.path.exists(p) and os.path.getsize(p) > HOOK_LOG_MAX:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    tail = f.readlines()[-2000:]
+                fd, tmp = tempfile.mkstemp(dir=core.DATA, prefix=".hooklog-")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as g:
+                        g.writelines(tail)
+                    os.replace(tmp, p)
+                except BaseException:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                    raise
+            parts = []
+            for k, v in campuri.items():
+                if v in (None, ""):
+                    continue
+                v = str(v).replace("\n", " ").replace("\t", " ")[:300]
+                parts.append(f"{k}={v!r}" if " " in v else f"{k}={v}")
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(f"{core.now()} {rezultat} " + " ".join(parts) + "\n")
     except OSError:
         pass  # jurnalul e doar pentru diagnostic: nu are voie să strice hook-ul
 
@@ -395,11 +409,34 @@ def _hook(a, p, fmt, agy, ev):
             # Bash/shell: verificăm căile rezervate menționate explicit în comandă (D7)
             comanda_shell = str(ti.get("command") or ti.get("cmd") or "")
             if comanda_shell:
+                try:
+                    tokens = shlex.split(comanda_shell)
+                except ValueError:
+                    tokens = comanda_shell.split()
+                cand_tokens = []
+                for tok in tokens:
+                    t = tok.lstrip("><|&;")
+                    if "=" in t and not t.startswith((".", "/")):
+                        cand_tokens.append(t.split("=", 1)[1])
+                    cand_tokens.append(t)
                 sids_shell = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
                 for csid in sids_shell:
                     for r in core.reservations(c, csid):
                         cale_r = core.canon_path(r["path"])
-                        if r["handle"] != de and cale_r and cale_r != "." and cale_r in comanda_shell:
+                        if r["handle"] == de or not cale_r or cale_r == ".":
+                            continue
+                        baza_r = os.path.basename(cale_r)
+                        hit = cale_r in comanda_shell
+                        if not hit:
+                            for ct in cand_tokens:
+                                if not ct or ct in (".", "..") or ct.startswith("-"):
+                                    continue
+                                if "/" in ct or "." in ct or ct == baza_r:
+                                    canon_tok = core.canon_path(ct)
+                                    if core._cale_acopera(cale_r, canon_tok) or core._cale_acopera(canon_tok, cale_r):
+                                        hit = True
+                                        break
+                        if hit:
                             msg = (f"BLOCAT: comanda atinge «{cale_r}», rezervat în canal de "
                                    f"«{r['handle']}». Cere eliberarea în canal (REGULI §4).")
                             if fmt == "agy":
@@ -423,9 +460,10 @@ def _hook(a, p, fmt, agy, ev):
             shown = os.path.relpath(raw, core.ROOT) if os.path.isabs(raw) else raw
             check_sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
             for csid in check_sids:
-                if plan_mod.get_phase(c, csid) in ("planificare", "analiza") and not plan_mod.is_planning_doc_path(shown):
+                shown_csid = gandire._relativ(raw, gandire._session_root(c, csid))
+                if plan_mod.get_phase(c, csid) in ("planificare", "analiza") and not plan_mod.is_planning_doc_path(shown_csid):
                     msg = (f"BLOCAT: sesiunea «{csid}» e în faza «{plan_mod.get_phase(c, csid)}» (REGULI §4). "
-                           f"Editarea de cod («{shown}») e blocată până când owner-ul aprobă 🚀 Proceed.")
+                           f"Editarea de cod («{shown_csid}») e blocată până când owner-ul aprobă 🚀 Proceed.")
                     if fmt == "agy":
                         print(json.dumps({"decision": "deny", "reason": msg}, ensure_ascii=False))
                         return
@@ -433,7 +471,7 @@ def _hook(a, p, fmt, agy, ev):
                     sys.exit(2)
             # permisiuni aplicate în hook: contractul de intrare + modul de lucru leagă editarea
             for csid in check_sids:
-                motiv = gandire.guard_edit(c, csid, de, shown)
+                motiv = gandire.guard_edit(c, csid, de, raw)
                 if motiv:
                     msg = f"BLOCAT: {motiv} (REGULI §9)."
                     if fmt == "agy":
@@ -638,64 +676,63 @@ def cmd_serial(a):
     if not cmdline:
         sys.exit("lipsește comanda: canal serial NUME -- comanda …")
     os.makedirs(os.path.join(core.DATA, "locks"), exist_ok=True)
-    lock = open(os.path.join(core.DATA, "locks", core.slug(a.nume) + ".lock"), "w")
-    print(f"[canal serial] aștept poarta «{a.nume}» …", file=sys.stderr)
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    print("[canal serial] poarta obținută", file=sys.stderr)
-    c = core.connect()
-    sid = de = None
-    pk = None
-    t0 = time.time()
-    explicit = bool(getattr(a, "sesiune", None) or getattr(a, "de", None)
-                    or os.environ.get("CANAL_SESIUNE") or os.environ.get("CANAL_DE"))
-    try:
-        sid = sess(c, a)
-        de = cine(a, c=c, sid=sid)
-    except core.CanalError as e:
-        if explicit:
-            # A1: sesiune/handle explicit invalid = eroare înainte de execuție,
-            # nu rulare tăcută fără jurnal și fără verificarea blocărilor
-            sys.exit(f"eroare: serial cu sesiune/handle invalid ({e}) — comanda NU a rulat")
-        print("[canal serial] fără identitate de canal: poarta merge, dar rularea "
-              "nu se jurnalizează și blocările nu se verifică (canal intra --de HANDLE)",
-              file=sys.stderr)
+    with open(os.path.join(core.DATA, "locks", core.slug(a.nume) + ".lock"), "w") as lock:
+        print(f"[canal serial] aștept poarta «{a.nume}» …", file=sys.stderr)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        print("[canal serial] poarta obținută", file=sys.stderr)
+        c = core.connect()
         sid = de = None
-    if de:
-        # B (#146): nu mai aștept tăcut pe rulările grele ale altora — refuz pe loc, cu căile mai departe
-        asteapt = getattr(a, "asteapta", False)
-        for incerc in itertools.count():
-            bloc = rulari.blocatori(c, de=de)
-            if not bloc or getattr(a, "fara_protectie", False) or de == "owner" or rulari.acordat(c, sid, de):
-                break
-            if not asteapt:
-                sys.exit("eroare: rulează deja altceva greu:\n  " + "\n  ".join(bloc) +
-                         "\n  continuă oricum: cere acordul owner-ului (canal acord cere --tip extern --scope \"…\") și reproacă,"
-                         " sau așteaptă la rând: canal serial " + a.nume + " --asteapta -- …")
-            if incerc == 0:
-                print("[canal serial] rulează altceva greu:\n  " + "\n  ".join(bloc) +
-                      "\n[canal serial] --asteapta: aștept să se termine …", file=sys.stderr)
-            time.sleep(2)
-    pid = None
-    try:
-        pk = core.run_start(c, sid, de, a.nume, " ".join(cmdline), pid=None, ppid=os.getpid()) if de else None
-        proc = subprocess.Popen(cmdline)
-        pid = proc.pid
-        if pk is not None:
-            c.execute("UPDATE runs SET pid=? WHERE pk=?", (pid, pk))  # jurnalul scrie pid-ul: «în curs» = proces viu
-        code = proc.wait()
-    except Exception as e:
+        pk = None
+        t0 = time.time()
+        explicit = bool(getattr(a, "sesiune", None) or getattr(a, "de", None)
+                        or os.environ.get("CANAL_SESIUNE") or os.environ.get("CANAL_DE"))
+        try:
+            sid = sess(c, a)
+            de = cine(a, c=c, sid=sid)
+        except core.CanalError as e:
+            if explicit:
+                # A1: sesiune/handle explicit invalid = eroare înainte de execuție,
+                # nu rulare tăcută fără jurnal și fără verificarea blocărilor
+                sys.exit(f"eroare: serial cu sesiune/handle invalid ({e}) — comanda NU a rulat")
+            print("[canal serial] fără identitate de canal: poarta merge, dar rularea "
+                  "nu se jurnalizează și blocările nu se verifică (canal intra --de HANDLE)",
+                  file=sys.stderr)
+            sid = de = None
+        if de:
+            # B (#146): nu mai aștept tăcut pe rulările grele ale altora — refuz pe loc, cu căile mai departe
+            asteapt = getattr(a, "asteapta", False)
+            for incerc in itertools.count():
+                bloc = rulari.blocatori(c, de=de)
+                if not bloc or getattr(a, "fara_protectie", False) or de == "owner" or rulari.acordat(c, sid, de):
+                    break
+                if not asteapt:
+                    sys.exit("eroare: rulează deja altceva greu:\n  " + "\n  ".join(bloc) +
+                             "\n  continuă oricum: cere acordul owner-ului (canal acord cere --tip extern --scope \"…\") și reproacă,"
+                             " sau așteaptă la rând: canal serial " + a.nume + " --asteapta -- …")
+                if incerc == 0:
+                    print("[canal serial] rulează altceva greu:\n  " + "\n  ".join(bloc) +
+                          "\n[canal serial] --asteapta: aștept să se termine …", file=sys.stderr)
+                time.sleep(2)
+        try:
+            pk = core.run_start(c, sid, de, a.nume, " ".join(cmdline), pid=None, ppid=os.getpid()) if de else None
+            proc = subprocess.Popen(cmdline)
+            pid = proc.pid
+            if pk is not None:
+                c.execute("UPDATE runs SET pid=? WHERE pk=?", (pid, pk))  # jurnalul scrie pid-ul: «în curs» = proces viu
+            code = proc.wait()
+        except Exception:
+            if pk is not None:
+                try:
+                    core.run_end(c, pk, core.EXIT_INTRERUPT, time.time() - t0)
+                except Exception:
+                    pass
+            raise
         if pk is not None:
             try:
-                core.run_end(c, pk, core.EXIT_INTRERUPT, time.time() - t0)
+                core.run_end(c, pk, code, time.time() - t0)
             except Exception:
                 pass
-        raise
-    if pk is not None:
-        try:
-            core.run_end(c, pk, code, time.time() - t0)
-        except Exception:
-            pass
-    sys.exit(code)
+        sys.exit(code)
 
 
 def cmd_rulari(a):
@@ -857,6 +894,7 @@ def cmd_instalare(a):
         }
         agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|Bash|edit_file|write_file|replace_file_content|multi_replace_file_content|run_command|apply_patch|create_file", "Stop": ".*"}
         agy_cfg = _citeste_config(hooks_path)
+        agy_cfg.pop("canal-hook", None)
         _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
         if a.scrie:
             _scrie_json(hooks_path, agy_cfg)
@@ -1478,13 +1516,13 @@ def cmd_brainstorm(a):
         if not bs:
             sys.exit("lipsește --id și nu există brainstorming activ")
         a.id = bs["id"]
-    gandire.check_brainstorm_session(c, a.id, sid)  # nu e citibil/accesibil cross-sesiune după id
+    bs = gandire.check_brainstorm_session(c, a.id, sid)  # nu e citibil/accesibil cross-sesiune după id
     if a.act == "faza":
         r = gandire.set_brainstorm_phase(c, a.id, de, a.la)
         print(f"ok faza {r['faza']}" + (f" (dezvăluite simultan: {r['dezvaluite']})" if r["dezvaluite"] else ""))
     elif a.act == "propune":
         iid = gandire.submit_proposal(c, a.id, de, read_text(a), dovada_convingere=a.dovada or "")
-        print(f"ok propunere #{iid}" + (" (sigilată până la dezvăluire)" if a.prag == "mare" else ""))
+        print(f"ok propunere #{iid}" + (" (sigilată până la dezvăluire)" if bs.get("prag") == "mare" else ""))
     elif a.act == "cartografie":
         r = gandire.cartograph(c, a.id, de)
         print(json.dumps(r, ensure_ascii=False, indent=2))

@@ -58,13 +58,23 @@ function findInput(ad) {
 function setPromptText(el, text) {
   el.focus();
   if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
-    el.value = text;
+    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
+    const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+    if (setter) setter.call(el, text);
+    else el.value = text;
     el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
     return;
   }
   try {
-    document.execCommand('selectAll', false, null);
-    if (document.execCommand('insertText', false, text) && (el.innerText || '').trim()) {
+    const sel = window.getSelection?.();
+    if (sel && document.createRange) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    if (document.execCommand?.('insertText', false, text) && (el.innerText || el.textContent || '').trim()) {
       return;
     }
   } catch {}
@@ -131,10 +141,12 @@ async function askWebAi(prompt) {
   let stableTicks = 0;
   let lastCurCount = prevCount;
   let lastGen = false;
+  let sawGenerating = false;
 
   while (Date.now() < deadline) {
     await sleep(700);
     const isGenerating = queryAllDeep(ad.stop).some(isVisible);
+    if (isGenerating) sawGenerating = true;
     lastGen = isGenerating;
     const cur = getLatestResponse(ad);
     lastCurCount = cur.count;
@@ -142,6 +154,13 @@ async function askWebAi(prompt) {
     const latest = cur.text;
     const changedFromPrev = cur.count > prevCount || (latest && latest !== prevLastText);
     if (!changedFromPrev) continue;
+
+    const isPlaceholder = latest.length < 30 && !sawGenerating
+      && /^(thinking|gândesc|se încarcă|loading|\.{2,3})\s*\.{0,3}$/i.test(latest);
+    if (isPlaceholder) {
+      stableTicks = 0;
+      continue;
+    }
 
     const neededTicks = latest.length < 40 ? 6 : 4;
     if (!isGenerating && latest && latest === lastText) {
@@ -153,7 +172,9 @@ async function askWebAi(prompt) {
     }
   }
   if (lastText && !lastGen) return lastText;
-  throw new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
+  const err = new Error(`Timeout pe ${location.hostname} (prev=${prevCount}, cur=${lastCurCount}, gen=${lastGen}, md=${document.querySelectorAll('.markdown,.prose').length}, art=${document.querySelectorAll('article').length}).`);
+  err.code = 'POST_SEND_TIMEOUT';
+  throw err;
 }
 
 if (!window.__canalConsilierLoaded) {
@@ -162,7 +183,7 @@ if (!window.__canalConsilierLoaded) {
     if (msg?.type === 'ASK_WEB_AI') {
       askWebAi(msg.prompt)
         .then(reply => sendResponse({ok: true, reply}))
-        .catch(err => sendResponse({ok: false, error: err.message}));
+        .catch(err => sendResponse({ok: false, error: err.message, code: err.code || ''}));
       return true;
     }
   });

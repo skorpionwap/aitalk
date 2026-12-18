@@ -123,7 +123,7 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
     ctx.api.invitationText(ctx.sid, handle, role, withState, takeFrom)
       .then((t) => { if (live) setText(t); }).catch(() => {});
     return () => { live = false; };
-  }, [ctx, handle, role, withState, takeFrom]);
+  }, [ctx.api, ctx.sid, handle, role, withState, takeFrom]);
   return (
     <div>
       <h3>Invitație pentru un agent nou (cu status actual)</h3>
@@ -162,10 +162,19 @@ export function FolderPicker({ ctx, start, onSelect }: {
   ctx: ViewProps; start: string; onSelect: (p: string) => void;
 }) {
   const [listing, setListing] = React.useState<{ path: string; parent: string; dirs: { name: string; path: string; isGit: boolean }[] } | null>(null);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const load = React.useCallback(async (p: string) => {
-    try { setListing(await ctx.api.browseFolders(p)); }
-    catch (e) { ctx.toast((e as Error).message); }
-  }, [ctx]);
+    try {
+      const res = await ctx.api.browseFolders(p);
+      if (mountedRef.current) setListing(res);
+    } catch (e) {
+      if (mountedRef.current) ctx.toast((e as Error).message);
+    }
+  }, [ctx.api, ctx.toast]);
   React.useEffect(() => { load(start || ""); }, [load, start]);
   return (
     <div>
@@ -459,8 +468,12 @@ export function ProceedByDocDialog({ ctx, docName }: { ctx: ViewProps; docName: 
   const [plan, setPlan] = React.useState<PlanDetail | null>(null);
   const [err, setErr] = React.useState("");
   React.useEffect(() => {
-    ctx.api.planDetail(ctx.sid, docName).then(setPlan).catch((e) => setErr((e as Error).message));
-  }, [ctx, docName]);
+    let live = true;
+    ctx.api.planDetail(ctx.sid, docName)
+      .then((p) => { if (live) setPlan(p); })
+      .catch((e) => { if (live) setErr((e as Error).message); });
+    return () => { live = false; };
+  }, [ctx.api, ctx.sid, docName]);
   if (err) return <div><h3>🚀 Proceed</h3><p style={{ color: "var(--bad)" }}>{err}</p>
     <button className="btn" onClick={ctx.closeDialog}>Închide</button></div>;
   if (!plan) return <div><h3>🚀 Proceed</h3><p style={{ color: "var(--dim)" }}>Se încarcă planul…</p></div>;

@@ -450,14 +450,26 @@ def guard_post(c, sid, de, tip="info"):
                               "(tip propunere/info) — decizia și merge-ul sunt ale omului")
 
 
-def _relativ(path):
-    """Cale relativă la rădăcina proiectului (verificarea de document de planificare
-    respinge căile absolute; agenții ACP dau căi absolute)."""
-    if path and os.path.isabs(path):
-        # adevărul, nu deghizare: un .md din afara rădăcinii rămâne «../…» și
-        # is_planning_doc_path îl respinge (B-M2: .md extern nu e document de plan)
-        return os.path.relpath(path, core.ROOT)
-    return path or ""
+def _session_root(c, sid):
+    if sid:
+        try:
+            s = core.get_session(c, sid)
+            if "project_dir" in s.keys() and s["project_dir"]:
+                return os.path.abspath(s["project_dir"])
+        except core.CanalError:
+            pass
+    return os.path.abspath(core.ROOT)
+
+
+def _relativ(path, root=None):
+    """Cale relativă la rădăcina proiectului/sesiunii (verificarea de document de
+    planificare respinge căile absolute sau cu `..`; agenții ACP dau căi absolute)."""
+    if not path:
+        return ""
+    base = os.path.realpath(root or core.ROOT)
+    # adevărul, nu deghizare: un .md sau symlink din afara rădăcinii rămâne «../…»
+    # și is_planning_doc_path îl respinge (B-M2: .md extern nu e document de plan)
+    return os.path.relpath(os.path.realpath(os.path.join(base, path)), base)
 
 
 def guard_reserve(c, sid, handle, paths):
@@ -470,7 +482,8 @@ def guard_reserve(c, sid, handle, paths):
             "«scriere-rezervata»; cere owner-ului ridicarea nivelului sau lucrează prin pereche")
     if not mode_allows_code(c, sid):
         import canal_plan as plan_mod
-        blocked = [p for p in paths if not plan_mod.is_planning_doc_path(_relativ(p))]
+        sroot = _session_root(c, sid)
+        blocked = [p for p in paths if not plan_mod.is_planning_doc_path(_relativ(p, sroot))]
         if blocked:
             raise core.CanalError(
                 f"modul de lucru «{get_mode(c, sid)}» nu permite rezervarea codului ("
@@ -489,7 +502,7 @@ def guard_edit(c, sid, handle, path):
                 "editarea cere «scriere-rezervata»")
     if not mode_allows_code(c, sid):
         import canal_plan as plan_mod
-        if not plan_mod.is_planning_doc_path(_relativ(path)):
+        if not plan_mod.is_planning_doc_path(_relativ(path, _session_root(c, sid))):
             return (f"modul de lucru «{get_mode(c, sid)}» nu permite editarea codului "
                     f"(«{path}»); doar documente de planificare")
     return ""
@@ -584,26 +597,28 @@ def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii=""
 
 def set_brainstorm_phase(c, bid, de, faza):
     """Fazele se succed strict, în ordine; dezvăluirea simultană se întâmplă la ieșirea din generare."""
-    bs = _bs(c, bid)
-    de = _actor(c, bs["session"], de)
-    if de != "owner" and de != bs["creat_de"] and role_of(c, bs["session"], de) != "moderator":
-        raise core.CanalError(
-            "faza brainstormingului o avansează owner-ul, creatorul dezbaterii sau moderatorul "
-            f"(creat de «{bs['creat_de']}») — altfel oricine ar dezvălui runda oarbă devreme")
+    ensure_schema(c)
     faza = (faza or "").strip().lower()
     if faza not in FAZE_BRAINSTORM:
         raise core.CanalError(f"fază invalidă ({' | '.join(FAZE_BRAINSTORM)})")
-    curenta = FAZE_BRAINSTORM.index(bs["faza"])
-    tinta = FAZE_BRAINSTORM.index(faza)
-    if tinta != curenta + 1:
-        raise core.CanalError(f"fazele se succed strict: ești la `{bs['faza']}`, următoarea e "
-                              f"`{FAZE_BRAINSTORM[curenta + 1] if curenta + 1 < len(FAZE_BRAINSTORM) else '—'}`")
-    dezvaluite = 0
-    if bs["faza"] == "generare" and faza == "cartografiere":
-        cur = c.execute("UPDATE brainstorm_items SET sigilat=0 WHERE brainstorm=? AND sigilat=1", (bid,))
-        dezvaluite = cur.rowcount
-    c.execute("UPDATE brainstorms SET faza=? WHERE id=?", (faza, bid))
-    core.bump(c)
+    with core._tx(c):
+        bs = _bs(c, bid)
+        de = _actor(c, bs["session"], de)
+        if de != "owner" and de != bs["creat_de"] and role_of(c, bs["session"], de) != "moderator":
+            raise core.CanalError(
+                "faza brainstormingului o avansează owner-ul, creatorul dezbaterii sau moderatorul "
+                f"(creat de «{bs['creat_de']}») — altfel oricine ar dezvălui runda oarbă devreme")
+        curenta = FAZE_BRAINSTORM.index(bs["faza"])
+        tinta = FAZE_BRAINSTORM.index(faza)
+        if tinta != curenta + 1:
+            raise core.CanalError(f"fazele se succed strict: ești la `{bs['faza']}`, următoarea e "
+                                  f"`{FAZE_BRAINSTORM[curenta + 1] if curenta + 1 < len(FAZE_BRAINSTORM) else '—'}`")
+        dezvaluite = 0
+        if bs["faza"] == "generare" and faza == "cartografiere":
+            cur = c.execute("UPDATE brainstorm_items SET sigilat=0 WHERE brainstorm=? AND sigilat=1", (bid,))
+            dezvaluite = cur.rowcount
+        c.execute("UPDATE brainstorms SET faza=? WHERE id=?", (faza, bid))
+        core.bump(c)
     text = f"🧠 Brainstorming #{bid}: faza `{bs['faza']}` → `{faza}`."
     if dezvaluite:
         text += f" Dezvăluire simultană: {dezvaluite} propuneri sigilate sunt acum vizibile tuturor."
@@ -798,28 +813,30 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
     înregistrat de ne-autor — sau fără declarația explicită că nimeni n-a găsit unul.
     Dacă a existat dezacord, raportul minoritar e cerut înainte de închidere.
     Decizia + motivul + raportul minoritar intră în memoria proiectului."""
-    bs = _bs(c, bid)
-    de = _actor(c, bs["session"], de)
-    if de != "owner":
-        raise core.CanalError("owner-ul decide, sistemul cartografiază: închiderea cu decizie "
-                              "o face owner-ul (agenții propun, atacă, sintetizează)")
-    if bs["faza"] not in ("sinteza", "decizie"):
-        raise core.CanalError(f"decizia vine după sinteză (faza curentă: {bs['faza']})")
+    ensure_schema(c)
     if not (decizie or "").strip():
         raise core.CanalError("decizia are nevoie de text")
-    itemi = _items(c, bid)
-    contra = [i for i in itemi if i["tip"] == "contraargument"]
-    if not contra and not fara_contraargument:
-        raise core.CanalError("contraargument obligatoriu: niciun contraargument înregistrat de "
-                              "ne-autor. Formulează unul sau declară explicit că nimeni n-a găsit "
-                              "(--fara-contraargument) — e informație, nu formalitate")
-    minoritare = [i for i in itemi if i["tip"] == "raport_minoritar"]
-    if contra and not minoritare:
-        raise core.CanalError("a existat dezacord (contraargumente înregistrate), dar niciun raport "
-                              "minoritar: atașează-l înainte de închidere (minoritatea protejată)")
-    c.execute("UPDATE brainstorms SET faza='inchis', decizie=?, decizie_motiv=?, decis_de=?, decis_la=? WHERE id=?",
-              (decizie.strip(), (motiv or "").strip(), de, core.now(), bid))
-    core.bump(c)
+    with core._tx(c):
+        bs = _bs(c, bid)
+        de = _actor(c, bs["session"], de)
+        if de != "owner":
+            raise core.CanalError("owner-ul decide, sistemul cartografiază: închiderea cu decizie "
+                                  "o face owner-ul (agenții propun, atacă, sintetizează)")
+        if bs["faza"] not in ("sinteza", "decizie"):
+            raise core.CanalError(f"decizia vine după sinteză (faza curentă: {bs['faza']})")
+        itemi = _items(c, bid)
+        contra = [i for i in itemi if i["tip"] == "contraargument"]
+        if not contra and not fara_contraargument:
+            raise core.CanalError("contraargument obligatoriu: niciun contraargument înregistrat de "
+                                  "ne-autor. Formulează unul sau declară explicit că nimeni n-a găsit "
+                                  "(--fara-contraargument) — e informație, nu formalitate")
+        minoritare = [i for i in itemi if i["tip"] == "raport_minoritar"]
+        if contra and not minoritare:
+            raise core.CanalError("a existat dezacord (contraargumente înregistrate), dar niciun raport "
+                                  "minoritar: atașează-l înainte de închidere (minoritatea protejată)")
+        c.execute("UPDATE brainstorms SET faza='inchis', decizie=?, decizie_motiv=?, decis_de=?, decis_la=? WHERE id=?",
+                  (decizie.strip(), (motiv or "").strip(), de, core.now(), bid))
+        core.bump(c)
     # memoria: decizia cu motiv + raportul minoritar, nu doar concluzia
     mem_id = None
     try:
@@ -835,8 +852,8 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
         r = next_mod.add_memory(c, "decizie", f"Brainstorming #{bid}: {bs['titlu']}"[:160],
                                 text_mem, author=de, source_session=bs["session"])
         mem_id = r["id"]
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[canal] avertisment memorie brainstorm #{bid}: {e}", file=sys.stderr)
     try:
         core.post(c, bs["session"], de,
               f"🧠 Brainstorming #{bid} închis. Decizie: {decizie.strip()}"
@@ -1000,16 +1017,17 @@ def add_prediction(c, sid, de, text, probabilitate, termen, brainstorm=None):
 
 def score_prediction(c, sid, de, pid, rezultat, nota=""):
     ensure_schema(c)
-    de = _actor(c, sid, de)
-    r = c.execute("SELECT * FROM predictions WHERE id=? AND session=?", (pid, sid)).fetchone()
-    if r is None:
-        raise core.CanalError(f"predicția #{pid} nu există în această sesiune")
-    if r["rezultat"] is not None:
-        raise core.CanalError(f"predicția #{pid} e deja punctată — istoricul rămâne cum e")
-    c.execute("UPDATE predictions SET rezultat=?, punctat_de=?, punctat_la=?, nota=? WHERE id=?",
-              (1 if rezultat else 0, de, core.now(), (nota or "").strip(), pid))
-    core.bump(c)
-    return _row(c.execute("SELECT * FROM predictions WHERE id=?", (pid,)).fetchone())
+    with core._tx(c):
+        de = _actor(c, sid, de)
+        r = c.execute("SELECT * FROM predictions WHERE id=? AND session=?", (pid, sid)).fetchone()
+        if r is None:
+            raise core.CanalError(f"predicția #{pid} nu există în această sesiune")
+        if r["rezultat"] is not None:
+            raise core.CanalError(f"predicția #{pid} e deja punctată — istoricul rămâne cum e")
+        c.execute("UPDATE predictions SET rezultat=?, punctat_de=?, punctat_la=?, nota=? WHERE id=?",
+                  (1 if rezultat else 0, de, core.now(), (nota or "").strip(), pid))
+        core.bump(c)
+        return _row(c.execute("SELECT * FROM predictions WHERE id=?", (pid,)).fetchone())
 
 
 def list_predictions(c, sid, doar_deschise=False, doar_scadente=False):

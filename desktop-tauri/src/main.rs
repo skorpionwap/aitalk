@@ -19,11 +19,30 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 /// Procesul nucleului pornit de noi (None dacă nucleul rula deja sau nu a fost găsit).
-struct ServerGuard(Mutex<Option<Child>>);
+struct ServerGuard {
+    child: Mutex<Option<Child>>,
+    last_error: Mutex<Option<String>>,
+    restart_lock: Mutex<()>,
+}
 
 impl ServerGuard {
+    fn new() -> Self {
+        Self {
+            child: Mutex::new(None),
+            last_error: Mutex::new(None),
+            restart_lock: Mutex::new(()),
+        }
+    }
+    fn set_error(&self, err: Option<String>) {
+        if let Ok(mut guard) = self.last_error.lock() {
+            *guard = err;
+        }
+    }
+    fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
     fn stop(&self) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.child.lock() {
             if let Some(mut child) = guard.take() {
                 // SIGTERM întâi (nucleul își închide curat supervizorii), SIGKILL fallback
                 #[cfg(unix)]
@@ -40,7 +59,7 @@ impl ServerGuard {
         }
     }
     fn ours_alive(&self) -> bool {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.child.lock() {
             if let Some(child) = guard.as_mut() {
                 return matches!(child.try_wait(), Ok(None));
             }
@@ -55,18 +74,25 @@ impl Drop for ServerGuard {
     }
 }
 
-/// Nucleul răspunde pe :8766 și e al nostru (server_version CanalAgenti)?
+fn canal_port() -> u16 {
+    std::env::var("CANAL_PORT")
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(8766)
+}
+
+/// Nucleul răspunde pe portul configurat (implicit :8766) și e al nostru (server_version CanalAgenti)?
 fn is_canal_server() -> bool {
-    let addr: SocketAddr = "127.0.0.1:8766".parse().unwrap();
+    let port = canal_port();
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
-    if stream
-        .write_all(b"GET /api/v1/sanatate HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
-        .is_err()
-    {
+    let req = format!("GET /api/v1/sanatate HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
     // citim în buclă până la sfârșitul header-elor: o singură citire putea prinde
@@ -122,7 +148,10 @@ fn is_packaged(app: Option<&tauri::AppHandle>, script: &Path) -> bool {
     // scriptul din resource_dir = instalare împachetată: datele (SQLite, loguri)
     // merg în app_data_dir, nu lângă resurse (read-only în .deb)
     match app.and_then(|a| a.path().resource_dir().ok()) {
-        Some(resource_dir) => script.starts_with(&resource_dir),
+        Some(resource_dir) => match (std::fs::canonicalize(script), std::fs::canonicalize(&resource_dir)) {
+            (Ok(s), Ok(r)) => s.starts_with(&r),
+            _ => script.starts_with(&resource_dir),
+        },
         None => false,
     }
 }
@@ -133,20 +162,28 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     if is_canal_server() {
         return Ok(None);
     }
+    let port = canal_port();
     let script = find_server_script(app).ok_or_else(|| {
-        "nucleul Python (lib/canal_server.py) nu a fost găsit nici în resursele          aplicației, nici lângă executabil, nici în CANAL_ROOT"
+        "nucleul Python (lib/canal_server.py) nu a fost găsit nici în resursele aplicației, nici lângă executabil, nici în CANAL_ROOT"
             .to_string()
     })?;
     let mut cmd = Command::new("python3");
-    cmd.arg(&script).arg("--port").arg("8766");
+    cmd.arg(&script).arg("--port").arg(port.to_string());
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     if let Some(root) = script.parent().and_then(|p| p.parent()) {
         cmd.current_dir(root);
     }
     if is_packaged(app, &script) {
         if let Some(data_dir) = app.and_then(|a| a.path().app_data_dir().ok()) {
             let canal_data = data_dir.join("data");
-            let _ = std::fs::create_dir_all(&canal_data);
+            std::fs::create_dir_all(&canal_data).map_err(|e| {
+                format!("nu pot crea folderul de date al aplicației ({}): {e}", canal_data.display())
+            })?;
             cmd.env("CANAL_DATA", &canal_data);
         }
     }
@@ -173,13 +210,14 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     }
     let _ = spawned.kill();
     let _ = spawned.wait();
-    Err("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:8766 după ~4,5s (procesul pornit a fost oprit)".to_string())
+    Err(format!("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:{port} după ~4,5s (procesul pornit a fost oprit)"))
 }
 
 #[derive(serde::Serialize)]
 struct CoreStatus {
     responding: bool,
     started_by_us: bool,
+    last_error: Option<String>,
 }
 
 /// Starea nucleului, pentru interfață (Doctor / banner).
@@ -188,34 +226,54 @@ fn core_status(state: tauri::State<'_, ServerGuard>) -> CoreStatus {
     CoreStatus {
         responding: is_canal_server(),
         started_by_us: state.ours_alive(),
+        last_error: state.last_error(),
     }
 }
 
-/// Repornește nucleul. Niciodată no-op tăcut: dacă nucleul rulează dar nu a
-/// fost pornit de aplicație, întoarcem eroare vizibilă; dacă nu rulează, îl
-/// pornim cu adevărat; dacă pornirea eșuează, eroarea ajunge la interfață.
-#[tauri::command]
-fn restart_core(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ServerGuard>,
-) -> Result<CoreStatus, String> {
+fn restart_core_sync(app: &tauri::AppHandle) -> Result<CoreStatus, String> {
+    let state = app.state::<ServerGuard>();
+    let _restart_guard = state
+        .restart_lock
+        .lock()
+        .map_err(|_| "eroare internă lock".to_string())?;
     if is_canal_server() && !state.ours_alive() {
-        return Err(
-            "nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
+        let err = "nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
              oprește-l din CLI (`./canal opreste`) sau din panoul web, apoi repornește-l"
-                .to_string(),
-        );
+            .to_string();
+        state.set_error(Some(err.clone()));
+        return Err(err);
     }
     state.stop();
-    let started = start_core(Some(&app))?;
-    if let Ok(mut guard) = state.0.lock() {
+    let started = match start_core(Some(app)) {
+        Ok(ch) => ch,
+        Err(e) => {
+            state.set_error(Some(e.clone()));
+            return Err(e);
+        }
+    };
+    if let Ok(mut guard) = state.child.lock() {
         *guard = started;
     }
-    let status = core_status(state);
-    if !status.responding {
-        return Err("nucleul nu răspunde după repornire (127.0.0.1:8766)".to_string());
+    let responding = is_canal_server();
+    if !responding {
+        let err = format!("nucleul nu răspunde după repornire (127.0.0.1:{})", canal_port());
+        state.set_error(Some(err.clone()));
+        return Err(err);
     }
-    Ok(status)
+    state.set_error(None);
+    Ok(CoreStatus {
+        responding,
+        started_by_us: state.ours_alive(),
+        last_error: None,
+    })
+}
+
+/// Repornește nucleul fără a bloca thread-ul principal UI.
+#[tauri::command]
+async fn restart_core(app: tauri::AppHandle) -> Result<CoreStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || restart_core_sync(&app))
+        .await
+        .map_err(|e| format!("eroare internă la repornire: {e}"))?
 }
 
 /// Notificare de sistem (permisiuni în așteptare, blocaje) cerută de frontend.
@@ -277,7 +335,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn main() {
     // nucleul se pornește în setup, unde avem AppHandle (resource_dir/app_data_dir)
-    let guard = ServerGuard(Mutex::new(None));
+    let guard = ServerGuard::new();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -288,12 +346,15 @@ fn main() {
             app.set_menu(menu)?;
             match start_core(Some(app.handle())) {
                 Ok(child) => {
-                    if let Ok(mut guard) = app.state::<ServerGuard>().0.lock() {
+                    let sg = app.state::<ServerGuard>();
+                    sg.set_error(None);
+                    if let Ok(mut guard) = sg.child.lock() {
                         *guard = child;
                     }
                 }
                 Err(e) => {
                     eprintln!("Canal Agenți: {e}");
+                    app.state::<ServerGuard>().set_error(Some(e.clone()));
                     let _ = app
                         .notification()
                         .builder()
@@ -322,28 +383,33 @@ fn main() {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if let Some(view) = id.strip_prefix("view:") {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.eval(format!("location.hash = '/{view}'"));
-                }
+                let _ = app.emit("navigate", view.to_string());
             } else if id == "core:restart" {
-                let state = app.state::<ServerGuard>();
-                match restart_core(app.clone(), state) {
-                    Ok(_) => {
-                        let _ = app.emit("core-restarted", ());
+                let app_h = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    match restart_core_sync(&app_h) {
+                        Ok(_) => {
+                            let _ = app_h.emit("core-restarted", ());
+                        }
+                        Err(e) => {
+                            // eroare vizibilă, nu no-op tăcut
+                            let _ = app_h.emit("core-restart-error", &e);
+                            let _ = app_h
+                                .notification()
+                                .builder()
+                                .title("Canal Agenți — repornirea nucleului a eșuat")
+                                .body(&e)
+                                .show();
+                        }
                     }
-                    Err(e) => {
-                        // eroare vizibilă, nu no-op tăcut
-                        let _ = app.emit("core-restart-error", &e);
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title("Canal Agenți — repornirea nucleului a eșuat")
-                            .body(&e)
-                            .show();
-                    }
-                }
+                });
             }
         })
-        .run(tauri::generate_context!())
-        .expect("eroare la pornirea aplicației Tauri");
+        .build(tauri::generate_context!())
+        .expect("eroare la construirea aplicației Tauri")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<ServerGuard>().stop();
+            }
+        });
 }
