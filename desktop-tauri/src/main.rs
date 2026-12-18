@@ -25,6 +25,15 @@ impl ServerGuard {
     fn stop(&self) {
         if let Ok(mut guard) = self.0.lock() {
             if let Some(mut child) = guard.take() {
+                // SIGTERM întâi (nucleul își închide curat supervizorii), SIGKILL fallback
+                #[cfg(unix)]
+                {
+                    let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
+                    for _ in 0..20 {
+                        if matches!(child.try_wait(), Ok(Some(_))) { break; }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -156,7 +165,15 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Err("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:8766 după ~4,5s".to_string())
+    // nu lăsăm orfan procesul pornit care nu răspunde
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").arg("-TERM").arg(spawned.id().to_string()).status();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let _ = spawned.kill();
+    let _ = spawned.wait();
+    Err("nucleul Python a pornit, dar nu răspunde pe 127.0.0.1:8766 după ~4,5s (procesul pornit a fost oprit)".to_string())
 }
 
 #[derive(serde::Serialize)]
@@ -231,14 +248,14 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Ecrane",
         true,
         &[
-            &view("agenti", "Agenți și modele", "Alt+1")?,
-            &view("canal", "Canal", "Alt+2")?,
-            &view("tablou", "Tablou", "Alt+3")?,
-            &view("brainstorming", "Brainstorming", "Alt+4")?,
-            &view("documente", "Documente", "Alt+5")?,
-            &view("memorie", "Memorie", "Alt+6")?,
+            &view("acum", "Acum", "Alt+1")?,
+            &view("agenti", "Agenți ACP", "Alt+2")?,
+            &view("docs", "Documente", "Alt+3")?,
+            &view("tablou", "Tablou & Recenzii", "Alt+4")?,
+            &view("brainstorm", "Brainstorming", "Alt+5")?,
+            &view("activitate", "Activitate", "Alt+6")?,
             &view("consum", "Consum", "Alt+7")?,
-            &view("doctor", "Doctor", "Alt+8")?,
+            &view("control", "Setări", "Alt+8")?,
         ],
     )?;
     let edit = Submenu::with_items(

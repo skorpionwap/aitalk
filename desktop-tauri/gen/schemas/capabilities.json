@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Permisiunile ferestrei principale: comenzi proprii (notify, stare nucleu) + notificări de sistem","local":true,"windows":["main"],"permissions":["core:default","notification:default"]}}

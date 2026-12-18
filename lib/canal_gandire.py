@@ -129,7 +129,8 @@ _MIGRARI = [("sessions", "mode", "TEXT NOT NULL DEFAULT 'implementare'")]
 
 
 def ensure_schema(c):
-    c.executescript(SCHEMA)
+    core.ensure_schema_sigur(c, SCHEMA, ("brainstorms", "brainstorm_items", "predictions",
+                                         "role_assignments", "mode_history", "agent_contracts"))
     for table, col, decl in _MIGRARI:
         cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
         if col not in cols:
@@ -165,9 +166,16 @@ def get_mode(c, sid):
 
 def set_mode(c, sid, de, mod, motiv=""):
     """Schimbarea de mod e un eveniment în canal, nu o derivă tăcută. Tranzițiile nesănătoase
-    sunt permise dar semnalate; brainstorming -> implementare direct e numit explicit."""
+    sunt permise dar semnalate; brainstorming -> implementare direct e numit explicit.
+    Modul e global pe sesiune (B-M3): îl schimbă owner-ul sau un participant cu
+    încredere de scriere — un observator (citire) nu comută echipa în implementare."""
     ensure_schema(c)
     de = _actor(c, sid, de)
+    if de != "owner" and not trust_allows(c, sid, de, "scriere-rezervata"):
+        contract = get_contract(c, sid, de)
+        raise core.CanalError(
+            f"modul de lucru îl schimbă owner-ul sau un participant cu «scriere-rezervata» "
+            f"(contractul tău: «{contract['incredere'] if contract else '?'}»)")
     nou = norm_mod(mod)
     vechi = get_mode(c, sid)
     avertisment = ""
@@ -209,6 +217,10 @@ def assign_role(c, sid, de, handle, rol, motiv=""):
     ensure_schema(c)
     de = _actor(c, sid, de)
     handle = _actor(c, sid, handle)
+    if de != "owner" and de != handle and not trust_allows(c, sid, de, "scriere-rezervata"):
+        raise core.CanalError(
+            "rolurile altora le atribuie owner-ul sau un participant cu «scriere-rezervata»; "
+            "îți poți atribui singur un rol")
     rol = norm_rol(rol)
     c.execute("UPDATE role_assignments SET activ=0, incheiat_la=? WHERE session=? AND handle=? AND activ=1",
               (core.now(), sid, handle))
@@ -238,6 +250,9 @@ def rotate_roles(c, sid, de, handles, roluri=None, seed=None):
     nimeni nu e permanent criticul. Determinist cu seed, pentru teste și reproductibilitate."""
     ensure_schema(c)
     de = _actor(c, sid, de)
+    if de != "owner" and not trust_allows(c, sid, de, "scriere-rezervata"):
+        raise core.CanalError(
+            "rotația rolurilor o face owner-ul sau un participant cu «scriere-rezervata»")
     handles = [_actor(c, sid, h) for h in handles]
     if not handles:
         raise core.CanalError("rotația are nevoie de cel puțin un handle")
@@ -273,12 +288,26 @@ def rotate_roles(c, sid, de, handles, roluri=None, seed=None):
 # ───────────────────────── contracte de intrare (invitații) ─────────────────────────
 def set_contract(c, sid, de, handle, tip_invitatie, incredere=None, durata="sesiune",
                  vizibilitate="tot", buget="", trezire="mentiune", pereche="",
-                 integrat=False, limite=""):
+                 integrat=False, limite="", _intern=False):
     """Contractul de intrare al unui agent: tip, nivel de încredere (privilegiu minim implicit),
-    durată, vizibilitate, buget, declanșator de trezire, pereche de verificare, limite declarate."""
+    durată, vizibilitate, buget, declanșator de trezire, pereche de verificare, limite declarate.
+
+    Anti-escaladare (B-C2/C-M3/D4): un ne-owner nu-și ridică propria încredere, nu
+    rescrie contractul altui agent (în special `pereche`, care dă drept de control
+    ACP — deturnarea agentului altuia) și nu reactivează un eliminat. Poate invita
+    un agent NOU cu încredere cel mult cât a lui și pereche cel mult el însuși,
+    sau își poate coborî propria încredere. `_intern` e doar pentru start_agent,
+    după verifica_pornire (garda anti-escaladare a pornirii)."""
     ensure_schema(c)
-    _actor(c, sid, de)
+    de = _actor(c, sid, de)
     handle = core.check_handle(handle)
+    if handle == "owner":
+        raise core.CanalError("«owner» nu primește contract de intrare — owner-ul e omul")
+    existent_part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                              (sid, handle)).fetchone()
+    if existent_part and existent_part["status"] == "eliminat" and de != "owner":
+        raise core.CanalError(
+            f"handle-ul «{handle}» a fost eliminat din sesiune — reactivarea o face owner-ul")
     tip = (tip_invitatie or "").strip().lower()
     if tip not in TIPURI_INVITATIE:
         raise core.CanalError(f"tip invitație invalid: {tip_invitatie!r} ({' | '.join(TIPURI_INVITATIE)})")
@@ -293,6 +322,31 @@ def set_contract(c, sid, de, handle, tip_invitatie, incredere=None, durata="sesi
         raise core.CanalError(f"declanșator de trezire invalid ({' | '.join(DECLANSATOARE_TREZIRE)})")
     if pereche:
         pereche = _actor(c, sid, pereche)
+    if de != "owner" and not _intern:
+        vechi = get_contract(c, sid, handle)
+        if handle == de:
+            # auto-escaladare interzisă: doar coborâre (sau același nivel)
+            curent = vechi["incredere"] if vechi else INCREDERE_IMPLICITA[tip]
+            if NIVELURI_INCREDERE.index(inc) > NIVELURI_INCREDERE.index(curent):
+                raise core.CanalError(
+                    f"nu-ți poți ridica singur încrederea din «{curent}» în «{inc}» — "
+                    "ridicarea o face owner-ul")
+            if pereche and pereche != (vechi or {}).get("pereche", ""):
+                raise core.CanalError("perechea de verificare din contractul tău o schimbă owner-ul")
+        elif vechi is not None:
+            raise core.CanalError(
+                f"contractul lui «{handle}» există deja — îl modifică owner-ul "
+                "(altfel oricine s-ar pune pereche și i-ar deturna controlul ACP)")
+        else:
+            if not trust_allows(c, sid, de, inc):
+                raise core.CanalError(
+                    f"nu poți invita un agent cu încredere «{inc}» peste nivelul tău")
+            if pereche and pereche != de:
+                raise core.CanalError(
+                    "la o invitație făcută de tine, perechea de verificare poți fi doar tu "
+                    "(sau nimeni); altcineva ca pereche setează owner-ul")
+            if integrat:
+                raise core.CanalError("statutul «integrat» îl acordă doar owner-ul")
     core.join(c, sid, handle, role=f"{tip}" + (" integrat" if integrat else ""))
     c.execute("""INSERT INTO agent_contracts(session,handle,tip_invitatie,incredere,durata,vizibilitate,
                  buget,trezire,pereche,integrat,limite,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -350,10 +404,9 @@ def _relativ(path):
     """Cale relativă la rădăcina proiectului (verificarea de document de planificare
     respinge căile absolute; agenții ACP dau căi absolute)."""
     if path and os.path.isabs(path):
-        rel = os.path.relpath(path, core.ROOT)
-        while rel.startswith(".." + os.sep):
-            rel = rel[3:]
-        return rel
+        # adevărul, nu deghizare: un .md din afara rădăcinii rămâne «../…» și
+        # is_planning_doc_path îl respinge (B-M2: .md extern nu e document de plan)
+        return os.path.relpath(path, core.ROOT)
     return path or ""
 
 
@@ -483,6 +536,10 @@ def set_brainstorm_phase(c, bid, de, faza):
     """Fazele se succed strict, în ordine; dezvăluirea simultană se întâmplă la ieșirea din generare."""
     bs = _bs(c, bid)
     de = _actor(c, bs["session"], de)
+    if de != "owner" and de != bs["creat_de"] and role_of(c, bs["session"], de) != "moderator":
+        raise core.CanalError(
+            "faza brainstormingului o avansează owner-ul, creatorul dezbaterii sau moderatorul "
+            f"(creat de «{bs['creat_de']}») — altfel oricine ar dezvălui runda oarbă devreme")
     faza = (faza or "").strip().lower()
     if faza not in FAZE_BRAINSTORM:
         raise core.CanalError(f"fază invalidă ({' | '.join(FAZE_BRAINSTORM)})")
@@ -528,7 +585,9 @@ def submit_proposal(c, bid, de, text, dovada_convingere=""):
     sigilat = 1 if bs["prag"] == "mare" else 0
     iid = _add_item(c, bid, de, "propunere", text, dovada_convingere=dovada_convingere, sigilat=sigilat)
     if sigilat:
-        core.post(c, bs["session"], de,
+        # la anonim, anunțul nu semnează autorul (C-M2): postează owner-ul, fără nume
+        semnatar = "owner" if bs["anonim"] else de
+        core.post(c, bs["session"], semnatar,
                   f"🔒 Brainstorming #{bid}: propunere sigilată depusă (item #{iid}). "
                   "Conținutul se dezvăluie simultan la cartografiere.", tip="info")
     return iid
@@ -543,11 +602,13 @@ def list_items(c, bid, pentru=None, tip=None):
         d = dict(it)
         if d["sigilat"] and d["autor"] != pentru:
             d["text"] = "🔒 (sigilat până la dezvăluirea simultană)"
+            d["dovada_convingere"] = ""  # C-M1: dovada e parte din conținutul sigilat
             if bs["anonim"]:
                 d["autor"] = "anonim"
         elif bs["anonim"] and bs["faza"] in ("cartografiere", "atac") and d["tip"] == "propunere" \
                 and d["autor"] != pentru:
             d["autor"] = "anonim"  # anonimat temporar: autorul se află după atac
+            d["dovada_convingere"] = ""
         out.append(d)
     return out
 
@@ -584,8 +645,10 @@ def cartograph(c, bid, de, prag_similaritate=0.45):
         for b in props[i + 1:]:
             sim = similarity(a["text"], b["text"])
             if sim >= prag_similaritate:
+                autori = (["anonim", "anonim"] if bs["anonim"] and bs["faza"] in ("cartografiere", "atac")
+                          else [a["autor"], b["autor"]])
                 perechi_ecou.append({"a": a["id"], "b": b["id"], "similaritate": round(sim, 2),
-                                     "autori": [a["autor"], b["autor"]]})
+                                     "autori": autori})
                 ra, rb = gaseste(a["id"]), gaseste(b["id"])
                 if ra != rb:
                     parinte[rb] = ra
@@ -645,6 +708,10 @@ def add_synthesis(c, bid, de, text, castigator=None):
     bs = _bs(c, bid)
     if bs["faza"] not in ("sinteza", "decizie"):
         raise core.CanalError(f"sinteza e în faza `sinteza` (faza curentă: {bs['faza']})")
+    if castigator is None and any(i["tip"] == "propunere" for i in _items(c, bid)):
+        raise core.CanalError(
+            "sinteza cere itemul câștigător (castigator=#id): fără el, garda de "
+            "ne-autor era opțională și autorul își sintetiza singur varianta (C-M6)")
     if castigator is not None:
         item = next((i for i in _items(c, bid) if i["id"] == castigator), None)
         if item is None:
@@ -720,11 +787,14 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
         mem_id = r["id"]
     except Exception:
         pass
-    core.post(c, bs["session"], de,
+    try:
+        core.post(c, bs["session"], de,
               f"🧠 Brainstorming #{bid} închis. Decizie: {decizie.strip()}"
               + (f"\nMotiv: {motiv.strip()}" if motiv else "")
               + (f"\nRaport minoritar păstrat: {len(minoritare)} (în memorie #{mem_id})." if minoritare else ""),
               tip="decizie")
+    except core.CanalError:
+        pass  # decizia e comisă; anunțul eșuat nu o raportează ca eșec (A2)
     return {"id": bid, "memorie": mem_id, "rapoarte_minoritare": len(minoritare),
             "contraargumente": len(contra)}
 
@@ -772,14 +842,17 @@ def consensus_check(c, sid, bid=None, ultimele=12):
 
 def echo_check(c, bid, prag=0.45):
     """Detector de ecou: propuneri «independente» care sunt aceeași idee reformulată."""
+    bs = _bs(c, bid)
     props = [i for i in _items(c, bid, tip="propunere") if not i["sigilat"]]
     perechi = []
     for i, a in enumerate(props):
         for b in props[i + 1:]:
             sim = similarity(a["text"], b["text"])
             if sim >= prag:
+                autori = (["anonim", "anonim"] if bs["anonim"] and bs["faza"] in ("cartografiere", "atac")
+                          else [a["autor"], b["autor"]])
                 perechi.append({"a": a["id"], "b": b["id"], "similaritate": round(sim, 2),
-                                "autori": [a["autor"], b["autor"]]})
+                                "autori": autori})
     return {"perechi_ecou": perechi,
             "avertisment": ("repetiția nu e validare: propuneri aproape identice prezentate ca "
                             "independente") if perechi else ""}

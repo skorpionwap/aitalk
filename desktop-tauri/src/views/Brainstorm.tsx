@@ -31,7 +31,8 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const [predProb, setPredProb] = React.useState("70");
   const [predDue, setPredDue] = React.useState("");
 
-  if (!bs) {
+  const [nou, setNou] = React.useState(false);
+  if (!bs || bs.phase === "inchis" && nou) {
     return (
       <div className="card">
         <h3><span>🧠 Brainstorming nou</span></h3>
@@ -77,7 +78,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           <b style={{ fontSize: 16 }}>🧠 {bs.title}</b>
           {bs.anonymous && <span className="vb warn">anonim</span>}
           {bs.threshold != null && <span className="vb">prag sigilare {bs.threshold}</span>}
-          {nextPhase && bs.phase !== "inchis" && (
+          {bs.phase === "inchis" && (
+          <button className="btn sm pri" style={{ marginLeft: "auto" }}
+            onClick={() => setNou(true)}>🧠 Brainstorming nou</button>
+        )}
+        {nextPhase && bs.phase !== "inchis" && (
             <button className="btn sm pri" style={{ marginLeft: "auto" }}
               title="Fazele se succed strict; trecerea din generare dezvăluie simultan propunerile sigilate"
               onClick={() => ctx.act(() => ctx.api.brainstormAdvance(sid, bs.id, nextPhase),

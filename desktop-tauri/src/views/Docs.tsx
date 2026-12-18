@@ -46,6 +46,8 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const [editing, setEditing] = React.useState(false);
   const [editText, setEditText] = React.useState("");
   const [docText, setDocText] = React.useState<string | null>(null);
+  const [loadedFor, setLoadedFor] = React.useState<string | null>(null);
+  const [editingFor, setEditingFor] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<PlanDetail | null>(null);
   const [planVer, setPlanVer] = React.useState<number | undefined>(undefined);
   const [showDiff, setShowDiff] = React.useState(false);
@@ -56,8 +58,9 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const readerScroll = React.useRef<Record<string, number>>({});
   const loadToken = React.useRef(0);
 
+  const filtruNorm = filter.trim().toLowerCase();
   const docsSorted = [...snap.docs].sort((a, b) => String(b.mtime).localeCompare(String(a.mtime)))
-    .filter((d) => !filter || d.name.toLowerCase().includes(filter));
+    .filter((d) => !filtruNorm || d.name.toLowerCase().includes(filtruNorm));
   const planOf = (name: string) => snap.plans.find((p) => p.doc === name);
   const planDocs = docsSorted.filter((d) => Boolean(planOf(d.name)));
   const otherDocs = docsSorted.filter((d) => !planOf(d.name));
@@ -76,9 +79,11 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
         planOf(name) ? ctx.api.planDetail(sid, name, ver).catch(() => null) : Promise.resolve(null),
       ]);
       if (mine !== loadToken.current) return;
-      setDocText(text); setPlan(pl);
+      setDocText(text); setPlan(pl); setLoadedFor(name);
     } catch (e) {
-      if (mine === loadToken.current) { setDocText(null); setPlan(null); ctx.toast((e as Error).message); }
+      if (mine === loadToken.current) {
+        setDocText(null); setPlan(null); setLoadedFor(null); ctx.toast((e as Error).message);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sid, snap.plans.length]);
@@ -98,7 +103,13 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [metaSig]);
 
-  const src = (plan && plan.content) || docText || "";
+  React.useEffect(() => {
+    if (docName && loadedFor === docName && readerRef.current) {
+      readerRef.current.scrollTop = readerScroll.current[docName] || 0;
+    }
+  }, [docName, loadedFor]);
+  const loaded = docName !== null && loadedFor === docName;
+  const src = loaded ? ((plan && plan.content) || docText || "") : "";
   const isMd = docName ? /\.md$/i.test(docName) || (/\.txt$/i.test(docName) && /^(#{1,6}\s|[-*]\s|\*\*|```)/m.test(src)) : false;
   const headings = React.useMemo(() =>
     [...src.replace(/^```[\s\S]*?^```/gm, "").matchAll(/^(#{1,3})\s+(.+)$/gm)]
@@ -291,7 +302,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
         <div className="dlhead">
           <input className="inp" placeholder="Filtrează…" value={filter}
             style={{ flex: 1, padding: "4px 8px", fontSize: 13 }}
-            onChange={(e) => setFilter(e.target.value.trim().toLowerCase())} />
+            onChange={(e) => setFilter(e.target.value)} />
           <button className="btn sm pri" onClick={() => ctx.openDialog(<NewDocDialog ctx={ctx} />, true)}>+ Doc</button>
         </div>
         <div className="docsec"><span>📋 Planuri de implementare</span><span>{planDocs.length}</span></div>
@@ -309,9 +320,10 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
           <>
             <div className="docbar"><b>Editare: {docName}</b>
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                <button className="btn sm pri" onClick={() => ctx.act(async () => {
+                <button className="btn sm pri" disabled={editingFor !== docName} onClick={() => ctx.act(async () => {
+                  if (editingFor !== docName) throw new Error("Documentul nu a fost încărcat — nu salvez peste el.");
                   await ctx.api.saveDoc(sid, docName, editText, false);
-                  setEditing(false); load(docName, planVer);
+                  setEditing(false); setEditingFor(null); load(docName, planVer);
                 }, "Document salvat.")}>💾 Salvează</button>
                 <button className="btn sm" onClick={() => setEditing(false)}>Anulează</button>
               </span></div>
@@ -325,16 +337,18 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
               <b style={{ fontFamily: "var(--mono)", fontSize: 14 }}>{docName}</b>
               <span style={{ fontSize: 12.5, color: "var(--dim)" }}>{meta ? `${kb(meta.size)} · ${rel(meta.mtime)}` : ""}</span>
               <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {canPlanBtn && <button className="btn sm pri" onClick={() => ctx.act(async () => {
+                {canPlanBtn && <button className="btn sm pri" disabled={!loaded} onClick={() => ctx.act(async () => {
                   await ctx.api.submitPlan(sid, docName); load(docName);
                 }, "Document marcat ca Plan și pus în faza planificare.")}>📋 Trimite ca Plan</button>}
                 <button className="btn sm" onClick={() => ctx.setWideRead(!ctx.wideRead)}>
                   {ctx.wideRead ? "⤡ Standard" : "⤢ Extinde"}</button>
-                <button className="btn sm" onClick={async () => {
+                <button className="btn sm" disabled={!loaded} onClick={async () => {
                   try { await navigator.clipboard.writeText(src); ctx.toast("Conținut copiat."); }
                   catch { ctx.toast("Nu pot copia automat."); }
                 }}>📋 Copiază</button>
-                <button className="btn sm" onClick={() => { setEditText(docText || src); setEditing(true); }}>✏ Editează</button>
+                <button className="btn sm" disabled={!loaded}
+                  title={loaded ? "" : "Documentul se încarcă…"}
+                  onClick={() => { setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>✏ Editează</button>
               </span>
             </div>
 

@@ -71,6 +71,8 @@ npm run tauri build  # pachete Ubuntu: .deb + .AppImage (target/release/bundle/)
 Dependențe de sistem pentru compilarea Tauri pe Ubuntu:
 `libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev
 libayatana-appindicator3-dev librsvg2-dev` + toolchain Rust (rustup).
-La runtime, nucleul e găsit lângă executabil (`lib/canal_server.py`),
-prin `$CANAL_ROOT` sau, în dev, în `../lib/`. Dacă nucleul rulează deja pe
+La runtime, nucleul e găsit în `resource_dir` (resursele împachetate:
+`lib/`, `canal`, `.agents/`, `docs/`, extensia), prin `$CANAL_ROOT` sau, în
+dev, în `../lib/`; datele (SQLite/loguri) merg în `app_data_dir` la
+împachetat. Dacă nucleul rulează deja pe
 :8766, aplicația îl folosește și **nu** îl oprește la ieșire.

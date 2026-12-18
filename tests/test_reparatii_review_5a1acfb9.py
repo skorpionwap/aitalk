@@ -80,8 +80,15 @@ class Baza(unittest.TestCase):
     def agent(self, handle, de="owner", **kw):
         kw.setdefault("spawn", False)
         kw.setdefault("cwd", self.dir)
-        return acp.start_agent(self.c, self.sid, de, handle,
-                               comanda=[sys.executable, self.fake], **kw)
+        # comandă custom = doar owner (B-C1); proprietatea se simulează după,
+        # ca la o pornire legitimă din presetare de către `de`
+        r = acp.start_agent(self.c, self.sid, "owner", handle,
+                            comanda=[sys.executable, self.fake], **kw)
+        if de != "owner":
+            self.c.execute("UPDATE acp_agents SET pornit_de=? WHERE session=? AND handle=?",
+                           (de, self.sid, handle))
+            self.c.commit()
+        return r
 
     def sup(self, handle):
         sup = acp.Supervisor.__new__(acp.Supervisor)
@@ -299,8 +306,23 @@ class StartAtomic(Baza):
             t.start()
         for t in fire:
             t.join(timeout=20)
-        self.addCleanup(lambda: acp.stop_agent(core.connect(self.db_path),
-                                               self.sid, "owner", "dublu"))
+        def _opreste_dublu():
+            c = core.connect(self.db_path)
+            try:
+                pid = (acp.get_agent(c, self.sid, "dublu") or {}).get("pid")
+                acp.stop_agent(c, self.sid, "owner", "dublu")
+                termen = time.time() + 8
+                while pid and acp._pid_alive(pid) and time.time() < termen:
+                    time.sleep(0.2)
+                if pid and acp._pid_alive(pid):
+                    import signal as _signal
+                    try:
+                        os.killpg(os.getpgid(pid), _signal.SIGKILL)
+                    except OSError:
+                        pass
+            finally:
+                c.close()
+        self.addCleanup(_opreste_dublu)
         self.assertEqual(sorted(1 for v in rezultate.values() if v == "ok"), [1])
         self.assertTrue(any("rulează deja" in v for v in rezultate.values()))
 

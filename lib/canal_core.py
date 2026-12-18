@@ -110,6 +110,22 @@ def version(c):
     return int(r["value"]) if r else 0
 
 
+def ensure_schema_sigur(c, schema, tabele):
+    """executescript face COMMIT implicit în sqlite3: apelat în mijlocul unei
+    tranzacții explicite ar comite scrieri pe jumătate (A5). În tranzacție
+    verificăm doar că tabelele există deja; altfel eroare clară, nu commit tăcut."""
+    if c.in_transaction:
+        lipsa = [t for t in tabele if not c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()]
+        if lipsa:
+            raise CanalError(
+                "schema nu e inițializată (" + ", ".join(lipsa) + ") și suntem într-o "
+                "tranzacție — inițializează schema înainte de BEGIN (ensure_schema ar "
+                "face COMMIT implicit peste scrierile în curs)")
+        return
+    c.executescript(schema)
+
+
 def bump(c):
     c.execute("INSERT INTO meta(key,value) VALUES('version','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value+1 AS TEXT)")
 
@@ -165,6 +181,8 @@ def new_session(c, name, goal="", rules=None, sid=None, project_dir=""):
     name = (name or "").strip()
     if not name:
         raise CanalError("sesiunea are nevoie de un nume")
+    if sid is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", sid or ""):
+        raise CanalError(f"id de sesiune invalid: {sid!r} (litere, cifre, . _ - ; fără căi)")
     pdir = _norm_project_dir(project_dir)
     sid = sid or slug(name)
     base, i = sid, 2
@@ -241,21 +259,27 @@ def delete_session(c, sid):
 
 def set_rules(c, sid, text):
     get_session(c, sid)
-    c.execute("UPDATE sessions SET rules=? WHERE id=?", (text, sid))
+    if text is None:
+        raise CanalError("regulile lipsesc (text=None) — nu suprascriu regulile cu nimic")
+    c.execute("UPDATE sessions SET rules=? WHERE id=?", (str(text), sid))
     bump(c)
 
 
 def update_session(c, sid, goal=None, phase=None, project_dir=None):
     get_session(c, sid)
-    if goal is not None:
-        c.execute("UPDATE sessions SET goal=? WHERE id=?", (goal.strip(), sid))
+    # validăm tot ÎNAINTE de prima scriere: o fază invalidă nu lasă scopul deja schimbat
+    ph = None
     if phase is not None:
         ph = (phase or "").strip().lower()
         if ph not in ("planificare", "analiza", "implementare", "verificare"):
             raise CanalError("fază invalidă (planificare | analiza | implementare | verificare)")
+    pdir = _norm_project_dir(project_dir) if project_dir is not None else None
+    if goal is not None:
+        c.execute("UPDATE sessions SET goal=? WHERE id=?", ((goal or "").strip(), sid))
+    if ph is not None:
         c.execute("UPDATE sessions SET phase=? WHERE id=?", (ph, sid))
-    if project_dir is not None:
-        c.execute("UPDATE sessions SET project_dir=? WHERE id=?", (_norm_project_dir(project_dir), sid))
+    if pdir is not None:
+        c.execute("UPDATE sessions SET project_dir=? WHERE id=?", (pdir, sid))
     bump(c)
 
 
@@ -393,7 +417,7 @@ def mark_read(c, sid, handle, upto=None):
     Cu [upto] (numărul ultimului mesaj livrat efectiv) avansează doar până acolo: ce a mai venit între
     citire și livrare rămâne «nou». Cursorul nu merge niciodată înapoi."""
     handle = check_handle(handle)
-    lim = 1 << 62 if upto is None else int(upto)
+    lim = 1 << 62 if upto is None else max(0, int(upto))
     c.execute("BEGIN IMMEDIATE")
     try:
         c.execute("""UPDATE participants SET
@@ -456,7 +480,8 @@ def hook_data(c, sid, handle, limit=20, mark=True):
                       (max_n, sid, check_handle(handle)))
             c.execute("COMMIT")
         except BaseException:
-            c.execute("ROLLBACK")
+            if c.in_transaction:
+                c.execute("ROLLBACK")
             raise
     pri = [m for m in batch if _priority(m, handle)]
     rest = [m for m in batch if not _priority(m, handle)]
@@ -610,8 +635,11 @@ def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None):
     # pista trebuie să fie cineva real (E6): un --pista greșit nu mai creează participant-fantoma
     if pista:
         pista = check_handle(pista)
-        if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, pista)).fetchone():
+        row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, pista)).fetchone()
+        if not row:
             raise CanalError(f"pista «{pista}» nu e participant în această sesiune (declar-o cu «intra» sau lasă pista goală)")
+        if row["status"] == "eliminat":
+            raise CanalError(f"pista «{pista}» e eliminat din sesiune — sarcina ar rămâne fără executant")
     else:
         pista = de
     # verificarea duplicatei și a dependențelor se face ÎN tranzacția de scriere: două adăugiri concurente ale
@@ -765,10 +793,38 @@ def handover(c, sid, de, task, catre, text=None, functii=None, stare_teste=None,
 
 
 # ───────────────────────── rezervări de fișiere ─────────────────────────
+def canon_path(path, root=None):
+    """Forma canonică a unei căi pentru rezervări/gărzi (A4): absolută și relativă
+    la rădăcină sunt aceeași cale; symlink-urile părintelui existent se rezolvă,
+    deci «link/x.py» și «real/x.py» nu ocolesc rezervarea. În afara rădăcinii
+    rămâne absolută (nu se deghizează în cale internă)."""
+    root = os.path.realpath(root or ROOT)
+    brut = (path or "").strip()
+    ap = brut if os.path.isabs(brut) else os.path.join(root, brut)
+    # rezolvăm symlink-urile celui mai lung prefix existent, restul lexical
+    parti = os.path.normpath(ap).split(os.sep)
+    for i in range(len(parti), 0, -1):
+        prefix = os.sep.join(parti[:i]) or os.sep
+        if os.path.lexists(prefix):
+            ap = os.path.join(os.path.realpath(prefix), *parti[i:])
+            break
+    ap = os.path.normpath(ap)
+    if ap == root:
+        return "."
+    if ap.startswith(root + os.sep):
+        return os.path.relpath(ap, root)
+    return ap
+
+
+def _cale_acopera(a, b):
+    """a == b sau a e directorul lui b (ambele canonice)."""
+    return a == b or b.startswith(a.rstrip(os.sep) + os.sep)
+
+
 def reserve(c, sid, handle, paths, scope=""):
     handle = _actor(c, sid, handle)
-    # căile se normalizează: «./lib/x.py», «lib/x.py» și căile echivalente sunt același fișier (E2)
-    paths = [os.path.normpath(p) for p in paths if (p or "").strip()]
+    paths = [canon_path(p) for p in paths if (p or "").strip()]
+    paths = list(dict.fromkeys(paths))
     if not paths:
         raise CanalError("nicio cale de rezervat")
     s = get_session(c, sid)
@@ -783,17 +839,22 @@ def reserve(c, sid, handle, paths, scope=""):
             )
     c.execute("BEGIN IMMEDIATE")
     try:
+        existente = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
+                     c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
         conflicts = []
         for p in paths:
-            r = c.execute("SELECT handle FROM reservations WHERE session=? AND path=?", (sid, p)).fetchone()
-            if r and r["handle"] != handle:
-                conflicts.append((p, r["handle"]))
+            for canon, _raw, h in existente:
+                # director rezervat acoperă fișierele din el și invers (A4)
+                if h != handle and (_cale_acopera(canon, p) or _cale_acopera(p, canon)):
+                    conflicts.append((p, h))
+                    break
         if conflicts:
             raise CanalError("rezervate deja de alții: " + ", ".join(f"{p} ({h})" for p, h in conflicts))
         for p in paths:
-            r = c.execute("SELECT handle FROM reservations WHERE session=? AND path=?", (sid, p)).fetchone()
-            if r:
-                c.execute("UPDATE reservations SET scope=?, ts=? WHERE session=? AND path=?", (scope, now(), sid, p))
+            vechi = next((raw for canon, raw, h in existente if canon == p and h == handle), None)
+            if vechi is not None:
+                c.execute("UPDATE reservations SET path=?, scope=?, ts=? WHERE session=? AND path=?",
+                          (p, scope, now(), sid, vechi))
             else:
                 c.execute("INSERT INTO reservations(session,path,handle,scope,ts) VALUES(?,?,?,?,?)", (sid, p, handle, scope, now()))
         bump(c)
@@ -806,21 +867,28 @@ def reserve(c, sid, handle, paths, scope=""):
 
 
 def release(c, sid, handle, paths=None):
-    """Fiecare își eliberează rezervările; owner-ul poate elibera ale tuturor (E3)."""
+    """Fiecare își eliberează rezervările; owner-ul poate elibera ale tuturor (E3).
+    Un eliminat sau un neparticipant nu mai eliberează nimic (D2) — înainte,
+    `check_handle` singur lăsa un eliminat să-și șteargă rezervările rămase."""
     handle = check_handle(handle)
     force = handle == "owner"
-    if paths:
-        n = 0
-        for p in paths:
-            p = os.path.normpath(p)
-            if force:
-                n += c.execute("DELETE FROM reservations WHERE session=? AND path=?", (sid, p)).rowcount
-            else:
-                n += c.execute("DELETE FROM reservations WHERE session=? AND path=? AND handle=?", (sid, p, handle)).rowcount
-    elif force:
-        n = c.execute("DELETE FROM reservations WHERE session=?", (sid,)).rowcount
+    if not force:
+        _actor(c, sid, handle)  # participant activ, altfel eroare
     else:
-        n = c.execute("DELETE FROM reservations WHERE session=? AND handle=?", (sid, handle)).rowcount
+        get_session(c, sid)
+    rows = [(canon_path(r["path"]), r["path"], r["handle"]) for r in
+            c.execute("SELECT path,handle FROM reservations WHERE session=?", (sid,))]
+    if paths:
+        tinta = {canon_path(p) for p in paths if (p or "").strip()}
+        de_sters = [raw for canon, raw, h in rows
+                    if canon in tinta and (force or h == handle)]
+    elif force:
+        de_sters = [raw for _canon, raw, _h in rows]
+    else:
+        de_sters = [raw for _canon, raw, h in rows if h == handle]
+    n = 0
+    for raw in de_sters:
+        n += c.execute("DELETE FROM reservations WHERE session=? AND path=?", (sid, raw)).rowcount
     if n:
         bump(c)
     return n
@@ -877,7 +945,10 @@ def run_start(c, sid, de, nume, cmd, pid=None, ppid=None):
 
 
 def run_end(c, pk, exit_code, durata):
-    c.execute("UPDATE runs SET ts_end=?, exit=?, durata=? WHERE pk=?", (now(), exit_code, durata, pk))
+    cur = c.execute("UPDATE runs SET ts_end=?, exit=?, durata=? WHERE pk=? AND ts_end IS NULL",
+                    (now(), exit_code, durata, pk))
+    if cur.rowcount == 0:
+        raise CanalError(f"rularea #{pk} nu există sau e deja încheiată — nu rescriu istoricul")
     bump(c)
 
 
@@ -897,10 +968,15 @@ def import_jsonl(c, sid, canal_path=None, tablou_path=None):
                     continue
                 m = json.loads(line)
                 tip = m.get("tip") if m.get("tip") in TIPURI else "info"
-                de = join(c, sid, m.get("de") or "necunoscut")
-                c.execute("INSERT OR IGNORE INTO messages(session,n,ts,de,catre,tip,raspuns_la,text) VALUES(?,?,?,?,?,?,?,?)",
+                de = check_handle(m.get("de") or "necunoscut")
+                existent = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                                     (sid, de)).fetchone()
+                if not existent:
+                    join(c, sid, de)
+                # un eliminat rămâne eliminat: importul nu reactivează pe nimeni
+                cur = c.execute("INSERT OR IGNORE INTO messages(session,n,ts,de,catre,tip,raspuns_la,text) VALUES(?,?,?,?,?,?,?,?)",
                           (sid, m["id"], m["ts"], de, m.get("catre") or "toți", tip, m.get("raspuns_la"), m.get("text") or ""))
-                nm += 1
+                nm += cur.rowcount
     if tablou_path:
         with open(tablou_path, encoding="utf-8") as f:
             for line in f:
@@ -908,9 +984,12 @@ def import_jsonl(c, sid, canal_path=None, tablou_path=None):
                     continue
                 e = json.loads(line)
                 n, ts, tip = e.pop("id"), e.pop("ts"), e.pop("tip")
-                join(c, sid, e.get("de") or "necunoscut")
-                c.execute("INSERT OR IGNORE INTO board(session,n,ts,tip,data) VALUES(?,?,?,?,?)", (sid, n, ts, tip, json.dumps(e, ensure_ascii=False)))
-                nb += 1
+                de = check_handle(e.get("de") or "necunoscut")
+                if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?",
+                                 (sid, de)).fetchone():
+                    join(c, sid, de)
+                cur = c.execute("INSERT OR IGNORE INTO board(session,n,ts,tip,data) VALUES(?,?,?,?,?)", (sid, n, ts, tip, json.dumps(e, ensure_ascii=False)))
+                nb += cur.rowcount
     return nm, nb
 
 
@@ -931,6 +1010,8 @@ DOC_MAX = 2 * 1024 * 1024
 
 
 def docs_dir(sid):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", sid or "") or ".." in (sid or ""):
+        raise CanalError(f"id de sesiune invalid pentru documente: {sid!r}")
     d = os.path.join(DATA, "docs", sid)
     os.makedirs(d, exist_ok=True)
     return d
@@ -979,7 +1060,11 @@ def save_doc(c, sid, name, content):
 
 def read_doc(sid, name):
     name = os.path.basename(name or "")
-    path = os.path.join(docs_dir(sid), name)
+    d = docs_dir(sid)
+    path = os.path.join(d, name)
+    if os.path.islink(path) or (os.path.exists(path)
+                                and os.path.realpath(path) != os.path.join(os.path.realpath(d), name)):
+        raise CanalError(f"documentul {name!r} e un symlink spre exterior — nu-l citesc")
     if not name or not os.path.isfile(path):
         raise CanalError(f"document inexistent: {name!r}")
     with open(path, encoding="utf-8", errors="replace") as f:

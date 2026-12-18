@@ -207,7 +207,8 @@ class Core(unittest.TestCase):
         with open(tj, "w", encoding="utf-8") as f:
             f.write(json.dumps({"id": 1, "ts": "2026-01-01T10:01:00+02:00", "de": "X", "tip": "sarcina", "task": "F1", "titlu": "T"}) + "\n")
         self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (1, 1))
-        self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (1, 1))  # idempotent: INSERT OR IGNORE
+        # idempotent și onest: a doua oară nu se importă nimic nou, deci (0, 0)
+        self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (0, 0))
         self.assertEqual(len(core.messages(self.c, self.sid)), 1)
 
     def test_invitatia_contine_comenzi_reguli_si_trigger(self):

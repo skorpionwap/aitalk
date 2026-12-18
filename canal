@@ -51,18 +51,25 @@ def cine(a, obligatoriu=False, c=None, sid=None):
     Cu sesiunea dată, handle-ul trebuie să fie participant în ea, altfel comanda ar vorbi în alt canal.
     Garda din MCP (`canal_mcp._handle`), acum și aici: un client legat pe alt handle nu poate semna ca `owner`."""
     a.de = ident.resolve(getattr(a, "de", None), None) or None
+    cid = ident.client_id()
+    legat = ident.lookup(cid, sid) if cid else ""
+    if legat and a.de and legat != a.de:
+        sys.exit(f"eroare: identitatea legată sesiunii clientului e «{legat}», nu poți semna ca «{a.de}» "
+                 f"(vorbește cu handle-ul tău sau relegă: canal intra --sesiune {sid or '<ID>'} --de {a.de} --releaga)")
     if a.de == "owner":
-        cid = ident.client_id()
-        legat = ident.lookup(cid, sid) if cid else ""
         if legat and legat != "owner":
             sys.exit(f"eroare: identitatea legată sesiunii clientului e «{legat}», nu poți semna ca «owner» "
                      f"(vorbește cu handle-ul tău sau relegă: canal intra --sesiune {sid or '<ID>'} --de <HANDLE> --releaga)")
     if not a.de and obligatoriu:
         sys.exit("lipsește --de: canal COMANDA --de HANDLE  (sau, o dată pe sesiune: canal intra --de HANDLE "
                  "— de atunci handle-ul se găsește singur)")
-    if a.de and sid is not None and not c.execute(
-            "SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, core.check_handle(a.de))).fetchone():
-        sys.exit(f"eroare: handle-ul «{a.de}» nu e în sesiunea «{sid}» — mai întâi: canal intra --sesiune {sid} --de {a.de}")
+    if a.de and sid is not None:
+        row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                        (sid, core.check_handle(a.de))).fetchone()
+        if not row:
+            sys.exit(f"eroare: handle-ul «{a.de}» nu e în sesiunea «{sid}» — mai întâi: canal intra --sesiune {sid} --de {a.de}")
+        if row["status"] == "eliminat":
+            sys.exit(f"eroare: handle-ul «{a.de}» a fost eliminat din sesiunea «{sid}» — reactivarea o face owner-ul")
     return a.de
 
 
@@ -265,14 +272,12 @@ def _hook_payload():
 def rezervat_de(c, sid, raw):
     """Cine are rezervată calea [raw] sau directorul ei; '' dacă e liberă. Cu sid None caută în toate sesiunile deschise
     (hook-urile fără --sesiune): o rezervare e despre un fișier al proiectului, indiferent de sesiunea din care s-a făcut."""
-    ap = os.path.normpath(raw if os.path.isabs(raw) else os.path.join(core.ROOT, raw))
-    rel = os.path.normpath(os.path.relpath(ap, core.ROOT))
+    rel = core.canon_path(raw)
     sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
     for s in sids:
         for r in core.reservations(c, s):
-            o = os.path.normpath(r["path"])
-            orel = o if not os.path.isabs(o) else os.path.normpath(os.path.relpath(o, core.ROOT))
-            if ap == o or rel == orel or rel.startswith(orel.rstrip(os.sep) + os.sep):
+            orel = core.canon_path(r["path"])
+            if core._cale_acopera(orel, rel) or core._cale_acopera(rel, orel):
                 return r["handle"]
     return ""
 
@@ -353,6 +358,18 @@ def cmd_hook(a):
               file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         eroare = f"{e.__class__.__name__}: {e}"
+        if ev == "PreToolUse":
+            # garda de editare e fail-closed (D7): o eroare internă nu deschide
+            # editarea unui fișier rezervat; evenimentele de mesaje rămân fail-open
+            print(f"[canal hook] eroare internă la verificarea editării ({eroare}) — "
+                  "editarea e blocată preventiv; raportează în canal (canal doctor).",
+                  file=sys.stderr)
+            rezultat = "refuz"
+            _hook_log(rezultat, ev=ev or "-", fmt=fmt, cerut=a.format, chei=_cheile(p),
+                      de=a.de, client=(ident.client_id(p) or "")[-8:],
+                      continua=a.continua or None, eroare=eroare,
+                      ms=int((time.time() - t0) * 1000), parinte=_parintele())
+            sys.exit(2)
         print(f"[canal hook] eroare internă ({eroare}); lăsă trecerea — raportează în canal (canal doctor arată detaliul).",
               file=sys.stderr)
     finally:
@@ -375,8 +392,22 @@ def _hook(a, p, fmt, agy, ev):
         ti = ti if isinstance(ti, dict) else {}
         raw = a.cale or next((str(ti[k]) for k in CAI_UNELTE if ti.get(k)), "")
         if ev == "PreToolUse" and not raw:
-            return  # unealtă fără cale (ex. `bash` prin pluginul opencode): e doar gardă — nu livrăm mesaje
-            # și nu avansăm cursorul în timpul unei comenzi/editări (#239.3)
+            # Bash/shell: verificăm căile rezervate menționate explicit în comandă (D7)
+            comanda_shell = str(ti.get("command") or ti.get("cmd") or "")
+            if comanda_shell:
+                sids_shell = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
+                for csid in sids_shell:
+                    for r in core.reservations(c, csid):
+                        cale_r = core.canon_path(r["path"])
+                        if r["handle"] != de and cale_r and cale_r != "." and cale_r in comanda_shell:
+                            msg = (f"BLOCAT: comanda atinge «{cale_r}», rezervat în canal de "
+                                   f"«{r['handle']}». Cere eliberarea în canal (REGULI §4).")
+                            if fmt == "agy":
+                                print(json.dumps({"decision": "deny", "reason": msg}, ensure_ascii=False))
+                                return
+                            print(msg, file=sys.stderr)
+                            sys.exit(2)
+            return  # unealtă fără cale: e doar gardă — nu livrăm mesaje (#239.3)
         if raw:  # eveniment de editare; fără sesiune dată, rezervările se caută în toate sesiunile deschise
             owner = rezervat_de(c, sid, raw)
             if owner and owner != de:
@@ -588,6 +619,14 @@ def cmd_invitatie(a):
         contract = {"incredere": a.incredere, "durata": a.durata, "vizibilitate": a.vizibilitate,
                     "buget": a.buget or "", "trezire": a.trezire, "pereche": a.pereche or "",
                     "integrat": a.integrat, "limite": a.limite or ""}
+        if a.de:
+            # C-M8: invitația tipizată creează contractul, nu doar îl promite în text
+            actor = "owner"  # CLI local: invitația o emite owner-ul
+            creat = gandire.set_contract(
+                c, sid, actor, a.de, a.tip, incredere=a.incredere, durata=a.durata,
+                vizibilitate=a.vizibilitate, buget=a.buget or "", trezire=a.trezire,
+                pereche=a.pereche or "", integrat=a.integrat, limite=a.limite or "")
+            contract = {**contract, **creat}
         print(inv.build_typed(c, sid, a.de or "<HANDLE-TAU>", tip=a.tip, role=a.rol,
                               url=url(a.port), contract=contract, sarcina=a.sarcina or ""))
     else:
@@ -607,11 +646,20 @@ def cmd_serial(a):
     sid = de = None
     pk = None
     t0 = time.time()
+    explicit = bool(getattr(a, "sesiune", None) or getattr(a, "de", None)
+                    or os.environ.get("CANAL_SESIUNE") or os.environ.get("CANAL_DE"))
     try:
         sid = sess(c, a)
-        de = cine(a, c=c, sid=sid)  # fără handle: poarta merge, nu se jurnalizează și nu se verifică blocările
-    except core.CanalError:
-        pass
+        de = cine(a, c=c, sid=sid)
+    except core.CanalError as e:
+        if explicit:
+            # A1: sesiune/handle explicit invalid = eroare înainte de execuție,
+            # nu rulare tăcută fără jurnal și fără verificarea blocărilor
+            sys.exit(f"eroare: serial cu sesiune/handle invalid ({e}) — comanda NU a rulat")
+        print("[canal serial] fără identitate de canal: poarta merge, dar rularea "
+              "nu se jurnalizează și blocările nu se verifică (canal intra --de HANDLE)",
+              file=sys.stderr)
+        sid = de = None
     if de:
         # B (#146): nu mai aștept tăcut pe rulările grele ale altora — refuz pe loc, cu căile mai departe
         asteapt = getattr(a, "asteapta", False)
@@ -688,7 +736,9 @@ def _scrie_hookuri(events, comenzi, matchers=None):
     traceback și nu se pierd: se păstrează lângă grupul nostru."""
     if not isinstance(events, dict):
         events = {}
-    matchers = matchers if matchers is not None else {"PreToolUse": "Edit|Write|MultiEdit|NotebookEdit"}
+    matchers = matchers if matchers is not None else {
+        "PreToolUse": "Edit|Write|MultiEdit|NotebookEdit|Bash|edit_file|write_file|"
+                      "replace_file_content|multi_replace_file_content|apply_patch|create_file"}
     for ev, cmd in comenzi.items():
         brute = events.get(ev, [])
         if isinstance(brute, dict):
@@ -805,7 +855,7 @@ def cmd_instalare(a):
             "PreToolUse": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"',
             "Stop": agy_base["Stop"],
         }
-        agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|edit_file|write_file|replace_file_content|multi_replace_file_content", "Stop": ".*"}
+        agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|Bash|edit_file|write_file|replace_file_content|multi_replace_file_content|run_command|apply_patch|create_file", "Stop": ".*"}
         agy_cfg = _citeste_config(hooks_path)
         _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
         if a.scrie:

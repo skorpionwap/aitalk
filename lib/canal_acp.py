@@ -157,10 +157,16 @@ _MIGRARI = [
 
 def ensure_schema(c):
     gandire.ensure_schema(c)
-    c.executescript(SCHEMA)
+    core.ensure_schema_sigur(c, SCHEMA, ("acp_agents", "acp_events", "acp_commands",
+                                         "acp_permissions", "acp_agent_sessions",
+                                         "acp_elicitations", "acp_tool_calls", "acp_terminals",
+                                         "acp_usage", "acp_routing", "acp_preset_probe"))
     for tabel, coloana, decl in _MIGRARI:
         cols = {r[1] for r in c.execute(f"PRAGMA table_info({tabel})")}
         if coloana not in cols:
+            if c.in_transaction:
+                raise core.CanalError(
+                    f"migrarea coloanei {tabel}.{coloana} cere o conexiune fără tranzacție deschisă")
             try:
                 c.execute(f"ALTER TABLE {tabel} ADD COLUMN {coloana} {decl}")
             except Exception as e:  # cursă între procese: altul a adăugat-o între timp
@@ -341,9 +347,21 @@ _KIND_CATEGORIE = {"read": "citire", "search": "citire", "fetch": "citire", "thi
                    "edit": "scriere", "delete": "scriere", "move": "scriere",
                    "execute": "rulare", "switch_mode": "altul", "other": "altul"}
 _IREVERSIBIL_RE = re.compile(
-    r"\b(git\s+push|git\s+reset\s+--hard|git\s+clean|rm\s+-rf|rm\s+-fr|sudo|mkfs|dd\s+if=|"
-    r"drop\s+table|truncate|force[- ]push|push\s+--force|deploy|publish|npm\s+publish|"
-    r"curl[^|]*\|\s*(ba)?sh|chmod\s+-R|chown\s+-R|systemctl|kill\s+-9)\b", re.I)
+    r"(\bgit\s+(push|reset\s+--hard|clean\b[^\n]*-[a-z]*f|branch\s+-D|tag\s+-d|stash\s+(drop|clear))"
+    r"|\b(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|rmdir\s+/s|shred|mkfs(\.\w+)?|dd\s+(if|of)=|"
+    r"sudo|doas|drop\s+(table|database|schema)|truncate(\s+table)?|delete\s+from\s+\w+\s*(;|$)|"
+    r"force[- ]push|push\s+.*--force|deploy|publish|npm\s+publish|cargo\s+publish|twine\s+upload|"
+    r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|chmod\s+(-R\s+)?(777|a\+w)|chmod\s+-R|"
+    r"chown\s+-R|systemctl\s+(stop|disable|mask|poweroff|reboot)|kill\s+-9|pkill\s+-9|"
+    r"shutdown|reboot|poweroff|docker\s+(rm|rmi|system\s+prune|volume\s+rm)|"
+    r"kubectl\s+delete|terraform\s+(destroy|apply)|helm\s+(uninstall|delete)|"
+    r"gh\s+(release|repo\s+delete)|aws\s+\w+\s+(delete|terminate)|gcloud\s+.*\bdelete\b)\b)", re.I)
+# căi sensibile (secrete/hook-uri/config de agent): atingerea lor nu trece automat
+_SENSIBIL_RE = re.compile(
+    r"(^|/)(\.env(\..*)?|\.netrc|\.npmrc|credentials(\.json)?|\.git-credentials|"
+    r"id_(rsa|ed25519|ecdsa|dsa)|\.ssh/|\.aws/|\.gnupg/|\.kube/|\.azure/|"
+    r"\.agents/hooks/|\.claude/settings|\.zcode/config|\.mcp\.json|\.git/hooks/|"
+    r"check_rezerva\.sh|[^/]*secret[^/]*|[^/]*\.(pem|key|p12|pfx|keystore))", re.I)
 # nivelul de încredere minim per categorie (contractul de intrare leagă cu adevărat)
 _CATEGORIE_NIVEL = {"citire": "citire", "scriere": "scriere-rezervata",
                     "rulare": "rulari", "altul": "comentariu"}
@@ -353,10 +371,19 @@ def classify_tool(tool_call):
     tc = tool_call or {}
     kind = (tc.get("kind") or "other").strip().lower()
     categorie = _KIND_CATEGORIE.get(kind, "altul")
-    text = " ".join(str(x) for x in (tc.get("title"), json.dumps(tc.get("rawInput") or {}, ensure_ascii=False)))
+    raw = tc.get("rawInput") or {}
+    text = " ".join(str(x) for x in (tc.get("title"), json.dumps(raw, ensure_ascii=False)))
     ireversibil = bool(_IREVERSIBIL_RE.search(text)) or kind == "delete"
     cai = [loc.get("path") for loc in (tc.get("locations") or []) if isinstance(loc, dict) and loc.get("path")]
+    if isinstance(raw, dict):
+        for cheie in ("path", "file_path", "filePath", "cwd"):
+            if isinstance(raw.get(cheie), str) and raw[cheie] not in cai:
+                cai.append(raw[cheie])
+    url = ""
+    if isinstance(raw, dict):
+        url = str(raw.get("url") or raw.get("href") or "")
     return {"kind": kind, "categorie": categorie, "ireversibil": ireversibil, "cai": cai,
+            "url": url, "raw": raw,
             "titlu": (tc.get("title") or kind or "unealtă").strip()}
 
 
@@ -386,9 +413,21 @@ def evaluate_permission(c, sid, handle, params):
     Fără contract = participant deplin (comportamentul de azi), dar ireversibilul tot la owner."""
     ensure_schema(c)
     tc = classify_tool((params or {}).get("toolCall"))
+    mod_perm = mod_permisiune_agent(c, sid, handle)
+    # fail-closed (B-M1): ce nu știm clasifica nu trece automat la owner întrebat
+    if tc["kind"] not in _KIND_CATEGORIE or tc["kind"] in ("other", "switch_mode"):
+        return "ask", (f"unealtă de tip «{tc['kind']}» ({tc['titlu']}) — tip necunoscut/"
+                       "schimbare de mod nu trece automat; decide owner-ul")
+    if tc["kind"] == "fetch" and re.match(r"https?://", tc["url"] or ""):
+        gazda = re.sub(r"^https?://", "", tc["url"]).split("/")[0].split(":")[0].lower()
+        if gazda not in ("localhost", "127.0.0.1", "::1"):
+            return "ask", f"fetch extern către {gazda} ({tc['titlu']}) — ieșirea la rețea o aprobă owner-ul"
+    sensibile = [cale for cale in tc["cai"] if _SENSIBIL_RE.search(str(cale).replace(os.sep, "/"))]
+    if sensibile and mod_perm != "deplin":
+        return "ask", (f"cale sensibilă ({', '.join(map(str, sensibile[:3]))}) — secrete/hook-uri/"
+                       "config de agent se ating doar cu acordul owner-ului sau mod «deplin»")
     if tc["ireversibil"]:
         return "ask", f"operație ireversibilă/exterioară ({tc['titlu']}) — doar cu acordul owner-ului"
-    mod_perm = mod_permisiune_agent(c, sid, handle)
     if mod_perm == "plan" and tc["categorie"] in ("scriere", "rulare"):
         return "reject", (f"modul de permisiune «plan» e strict citire — "
                           f"«{tc['titlu']}» ({tc['categorie']}) e refuzat")
@@ -400,6 +439,10 @@ def evaluate_permission(c, sid, handle, params):
         contract = gandire.get_contract(c, sid, handle)
         return "reject", (f"nivelul de încredere din contract ({contract['incredere']}) nu acoperă "
                           f"categoria «{tc['categorie']}» (cere {nivel})")
+    if mod_perm != "deplin" and tc["categorie"] == "rulare" and not gandire.mode_allows_code(c, sid):
+        # B-M2: shell-ul poate scrie — în mod fără cod, execute nu trece deghizat
+        return "reject", (f"modul de lucru «{gandire.get_mode(c, sid)}» nu permite rulare "
+                          f"(shell-ul poate scrie cod): {tc['titlu']}")
     if mod_perm != "deplin" and tc["categorie"] == "scriere" and not gandire.mode_allows_code(c, sid):
         import canal_plan as plan_mod
         nepermise = [p for p in tc["cai"] if not plan_mod.is_planning_doc_path(gandire._relativ(p))]
@@ -407,13 +450,13 @@ def evaluate_permission(c, sid, handle, params):
             return "reject", (f"modul de lucru «{gandire.get_mode(c, sid)}» nu permite scriere de cod "
                               f"({', '.join(nepermise) or tc['titlu']})")
     if tc["categorie"] in ("scriere", "rulare"):
+        rezervate = [(core.canon_path(r["path"]), r["handle"]) for r in core.reservations(c, sid)]
         for cale in tc["cai"]:
-            rel = os.path.normpath(os.path.relpath(cale, core.ROOT)) if os.path.isabs(cale) else os.path.normpath(cale)
-            for r in core.reservations(c, sid):
-                o = os.path.normpath(r["path"])
-                orel = o if not os.path.isabs(o) else os.path.normpath(os.path.relpath(o, core.ROOT))
-                if (rel == orel or rel.startswith(orel.rstrip(os.sep) + os.sep)) and r["handle"] != handle:
-                    return "reject", f"«{rel}» e rezervat de «{r['handle']}» — nu editezi fișierul altui agent"
+            rel = core.canon_path(cale)
+            for orel, proprietar in rezervate:
+                if proprietar != handle and (core._cale_acopera(orel, rel)
+                                              or core._cale_acopera(rel, orel)):
+                    return "reject", f"«{rel}» e rezervat de «{proprietar}» — nu editezi fișierul altui agent"
     return "allow", f"categorie {tc['categorie']}, în contract și în modul curent"
 
 
@@ -443,7 +486,36 @@ def _doar_allow_always(options):
     return "allow_always" in kinds and "allow_once" not in kinds
 
 
-def verifica_pornire(c, sid, de, tip, incredere, mod_permisiune):
+_PERMISIV_RE = re.compile(
+    r"(bypass|yolo|full[-_ ]?access|dangerously|auto[-_ ]?approve|approval[-_ ]?never|"
+    r"sandbox[-_ ]?(off|none|disabled)|permission[-_ ]?(bypass|none|off)|unrestricted|"
+    r"accept[-_ ]?all|always[-_ ]?allow)", re.I)
+
+
+def _valoare_permisiva(nume, valoare):
+    """Opțiune/mod ACP care slăbește permisiunile agentului (B-M9)."""
+    text = f"{nume}={valoare}".lower()
+    if _PERMISIV_RE.search(text):
+        return True
+    return bool(re.search(r"(permission|approval|sandbox)", str(nume), re.I)
+                and str(valoare).strip().lower() in ("off", "none", "never", "false", "0", "disabled"))
+
+
+def verifica_config_permisiva(de, config=None, mod_acp=None):
+    if de == "owner":
+        return
+    for nume, valoare in (config or {}).items():
+        if _valoare_permisiva(nume, valoare):
+            raise core.CanalError(
+                f"opțiunea ACP «{nume}={valoare}» slăbește permisiunile agentului — "
+                "o setează doar owner-ul")
+    if mod_acp and _valoare_permisiva("mod", mod_acp):
+        raise core.CanalError(
+            f"modul ACP «{mod_acp}» e permisiv (bypass/yolo/full-access) — îl setează doar owner-ul")
+
+
+def verifica_pornire(c, sid, de, tip, incredere, mod_permisiune, comanda=None, cwd=None,
+                     config=None, mod_acp=None, comanda_owner=False):
     """Garda anti-escaladare la pornirea unui agent (MCP/API/CLI/delegare/transfer):
     cine nu e owner nu poate porni un agent peste nivelul lui de încredere și
     nu poate acorda `deplin` (care sare peste contract+mod) — `deplin` îl acordă
@@ -455,6 +527,17 @@ def verifica_pornire(c, sid, de, tip, incredere, mod_permisiune):
         raise core.CanalError(f"nivel de încredere invalid ({' | '.join(gandire.NIVELURI_INCREDERE)})")
     if de == "owner":
         return cerut
+    if cwd:
+        sesiune = core.get_session(c, sid)
+        radacini = [os.path.realpath(core.ROOT)]
+        pdir = sesiune["project_dir"] if "project_dir" in sesiune.keys() else ""
+        if pdir:
+            radacini.append(os.path.realpath(pdir))
+        tinta = os.path.realpath(cwd if os.path.isabs(cwd) else os.path.join(core.ROOT, cwd))
+        if not any(tinta == r or tinta.startswith(r + os.sep) for r in radacini):
+            raise core.CanalError(
+                f"cwd «{cwd}» e în afara workspace-ului sesiunii — un cwd arbitrar îl setează doar owner-ul")
+    verifica_config_permisiva(de, config, mod_acp)
     if mod_permisiune == "deplin":
         raise core.CanalError(
             "nu poți porni un agent cu mod de permisiune «deplin» — «deplin» sare peste "
@@ -464,6 +547,13 @@ def verifica_pornire(c, sid, de, tip, incredere, mod_permisiune):
         raise core.CanalError(
             f"nu poți porni un agent cu încredere «{cerut}» peste nivelul tău "
             f"(«{contract['incredere'] if contract else '?'}») — permisiunile nu se ridică prin ACP")
+    # B-C1: comandă custom = execuție arbitrară ca utilizatorul local; cwd arbitrar
+    # la fel. Doar owner-ul. Excepția: regula de rutare cu comandă setată DE owner
+    # (comanda_owner) e autorizarea lui, nu a apelantului.
+    if comanda and not comanda_owner:
+        raise core.CanalError(
+            "comandă ACP custom poate da doar owner-ul — o comandă arbitrară e execuție "
+            "locală, nu un privilegiu de agent; folosește o presetare cunoscută")
     return cerut
 
 
@@ -484,6 +574,26 @@ def verifica_control(c, sid, de, handle):
             "îl controlează doar cel care l-a pornit (sau perechea de verificare din "
             "contract); owner-ul controlează prin CLI/UI/API")
     return agent
+
+
+# Mediu curățat pentru agenți/terminale (B-M5): politicile sunt cooperative
+# (agentul rulează ca utilizatorul local, nu e sandbox), dar secretele din
+# mediul părintelui nu se moștenesc degeaba. Cheile proprii ale uneltelor AI
+# rămân — fără ele agentul nu pornește; restul (GitHub/AWS/tokeni) pleacă.
+_ENV_PASTRATE = {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                 "GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_CODE_OAUTH_TOKEN"}
+_ENV_SECRET_RE = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE|"
+                            r"CREDENTIAL|AUTH_TOKEN|AUTH_KEY|AUTHORIZATION|SESSION|COOKIE|AWS_|GITHUB_|GH_|GITLAB_|"
+                            r"NPM_|DOCKER_|KUBE|VAULT|SSH_AUTH)", re.I)
+
+
+def mediu_curat(extra=None):
+    env = {k: v for k, v in os.environ.items()
+           if k in _ENV_PASTRATE or not _ENV_SECRET_RE.search(k)}
+    env.pop("SSH_AUTH_SOCK", None)
+    if extra:
+        env.update(extra)
+    return env
 
 
 # ───────────────────────── client ACP (stdio, NDJSON) ─────────────────────────
@@ -546,9 +656,10 @@ class AcpClient:
             raise AcpError(f"binarul ACP «{exe}» nu e în PATH — instalează unealta sau dă --comanda custom")
         try:
             self.proc = subprocess.Popen(
-                self.comanda, cwd=self.cwd, env=self.env,
+                self.comanda, cwd=self.cwd,
+                env=self.env if self.env is not None else mediu_curat(),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding="utf-8", bufsize=1)
+                text=True, encoding="utf-8", bufsize=1, start_new_session=True)
         except FileNotFoundError:
             raise AcpError(f"binarul ACP «{exe}» nu s-a găsit — instalează unealta sau dă --comanda custom")
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
@@ -922,14 +1033,23 @@ class AcpClient:
             self.proc.stdin.close()
         except Exception:
             pass
+        # grupul întreg, nu doar procesul direct (B-M6): npx/adaptoarele au copii
+        for semnal in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                self.proc.wait(timeout=grace)
+                return
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.proc.pid, semnal)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        self.proc.send_signal(semnal)
+                    except OSError:
+                        return
         try:
             self.proc.wait(timeout=grace)
         except subprocess.TimeoutExpired:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=grace)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
+            pass
 
 
 def _db_path(c):
@@ -1176,12 +1296,15 @@ def list_presets(c=None):
     return out
 
 
-def probe_preset(c, preset="claude", comanda=None, cwd=None, timeout=30):
+def probe_preset(c, preset="claude", comanda=None, cwd=None, timeout=30, de="owner"):
     """Sondare explicită (doar la cererea owner-ului): pornește procesul agentului pentru
     initialize + descoperirea opțiunilor/modelelor, fără prompt (nu se consumă modelul),
     apoi îl oprește și cache-uiește rezultatul. session/options dacă e anunțat, altfel
     session/new fără prompt + session/close dacă e anunțat."""
     ensure_schema(c)
+    if de != "owner" and (comanda or cwd):
+        raise core.CanalError(
+            "sondarea cu comandă/cwd custom o face doar owner-ul (pornește un proces local)")
     cmd = preset_command(preset, comanda)
     cheie = "custom:" + json.dumps(cmd) if comanda else canonical_preset(preset)
     cwd = os.path.abspath(cwd or core.ROOT)
@@ -1289,7 +1412,8 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
         raise core.CanalError(f"tip invitație invalid: {tip!r} ({' | '.join(gandire.TIPURI_INVITATIE)})")
     rol = gandire.norm_rol(rol) if rol else None
     mod = gandire.norm_mod(mod) if mod else None
-    verifica_pornire(c, sid, de, tip, incredere, mod_permisiune)  # anti-escaladare
+    verifica_pornire(c, sid, de, tip, incredere, mod_permisiune, comanda=comanda,
+                     cwd=cwd, config=config, mod_acp=mod_acp)  # anti-escaladare + B-C1/B-M9
     if config is not None and not isinstance(config, dict):
         raise core.CanalError("config trebuie să fie un obiect JSON {config_id: valoare}")
     try:
@@ -1303,6 +1427,12 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
     if existent and existent["status"] == "eliminat":
         raise core.CanalError(f"handle-ul «{handle}» a fost eliminat din sesiune — reactivarea o face owner-ul")
     curent = get_agent(c, sid, handle)
+    if curent and de != "owner" and curent.get("pornit_de") not in ("", de):
+        pereche = (curent.get("contract") or {}).get("pereche") or ""
+        if pereche != de:
+            raise core.CanalError(
+                f"handle-ul ACP «{handle}» a fost pornit de «{curent['pornit_de']}» — "
+                "repornirea/preluarea lui o face proprietarul, perechea sau owner-ul")
     if _agent_ruleaza(curent):
         raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}, "
                               f"status {curent['status']}) — oprește-l întâi")
@@ -1337,9 +1467,12 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
     # ── scrierile ──
     contract = gandire.set_contract(c, sid, de, handle, tip, incredere=incredere,
                                     buget=buget or "",
-                                    limite=f"agent ACP ({preset}); permisiunile trec prin politicile canalului")
+                                    limite=f"agent ACP ({preset}); permisiunile trec prin politicile canalului",
+                                    _intern=True)  # garda e verifica_pornire, mai sus
     if rol:
-        gandire.assign_role(c, sid, de, handle, rol, motiv="adăugat prin ACP")
+        # rolul agentului nou îl atribuie cel care-l pornește (validat mai sus)
+        gandire.assign_role(c, sid, "owner" if de != "owner" else de, handle, rol,
+                            motiv=f"adăugat prin ACP de {de}")
     if mod:
         gandire.set_mode(c, sid, de, mod, motiv=f"agent {handle} adăugat prin ACP")
     dorita = {"config": dict(config or {}), "mod_acp": mod_acp or ""}
@@ -1359,9 +1492,15 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
                rol or "", mod or gandire.get_mode(c, sid), sarcina or "", de,
                timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
                mod_permisiune))
+    # B-M7: comenzile rămase «asteapta» din generația anterioară expiră — noul
+    # supervizor nu execută prompturi vechi, adresate altei generații
+    c.execute("UPDATE acp_commands SET status='expirata', procesat_la=?, "
+              "eroare='expirată la repornirea agentului (generație nouă)' "
+              "WHERE session=? AND handle=? AND status='asteapta'",
+              (core.now(), sid, handle))
     core.bump(c)
     if spawn:
-        env = dict(os.environ, CANAL_DATA=core.DATA, CANAL_DB=_db_path(c))
+        env = mediu_curat({"CANAL_DATA": core.DATA, "CANAL_DB": _db_path(c)})
         try:
             with open(log_path, "ab") as log:
                 proc = subprocess.Popen(
@@ -1382,7 +1521,10 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, tip, rol, mod, incr
                           tuple(r[k] for k in coloane))
             c.execute("UPDATE sessions SET mode=? WHERE id=?", (mod_vechi, sid))
             c.execute("DELETE FROM mode_history WHERE session=? AND id>?", (sid, max_istoric_mod))
-            c.execute("DELETE FROM messages WHERE session=? AND pk>?", (sid, max_mesaj))
+            # doar mesajele create de pornirea asta (mod/contract), nu ale altora
+            # postate concurent în fereastra spawn-ului (review aa648c29 #4)
+            c.execute("DELETE FROM messages WHERE session=? AND pk>? AND de IN (?,?)",
+                      (sid, max_mesaj, de, handle))
             core.bump(c)
             raise AcpError(f"supervizorul ACP pentru «{handle}» nu a pornit ({e}) — "
                            "pornirea a fost anulată complet, fără stare pe jumătate") from e
@@ -1478,6 +1620,7 @@ def stop_agent(c, sid, de, handle):
 
 
 def config_agent(c, sid, de, handle, config_id, valoare, asteapta=0):
+    verifica_config_permisiva(de, {config_id: valoare})
     agent = get_agent(c, sid, handle)
     if agent and agent["optiuni_config"]:
         opt = next((o for o in agent["optiuni_config"] if _opt_id(o) == config_id), None)
@@ -1496,6 +1639,7 @@ def config_agent(c, sid, de, handle, config_id, valoare, asteapta=0):
 
 
 def mode_agent(c, sid, de, handle, mod_id, asteapta=0):
+    verifica_config_permisiva(de, mod_acp=mod_id)
     agent = get_agent(c, sid, handle)
     disponibile = [m.get("id") for m in ((agent or {}).get("moduri_acp") or {}).get("availableModes") or []]
     if disponibile and mod_id not in disponibile:
@@ -1516,6 +1660,12 @@ def session_op_agent(c, sid, de, handle, operatie, acp_session_id=None, titlu=No
         raise core.CanalError(f"operația «{operatie}» are nevoie de acp_session_id")
     if operatie == "titlu" and not (titlu or "").strip():
         raise core.CanalError("titlul nu poate fi gol")
+    if cwd and de != "owner":
+        agent = get_agent(c, sid, handle) or {}
+        radacina = os.path.realpath(agent.get("cwd") or core.ROOT)
+        tinta = os.path.realpath(cwd if os.path.isabs(cwd) else os.path.join(radacina, cwd))
+        if tinta != radacina and not tinta.startswith(radacina + os.sep):
+            raise core.CanalError("cwd de sesiune ACP în afara workspace-ului îl setează doar owner-ul")
     payload = {"operatie": operatie, "acp_session_id": acp_session_id or "",
                "titlu": titlu or "", "cwd": cwd or "", "cursor": cursor or ""}
     return _maybe_wait(c, sid, _command(c, sid, de, handle, "sesiune_acp", payload), asteapta)
@@ -1552,8 +1702,11 @@ def decide_permission(c, sid, de, perm_id, allow):
     c.execute("UPDATE acp_permissions SET status=?, decis_de=?, decis_la=? WHERE id=?",
               (status, de, core.now(), perm_id))
     core.bump(c)
-    core.post(c, sid, "owner", f"{'✅' if allow else '⛔'} Permisiune ACP #{perm_id} {status} "
-                               f"pentru `{r['handle']}`: {r['titlu']}", tip="info")
+    try:
+        core.post(c, sid, "owner", f"{'✅' if allow else '⛔'} Permisiune ACP #{perm_id} {status} "
+                                   f"pentru `{r['handle']}`: {r['titlu']}", tip="info")
+    except core.CanalError:
+        pass  # decizia e comisă (A2)
     return {"id": perm_id, "status": status, "handle": r["handle"]}
 
 
@@ -1613,9 +1766,10 @@ class TerminalManager:
         try:
             c = self.sup.db()
             c.execute("UPDATE acp_terminals SET status=?, exit_code=?, semnal=?, actualizat=? "
-                      "WHERE session=? AND handle=? AND terminal_id=?",
+                      "WHERE session=? AND handle=? AND terminal_id=? "
+                      "AND (?='eliberat' OR status!='eliberat')",
                       (status, t.get("exit_code"), t.get("semnal"), core.now(),
-                       self.sup.sid, self.sup.handle, t["id"]))
+                       self.sup.sid, self.sup.handle, t["id"], status))
             core.bump(c)
         except Exception:  # noqa: BLE001
             pass
@@ -1652,7 +1806,7 @@ class TerminalManager:
         inghetat = core.get_freeze(sup.db())
         if inghetat:
             raise AcpError(f"build-urile sunt înghețate: {inghetat}")
-        env = dict(os.environ)
+        env = mediu_curat()
         for pereche in params.get("env") or []:
             nume = (pereche or {}).get("name") or ""
             if nume in _ENV_INTERZISE or nume.startswith(("LD_", "DYLD_")):
@@ -1674,7 +1828,8 @@ class TerminalManager:
         if decizie == "reject":
             sup._post(f"⛔ ACP `{sup.handle}`: terminal refuzat automat — {motiv}.")
             raise AcpError(f"terminal refuzat de politicile canalului: {motiv}")
-        if decizie == "ask" and not sup._asteapta_owner(f"terminal: {linie}", motiv):
+        if decizie == "ask" and not sup._asteapta_owner(
+                f"terminal: {linie}", motiv, raw={"command": comanda, "args": args, "cwd": cwd}):
             raise AcpError("terminal refuzat de owner (sau expirat fără decizie)")
         # poarta serială: un singur terminal gestionat odată, ca `canal serial`,
         # dar cu timeout — nu blocăm supervizorul la nesfârșit pe alt terminal
@@ -1826,7 +1981,7 @@ def build_transfer_context(c, sid, de_la, limita_mesaje=20):
     tasks, reviews = core.derive(core.board_events(c, sid))
     if tasks:
         linii.append("\n### Tablou (sarcini)")
-        for t in tasks.values():
+        for t in tasks:
             linii.append(f"- {t.get('task')}: {t.get('titlu') or ''} "
                          f"[{t.get('stare') or t.get('status') or ''}] pista {t.get('pista') or '—'}")
     rezervari = core.reservations(c, sid)
@@ -1879,10 +2034,13 @@ def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
         mod_transfer = "invitare"
     _event(c, sid, de_la, "transfer",
            f"context predat către `{la}` ({mod_transfer}) de {de}")
-    core.post(c, sid, de,
+    try:
+        core.post(c, sid, de,
               f"🔀 Transfer de context: `{de_la}` → `{la}` ({mod_transfer}). "
               "Noul agent pornește de la starea canalului (tablou, rezervări, mesaje recente).",
               tip="info")
+    except core.CanalError:
+        pass  # transferul e făcut (A2)
     return {"de_la": de_la, "la": la, "mod_transfer": mod_transfer, "rezultat": rezultat}
 
 
@@ -1929,6 +2087,28 @@ def delete_routing(c, de, tip_sarcina):
     return {"sters": cur.rowcount == 1, "tip_sarcina": tip_sarcina}
 
 
+def _start_cu_comanda_owner(c, sid, de, handle, regula, comanda, tip, sarcina):
+    """Delegarea după regula owner-ului: comanda din regulă e autorizarea lui,
+    deci pornirea se face ca owner, dar `pornit_de` rămâne apelantul real —
+    altfel regula de rutare cu comandă custom ar fi moartă pentru ne-owneri,
+    sau, mai rău, comanda arbitrară ar trece fără gardă (B-C1)."""
+    if not comanda or de == "owner":
+        return start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
+                           tip=tip, rol=regula["rol"] or None,
+                           incredere=regula["incredere"] or None, sarcina=sarcina,
+                           buget=regula["buget"] or "", model=regula["model"] or None,
+                           mod_permisiune=regula["mod_permisiune"] or "auto")
+    rezultat = start_agent(c, sid, "owner", handle, preset=regula["preset"], comanda=comanda,
+                           tip=tip, rol=regula["rol"] or None,
+                           incredere=regula["incredere"] or None, sarcina=sarcina,
+                           buget=regula["buget"] or "", model=regula["model"] or None,
+                           mod_permisiune=regula["mod_permisiune"] or "auto")
+    c.execute("UPDATE acp_agents SET pornit_de=? WHERE session=? AND handle=?",
+              (de, sid, handle))
+    core.bump(c)
+    return {**rezultat, "pornit_de": de}
+
+
 def delegate_task(c, sid, de, tip_sarcina, sarcina, handle=None, tip="executor"):
     """Delegare după regula de rutare: agentul potrivit tipului de sarcină
     primește invitația (sau prompt, dacă rulează deja sub handle-ul implicit)."""
@@ -1951,14 +2131,11 @@ def delegate_task(c, sid, de, tip_sarcina, sarcina, handle=None, tip="executor")
     # încrederea și modul de permisiune sunt cele din REGULA de rutare (setată de
     # owner), nu cele cerute de apelant; garda anti-escaladare le verifică pe acelea
     verifica_pornire(c, sid, de, tip, regula["incredere"] or None,
-                     regula["mod_permisiune"] or "auto")
+                     regula["mod_permisiune"] or "auto",
+                     comanda=regula["comanda"] or None, comanda_owner=True)
     comanda = regula["comanda"] or None
     try:
-        rezultat = start_agent(c, sid, de, handle, preset=regula["preset"], comanda=comanda,
-                               tip=tip, rol=regula["rol"] or None,
-                               incredere=regula["incredere"] or None, sarcina=sarcina,
-                               buget=regula["buget"] or "", model=regula["model"] or None,
-                               mod_permisiune=regula["mod_permisiune"] or "auto")
+        rezultat = _start_cu_comanda_owner(c, sid, de, handle, regula, comanda, tip, sarcina)
     except core.CanalError as e:
         # cursă între delegări concurente: altcineva l-a pornit între timp —
         # delegăm prin prompt, nu dublăm supervizorul și nu eșuăm degeaba
@@ -2027,6 +2204,9 @@ class Supervisor:
         self._prompt_activ = threading.Event()
         self._prompt_lock = threading.Lock()
         self._stop = threading.Event()
+        # generația: comenzile dinaintea (re)pornirii rândului nu se execută;
+        # cele puse imediat după start_agent (înainte de init) rămân valide
+        self._pornit_la = self.agent.get("actualizat") or ""
 
     def db(self):
         # o conexiune per fir: reader-ul, permisiunile și poller-ul lucrează concurent,
@@ -2203,8 +2383,16 @@ class Supervisor:
                        "Nu opresc singur — decizia e a owner-ului.", tip="blocaj" if prag >= 100 else "info")
 
     # — permisiuni: politicile canalului, owner pentru ireversibil —
-    def _asteapta_owner(self, titlu, motiv):
-        """Cerere vizibilă în canal + așteptare decizie owner; refuz implicit la timeout."""
+    def _asteapta_owner(self, titlu, motiv, raw=None):
+        # B-M8: owner-ul vede intrarea reală (redactată/trunchiată), nu doar titlul
+        if raw:
+            try:
+                brut = json.dumps(raw, ensure_ascii=False)
+            except (TypeError, ValueError):
+                brut = str(raw)
+            brut = re.sub(r"(?i)(token|secret|password|api[_-]?key|authorization)"
+                          r'(["\'\s:=]+)[^"\'\s,}]+', r'\1\2***', brut)
+            motiv = motiv + f"\nIntrare: {brut[:800]}"
         cur = self.db().execute(
             "INSERT INTO acp_permissions(session,handle,titlu,detalii,ts) VALUES(?,?,?,?,?)",
             (self.sid, self.handle, titlu, motiv, core.now()))
@@ -2237,7 +2425,7 @@ class Supervisor:
         if decizie == "reject":
             self._post(f"⛔ ACP `{self.handle}`: refuzat automat — {motiv}.")
             return choose_option(params.get("options"), False)
-        aprobat = self._asteapta_owner(tc["titlu"], motiv)
+        aprobat = self._asteapta_owner(tc["titlu"], motiv, raw=tc.get("raw"))
         if aprobat:
             return self._alege_allow(params, tc)
         return choose_option(params.get("options"), False)
@@ -2402,9 +2590,16 @@ class Supervisor:
                                                            "locations": [{"path": ap}]}})
         if decizie != "allow":
             raise AcpError(f"scriere refuzată de politicile canalului: {motiv}")
+        if _SENSIBIL_RE.search(ap.replace(os.sep, "/")) and \
+                mod_permisiune_agent(self.db(), self.sid, self.handle) != "deplin":
+            raise AcpError(f"fișierul «{rel}» e sensibil (secrete/hook-uri/config de agent) — "
+                           "scrierea lui cere mod de permisiune «deplin» acordat de owner")
+        continut = params.get("content") or ""
+        if len(continut.encode("utf-8")) > self.FS_READ_MAX:
+            raise AcpError(f"scrierea depășește limita ({self.FS_READ_MAX} octeți per scriere fs)")
         os.makedirs(os.path.dirname(ap) or ".", exist_ok=True)
         with open(ap, "w", encoding="utf-8") as f:
-            f.write(params.get("content") or "")
+            f.write(continut)
         _event(self.db(), self.sid, self.handle, "fs_write", rel)
 
     # — prompturi —
@@ -2453,10 +2648,29 @@ class Supervisor:
 
     # — comenzi din coadă —
     def _revendica(self, row):
+        if (row["ts"] or "") < self._pornit_la:
+            # comandă dintr-o generație anterioară (B-M7): expiră, nu se execută
+            self.db().execute(
+                "UPDATE acp_commands SET status='expirata', procesat_la=?, "
+                "eroare='comandă dintr-o generație anterioară a supervizorului' "
+                "WHERE id=? AND status='asteapta'", (core.now(), row["id"]))
+            core.bump(self.db())
+            return False
         cur = self.db().execute(
             "UPDATE acp_commands SET status='in_lucru' WHERE id=? AND status='asteapta'",
             (row["id"],))
         return cur.rowcount == 1
+
+    def _inca_valid(self):
+        """Supervizorul nu trăiește peste sesiune/agent/participant (F-J1):
+        rândul dispărut sau participantul eliminat = oprire curată, nu orfan."""
+        c = self.db()
+        if not c.execute("SELECT 1 FROM acp_agents WHERE session=? AND handle=?",
+                         (self.sid, self.handle)).fetchone():
+            return False
+        part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                         (self.sid, self.handle)).fetchone()
+        return bool(part and part["status"] != "eliminat")
 
     def _incheie_comanda(self, row, rezultat=None, eroare=""):
         self.db().execute(
@@ -2758,6 +2972,9 @@ class Supervisor:
                           "canal și ce ai înțeles din sarcină, apoi lucrează.")
             self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
             while not self._stop.is_set():
+                if not self._inca_valid():
+                    self._stop.set()
+                    break
                 if not self.client.alive():
                     raise AcpError("procesul agentului ACP s-a închis neașteptat")
                 rows = self.db().execute(
@@ -2781,7 +2998,8 @@ class Supervisor:
                     self.client.close_session()
                 except AcpError:
                     pass
-            _set_status(self.db(), self.sid, self.handle, "oprit", detalii="oprit la cerere")
+            if self._inca_valid():
+                _set_status(self.db(), self.sid, self.handle, "oprit", detalii="oprit la cerere")
             self._post(f"👋 Agent ACP `{self.handle}` oprit.")
             return 0
         except Exception as e:  # noqa: BLE001 — starea și canalul trebuie să afle, nu doar logul

@@ -310,6 +310,13 @@ memorie și calibrare — nu devenim o copie a lor.
   în afara scopului; nucleul rămâne local, stdlib + SQLite.
 
 ## Limite cunoscute
+- **Politicile sunt cooperative, nu sandbox.** Agentul pornit local are accesul procesului local;
+  canalul decide cererile ACP (permisiuni/fs/terminal) și pornește agentul cu mediu curățat de
+  secrete (tokenuri/chei API străine scoase; cheile proprii ale uneltelor rămân), dar un agent care
+  ocolește protocolul nu e izolat de sistemul de operare. Pentru izolare reală ar trebui container/VM.
+- **Comanda custom, cwd arbitrar, config/mod ACP permisiv = doar owner.** Un non-owner pornește doar
+  presetări cunoscute, în workspace-ul sesiunii; regula de rutare cu comandă custom e autorizarea
+  owner-ului care a setat-o.
 
 - Agenții reali (adaptoare, native, puntea ZCode) **nu au fost testați live** în
   această implementare — doar agent fals scriptat pe tot protocolul. Prima pornire

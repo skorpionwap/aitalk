@@ -15,10 +15,20 @@ const DEFAULTS = {
 
 const MAX_ATTEMPTS = 3;
 
+// Erori tranzitorii (D6): portal oprit, tab AI lipsă, timeout — nu ard
+// încercări și nu trimit mesajul în dead-letter; se reia la poll-ul următor.
+class TransientError extends Error {}
+function isTransient(e) {
+  return e instanceof TransientError
+    || /failed to fetch|networkerror|timeout|timed out|receiving end does not exist/i
+      .test(String(e?.message || e));
+}
+
 let busy = false;
 
 async function getCfg() {
   const cfg = await chrome.storage.local.get(DEFAULTS);
+  if (!cfg.handle || cfg.handle === 'owner') cfg.handle = 'consilier-web';  // extensia nu e owner
   if (!cfg.sessionId) {
     try {
       const r = await fetch(`${cfg.serverUrl}/api/sessions`, {cache: 'no-store'});
@@ -78,8 +88,10 @@ function buildAdvisorPrompt(state, targetMsg, handle) {
 }
 
 async function ensureJoined(cfg) {
+  if (cfg.handle === 'owner') throw new Error('Handle-ul extensiei nu poate fi «owner»');
+  let r;
   try {
-    await fetch(`${cfg.serverUrl}/api/join`, {
+    r = await fetch(`${cfg.serverUrl}/api/join`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
@@ -88,7 +100,13 @@ async function ensureJoined(cfg) {
         role: 'Consilier extern din browser (fără acces la fișiere)',
       }),
     });
-  } catch {}
+  } catch (e) {
+    throw new TransientError('Portalul nu răspunde la join: ' + e.message);
+  }
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.error || ('Join respins: HTTP ' + r.status));
+  }
 }
 
 async function sendAskToTab(tabId, prompt) {
@@ -103,7 +121,7 @@ async function sendAskToTab(tabId, prompt) {
 
 async function askAndReply(cfg, state, targetMsg) {
   const tab = await findAiTab();
-  if (!tab) throw new Error('Nu există niciun tab deschis pe chatgpt.com, gemini.google.com sau muse.ai');
+  if (!tab) throw new TransientError('Nu există niciun tab deschis pe chatgpt.com, gemini.google.com sau muse.ai');
   await ensureJoined(cfg);
   const prompt = buildAdvisorPrompt(state, targetMsg, cfg.handle);
   const aiLabel = tab.url?.includes('chatgpt') ? 'ChatGPT' : tab.url?.includes('muse.ai') ? 'Muse.ai' : 'Gemini';
@@ -130,8 +148,11 @@ async function askAndReply(cfg, state, targetMsg) {
       text: resp.reply,
     }),
   });
-  const pj = await postRes.json();
-  if (!postRes.ok) throw new Error(pj.error || postRes.status);
+  const pj = await postRes.json().catch(() => ({}));
+  if (!postRes.ok) {
+    if (postRes.status >= 500) throw new TransientError(pj.error || ('HTTP ' + postRes.status));
+    throw new Error(pj.error || postRes.status);
+  }
   return pj;
 }
 
@@ -212,6 +233,12 @@ async function pollOnce() {
         done.add(n);
         delete attempts[n];
       } catch (e) {
+        if (isTransient(e)) {
+          // tranzitoriu: nu ardem încercarea, reluăm la poll-ul următor (D6)
+          await persistQueue({lastStatus: `Mesajul #${n} așteaptă (tranzitoriu): ${e.message}`});
+          await saveQueue();
+          break;
+        }
         attempts[n] = (attempts[n] || 0) + 1;
         if (attempts[n] >= MAX_ATTEMPTS) {
           // dead-letter: mesajul nu mai blochează coada, dar nici nu dispare tăcut — rămâne în deadLetters + status

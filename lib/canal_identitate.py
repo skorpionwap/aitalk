@@ -150,11 +150,16 @@ def _locked_update(name, fn):
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
-def bind(handle, sid, cid):
-    """Leagă (sau re-leagă) sesiunea de client la handle. True dacă mapă s-a schimbat."""
+def bind(handle, sid, cid, fara_suprascriere=False):
+    """Leagă (sau re-leagă) sesiunea de client la handle. True dacă mapă s-a schimbat.
+    Cu `fara_suprascriere`, verificarea și scrierea sunt atomice sub același lock
+    (A6): două `intra` concurente pe același client nu se mai suprascriu tăcut —
+    al doilea primește False și legătura primului rămâne."""
     def _do(m):
         v = m.get(cid)
         if isinstance(v, dict) and v.get("de") == handle and v.get("s") == sid:
+            return False, False
+        if fara_suprascriere and _handle_of(v) and _handle_of(v) != handle:
             return False, False
         m[cid] = {"de": handle, "s": sid, "ts": core.now()}
         return True, True

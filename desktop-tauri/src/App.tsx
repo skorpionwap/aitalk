@@ -76,6 +76,10 @@ export default function App() {
   const [dismissed, setDismissedState] = React.useState<Set<string>>(new Set());
   const [unreadDocs, setUnreadDocs] = React.useState<Set<string>>(new Set());
   const [chatUnread, setChatUnread] = React.useState(0);
+  const [visited, setVisited] = React.useState<Set<TabId>>(new Set([layout.tab]));
+  const [inspW, setInspW] = React.useState(() =>
+    Number(localStorage.getItem("canal.inspW")) || 360);
+  const notificate = React.useRef<Set<string>>(new Set());
   const [seenBoardB, setSeenBoardB] = React.useState(-1);
   const chatRef = React.useRef<ChatHandle>(null);
   const toastTimer = React.useRef(0);
@@ -89,6 +93,7 @@ export default function App() {
     localStorage.setItem("canal.layout", JSON.stringify(next));
   };
   const goTab = React.useCallback((t: TabId) => {
+    setVisited((prev) => new Set(prev).add(t));
     setLayout((prev) => {
       const next = { ...prev, tab: t, workHidden: false };
       localStorage.setItem("canal.layout", JSON.stringify(next));
@@ -165,6 +170,31 @@ export default function App() {
 
   React.useEffect(() => { refresh(); }, [activeApi]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // E-M1: mock-ul nu e permanent — reîncercăm nucleul real periodic
+  const onMock = !forcedMock && activeApi !== api;
+  React.useEffect(() => {
+    if (!onMock) return;
+    const t = window.setInterval(async () => {
+      try {
+        await api.getSnapshot(sid || undefined, { light: true });
+        setActiveApi(api); setError("");
+      } catch { /* încă jos: rămânem pe mock cu banner */ }
+    }, 15000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onMock, sid]);
+
+  // E-M2: meniul nativ setează location.hash — îl ascultăm și navigăm
+  React.useEffect(() => {
+    const onHash = () => {
+      const h = location.hash.replace(/^#\/?/, "") as TabId;
+      if (TABS.some((t) => t.id === h)) goTab(h);
+    };
+    window.addEventListener("hashchange", onHash);
+    onHash();
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [goTab]);
+
   React.useEffect(() => {
     if (!sid) return;
     localStorage.setItem("canal.s", sid);
@@ -178,6 +208,46 @@ export default function App() {
     return unsub;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sid, activeApi]);
+
+  // Evenimente Rust (core-restarted/-error) + notificări native la permisiuni
+  // noi — doar în aplicația Tauri; în browser/mock nu există __TAURI__
+  React.useEffect(() => {
+    const t = (window as unknown as { __TAURI__?: {
+      event?: { listen: (n: string, cb: (e: { payload?: unknown }) => void) => Promise<() => void> };
+    } }).__TAURI__;
+    if (!t?.event?.listen) return;
+    const subs: Promise<() => void>[] = [
+      t.event.listen("core-restarted", () => { toast("Nucleul a repornit."); refresh(); }),
+      t.event.listen("core-restart-error", (e) =>
+        toast("Repornirea nucleului a eșuat: " + String(e.payload ?? ""))),
+    ];
+    return () => { subs.forEach((s) => s.then((u) => u()).catch(() => {})); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    const t = (window as unknown as { __TAURI__?: {
+      core?: { invoke: (c: string, a?: Record<string, unknown>) => Promise<unknown> };
+    } }).__TAURI__;
+    if (!t?.core?.invoke) return;
+    for (const perm of snap?.permissions || []) {
+      const cheie = `perm-${perm.id}`;
+      if (notificate.current.has(cheie)) continue;
+      notificate.current.add(cheie);
+      t.core.invoke("notify", {
+        title: "Permisiune ACP de aprobat",
+        body: `${perm.handle}: ${perm.title}`,
+      }).catch(() => {});
+    }
+    for (const el of snap?.elicitations || []) {
+      const cheie = `elic-${el.id}`;
+      if (notificate.current.has(cheie)) continue;
+      notificate.current.add(cheie);
+      t.core.invoke("notify", {
+        title: "Agentul cere un răspuns",
+        body: `${el.handle}: ${el.message}`,
+      }).catch(() => {});
+    }
+  }, [snap?.permissions, snap?.elicitations]);
 
   const act = React.useCallback(async (fn: () => Promise<void>, success?: string) => {
     try {
@@ -333,22 +403,31 @@ export default function App() {
   const activeAgents = snap.agents.filter((a) =>
     ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length;
 
+  // E-M5: tab-urile vizitate rămân montate (ascunse) — starea locală nu se
+  // pierde la navigare; la schimbarea sesiunii se remontează (key=sid)
+  const pane = (id: TabId, node: React.ReactNode) => visited.has(id) || tab === id ? (
+    <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>{node}</div>
+  ) : null;
   const workBody = (
     <>
-      {tab === "acum" && <AcumView ctx={ctx} />}
-      {tab === "agenti" && <AgentsView ctx={ctx} />}
-      {tab === "docs" && <DocsView ctx={ctx} />}
-      {tab === "tablou" && <BoardView ctx={ctx} />}
-      {tab === "brainstorm" && <BrainstormView ctx={ctx} />}
-      {tab === "activitate" && <ActivitateView ctx={ctx} />}
-      {tab === "consum" && <ConsumView ctx={ctx} />}
-      {tab === "control" && <SetariView ctx={ctx} onSessionDeleted={() => {
+      {pane("acum", <AcumView ctx={ctx} />)}
+      {pane("agenti", <AgentsView ctx={ctx} />)}
+      {pane("docs", <DocsView ctx={ctx} />)}
+      {pane("tablou", <BoardView ctx={ctx} />)}
+      {pane("brainstorm", <BrainstormView ctx={ctx} />)}
+      {pane("activitate", <ActivitateView ctx={ctx} />)}
+      {pane("consum", <ConsumView ctx={ctx} />)}
+      {pane("control", <SetariView key={sid} ctx={ctx} onSessionDeleted={() => {
         localStorage.removeItem("canal.s");
         const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
         if (next) setSid(next.id);
-      }} />}
+      }} />)}
     </>
   );
+  // E-M4: dialogul/inspectorul primesc ctx-ul proaspăt la fiecare randare
+  const fresh = (node: React.ReactNode) => React.isValidElement(node)
+    ? React.cloneElement(node as React.ReactElement<{ ctx?: ViewProps }>, { ctx })
+    : node;
 
   return (
     <div className="app" onClick={() => { setCtxMenuState(null); setOverflow(false); }}>
@@ -441,7 +520,16 @@ export default function App() {
       {(forcedMock || snap.source === "mock") && (
         <div className="mock-banner">
           Date mock de demonstrație{error ? ` — ${error}` : " (?mock=1)"} — nu sunt date reale din nucleu.
+          {!forcedMock && (
+            <button className="btn sm" style={{ marginLeft: 10 }} onClick={async () => {
+              try { await api.getSnapshot(sid || undefined, { light: true }); setActiveApi(api); setError(""); }
+              catch (e) { setError("Nucleul tot nu răspunde: " + (e as Error).message); }
+            }}>↻ Reîncearcă nucleul real</button>
+          )}
         </div>
+      )}
+      {snap.warnings && snap.warnings.length > 0 && snap.source === "real" && (
+        <div className="err-banner">⚠ Părți ale instantaneului nu s-au încărcat: {snap.warnings.join(", ")} — valorile afișate pot fi incomplete.</div>
       )}
       {error && snap.source === "real" && <div className="err-banner">{error}</div>}
 
@@ -462,12 +550,31 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <div className={`worksplit${layout.inspector && inspector ? "" : " no-insp"}`}>
+          <div className={`worksplit${layout.inspector && inspector ? "" : " no-insp"}`}
+            style={layout.inspector && inspector
+              ? { gridTemplateColumns: `minmax(0,1fr) 6px ${inspW}px` } : undefined}>
             <div className="workbody" style={tab === "docs" ? { overflow: "hidden", display: "flex", flexDirection: "column" } : undefined}>
               {workBody}
             </div>
             {layout.inspector && inspector && (
-              <aside className="inspector" aria-label="Inspector">{inspector}</aside>
+              <>
+                <div className="splitter" role="separator" aria-label="Redimensionează inspectorul"
+                  onMouseDown={(e) => {
+                    const startX = e.clientX, startW = inspW;
+                    const move = (ev: MouseEvent) => {
+                      const w = Math.min(720, Math.max(240, startW + startX - ev.clientX));
+                      setInspW(w);
+                      localStorage.setItem("canal.inspW", String(w));
+                    };
+                    const up = () => {
+                      window.removeEventListener("mousemove", move);
+                      window.removeEventListener("mouseup", up);
+                    };
+                    window.addEventListener("mousemove", move);
+                    window.addEventListener("mouseup", up);
+                  }} />
+                <aside className="inspector" aria-label="Inspector">{fresh(inspector)}</aside>
+              </>
             )}
           </div>
         </section>
@@ -487,7 +594,7 @@ export default function App() {
 
       {dialog && (
         <div className="dlg-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setDialog(null); }}>
-          <div className={`dlg${dialog.wide ? " wide" : ""}`} role="dialog">{dialog.node}</div>
+          <div className={`dlg${dialog.wide ? " wide" : ""}`} role="dialog">{fresh(dialog.node)}</div>
         </div>
       )}
 

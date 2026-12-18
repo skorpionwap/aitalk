@@ -22,7 +22,7 @@ function inlineFmt(s: string, forChat = true): string {
   const links: string[] = [];
   let x = esc(s).replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, lbl, url) => {
     const i = links.length;
-    links.push(`<a href="${url}" target="_blank" rel="noopener">${lbl}</a>`);
+    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${lbl}</a>`);
     return `\x00L${i}\x00`;
   });
   x = x.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<b><em>$1</em></b>");

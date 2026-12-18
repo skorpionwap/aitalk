@@ -50,7 +50,9 @@
       "../lib/ui/index.html": "lib/ui/index.html",
       "../canal": "canal",
       "../REGULI.md": "REGULI.md",
-      "../extensions/canal-consilier-chrome": "extensions/canal-consilier-chrome"
+      "../extensions/canal-consilier-chrome": "extensions/canal-consilier-chrome",
+      "../.agents": ".agents",
+      "../docs": "docs"
     }
   }
 }

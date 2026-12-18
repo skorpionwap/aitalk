@@ -51,13 +51,13 @@ CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session, status);
 
 def ensure_schema(c):
     """Creeaza tabelele `project_memory` si `approvals` daca lipsesc si migreaza coloanele noi."""
-    c.executescript(NEXT_SCHEMA)
-    pcols = {r[1] for r in c.execute("PRAGMA table_info(project_memory)")}
-    if "project_dir" not in pcols:
-        c.execute("ALTER TABLE project_memory ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
-    scols = {r[1] for r in c.execute("PRAGMA table_info(sessions)")}
-    if "project_dir" not in scols:
-        c.execute("ALTER TABLE sessions ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
+    core.ensure_schema_sigur(c, NEXT_SCHEMA, ("project_memory", "approvals"))
+    for tabel in ("project_memory", "sessions"):
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({tabel})")}
+        if cols and "project_dir" not in cols:
+            if c.in_transaction:
+                raise core.CanalError("migrarea coloanei project_dir cere o conexiune fără tranzacție deschisă")
+            c.execute(f"ALTER TABLE {tabel} ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
 
 
 def session_project_dir(c, sid=None):
@@ -202,11 +202,14 @@ def request_approval(c, sid, requester, action_kind, scope, reason="", options=N
     aid = int(cur.lastrowid)
     core.bump(c)
     opt_lines = ("\n" + "\n".join(f"- **{i+1}.** {o}" for i, o in enumerate(opts[:4]))) if opts else ""
-    core.post(
+    try:
+        core.post(
         c, sid, requester,
         f"🔐 Cerere acord explicit **#{aid}** (`{ak}`) pe `{scope}`" + (f": {reason_txt.splitlines()[0]}" if (reason_txt and not reason_txt.startswith('Opțiuni:')) else "") + opt_lines,
         catre="owner", tip="întrebare"
-    )
+        )
+    except core.CanalError:
+        pass  # cererea e înregistrată; anunțul eșuat nu o raportează ca eșec (A2)
     return _row_dict(c.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone())
 
 
@@ -229,12 +232,15 @@ def decide_approval(c, sid, approval_id, author="owner", approve=True, note=""):
         (st, "owner", ts, note_clean, row["id"])
     )
     core.bump(c)
-    core.post(
-        c, sid, "owner",
-        f"{'✅ Acord APROBAT' if approve else '⛔ Acord REFUZAT'} **#{row['id']}** (`{row['action_kind']}` pe `{row['scope']}`)"
-        + (f" — {note_clean}" if note_clean else ""),
-        catre=row["requester"], tip="decizie"
-    )
+    try:
+        core.post(
+            c, sid, "owner",
+            f"{'✅ Acord APROBAT' if approve else '⛔ Acord REFUZAT'} **#{row['id']}** (`{row['action_kind']}` pe `{row['scope']}`)"
+            + (f" — {note_clean}" if note_clean else ""),
+            catre=row["requester"], tip="decizie"
+        )
+    except core.CanalError:
+        pass  # decizia e comisă; solicitantul eliminat între timp nu o anulează (A2)
     return _row_dict(c.execute("SELECT * FROM approvals WHERE id=?", (row["id"],)).fetchone())
 
 

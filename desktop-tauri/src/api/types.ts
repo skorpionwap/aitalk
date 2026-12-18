@@ -146,7 +146,7 @@ export interface PermissionRequest {
 export interface ElicitationField {
   name: string; label: string;
   type: "text" | "select" | "boolean" | "number" | "integer";
-  options?: { value: string; label: string }[];
+  options?: { value: string | number | boolean; label: string }[];
   required?: boolean;
   defaultValue?: string | number | boolean;
   description?: string;
@@ -205,7 +205,8 @@ export interface Snapshot {
   tasks: Task[]; reviews: Review[]; reservations: Reservation[];
   docs: DocInfo[]; plans: PlanInfo[]; memory: MemoryItem[];
   runs: RunInfo[]; activeRuns: ActiveRun[]; subagents: Subagent[];
-  dod: Dod | null; rules: string; settings: SettingsData | null;
+  dod: Dod | null; rules: string; rulesLoaded?: boolean; warnings?: string[];
+  settings: SettingsData | null;
   permissions: PermissionRequest[]; elicitations: Elicitation[]; approvals: Approval[];
   brainstorm: Brainstorm | null; brainstorms: BrainstormSummary[];
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];

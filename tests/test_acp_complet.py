@@ -272,7 +272,21 @@ class Baza(unittest.TestCase):
     def _opreste(self, handle):
         c = core.connect(self.db_path)
         try:
-            acp.stop_agent(c, self.sid, "owner", handle)
+            agent = acp.get_agent(c, self.sid, handle) or {}
+            pid = agent.get("pid")
+            try:
+                acp.stop_agent(c, self.sid, "owner", handle)
+            except Exception:
+                pass
+            termen = time.time() + 8
+            while pid and acp._pid_alive(pid) and time.time() < termen:
+                time.sleep(0.2)
+            if pid and acp._pid_alive(pid):
+                import signal as _signal
+                try:
+                    os.killpg(os.getpgid(pid), _signal.SIGKILL)
+                except OSError:
+                    pass
         finally:
             c.close()
 
@@ -779,11 +793,16 @@ class CliSiMcp(Baza):
         # pornit de A: controlul prin MCP e al proprietarului, nu al owner-ului
         os.environ["FAKE_ACP_MODE"] = "normal"
         self.addCleanup(os.environ.pop, "FAKE_ACP_MODE", None)
-        acp.start_agent(self.c, self.sid, "A", "mcp2",
+        # comandă custom doar owner (B-C1); proprietatea lui A se setează după,
+        # ca la pornirea din presetare
+        acp.start_agent(self.c, self.sid, "owner", "mcp2",
                         comanda=[sys.executable, self.fake], cwd=self.dir, tip="executor")
+        self.c.execute("UPDATE acp_agents SET pornit_de='A' WHERE session=? AND handle='mcp2'",
+                       (self.sid,))
+        self.c.commit()
         self.addCleanup(self._opreste, "mcp2")
         self.asteapta_mesaj("tur încheiat")
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "modele", "pe": "mcp2"})
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "modele", "pe": "mcp2"})
         self.assertEqual([m["id"] for m in r["modele"]], ["model-a", "model-b"])
         r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A",
                                   "actiune": "config", "pe": "mcp2", "config_id": "model",
@@ -793,7 +812,7 @@ class CliSiMcp(Baza):
                                   "actiune": "sesiune", "pe": "mcp2", "operatie": "lista",
                                   "asteapta": 15})
         self.assertEqual(len(r["rezultat"]["sesiuni"]), 1)
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "consum"})
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "consum"})
         self.assertIn("agenti", r)
 
 
@@ -887,7 +906,7 @@ class TipareExistente(Baza):
         self.assertEqual(cap["moduri_permisiune_acp"],
                          ["intreaba", "plan", "auto", "deplin"])
         # MCP: rutare citire + transfer cu gardă de încredere
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "rutare"})
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "rutare"})
         self.assertEqual(r["reguli_rutare"][0]["tip_sarcina"], "review")
 
 

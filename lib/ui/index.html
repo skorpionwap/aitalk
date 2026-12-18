@@ -843,7 +843,7 @@ async function loadAndRenderDoc(name) {
     $('#cancelDocBtn').onclick = () => { docEditing = false; loadAndRenderDoc(name); };
     $('#saveDocBtn').onclick = async () => {
       try {
-        await api('/api/doc', {s: S, name, text: $('#docTa').value, announce: false});
+        await api('/api/doc', {s: S, de: 'owner', name, text: $('#docTa').value, announce: false});
         delete docCache[k]; docEditing = false; toast('Document salvat.'); loadAndRenderDoc(name);
       } catch (e) { toast(e.message); }
     };

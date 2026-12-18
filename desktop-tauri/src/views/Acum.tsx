@@ -60,7 +60,7 @@ export function PermissionCards({ ctx }: { ctx: ViewProps }) {
                 <select value={elicValues[el.id]?.[f.name] ?? (f.defaultValue != null ? String(f.defaultValue) : "")}
                   onChange={(e) => setElicValues((v) => ({ ...v, [el.id]: { ...v[el.id], [f.name]: e.target.value } }))}>
                   <option value="">— alege —</option>
-                  {(f.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  {(f.options || []).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
                 </select>
               ) : f.type === "boolean" ? (
                 <input type="checkbox" checked={(elicValues[el.id]?.[f.name] ?? String(f.defaultValue ?? "false")) === "true"}
@@ -74,12 +74,20 @@ export function PermissionCards({ ctx }: { ctx: ViewProps }) {
             </div>
           ))}
           <div className="itact" style={{ display: "flex", gap: 5, marginTop: 8 }}>
-            <button className="btn sm ok" onClick={() => ctx.act(async () => {
-              // form: valori tipizate conform schemei; url: accept = consimțământ de deschidere
-              const continut = el.mode === "url" ? {} : elicitationContent(el.fields, elicValues[el.id] || {});
-              await ctx.api.answerElicitation(sid, el.id, continut, "accept");
-              if (el.mode === "url" && el.url) window.open(el.url, "_blank");
-            }, "Răspuns trimis ✓")}>{el.mode === "url" ? "✓ Deschide URL-ul" : "✓ Trimite răspunsul"}</button>
+            <button className="btn sm ok" onClick={() => {
+              // URL: deschidem întâi (sincron, în gestul de click), consimțământul
+              // pleacă doar dacă fereastra chiar s-a deschis și e https
+              let win: Window | null = null;
+              if (el.mode === "url" && el.url) {
+                if (!/^https:\/\//i.test(el.url)) { ctx.toast("URL de elicitation ne-https — nu-l deschid."); return; }
+                win = window.open(el.url, "_blank", "noopener,noreferrer");
+                if (!win) { ctx.toast("Popup blocat — consimțământul NU a fost trimis."); return; }
+              }
+              ctx.act(async () => {
+                const continut = el.mode === "url" ? {} : elicitationContent(el.fields, elicValues[el.id] || {});
+                await ctx.api.answerElicitation(sid, el.id, continut, "accept");
+              }, "Răspuns trimis ✓");
+            }}>{el.mode === "url" ? "✓ Deschide URL-ul" : "✓ Trimite răspunsul"}</button>
             <button className="btn sm bad" onClick={() => ctx.act(
               () => ctx.api.answerElicitation(sid, el.id, {}, "decline"), "Refuzat.")}>✕ Refuză</button>
             <button className="btn sm" onClick={() => ctx.act(

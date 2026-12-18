@@ -5,7 +5,7 @@ import { Avatar, Fmt, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, SkillDialog,
 } from "../components/Dialogs";
-import { fmt, kb, rel } from "../lib/md";
+import { esc, fmt, kb, rel } from "../lib/md";
 
 /* 📡 Activitate, 📊 Consum, ⚙ Setări (+ doctor și registru ACP în Setări).
    Activitate/Setări = paritate web; Consum/Doctor = extensiile ACP. */
@@ -17,19 +17,19 @@ export function ActivitateView({ ctx }: { ctx: ViewProps }) {
   const items: Item[] = [];
   for (const m of snap.messages) items.push({
     ts: m.at, cat: m.type === "decizie" ? "decizii" : "mesaje", who: m.from, jump: m.n,
-    html: `<span class="tip ${m.type}">${m.type}</span> <button class="jump" data-jump="${m.n}">#${m.n}</button> → ${m.to}: ${fmt(m.text.replace(/\s+/g, " ").slice(0, 150))}`,
+    html: `<span class="tip ${esc(m.type)}">${esc(m.type)}</span> <button class="jump" data-jump="${m.n}">#${m.n}</button> → ${esc(m.to)}: ${fmt(m.text.replace(/\s+/g, " ").slice(0, 150))}`,
   });
   for (const e of snap.events) items.push({
     ts: e.at, cat: "tablou", who: e.by,
-    html: `<b>${e.type}</b> ${e.task ? `<code class="cmd">${e.task}</code>` : ""} ${e.state ? "→ " + e.state : ""} ${e.verdict ? (VL[e.verdict] || e.verdict) : ""} ${fmt((e.text || e.title || "").replace(/\s+/g, " ").slice(0, 130))}`,
+    html: `<b>${esc(e.type)}</b> ${e.task ? `<code class="cmd">${esc(e.task)}</code>` : ""} ${e.state ? "→ " + esc(e.state) : ""} ${e.verdict ? esc(VL[e.verdict] || e.verdict) : ""} ${fmt((e.text || e.title || "").replace(/\s+/g, " ").slice(0, 130))}`,
   });
   for (const r of snap.runs) items.push({
     ts: r.at, cat: "runs", who: r.by,
-    html: `<span class="vb ${!r.endedAt ? "warn" : r.exitCode === 0 ? "ok" : "bad"}">${!r.endedAt ? "⏳" : "exit " + r.exitCode}</span> <code class="cmd">${r.command}</code>`,
+    html: `<span class="vb ${!r.endedAt ? "warn" : r.exitCode === 0 ? "ok" : "bad"}">${!r.endedAt ? "⏳" : "exit " + r.exitCode}</span> <code class="cmd">${esc(r.command)}</code>`,
   });
   for (const d of snap.docs) items.push({
     ts: d.mtime, cat: "docs", who: "doc", doc: d.name,
-    html: `📄 <b>${d.name}</b> (${kb(d.size)})`,
+    html: `📄 <b>${esc(d.name)}</b> (${kb(d.size)})`,
   });
   const shown = items.filter((x) => filter === "all" || x.cat === filter)
     .sort((a, b) => String(b.ts).localeCompare(String(a.ts))).slice(0, 80);
@@ -218,9 +218,12 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
       <div className="card">
         <h3><span>🔒 Fișiere rezervate ({snap.reservations.length})</span>
           {snap.reservations.length > 0 && (
-            <button className="btn sm bad" onClick={() => ctx.act(
-              () => ctx.api.releaseReservations(sid, "owner"), "Toate rezervările eliberate.")}>
-              Eliberează tot</button>
+            <button className="btn sm bad" title="Eliberează rezervările TUTUROR participanților"
+              onClick={() => {
+                if (!window.confirm(`Eliberezi toate cele ${snap.reservations.length} rezervări, ale tuturor participanților?`)) return;
+                ctx.act(() => ctx.api.releaseReservations(sid, "owner"), "Toate rezervările eliberate.");
+              }}>
+              Eliberează tot (ale tuturor)</button>
           )}</h3>
         {snap.reservations.map((r) => (
           <div key={r.path + r.handle} className="item">
@@ -384,9 +387,16 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
 
       <div className="card wide">
         <h3><span>📜 Regulile sesiunii</span>
-          <button className="btn sm pri" onClick={() => ctx.act(async () => {
-            await ctx.api.saveRules(sid, rules); dirty.current.rules = false;
-          }, "Reguli salvate.")}>Salvează regulile</button></h3>
+          <button className="btn sm pri" disabled={snap.rulesLoaded === false}
+            title={snap.rulesLoaded === false ? "Regulile nu s-au încărcat — salvarea ar suprascrie regulile reale cu text gol" : ""}
+            onClick={() => ctx.act(async () => {
+              if (snap.rulesLoaded === false) throw new Error("Regulile nu sunt încărcate; nu le suprascriu.");
+              await ctx.api.saveRules(sid, rules); dirty.current.rules = false;
+            }, "Reguli salvate.")}>Salvează regulile</button></h3>
+        {snap.rulesLoaded === false && (
+          <div style={{ color: "var(--bad)", fontSize: 13, marginBottom: 6 }}>
+            ⚠ Regulile nu s-au putut încărca de la nucleu — textul de mai jos NU e cel real și salvarea e blocată.</div>
+        )}
         <textarea rows={12} value={rules}
           style={{ width: "100%", fontFamily: "var(--mono)", fontSize: 13.5, lineHeight: 1.5, background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 10 }}
           onChange={(e) => { dirty.current.rules = true; setRules(e.target.value); }} />

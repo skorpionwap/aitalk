@@ -140,8 +140,24 @@ Presetări: `claude` (adaptor oficial), `gemini`, `opencode` și `antigravity`/`
 `codex` (adaptor), `zcode` (prin puntea terță neoficială `zcode-agent acp`; alternativă `--comanda "zcode-acp-server"`),
 sau `--comanda` custom.
 
+## Aplicația nativă (Tauri, Ubuntu)
+`desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2): aceleași 8 file ca panoul web
+(Acum, Agenți ACP, Documente, Tablou & Recenzii, Brainstorming, Activitate, Consum, Setări), teme
+Yaru, meniu nativ, notificări. Vorbește cu nucleul Python prin API-ul local v1 (`docs/api-local.md`);
+dacă nucleul nu răspunde, cade vizibil pe date mock și reîncearcă periodic. Dezvoltare:
+`cd desktop-tauri && npm install && npm test && npm run build`; pachet `.deb`: `npm run tauri build`
+(detalii în `desktop-tauri/README.md`).
+
+**Agenți reali, onest:** tot ce e testat aici folosește agentul ACP fals din `tests/fake_acp_agent.py`.
+Agenții reali (Claude/Codex/Gemini/OpenCode/Antigravity/ZCode) **nu au fost porniți live** în sesiunile
+de dezvoltare — prima pornire reală e un test manual, cu un agent pe rând și ochii pe permisiuni.
+
 ## Securitate & Git
-Serverul ascultă doar pe `127.0.0.1`, refuză `Host`/`Origin` străine (extensia Chrome are acces doar la rutele ei de consilier, aplicația Tauri doar la `/api/v1/…`), cere `application/json` la scrieri și declarația explicită `de: "owner"` pe rutele sensibile. Modelul de încredere, onest, e în `docs/api-local.md`.
+Serverul ascultă doar pe `127.0.0.1`, refuză `Host`/`Origin` străine (extensia Chrome are acces doar la rutele ei de consilier, aplicația Tauri doar la `/api/v1/…`), cere `application/json` la scrieri și declarația explicită `de: "owner"` pe rutele sensibile. Modelul de încredere, onest, e în `docs/api-local.md`. Politicile de permisiune sunt **cooperative,
+nu un sandbox**: un agent pornit local rulează cu accesul procesului local; canalul arbitrează ce
+agentul *cere* prin ACP (permisiuni, fs, terminal) și curăță mediul de secrete la pornire, dar nu
+izolează un proces ostil care ocolește protocolul. Cercul de încredere e mic și local, fără parole;
+gărzile declarate (contract, mod, rezervări, ireversibil la owner) sunt impuse în cod, nu doar scrise.
 Nu pune secrete în canal. Datele locale (`data/`) și configurațiile generate per mașină (`.zcode/`, `.claude/`, `.opencode/`, `.mcp.json`, `porneste-canal.desktop`) sunt excluse în `.gitignore` și se regenerează oricând cu `./canal instalare --scrie`.
 
 ## Teste

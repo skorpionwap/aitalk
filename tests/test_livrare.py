@@ -473,7 +473,8 @@ class Hook(Baza):
                 "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo al meu"}]}]}
         cli._scrie_hookuri(vezi, comenzi)
         self.assertEqual(vezi["Stop"], [{"hooks": [{"type": "command", "command": comenzi["Stop"]}]}])  # cea veche nu rămâne alături
-        self.assertEqual(vezi["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit")
+        self.assertEqual(vezi["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash|edit_file|write_file|"
+                             "replace_file_content|multi_replace_file_content|apply_patch|create_file")
         self.assertEqual(vezi["UserPromptSubmit"], [{"hooks": [{"type": "command", "command": "echo al meu"}]}])  # nu se atinge altceva
         copie = json.loads(json.dumps(vezi))
         cli._scrie_hookuri(vezi, comenzi)
@@ -871,7 +872,7 @@ class Mcp(Livrare):
         err, d3 = self.call("canal_sync", sesiune=self.sid, handle="A")
         self.assertEqual(d3["mesaje_noi"], [])
         # textul integral se cere expres
-        err, d4 = self.call("canal_read", sesiune=self.sid, dupa=0, pana_la=1, complet=True)
+        err, d4 = self.call("canal_read", sesiune=self.sid, handle="A", dupa=0, pana_la=1, complet=True)
         self.assertEqual(len(d4["mesaje"][0]["text"]), len(texte[0]) + 2)
 
     def test_uneltele_de_sinteză_tablou_si_documente(self):
@@ -884,13 +885,13 @@ class Mcp(Livrare):
         self.assertFalse(err)
         err, d = self.call("canal_board", sesiune=self.sid, actiune="predare", handle="A", task="T1", despre="B", text="ia-o")
         self.assertFalse(err)
-        err, d = self.call("canal_board", sesiune=self.sid, actiune="lista")
+        err, d = self.call("canal_board", sesiune=self.sid, handle="A", actiune="lista")
         self.assertEqual(d["sarcini"][0]["pista"], "B")
-        err, d = self.call("canal_docs", sesiune=self.sid, actiune="salveaza", nume="plan.md", text="# Plan\npași")
+        err, d = self.call("canal_docs", sesiune=self.sid, handle="A", actiune="salveaza", nume="plan.md", text="# Plan\npași")
         self.assertEqual(d["salvat"], "plan.md")
-        err, d = self.call("canal_docs", sesiune=self.sid, actiune="citeste", nume="plan.md")
+        err, d = self.call("canal_docs", sesiune=self.sid, handle="A", actiune="citeste", nume="plan.md")
         self.assertEqual(d["continut"], "# Plan\npași")
-        self.assertTrue(any(t["name"] == "plan.md" for t in self.call("canal_docs", sesiune=self.sid, actiune="lista")[1]["documente"]))
+        self.assertTrue(any(t["name"] == "plan.md" for t in self.call("canal_docs", sesiune=self.sid, handle="A", actiune="lista")[1]["documente"]))
         err, d = self.call("canal_raport", sesiune=self.sid, handle="B")
         self.assertIn("## Raport — B", d["text"])
         self.assertIn("T1", d["text"])

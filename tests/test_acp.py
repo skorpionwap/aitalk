@@ -248,7 +248,7 @@ class Politici(Baza):
             self.c, self.sid, "A", self.perm("edit", "editează", [os.path.join(self.dir, "lib/x.py")]))
         self.assertEqual(decizie, "reject")
         decizie, _ = acp.evaluate_permission(
-            self.c, self.sid, "A", self.perm("edit", "note", [os.path.join(self.dir, "docs/plan.md")]))
+            self.c, self.sid, "A", self.perm("edit", "note", [os.path.join(core.ROOT, "docs/plan.md")]))
         self.assertEqual(decizie, "allow")
 
     def test_rezervarea_altuia_blocheaza(self):
@@ -317,7 +317,21 @@ class Supervizor(Baza):
     def _opreste(self, handle):
         c = core.connect(self.db_path)
         try:
-            acp.stop_agent(c, self.sid, "owner", handle)
+            agent = acp.get_agent(c, self.sid, handle) or {}
+            pid = agent.get("pid")
+            try:
+                acp.stop_agent(c, self.sid, "owner", handle)
+            except Exception:
+                pass
+            termen = time.time() + 8
+            while pid and acp._pid_alive(pid) and time.time() < termen:
+                time.sleep(0.2)
+            if pid and acp._pid_alive(pid):
+                import signal as _signal
+                try:
+                    os.killpg(os.getpgid(pid), _signal.SIGKILL)
+                except OSError:
+                    pass
         finally:
             c.close()
 
@@ -382,7 +396,7 @@ class Supervizor(Baza):
 
 class McpAcp(Baza):
     def test_lista_si_garzi(self):
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "actiune": "lista"})
+        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "lista"})
         self.assertIn("claude", [p["nume"] for p in r["presetari"]])
         with self.assertRaises(core.CanalError):
             mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
@@ -399,9 +413,20 @@ class McpAcp(Baza):
     def test_porneste_prin_mcp(self):
         os.environ["FAKE_ACP_MODE"] = "normal"
         self.addCleanup(os.environ.pop, "FAKE_ACP_MODE", None)
-        r = mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
-                                  "pe": "mcp-agent", "tip": "reviewer", "rol": "reviewer",
+        # comandă custom prin MCP: doar owner-ul (B-C1) — agentul cu încredere
+        # minimă nu mai pornește execuție arbitrară
+        with self.assertRaises(core.CanalError):
+            mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "porneste",
+                                  "pe": "mcp-agent", "tip": "reviewer",
                                   "comanda": f"{sys.executable} {self.fake}"})
+        # nici owner-ul nu pornește prin MCP (identitate declarativă): comanda
+        # custom rămâne pe CLI/UI/API, unde owner-ul e omul local
+        with self.assertRaises(core.CanalError):
+            mcp.tool_acp(self.c, {"sesiune": self.sid, "handle": "owner", "actiune": "porneste",
+                                  "pe": "mcp-agent", "tip": "reviewer",
+                                  "comanda": f"{sys.executable} {self.fake}"})
+        r = acp.start_agent(self.c, self.sid, "owner", "mcp-agent", tip="reviewer",
+                            rol="reviewer", comanda=[sys.executable, self.fake], cwd=self.dir)
         self.assertEqual(r["handle"], "mcp-agent")
         self.addCleanup(lambda: acp.stop_agent(core.connect(self.db_path), self.sid, "owner", "mcp-agent"))
         termen = time.time() + 15

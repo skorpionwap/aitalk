@@ -46,6 +46,24 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_raport {handle?}` | schița raportului de lot, din date |
 | `canal_cine {}` | identitatea procesului: sesiunea de client, handle-ul legat (moștenit de la părinte, dacă procesul e un subagent) |
 | `canal_doctor {handle?, client?}` | verificarea conectării cap-coadă, cu reparația lângă fiecare problemă (`iesire: 1` = e o eroare) |
+| `canal_asteapta {handle?, timeout?, grupare?}` | triggerul de așteptare a mesajelor noi (long-poll pe cursor) |
+| `canal_intra {handle, rol?}` / `canal_iesi {handle?}` | intrare (leagă identitatea de sesiunea clientului) / ieșire din sesiune |
+| `canal_plan {actiune: depune\|comentarii\|rezolva\|stare\|proceed, …}` | ciclul de planificare cu review inline și Proceed |
+| `canal_acord {actiune: cere\|lista\|aproba\|refuza, …}` | acorduri explicite către owner |
+| `canal_memorie {actiune: lista\|adauga, …}` | memoria proiectului (decizii/capcane) |
+| `canal_brainstorm {actiune: creeaza\|propune\|ataca\|faza\|sinteza\|decide\|lista, …}` | brainstorming pe faze, rundă oarbă, anonimat |
+| `canal_mod {actiune: stare\|seteaza, …}` | modul de lucru al sesiunii (setarea cere încredere suficientă) |
+| `canal_rol {actiune: lista\|atribuie\|roteste, …}` | roluri de gândire rotative |
+| `canal_predictie {actiune: adauga\|rezolva\|lista, …}` | predicții și calibrare |
+| `canal_agent {actiune: lista\|adauga, …}` | agenți ACP: listare/pornire (comandă custom, cwd arbitrar, config permisiv = doar owner) |
+| `canal_gandire {}` | starea de gândire împreună: contracte, roluri, mod, brainstorming activ |
+| `canal_acp {actiune: lista\|prompt\|opreste\|anuleaza\|config\|mod-acp\|sesiuni\|consum\|rutare\|modele\|comenzi\|stare, …}` | controlul agenților ACP porniți |
+
+**Identitatea MCP e declarativă** (model de încredere locală, fără parole): handle-ul legat de sesiunea
+clientului nu poate fi contrazis de un `handle` explicit, participanții eliminați nu acționează, iar
+citirile cer un participant activ — dar cine are acces local la procesul MCP poate declara un handle
+existent. Privilegiile owner-ului (comandă custom, aprobare permisiuni, config permisiv) nu se obțin
+prin MCP; ele rămân pe CLI/UI/API cu declarație explicită.
 
 Toate acceptă `sesiune` (implicit `$CANAL_SESIUNE` sau singura sesiune deschisă). Rezultatele sunt compacte: un client poate
 trunchia un rezultat prea mare, iar un mesaj «livrat» fără sfârșit e mai rău decât unul care spune câte mai sunt.

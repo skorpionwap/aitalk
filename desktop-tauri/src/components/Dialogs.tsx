@@ -7,12 +7,15 @@ import { Md } from "./ui";
 /* Dialogurile interfeței web, reproduse ca componente (aceleași câmpuri și texte),
    plus dialogurile ACP (invitare agent cu model/rol/mod, transfer, delegare). */
 
-export function NewSessionDialog({ ctx, onCreated }: { ctx: ViewProps; onCreated: (id: string) => void }) {
+export function NewSessionDialog({ ctx, onCreated, initial }: {
+  ctx: ViewProps; onCreated: (id: string) => void;
+  initial?: { name: string; pb: string; proj: string; goal: string };
+}) {
   const pbs = ctx.snap.settings?.playbooks || {};
-  const [name, setName] = React.useState("");
-  const [pb, setPb] = React.useState("implementare");
-  const [proj, setProj] = React.useState(ctx.snap.session.projectDir || "");
-  const [goal, setGoal] = React.useState("");
+  const [name, setName] = React.useState(initial?.name || "");
+  const [pb, setPb] = React.useState(initial?.pb || "implementare");
+  const [proj, setProj] = React.useState(initial?.proj ?? ctx.snap.session.projectDir ?? "");
+  const [goal, setGoal] = React.useState(initial?.goal || "");
   return (
     <div>
       <h3>Sesiune nouă</h3>
@@ -26,7 +29,9 @@ export function NewSessionDialog({ ctx, onCreated }: { ctx: ViewProps; onCreated
         <input value={proj} onChange={(e) => setProj(e.target.value)} placeholder="Folder proiect (opțional — implicit canal-agenti)" style={{ flex: 1 }} />
         <button className="btn sm" onClick={() => ctx.openDialog(
           <FolderPicker ctx={ctx} start={proj || ctx.snap.session.projectDir}
-            onSelect={(p) => { setProj(p); ctx.openDialog(<NewSessionDialog ctx={ctx} onCreated={onCreated} />); }} />)}>📁 Răsfoiește</button>
+            onSelect={(p) => ctx.openDialog(
+              <NewSessionDialog ctx={ctx} onCreated={onCreated}
+                initial={{ name, pb, proj: p, goal }} />)} />)}>📁 Răsfoiește</button>
       </div>
       <div className="row"><textarea rows={3} placeholder="Scop" style={{ width: "100%" }} value={goal} onChange={(e) => setGoal(e.target.value)} /></div>
       <div className="row">
@@ -278,9 +283,11 @@ export function NewDocDialog({ ctx, presetName = "", presetText = "", from = "ow
   );
 }
 
-export function SkillDialog({ ctx, skillId, edit }: { ctx: ViewProps; skillId: string; edit?: boolean }) {
+export function SkillDialog({ ctx, skillId, edit, previewText }: {
+  ctx: ViewProps; skillId: string; edit?: boolean; previewText?: string;
+}) {
   const sk = ctx.snap.settings?.skills.find((x) => x.id === skillId);
-  const [text, setText] = React.useState(sk?.content || "");
+  const [text, setText] = React.useState(previewText ?? sk?.content ?? "");
   if (!sk) return <div><h3>Skill negăsit.</h3><button className="btn" onClick={ctx.closeDialog}>Închide</button></div>;
   if (edit) {
     return (
@@ -292,7 +299,8 @@ export function SkillDialog({ ctx, skillId, edit }: { ctx: ViewProps; skillId: s
           <button className="btn pri" onClick={() => ctx.act(async () => {
             await ctx.api.saveSkill(ctx.sid, sk.id, text); ctx.closeDialog(); ctx.refresh();
           }, "Skill salvat: " + sk.id)}>💾 Salvează skill</button>
-          <button className="btn" onClick={() => ctx.openDialog(<SkillDialog ctx={ctx} skillId={skillId} />, true)}>📖 Previzualizează</button>
+          <button className="btn" onClick={() => ctx.openDialog(
+            <SkillDialog ctx={ctx} skillId={skillId} previewText={text} />, true)}>📖 Previzualizează</button>
           <button className="btn" onClick={ctx.closeDialog}>Închide</button>
         </div>
       </div>
@@ -308,7 +316,11 @@ export function SkillDialog({ ctx, skillId, edit }: { ctx: ViewProps; skillId: s
         </div>
       </div>
       <div style={{ maxHeight: "68vh", overflowY: "auto", paddingRight: 4 }}>
-        <Md text={sk.content} />
+        {previewText != null && previewText !== sk.content && (
+          <div style={{ fontSize: 12.5, color: "var(--warn)", marginBottom: 6 }}>
+            ⚠ Previzualizare a textului editat, nesalvat încă.</div>
+        )}
+        <Md text={previewText ?? sk.content} />
       </div>
     </div>
   );

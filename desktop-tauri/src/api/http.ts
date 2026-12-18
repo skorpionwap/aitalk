@@ -70,11 +70,18 @@ export function mapElicitation(e: Json): Elicitation {
     const d = (def ?? {}) as Json;
     let options: ElicitationField["options"];
     if (Array.isArray(d.enum)) {
-      options = d.enum.map((x) => ({ value: str(x), label: str(x) }));
+      options = d.enum.map((x) => ({
+        value: (typeof x === "number" || typeof x === "boolean") ? x : str(x),
+        label: str(x),
+      }));
     } else if (Array.isArray(d.oneOf) || Array.isArray(d.anyOf)) {
       options = arr(d.oneOf ?? d.anyOf)
         .filter((o) => o.const != null)
-        .map((o) => ({ value: str(o.const), label: str(o.title ?? o.const) }));
+        .map((o) => ({
+          value: (typeof o.const === "number" || typeof o.const === "boolean")
+            ? o.const : str(o.const),
+          label: str(o.title ?? o.const),
+        }));
     }
     const t = str(d.type);
     return {
@@ -108,6 +115,9 @@ export function elicitationContent(
       out[f.name] = v === "true";
     } else if (v === "") {
       if (f.required) throw new Error(`Câmpul „${f.label}” e obligatoriu.`);
+    } else if (f.type === "select" && f.options) {
+      const opt = f.options.find((o) => String(o.value) === v);
+      out[f.name] = opt ? opt.value : v;
     } else if (f.type === "number" || f.type === "integer") {
       const n = Number(v.replace(",", "."));
       if (!Number.isFinite(n)) throw new Error(`Câmpul „${f.label}” trebuie să fie număr.`);
@@ -249,6 +259,12 @@ export class HttpApi implements CanalApi {
       this.slowCache = { at: Date.now(), sid, data: { presetari, doctor, lansatoare, rutare, setari, reguli } };
     }
     if (!this.caps) this.caps = (await getJsonOrNull("/api/v1/capabilitati")) as Json | null;
+    const warnings: string[] = [];
+    const parti: [string, unknown][] = [["presetări", presetari], ["consum", consum],
+      ["doctor", doctor], ["brainstorming", brainstormList], ["predicții", predictii],
+      ["lansatoare", lansatoare], ["rutare", rutare], ["setări", setari], ["reguli", reguli],
+      ["capabilități", this.caps]];
+    for (const [nume, v] of parti) if (v == null) warnings.push(nume);
     const caps = this.caps ?? {};
     const st = stare;
     const sess = (st.session ?? {}) as Json;
@@ -413,7 +429,7 @@ export class HttpApi implements CanalApi {
           path: str(f.path), gitStatus: str(f.git_status),
         })),
       } : null,
-      rules: str(reguli?.rules),
+      rules: str(reguli?.rules), rulesLoaded: reguli != null, warnings,
       settings: setari ? {
         playbooks: (setari.playbooks ?? {}) as Snapshot["settings"] extends { playbooks: infer P } | null ? P : never,
         rolePresets: (setari.role_presets ?? {}) as Record<string, string>,
@@ -480,11 +496,16 @@ export class HttpApi implements CanalApi {
   subscribe(sessionId: string, onChange: () => void, onStatus?: (live: boolean) => void): () => void {
     let closed = false;
     let es: EventSource | null = null;
+    let prima = true;
     const connect = () => {
       if (closed) return;
       es = new EventSource(`${BASE}/api/v1/evenimente?s=${enc(sessionId)}`);
       es.addEventListener("state", () => { onStatus?.(true); onChange(); });
-      es.onopen = () => onStatus?.(true);
+      es.onopen = () => {
+        onStatus?.(true);
+        if (!prima) onChange();  // reconectare: evenimentele pierdute cer refresh
+        prima = false;
+      };
       es.onerror = () => {
         onStatus?.(false);
         es?.close();

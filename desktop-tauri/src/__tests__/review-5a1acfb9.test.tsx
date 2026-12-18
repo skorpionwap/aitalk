@@ -126,6 +126,7 @@ describe("#7 elicitation: form + url, tipuri reale", () => {
       act: async (fn: () => Promise<void>) => { await fn(); },
       toast: vi.fn(),
     } as unknown as ViewProps;
+    vi.spyOn(window, "open").mockReturnValue({} as Window);
     render(<PermissionCards ctx={ctx} />);
     expect(screen.getByText(/example\.invalid\/autentificare-acp/)).toBeTruthy();
     fireEvent.click(screen.getByText("✓ Deschide URL-ul"));

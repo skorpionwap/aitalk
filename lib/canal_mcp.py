@@ -13,6 +13,13 @@ Rezultatele sunt compacte și paginate: clientul poate trunchia un rezultat prea
 «livrat» din care lipsește sfârșitul e mai rău decât unul care spune câte mai sunt.
 
 Rulare:  python3 lib/canal_mcp.py      (env util: CANAL_DATA, CANAL_SESIUNE)
+
+Model de încredere (D1, asumat și documentat): identitatea MCP e DECLARATIVĂ —
+model local fără parole, pentru cercul mic de încredere al owner-ului. Handle-ul
+legat sesiunii de client nu poate fi contrazis de un handle explicit, un
+participant eliminat nu mai acționează, iar citirile cer participant activ;
+dar cine are acces local la procesul MCP poate declara un handle existent.
+Privilegiile owner-ului (deplin, control ACP, decizii) rămân pe CLI/UI/API.
 """
 import json
 import os
@@ -355,12 +362,16 @@ def _handle(c, a, sid):
     if not me:
         raise core.CanalError("lipsește «handle» (nu e niciun handle legat acestei sesiuni de client: canal intra --de HANDLE)")
     me = core.check_handle(me)
-    if me == "owner":
-        bound = ident.lookup(ident.client_id(), sid)
-        if bound and bound != "owner":
-            raise core.CanalError(f"identitatea legată sesiunii e «{bound}», nu poți semna ca «owner»")
-    if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, me)).fetchone():
+    bound = ident.lookup(ident.client_id(), sid)
+    if bound and bound != me:
+        raise core.CanalError(
+            f"identitatea legată sesiunii de client e «{bound}» — nu poți semna ca «{me}» "
+            "(releagă identitatea cu canal_intra releaga:true, dacă e chiar a ta)")
+    row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, me)).fetchone()
+    if not row:
         raise core.CanalError(f"handle-ul «{me}» nu e în sesiune — mai întâi intra (canal intra --de {me})")
+    if row["status"] == "eliminat":
+        raise core.CanalError(f"handle-ul «{me}» a fost eliminat din sesiune — nu mai acționează prin MCP")
     return me
 
 
@@ -443,6 +454,7 @@ def tool_sync(c, a):
 
 def tool_read(c, a):
     sid = resolve_sid(c, a)
+    _handle(c, a, sid)  # citirea cere participant activ (D5)
     n = 10 ** 9 if a.get("complet") else TEXT_MAX
     if a.get("pana_la") is not None:
         ms = [m for m in core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9))
@@ -475,6 +487,7 @@ def tool_board(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
     if act == "lista":
+        _handle(c, a, sid)
         tasks, reviews = core.derive(core.board_events(c, sid))
         return {"sesiune": sid, "sarcini": [_t(t) for t in tasks], "recenzii": reviews}
     me = _handle(c, a, sid)
@@ -522,7 +535,10 @@ def tool_intra(c, a):
     if vechi and vechi != h and not a.get("releaga"):
         return {"ok": True, "sesiune": sid, "handle": h,
                 "identitate": f"sesiunea clientului e deja legată de «{vechi}» și rămâne așa; pentru a o relega, trimite releaga: true"}
-    legat = ident.bind(h, sid, cid)
+    legat = ident.bind(h, sid, cid, fara_suprascriere=not a.get("releaga"))
+    if not legat and ident.lookup(cid) not in (None, h):
+        return {"ok": True, "sesiune": sid, "handle": h,
+                "identitate": f"sesiunea clientului a fost legată între timp de «{ident.lookup(cid)}» și rămâne așa"}
     if legat:
         ident.pending_clear(cid)
     return {"ok": True, "sesiune": sid, "handle": h,
@@ -577,17 +593,22 @@ def tool_raport(c, a):
 
 def tool_docs(c, a):
     sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)  # documentele nu se citesc/scriu fără identitate (D5)
     act = a.get("actiune")
     if act == "lista":
         return {"sesiune": sid, "documente": core.list_docs(sid)}
     if act == "citeste":
         return {"sesiune": sid, "nume": a.get("nume"), "continut": core.read_doc(sid, a.get("nume"))}
     if act == "salveaza":
+        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
+            raise core.CanalError("salvarea de documente cere încredere cel puțin «comentariu»")
         name = core.save_doc(c, sid, a.get("nume"), a.get("text") or "")
         if a.get("anunta"):
-            core.post(c, sid, _handle(c, a, sid), f"📄 am atașat documentul `{name}`", tip="info")
+            core.post(c, sid, me, f"📄 am atașat documentul `{name}`", tip="info")
         return {"ok": True, "sesiune": sid, "salvat": name}
     if act == "adauga":
+        if me != "owner" and not gandire.trust_allows(c, sid, me, "comentariu"):
+            raise core.CanalError("adăugarea de documente cere încredere cel puțin «comentariu»")
         return {"ok": True, "sesiune": sid, "adaugat": core.add_doc(sid, a.get("cale"), a.get("nume"))}
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | citeste | salveaza | adauga)")
 
@@ -606,6 +627,8 @@ def tool_cine(c, a):
 def tool_plan(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
+    if act in ("stare", "comentarii"):
+        _handle(c, a, sid)
     if act == "stare":
         if a.get("doc"):
             return plan_mod.get_plan(c, sid, a.get("doc"), a.get("ver"))
@@ -634,6 +657,7 @@ def tool_acord(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
     if act == "lista":
+        _handle(c, a, sid)
         return {"sesiune": sid, "acorduri": next_mod.list_approvals(c, sid)}
     me = _handle(c, a, sid)
     if act == "cere":
@@ -647,6 +671,7 @@ def tool_memorie(c, a):
     act = a.get("actiune")
     sid = resolve_sid(c, a) if (a.get("sesiune") or os.environ.get("CANAL_SESIUNE")) else None
     if act == "lista":
+        _handle(c, a, sid or resolve_sid(c, a))
         return {"memorie": next_mod.list_memory(c, kind=a.get("tip"), project_dir=a.get("proiect"), sid=sid, all_projects=bool(a.get("toate")))}
     sid = sid or resolve_sid(c, a)
     me = _handle(c, a, sid)
@@ -672,6 +697,7 @@ def tool_brainstorm(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
     if act == "lista":
+        _handle(c, a, sid)
         return {"brainstorminguri": gandire.list_brainstorms(c, sid)}
     me = _handle(c, a, sid)
     if act == "deschide":
@@ -715,6 +741,7 @@ def tool_brainstorm(c, a):
 def tool_mod(c, a):
     sid = resolve_sid(c, a)
     if a.get("actiune") == "stare":
+        _handle(c, a, sid)
         return {"mod": gandire.get_mode(c, sid), "cod_permis": gandire.mode_allows_code(c, sid),
                 "istoric": gandire.mode_history(c, sid, limit=5)}
     me = _handle(c, a, sid)
@@ -724,6 +751,7 @@ def tool_mod(c, a):
 def tool_rol(c, a):
     sid = resolve_sid(c, a)
     if a.get("actiune") == "lista":
+        _handle(c, a, sid)
         return {"roluri_active": gandire.active_roles(c, sid),
                 "roluri_disponibile": {k: v[1] for k, v in sorted(gandire.ROLURI.items())}}
     me = _handle(c, a, sid)
@@ -739,6 +767,7 @@ def tool_rol(c, a):
 def tool_predictie(c, a):
     sid = resolve_sid(c, a)
     if a.get("actiune") == "lista":
+        _handle(c, a, sid)
         return {"predictii": gandire.list_predictions(c, sid), "calibrare": gandire.calibration(c, sid)}
     me = _handle(c, a, sid)
     if a.get("actiune") == "adauga":
@@ -752,6 +781,7 @@ def tool_predictie(c, a):
 def tool_agent(c, a):
     sid = resolve_sid(c, a)
     if a.get("actiune") == "lista":
+        _handle(c, a, sid)
         return {"contracte": gandire.list_contracts(c, sid)}
     me = _handle(c, a, sid)
     pe = (a.get("pe") or "").strip()
@@ -770,6 +800,7 @@ def tool_agent(c, a):
 
 def tool_gandire(c, a):
     sid = resolve_sid(c, a)
+    _handle(c, a, sid)
     bid = _numar(a.get("id"), "id") if a.get("id") not in (None, "") else None
     return gandire.thinking_hooks(c, sid, bid=bid)
 
@@ -778,17 +809,20 @@ def tool_acp(c, a):
     sid = resolve_sid(c, a)
     act = a.get("actiune")
     if act == "lista":
+        _handle(c, a, sid)
         return {"agenti_acp": acp.list_agents(c, sid),
                 "permisiuni_in_asteptare": acp.list_permissions(c, sid),
                 "elicitari_in_asteptare": acp.list_elicitations(c, sid),
                 "presetari": acp.list_presets(c)}
     if act == "consum":
+        _handle(c, a, sid)
         return acp.consum_sesiune(c, sid)
     if act == "rutare":
+        _handle(c, a, sid)
         return {"reguli_rutare": acp.list_routing(c),
                 "lansatoare": acp.detect_launchers()}
     if act in ("modele", "comenzi", "sesiuni", "stare"):
-        # citiri: nu cer handle legat, ca lista
+        _handle(c, a, sid)  # citiri cu participant activ, ca restul
         pe_citire = (a.get("pe") or "").strip()
         agent = acp.get_agent(c, sid, pe_citire)
         if not agent:
@@ -820,7 +854,9 @@ def tool_acp(c, a):
             raise core.CanalError(f"handle-ul «{pe}» a fost eliminat din sesiune — reactivarea o face owner-ul")
         tip = a.get("tip") or "executor"
         acp.verifica_pornire(c, sid, me, tip, a.get("incredere"),
-                             a.get("mod_permisiune") or "auto")
+                             a.get("mod_permisiune") or "auto",
+                             comanda=a.get("comanda"), cwd=a.get("cwd"),
+                             config=a.get("config"), mod_acp=a.get("mod_acp"))
         return acp.start_agent(c, sid, me, pe, preset=a.get("preset") or "claude",
                                comanda=a.get("comanda"), tip=tip, rol=a.get("rol"),
                                mod=a.get("mod"), incredere=a.get("incredere"),

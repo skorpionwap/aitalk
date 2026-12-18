@@ -169,10 +169,14 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.handle, sid, snap.counts.c]);
 
-  const a: AgentInstance = { ...agent, ...(detail || {}),
+  // detaliul completează doar ce snapshotul nu are proaspăt (plan/toolCalls/
+  // evenimente/sesiuni) — statusul/modelul/consumul vin din snapshot (E-M17)
+  const a: AgentInstance = { ...agent,
     plan: detail?.plan?.length ? detail.plan : agent.plan,
     toolCalls: detail?.toolCalls?.length ? detail.toolCalls : agent.toolCalls,
-    events: detail?.events?.length ? detail.events : agent.events };
+    events: detail?.events?.length ? detail.events : agent.events,
+    authMethods: agent.authMethods?.length ? agent.authMethods : detail?.authMethods,
+    capabilities: agent.capabilities?.length ? agent.capabilities : detail?.capabilities };
 
   return (
     <div className="card" style={{ marginBottom: 12 }}>
@@ -407,7 +411,7 @@ function RoutingCard({ ctx }: { ctx: ViewProps }) {
       <div className="row">
         <input className="inp" placeholder="tip sarcină (ex. recenzie)" value={taskType}
           onChange={(e) => setTaskType(e.target.value)} style={{ width: 170 }} />
-        <select value={preset} onChange={(e) => setPreset(e.target.value as never)}>
+        <select value={preset} onChange={(e) => { setPreset(e.target.value as never); setModel(""); }}>
           {snap.apps.map((x) => <option key={x.preset} value={x.preset}>{x.name}</option>)}
         </select>
         <select value={model} onChange={(e) => setModel(e.target.value)}>
