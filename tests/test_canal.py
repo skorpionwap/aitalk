@@ -207,7 +207,8 @@ class Core(unittest.TestCase):
         with open(tj, "w", encoding="utf-8") as f:
             f.write(json.dumps({"id": 1, "ts": "2026-01-01T10:01:00+02:00", "de": "X", "tip": "sarcina", "task": "F1", "titlu": "T"}) + "\n")
         self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (1, 1))
-        self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (1, 1))  # idempotent: INSERT OR IGNORE
+        # idempotent și onest: a doua oară nu se importă nimic nou, deci (0, 0)
+        self.assertEqual(core.import_jsonl(self.c, self.sid, cj, tj), (0, 0))
         self.assertEqual(len(core.messages(self.c, self.sid)), 1)
 
     def test_invitatia_contine_comenzi_reguli_si_trigger(self):
@@ -219,7 +220,9 @@ class Core(unittest.TestCase):
 class Cli(unittest.TestCase):
     def run_cli(self, *args, inp=None, ok=True):
         env = dict(os.environ, CANAL_DATA=os.path.join(TMP, "cli"))
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), *args], input=inp, capture_output=True, text=True, env=env, timeout=60)
+        # input="" implicit: cu input=None subprocesul moștenește stdin-ul testului, iar `canal hook`
+        # (care citește payload-ul de pe stdin) atârnă până la timeout când stdin-ul e deschis
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), *args], input=inp or "", capture_output=True, text=True, env=env, timeout=60)
         if ok:
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return r
@@ -342,15 +345,15 @@ class Server(unittest.TestCase):
         st, rl = self.call(f"/api/rules?s={sid}")
         self.assertEqual(st, 200)
         self.assertIn("Regulile", rl["rules"])
-        self.assertEqual(self.call("/api/session/update", {"s": sid, "goal": "scop nou", "phase": "verificare"})[0], 200)
-        st, fz = self.call("/api/freeze", {"s": sid, "reason": "test freeze"})
+        self.assertEqual(self.call("/api/session/update", {"s": sid, "de": "owner", "goal": "scop nou", "phase": "verificare"})[0], 200)
+        st, fz = self.call("/api/freeze", {"s": sid, "de": "owner", "reason": "test freeze"})
         self.assertEqual((st, fz["freeze"]), (200, "test freeze"))
-        self.assertEqual(self.call("/api/freeze", {"s": sid, "reason": ""})[1]["freeze"], "")
+        self.assertEqual(self.call("/api/freeze", {"s": sid, "de": "owner", "reason": ""})[1]["freeze"], "")
         st, dc = self.call("/api/doc", {"s": sid, "name": "plan.md", "text": "# Titlu\nbody", "announce": True, "de": "owner"})
         self.assertEqual((st, dc["name"]), (200, "plan.md"))
         self.assertEqual(self.call("/api/join", {"s": sid, "handle": "A", "role": "dev"})[0], 200)
         self.assertEqual(self.call("/api/rezervare", {"s": sid, "actiune": "rezerva", "de": "A", "cai": ["x.py"]})[0], 200)
-        self.assertEqual(self.call("/api/participant", {"s": sid, "handle": "A", "status": "eliminat"})[0], 200)
+        self.assertEqual(self.call("/api/participant", {"s": sid, "de": "owner", "handle": "A", "status": "eliminat"})[0], 200)
         st_s, s_now = self.call(f"/api/state?s={sid}&c=0&b=0&r=-1&t=0")
         self.assertEqual((st_s, s_now["session"]["goal"], s_now["session"]["phase"], s_now["reservations"]),
                          (200, "scop nou", "verificare", []))

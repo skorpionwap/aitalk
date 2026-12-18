@@ -43,9 +43,15 @@ async function init() {
 }
 
 async function saveFields() {
+  let handle = $('handle').value.trim() || 'consilier-web';
+  if (handle === 'owner') {
+    handle = 'consilier-web';
+    $('handle').value = handle;
+    $('st').textContent = 'Handle-ul extensiei nu poate fi «owner» — am pus consilier-web.';
+  }
   await chrome.storage.local.set({
     sessionId: $('sess').value,
-    handle: $('handle').value.trim() || 'consilier-web',
+    handle,
     autoReply: $('autoReply').checked,
   });
   chrome.runtime.sendMessage({type: 'RECONNECT'});

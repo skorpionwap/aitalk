@@ -95,8 +95,69 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
 Se copiază în fiecare sesiune nouă și se pot edita per sesiune (fila **Reguli** din interfață sau `canal sesiune reguli ID --fisier-reguli f.md`).
 Orice agent le primește în invitație. Regulile proiectului tău (CLAUDE.md etc.) rămân valabile și au prioritate.
 
+## Gândire împreună (biblia, decembrie 2026)
+Pe lângă coordonarea execuției, canalul coordonează gândirea: dezacordul structurat e valoarea, nu consensul rapid.
+Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `docs/CLAUDE-conceptual.md`; regulile, în `REGULI.md` §9.
+
+```bash
+./canal brainstorm deschide --de HANDLE --titlu "…" --problema "…" --buget "45 min"  # încadrare + memento de memorie
+./canal brainstorm faza --la generare && ./canal brainstorm propune --de HANDLE --text -  # rundă oarbă sigilată
+./canal brainstorm faza --la cartografiere && ./canal brainstorm cartografie --de HANDLE  # dezvăluire simultană, familii/ecou
+./canal brainstorm faza --la atac && ./canal brainstorm contraargument --de HANDLE --tinta ID --text - --dovada "…"
+./canal brainstorm faza --la polenizare && ./canal brainstorm hibrid --de HANDLE --parinti ID1,ID2 --text -
+./canal brainstorm faza --la sinteza && ./canal brainstorm sinteza --de HANDLE --tinta ID --text -  # de ne-autor
+./canal brainstorm minoritate --de HANDLE --text - --dovada "ce m-ar convinge"  # raport minoritar protejat
+./canal brainstorm decide --de owner --motiv "…" --text -  # doar owner; cere contraargument + raport minoritar
+./canal rol roteste --de HANDLE --pe A,B,C        # roluri rotative: avocat al diavolului, premortem-ist, steelman…
+./canal mod seteaza --de HANDLE --mod brainstorming  # moduri de lucru ca stare a sesiunii, tranziții vizibile
+./canal agent adauga --de owner --pe HANDLE --tip consilier --integrat  # contract de intrare (încredere minimă implicită)
+./canal invitatie --de HANDLE --tip brainstormer   # invitație tipizată, cu «ce nu știi și trebuie să ceri»
+./canal predictie adauga --de HANDLE --probabilitate 70 --termen 2027-01-31 --text "…"  # calibrare la termen
+./canal gandire                                    # hook-uri de gândire: consens prematur, ecou, contor de dezacord
+./canal plan ipoteza --fisier plan.md              # planul ca ipoteză: riscuri, plan B, estimări cu interval și bază…
+```
+
+## Agenți porniți prin ACP (decembrie 2026)
+Canalul poate porni agenți direct, prin ACP (Agent Client Protocol v1) — fără terminale deschise și fără prompturi lipite manual.
+ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de politicile canalului), MCP rămâne planul de colaborare
+(agentul pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
+
+```bash
+./canal agent adauga --de owner --pe claude-rev --via acp --preset claude --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR" --model <id> --buget "50000 tokeni"
+./canal acp lista | prompt --pe HANDLE --text "…" | slash --pe HANDLE --nume compact | anuleaza --pe HANDLE | opreste --pe HANDLE
+./canal acp presetari | sondeaza --de owner --preset antigravity   # modele/opțiuni descoperite, fără prompt
+./canal acp modele|config|mod-acp|sesiuni|bifurca|autentifica --de owner --pe HANDLE …
+./canal acp aproba --de owner --id N   # permisiune ireversibilă cerută de un agent ACP (refuz implicit la timeout)
+./canal acp transfera --de owner --pe HANDLE --la HANDLE2 --preset codex   # fork/quota relay pe alt agent
+./canal acp rutare seteaza --de owner --tip-sarcina review --preset codex && ./canal acp deleaga --de owner --tip-sarcina review --text "…"
+```
+Tot ACP v1: sesiuni list/load/resume/fork/close, configurare per sesiune (model/efort/mod),
+comenzi slash, elicitation către owner, terminal gestionat prin poarta serială, conținut
+bogat, consum/bugete, autentificare condusă de owner — toate gated pe capabilitățile
+anunțate de agent. API-ul local pentru aplicația nativă: `docs/api-local.md`
+(`/api/v1/…` + SSE pe același server 127.0.0.1:8766, panoul web rămâne).
+Presetări: `claude` (adaptor oficial), `gemini`, `opencode` și `antigravity`/`agy` (nativ oficial, `agy acp`),
+`codex` (adaptor), `zcode` (prin puntea terță neoficială `zcode-agent acp`; alternativă `--comanda "zcode-acp-server"`),
+sau `--comanda` custom.
+
+## Aplicația nativă (Tauri, Ubuntu)
+`desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2): aceleași 8 file ca panoul web
+(Acum, Agenți ACP, Documente, Tablou & Recenzii, Brainstorming, Activitate, Consum, Setări), teme
+Yaru, meniu nativ, notificări. Vorbește cu nucleul Python prin API-ul local v1 (`docs/api-local.md`);
+dacă nucleul nu răspunde, cade vizibil pe date mock și reîncearcă periodic. Dezvoltare:
+`cd desktop-tauri && npm install && npm test && npm run build`; pachet `.deb`: `npm run tauri build`
+(detalii în `desktop-tauri/README.md`).
+
+**Agenți reali, onest:** tot ce e testat aici folosește agentul ACP fals din `tests/fake_acp_agent.py`.
+Agenții reali (Claude/Codex/Gemini/OpenCode/Antigravity/ZCode) **nu au fost porniți live** în sesiunile
+de dezvoltare — prima pornire reală e un test manual, cu un agent pe rând și ochii pe permisiuni.
+
 ## Securitate & Git
-Serverul ascultă doar pe `127.0.0.1` (acceptă `Origin: chrome-extension://` doar pentru extensia locală), refuză `Host`/`Origin` străine și cere `application/json` la scrieri.
+Serverul ascultă doar pe `127.0.0.1`, refuză `Host`/`Origin` străine (extensia Chrome are acces doar la rutele ei de consilier, aplicația Tauri doar la `/api/v1/…`), cere `application/json` la scrieri și declarația explicită `de: "owner"` pe rutele sensibile. Modelul de încredere, onest, e în `docs/api-local.md`. Politicile de permisiune sunt **cooperative,
+nu un sandbox**: un agent pornit local rulează cu accesul procesului local; canalul arbitrează ce
+agentul *cere* prin ACP (permisiuni, fs, terminal) și curăță mediul de secrete la pornire, dar nu
+izolează un proces ostil care ocolește protocolul. Cercul de încredere e mic și local, fără parole;
+gărzile declarate (contract, mod, rezervări, ireversibil la owner) sunt impuse în cod, nu doar scrise.
 Nu pune secrete în canal. Datele locale (`data/`) și configurațiile generate per mașină (`.zcode/`, `.claude/`, `.opencode/`, `.mcp.json`, `porneste-canal.desktop`) sunt excluse în `.gitignore` și se regenerează oricând cu `./canal instalare --scrie`.
 
 ## Teste
@@ -106,5 +167,11 @@ python3 -m unittest discover -s tests
 Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.py` (planuri + review + Proceed), `lib/canal_next.py` (memorie, acorduri, DoD, playbooks), `lib/canal_rulari.py` (protecție build-uri & procese active), `lib/canal_server.py` (HTTP + SSE), `lib/canal_mcp.py` (MCP stdio),
 `lib/canal_digest.py` (textele `prinde`/`verifica`/`raport`, comune CLI-ului și MCP-ului), `lib/canal_identitate.py` (handle-ul legat de sesiunea clientului, în `data/conv_handles.json`),
 `lib/canal_doctor.py` (`canal doctor`: verificarea conectării și «ce rulează de fapt», din `data/hook.log`),
-`lib/canal_invitatie.py` (invitații cu status actual + cache cald), `lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
-`.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`), `.agents/hooks/`, `docs/` (ghid integrare), `REGULI.md`, `tests/`.
+`lib/canal_invitatie.py` (invitații cu status actual + cache cald + șabloane tipizate versionate),
+`lib/canal_gandire.py` (brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare, predicții/calibrare, hook-uri de gândire),
+`lib/canal_acp.py` (client ACP v1 complet stdlib + supervizor per agent + politici de permisiune aplicate),
+`lib/canal_api.py` (API-ul local v1 pentru aplicația nativă, contract în `docs/api-local.md`),
+`lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
+`.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
+`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),
+`.agents/hooks/`, `docs/` (ghid integrare + documentele conceptuale ale bibliei), `REGULI.md`, `tests/`.

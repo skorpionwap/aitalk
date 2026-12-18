@@ -43,18 +43,20 @@ def hook_comenzi(root, sid="", fmt="zcode"):
 
 
 def plugin_opencode(root):
-    """Textul pluginului de proiect pentru opencode (TUI și Desktop): refuză editarea fișierelor rezervate de alții,
-    prin același check_rezerva.sh, și e descoperit automat din .opencode/plugins/. ROOT se derivă din locul pluginului
-    (import.meta.url), ca garda să nu tacă dacă proiectul e mutat; fallback la rădăcina instalării.
-    Payload-ul trimite `tool_input` (snake_case), la fel ca ZCode și Claude Code — `canal hook` citește ambele forme."""
-    return '''// plugin de proiect pentru canal-agenti: refuză atingerea fișierelor rezervate de alt agent (REGULI §5).
-// Descoperit automat din .opencode/plugins/ de opencode TUI și Desktop. Suportă API-ul V1 de hook-uri (1.18.29+).
+    """Textul pluginului pentru opencode (TUI și Desktop): refuză editarea fișierelor rezervate de alții,
+    prin același check_rezerva.sh. ROOT e rădăcina absolută a canalului, coaptă la instalare: pluginul poate sta
+    în proiect (<proiect>/.opencode/plugins/), global (~/.config/opencode/plugins/) sau într-un alt --proiect,
+    deci derivarea din locul pluginului (../../) ar nimeri alt folder și garda ar muri tăcut. Dacă proiectul e
+    mutat, scriptul lipsește și pluginul eșuează ÎNCHIS (blochează cu mesaj clar), nu trece tăcut: reinstalarea
+    rescrie ROOT-ul. Payload-ul trimite `tool_input` (snake_case), la fel ca ZCode și Claude Code."""
+    return '''// plugin pentru canal-agenti: refuză atingerea fișierelor rezervate de alt agent (REGULI §5).
+// Descoperit automat de opencode TUI și Desktop din .opencode/plugins/ sau din config-ul global.
+// Suportă API-ul V1 de hook-uri (1.18.29+). ROOT e copt la instalare; dacă proiectul s-a mutat,
+// garda blochează cu mesaj (fail-closed), nu lasă editarea să treacă tăcut.
 import { spawnSync } from "child_process"
+import { existsSync } from "fs"
 
-const ROOT = (() => {
-  try { return decodeURIComponent(new URL("../../", import.meta.url).pathname) }
-  catch { return %(root)r }
-})()
+const ROOT = %(root)r
 const UNELTE = ["edit", "write", "bash", "patch", "multiedit"]
 
 export const CanalPlugin = async () => ({
@@ -62,10 +64,33 @@ export const CanalPlugin = async () => ({
     const tool = (output && output.tool) || input.tool
     const sursă = (output && output.input) || input.input
     if (!UNELTE.includes(String(tool))) return
+    const script = `${ROOT}/.agents/hooks/check_rezerva.sh`
+    if (!existsSync(script)) {
+      throw new Error(`canal-agenti: garda de rezervări nu poate rula (lipsește ${script}). ` +
+        `Editarea e blocată până repari: verifică rădăcina proiectului și rulează ` +
+        `«canal instalare --client opencode --scrie» din rădăcina canalului.`)
+    }
     const sarcina = JSON.stringify({ hookEventName: "PreToolUse", toolName: tool, tool_input: sursă, cwd: ROOT })
-    const r = spawnSync("bash", [`${ROOT}/.agents/hooks/check_rezerva.sh`],
-      { input: sarcina, cwd: ROOT, encoding: "utf8", timeout: 10000 })
+    let r
+    try {
+      r = spawnSync("bash", [script], { input: sarcina, cwd: ROOT, encoding: "utf8", timeout: 10000 })
+    } catch (e) {
+      throw new Error(`canal-agenti: garda de rezervări nu poate rula (${script}): ${e.message}. ` +
+        `Editarea e blocată până repari: verifică rădăcina proiectului și rulează ` +
+        `«canal instalare --client opencode --scrie» din rădăcina canalului.`)
+    }
+    if (r.error || r.status === null) {
+      const motiv = r.error ? r.error.message : "procesul de verificare nu a pornit (status null)"
+      throw new Error(`canal-agenti: garda de rezervări nu poate rula (${script}): ${motiv}. ` +
+        `Editarea e blocată până repari: verifică rădăcina proiectului și rulează ` +
+        `«canal instalare --client opencode --scrie» din rădăcina canalului.`)
+    }
     if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || ""))
+    if (r.status !== 0) {
+      throw new Error(`canal-agenti: verificarea rezervărilor a eșuat (exit ${r.status}): ` +
+        `${(r.stdout || "") + (r.stderr || "")}`.trim() +
+        ` Editarea e blocată până repari garda (canal doctor --client opencode).`)
+    }
   },
 })
 ''' % {"root": root}
@@ -186,6 +211,10 @@ def configuratia_hookurilor(client, sid):
         if "check_rezerva.sh" not in ptext:
             return AVERTISMENT, f"{os.path.relpath(pcale, core.ROOT)} nu mai refuză rezervările (lipsește check_rezerva.sh)", \
                 "canal instalare --client opencode --scrie (rescrie pluginul)"
+        if f"ROOT = {core.ROOT!r}" not in ptext:
+            return AVERTISMENT, f"{os.path.relpath(pcale, core.ROOT)} are altă rădăcină coaptă decât {core.ROOT} " \
+                "(plugin vechi sau proiect mutat; garda poate bloca sau rata rezervările)", \
+                "canal instalare --client opencode --scrie (rescrie pluginul cu rădăcina curentă)"
         pscurta = os.path.relpath(pcale, core.ROOT)
         cfg = _citeste_json(cale)
         if cfg is None or "canal_mcp.py" not in json.dumps(cfg):

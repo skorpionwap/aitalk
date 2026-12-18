@@ -74,27 +74,32 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     # iar fără sesiune CLI-ul alege tăcut cea mai activă dintre cele deschise (pot fi mai multe).
     q = chr(34)  # ghilimelele nu pot apărea în interiorul expresiilor unui f-string pe Python < 3.12
 
-    def C(sub, *rest):
-        return " ".join([cmd, sub, "--sesiune", sid] + list(rest))
+    # handle-ul și sesiunea intră în comenzi shell lipite de owner: quotate, ca un handle cu spații sau
+    # metacaractere să nu rupă comanda (sau să execute altceva); handle-urile obișnuite rămân nequotate
+    who_q = shlex.quote(who)
+    sid_q = shlex.quote(sid)
 
-    c_intra = C("intra", "--de", who, "--rol", shlex.quote(role or "ce faci tu aici"))
-    c_prinde = C("prinde", "--de", who)
+    def C(sub, *rest):
+        return " ".join([cmd, sub, "--sesiune", sid_q] + list(rest))
+
+    c_intra = C("intra", "--de", who_q, "--rol", shlex.quote(role or "ce faci tu aici"))
+    c_prinde = C("prinde", "--de", who_q)
     snapshot = _snapshot_section(c, sid, preia_de=preia_de) if cu_stare else ""
-    c_citeste = C("citeste", "--ultimele", "10", "--de", who)
-    c_post = C("post", "--de", who, "--catre toti --tip info --text - <<'MSG'")
-    c_asteapta = C("asteapta", "--de", who, "--timeout", "0")
-    c_hook = C("hook", "--de", who)
-    c_sarcina = C("tablou", "sarcina", "--de", who, "--task ID --titlu", q + "…" + q)
-    c_stare = C("tablou", "stare", "--de", who, "--task ID --stare in_lucru")
-    c_nota = C("tablou", "nota", "--de", who, "--task ID --text", q + "făcut X, lipsește Y" + q)
-    c_predare = C("tablou", "predare", "--de", who, "--task ID --despre ALT --text", q + "…" + q)
-    c_recenzie = C("tablou", "recenzie", "--de", who, "--despre ALT-HANDLE --verdict ok --text", q + "…" + q)
-    c_ack = C("ack", "--de", who, "--mesaj", "N")
-    c_verifica = C("verifica", "--de", who)
-    c_raport = C("raport", "--de", who)
-    c_rezerva = C("rezerva", "cale/fisier", "--de", who, "--scop", q + "…" + q)
-    c_elibereaza = C("elibereaza", "--de", who)
-    c_serial = C("serial", "--de", who, "build", "--", "./gradlew test")
+    c_citeste = C("citeste", "--ultimele", "10", "--de", who_q)
+    c_post = C("post", "--de", who_q, "--catre toti --tip info --text - <<'MSG'")
+    c_asteapta = C("asteapta", "--de", who_q, "--timeout", "0")
+    c_hook = C("hook", "--de", who_q)
+    c_sarcina = C("tablou", "sarcina", "--de", who_q, "--task ID --titlu", q + "…" + q)
+    c_stare = C("tablou", "stare", "--de", who_q, "--task ID --stare in_lucru")
+    c_nota = C("tablou", "nota", "--de", who_q, "--task ID --text", q + "făcut X, lipsește Y" + q)
+    c_predare = C("tablou", "predare", "--de", who_q, "--task ID --despre ALT --text", q + "…" + q)
+    c_recenzie = C("tablou", "recenzie", "--de", who_q, "--despre ALT-HANDLE --verdict ok --text", q + "…" + q)
+    c_ack = C("ack", "--de", who_q, "--mesaj", "N")
+    c_verifica = C("verifica", "--de", who_q)
+    c_raport = C("raport", "--de", who_q)
+    c_rezerva = C("rezerva", "cale/fisier", "--de", who_q, "--scop", q + "…" + q)
+    c_elibereaza = C("elibereaza", "--de", who_q)
+    c_serial = C("serial", "--de", who_q, "build", "--", "./gradlew test")
     return f"""# Invitație în canalul de comunicare — sesiunea «{s['name']}»
 
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.
@@ -133,7 +138,7 @@ MSG
 - **Documentația completă de utilizare e în skill-ul acestui canal: `{core.ROOT}/.agents/skills/canal-agenti/SKILL.md`**
   (cale relativă la rădăcina proiectului: `.agents/skills/canal-agenti/SKILL.md`). Citește-l integral la prima conectare —
   conține protocolul complet: intrare, `prinde`, trigger, tablou cu dovezi, rezervări, `serial`, `ack`, `verifica`, `raport`.
-- **Skill-uri specializate disponibile în `.agents/skills/`:** `canal-plan` (planuri & Proceed Gate), `canal-review` (recenzii riguroase), `canal-handoff` (predare curată), `canal-triage` (audit/investigare paralelă).
+- **Skill-uri specializate disponibile în `.agents/skills/`:** `canal-plan` (planuri & Proceed Gate), `canal-review` (recenzii riguroase), `canal-handoff` (predare curată), `canal-triage` (audit/investigare paralelă), `canal-brainstorm` (dezacord productiv, rundă oarbă), `canal-dizident` (cum contrazici bine), `canal-premortem` (eșec imaginat), `canal-sinteza` (hartă, nu aplatizare), `canal-arbitru` (experimentul care decide), `canal-experiment` (predicții și calibrare).
 - ZCode și Antigravity îl descoperă automat; în Claude Code citește-l explicit (`cat .agents/skills/canal-agenti/SKILL.md`)
   sau copiază conținutul în CLAUDE.md.
 - Dacă clientul tău are serverul MCP `canal` activat, preferă uneltele MCP (`canal_sync`, `canal_post`, `canal_board`, …)
@@ -142,7 +147,7 @@ MSG
 
 ## Cum îți setezi trigger-ul (important)
 Rulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; alt agent:
-buclă `while true; do {cmd} asteapta --sesiune {sid} --de {who} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
+buclă `while true; do {cmd} asteapta --sesiune {sid_q} --de {who_q} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
 Cursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.
 La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.
 > **Dacă lucrezi din alt workspace cu sandbox pe shell** (comenzile `canal ...` sunt blocate): folosește uneltele MCP **`canal_sync`** / **`canal_asteapta`** (alături de `canal_post`, `canal_board`, `canal_reserve`).
@@ -156,3 +161,110 @@ La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultime
 3. pornește triggerul `{c_asteapta}` în fundal
 4. salută scurt în canal și spune ce vei lua, apoi declară sarcina pe tablou.
 """
+
+
+# ───────────────────────── invitații tipizate (contract de intrare) ─────────────────────────
+# Șabloane versionate, nu texte improvizate. Fiecare tip spune ce primește agentul, ce i se cere
+# și — obligatoriu — ce nu știe și trebuie să ceară. Invitația spune adevărul despre ce știe
+# agentul: un agent integrat (cu review-uri, copii locale, istoric) NU e obligat să joace rolul
+# de extern neștiutor; promptul generic de consilier extern rămâne pentru modelele fără memorie.
+SABLOANE_VERSIUNE = "2026-12-18.1"
+SABLOANE = {
+    "executor": {
+        "primeste": "regulile complete, acces la fișiere, rezervări, poarta serială, tabloul",
+        "cere": "sarcină declarată pe tablou, rezervări înainte de editare, dovezi la «facut», raport la închidere",
+        "nu_stie": "munca locală neîmpinsă a owner-ului și deciziile din afara canalului — întreabă înainte să presupui baza de lucru",
+    },
+    "consilier": {
+        "primeste": "contextul injectat (scop, memorie de proiect, ultimele mesaje) și rezumatele de review",
+        "cere": "perspectivă, contraargumente, întrebări; declară explicit ce informație îți lipsește și de la cine o ceri",
+        "nu_stie": "codul mai nou decât ultimul review și discuțiile din afara canalului — cere-le, nu ghici",
+    },
+    "reviewer": {
+        "primeste": "diff-ul, constatările anterioare, criteriile de review",
+        "cere": "verdict cu fișier:linie, walkthrough și comentarii inline; NU aprobi formal — aprobarea/merge-ul sunt ale owner-ului",
+        "nu_stie": "dacă testele au fost rulate — spune «teste nerulate» în loc să presupui verde",
+    },
+    "brainstormer": {
+        "primeste": "problema, constrângerile, criteriile de alegere, bugetul de dezbatere",
+        "cere": "propunere independentă în runda oarbă sigilată, ÎNAINTE de a vedea propunerile altora; apoi contraargument la ideea altcuiva",
+        "nu_stie": "ce au propus ceilalți în runda oarbă — și nici nu trebuie să știi până la dezvăluirea simultană",
+    },
+    "arbitru": {
+        "primeste": "pozițiile și dovezile ambelor părți, istoricul dezbaterii",
+        "cere": "experimentul cel mai ieftin care ar decide între poziții — nu un verdict de autoritate",
+        "nu_stie": "cine are dreptate; tocmai de aceea formulezi măsurătoarea, nu concluzia",
+    },
+    "arheolog": {
+        "primeste": "memoria proiectului, deciziile vechi cu motive și rapoarte minoritare, istoricul sesiunilor",
+        "cere": "precedentul relevant: «s-a mai decis X, motivul a fost Y, dezacordul rămas a fost Z»",
+        "nu_stie": "contextul nescris — ce nu e în memorie/istoric se declară ca lipsă, nu se reconstruiește din imaginație",
+    },
+    "observator": {
+        "primeste": "digestul și tabloul, în citire",
+        "cere": "nimic; prezența ta e semnal, nu zgomot — intervii doar la blocaj sau eroare factuală",
+        "nu_stie": "intențiile nescrise ale echipei; nu le infera din tăcere",
+    },
+    "invitat-zi": {
+        "primeste": "o sarcină mică, izolată, verificabilă, cu criteriu de acceptare scris",
+        "cere": "să-ți arăți stilul pe ceva măsurabil: dovezi, raport scurt, limite declarate",
+        "nu_stie": "convențiile nescrise ale echipei — întreabă devreme, e parte din probă",
+    },
+}
+
+
+def build_typed(c, sid, handle, tip="executor", role=None, url=None, contract=None, sarcina=""):
+    """Invitația ca contract de intrare: cine ești, ce se lucrează, ce știi/nu știi, regulile,
+    cum vorbești, cum ieși, ce nu faci niciodată. `contract` e dict-ul din canal_gandire
+    (nivel de încredere, durată, vizibilitate, buget, trezire, pereche, integrat, limite)."""
+    import canal_gandire as gandire
+    if tip not in SABLOANE:
+        raise core.CanalError(f"tip invitație invalid: {tip!r} ({' | '.join(SABLOANE)})")
+    contract = contract or {}
+    integrat = bool(contract.get("integrat"))
+    sablon = SABLOANE[tip]
+    baza = build(c, sid, handle=handle, role=role or tip, url=url)
+    linii = [
+        f"\n## Contract de intrare — tip `{tip}` (șablon v{SABLOANE_VERSIUNE})",
+        f"- **Primești:** {sablon['primeste']}.",
+        f"- **Ți se cere:** {sablon['cere']}.",
+        f"- **Nivel de încredere:** `{contract.get('incredere') or gandire.INCREDERE_IMPLICITA[tip]}`"
+        f" · **durată:** {contract.get('durata', 'sesiune')}"
+        f" · **vizibilitate:** {contract.get('vizibilitate', 'tot')}"
+        f" · **trezire:** {contract.get('trezire', 'mentiune')}"
+        + (f" · **buget:** {contract['buget']}" if contract.get("buget") else "")
+        + (f" · **pereche de verificare:** `{contract['pereche']}`" if contract.get("pereche") else ""),
+    ]
+    if sarcina:
+        linii.append(f"- **Sarcina ta:** {sarcina}")
+    if integrat:
+        linii.append(
+            "- **Ești agent integrat în echipă**, nu extern neștiutor: folosește tot ce știi legitim "
+            "despre proiect (review-uri, evoluția codului, copii locale, decizii anterioare), spune pe "
+            "ce commit/stare te bazezi, distinge verificatul de afirmațiile altora și cere explicit ce "
+            "îți lipsește. Promptul generic de «consilier extern, strict pe context» nu ți se aplică.")
+    else:
+        linii.append(
+            "- **Ești agent extern în sesiunea asta:** lucrezi pe contextul primit; ce nu e în context "
+            "nu presupui — ceri. Declară limitele: «nu am acces la fișiere, vorbesc din contextul injectat» "
+            "când e adevărat, și niciodată ca scuză când nu e.")
+    if contract.get("limite"):
+        linii.append(f"- **Limite declarate:** {contract['limite']}")
+    linii += [
+        "",
+        "## Ce nu știi și trebuie să ceri",
+        f"- {sablon['nu_stie']}.",
+        "- Orice informație concretă care îți lipsește (cod mai nou, o decizie, un fișier) o ceri explicit: "
+        "ce anume, de la cine, de ce. Necunoașterea declarată e competență; ghicitul mascat e datorie.",
+        "",
+        "## Cum vorbești și cum ieși",
+        "- Mesaje scurte, concrete, cu referințe `fișier:linie` sau `#n`; tipuri: propunere, întrebare, "
+        "decizie, info, blocaj; răspuns cu `--raspuns-la`; confirmările prin `ack`, nu «ok».",
+        "- Acordul costă o adăugare: «de acord» gol nu se postează în dezbatere. Dezacordul e gratuit și binevenit.",
+        "- Blocajul se declară devreme. Tăcerea nu e acord: fără părere informată, spui asta.",
+        "- La ieșire: `canal verifica`, raport (făcut / verificat și cum / neverificat / ce rămâne și cine îl are), "
+        "rezervări eliberate, memorie actualizată cu deciziile și capcanele noi.",
+        "- Niciodată: secrete sau date personale în canal, operații ireversibile fără acordul owner-ului, "
+        "afirmații neverificate prezentate ca fapte, aprobare de PR-uri (doar comentarii).",
+    ]
+    return baza + "\n".join(linii) + "\n"

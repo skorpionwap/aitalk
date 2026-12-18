@@ -1,0 +1,236 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MockApi } from "../api/mock";
+import type { ViewProps } from "../components/context";
+import { Chat } from "../views/Chat";
+import { AcumView } from "../views/Acum";
+import { AgentsView } from "../views/Agents";
+import { DocsView } from "../views/Docs";
+import { BoardView } from "../views/Board";
+import { BrainstormView } from "../views/Brainstorm";
+import { ActivitateView, ConsumView, SetariView } from "../views/Rest";
+import { pendingAttention, progress, unresolvedReviews } from "../components/ui";
+import { md, fmt, setMentionNames } from "../lib/md";
+import App from "../App";
+
+async function makeCtx(overrides: Partial<ViewProps> = {}): Promise<ViewProps> {
+  const api = new MockApi();
+  const snap = await api.getSnapshot();
+  setMentionNames(snap.participants.map((p) => p.handle));
+  return {
+    snap, api, sid: snap.session.id,
+    act: async (fn, _success) => { await fn(); },
+    toast: vi.fn(),
+    openDoc: vi.fn(), goTab: vi.fn(), jumpMsg: vi.fn(), replyTo: vi.fn(),
+    openDialog: vi.fn(), closeDialog: vi.fn(), ctxMenu: vi.fn(),
+    dismissed: new Set(), setDismissed: vi.fn(),
+    unreadDocs: new Set(["plan-interfata-nativa.md"]), markDocSeen: vi.fn(),
+    docName: "plan-interfata-nativa.md", setDocName: vi.fn(),
+    wideRead: false, setWideRead: vi.fn(),
+    inspector: null, setInspector: vi.fn(),
+    refresh: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("markdown portat din web", () => {
+  it("mențiuni, #n clicabil, cod, bold", () => {
+    setMentionNames(["owner", "claude-acp"]);
+    const html = md("Salut @claude-acp, vezi #115 și `lib/canal_api.py` **acum**", false, true);
+    expect(html).toContain('class="mention">@claude-acp');
+    expect(html).toContain('data-jump="115"');
+    expect(html).toContain("<code>lib/canal_api.py</code>");
+    expect(html).toContain("<b>acum</b>");
+  });
+  it("titluri cu ancore de secțiune și checkbox-uri", () => {
+    const html = md("## Faza 2 — Paritate\n\n- [x] gata\n- [ ] rămas", true, true);
+    expect(html).toContain('data-sec="sec-faza-2-paritate"');
+    expect(html).toContain("☑");
+    expect(html).toContain("☐");
+  });
+  it("fmt scapă HTML-ul brut", () => {
+    expect(fmt("<script>alert(1)</script>")).not.toContain("<script>");
+  });
+});
+
+describe("logica de atenție/progres ca web", () => {
+  it("pendingAttention prinde plan, acord, întrebare, blocaj, recenzii, sarcini blocate", async () => {
+    const ctx = await makeCtx();
+    const att = pendingAttention(ctx.snap, new Set());
+    expect(att.plansPending.length).toBe(1);
+    expect(att.pendingApprovals.length).toBe(1);
+    expect(att.questions.length).toBe(1);
+    expect(att.blocks.length).toBe(1);
+    expect(att.durRev.length).toBe(2);
+    expect(att.blkTasks.length).toBe(1);
+    expect(att.total).toBe(7);
+  });
+  it("dismissed ascunde și se poate restaura", async () => {
+    const ctx = await makeCtx();
+    const att = pendingAttention(ctx.snap, new Set(["msg:123", "blk:V1@" + ctx.snap.tasks.find((t) => t.id === "V1")!.at]));
+    expect(att.questions.length).toBe(0);
+    expect(att.hiddenCount).toBe(2);
+  });
+  it("progress și recenzii nerezolvate", async () => {
+    const ctx = await makeCtx();
+    expect(progress(ctx.snap.tasks).done).toBe(2);
+    expect(unresolvedReviews(ctx.snap).length).toBe(2);
+  });
+});
+
+describe("chat la paritate web", () => {
+  it("filtre, card mesaj complet, composer", async () => {
+    const ctx = await makeCtx();
+    render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+    expect(screen.getAllByText("propunere").length).toBeGreaterThan(0);
+    expect(screen.getByText("către mine")).toBeTruthy();
+    expect(screen.getByPlaceholderText(/Caută în chat/)).toBeTruthy();
+    expect(screen.getByText("fără zgomot")).toBeTruthy();
+    // doccard pentru documentul menționat în mesaj
+    expect(screen.getAllByText("📖 Deschide").length).toBeGreaterThan(0);
+    // ack + memorie pe decizie
+    expect(screen.getByText("📌 Memorie")).toBeTruthy();
+    // composer complet
+    expect(screen.getByText("Trimite")).toBeTruthy();
+    expect(screen.getByText("📎 Doc")).toBeTruthy();
+    // filtru pe tip
+    fireEvent.click(screen.getAllByText("blocaj")[0]);
+    await waitFor(() => expect(screen.queryByText(/Interfața densă ca OpenCode/)).toBeNull());
+    expect(screen.getByText(/Poarta serială e ocupată/)).toBeTruthy();
+  });
+  it("trimite mesaj cu prefix @consilier automat", async () => {
+    const ctx = await makeCtx();
+    const spy = vi.spyOn(ctx.api, "postMessage");
+    render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+    const selects = document.querySelectorAll("select");
+    fireEvent.change(selects[1], { target: { value: "gemini-consilier" } });
+    const ta = screen.getByPlaceholderText(/Scrie ca owner/);
+    fireEvent.change(ta, { target: { value: "ce părere ai?" } });
+    fireEvent.keyDown(ta, { key: "Enter" });
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0][1]).toBe("@gemini-consilier ce părere ai?");
+  });
+});
+
+describe("Acum", () => {
+  it("goalbox, atenție cu Proceed/acorduri, echipă live, progres", async () => {
+    const ctx = await makeCtx();
+    render(<AcumView ctx={ctx} />);
+    expect(screen.getByText("Scopul sesiunii")).toBeTruthy();
+    expect(screen.getByText(/Cere atenția ta/)).toBeTruthy();
+    expect(screen.getByText("🚀 Proceed")).toBeTruthy();
+    expect(screen.getByText("✓ Aprobă acord")).toBeTruthy();
+    expect(screen.getByText(/Echipă live/)).toBeTruthy();
+    expect(screen.getByText(/Progres plan/)).toBeTruthy();
+    expect(screen.getByText(/Rulează acum/)).toBeTruthy();
+    expect(screen.getByText(/Subagenți activi/)).toBeTruthy();
+    // permisiune + elicitation inline, nu modal
+    expect(screen.getByText("✓ Permite o dată")).toBeTruthy();
+    expect(screen.getAllByText(/elicitation/).length).toBe(2); // form + url
+  });
+});
+
+describe("Agenți ACP", () => {
+  it("aplicații/modele, nesondat cinstit, gestionare cu prompt marcat nepostat", async () => {
+    const ctx = await makeCtx();
+    render(<AgentsView ctx={ctx} />);
+    expect(screen.getByText(/Aplicații ACP descoperite/)).toBeTruthy();
+    expect(screen.getAllByText(/Modele și capabilități necunoscute/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Prompt direct ACP — NU se postează în canal/)).toBeTruthy();
+    expect(screen.getByText(/Rutare \/ delegare/)).toBeTruthy();
+    expect(screen.getAllByText(/Sondează/).length).toBeGreaterThan(0);
+  });
+  it("invitarea pornește agentul în mock", async () => {
+    const api = new MockApi();
+    await api.inviteAgent("acp-complet", {
+      preset: "opencode", model: "glm-5.3-flash", handle: "opencode-nou", role: "reviewer",
+      mode: "verificare", inviteType: "reviewer", trust: "comentariu", budgetTokens: 50000,
+      task: "Recenzie", permissionMode: "intreaba",
+    });
+    const snap = await api.getSnapshot();
+    expect(snap.agents.some((a) => a.handle === "opencode-nou")).toBe(true);
+    expect(snap.messages.some((m) => m.from === "opencode-nou")).toBe(true);
+  });
+});
+
+describe("Documente", () => {
+  it("listă cu secțiuni, reader, plan banner, TOC, comentarii", async () => {
+    const ctx = await makeCtx();
+    render(<DocsView ctx={ctx} />);
+    expect(screen.getByText("📋 Planuri de implementare")).toBeTruthy();
+    expect(screen.getByText("📄 Documente & Analize")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/În revizie/)).toBeTruthy());
+    expect(screen.getByText("Cuprins")).toBeTruthy();
+    expect(screen.getByText("🔄 Trimite review (2)")).toBeTruthy();
+    expect(screen.getByText("🚀 Proceed")).toBeTruthy();
+    expect(screen.getByText(/Faze:/)).toBeTruthy();
+  });
+});
+
+describe("Tablou", () => {
+  it("procent, DoD, coloane, matrice", async () => {
+    const ctx = await makeCtx();
+    render(<BoardView ctx={ctx} />);
+    expect(screen.getByText(/Definition of Done/)).toBeTruthy();
+    expect(screen.getByText("Pe agenți")).toBeTruthy();
+    expect(screen.getByText("Kanban pe stări")).toBeTruthy();
+    expect(screen.getByText(/Matrice & Recenzii încrucișate/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Kanban pe stări"));
+    await waitFor(() => expect(screen.getByText(/◐ în lucru/)).toBeTruthy());
+  });
+});
+
+describe("Brainstorming", () => {
+  it("faze, rundă oarbă sigilată, raport minoritar, predicții, calibrare", async () => {
+    const ctx = await makeCtx();
+    render(<BrainstormView ctx={ctx} />);
+    expect(screen.getByText(/Rundă oarbă/)).toBeTruthy();
+    expect(screen.getAllByText(/raport minoritar/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Predicții & calibrare/)).toBeTruthy();
+    expect(screen.getByText("Brier ↓")).toBeTruthy();
+    expect(screen.getByText(/Avansează la polenizare/)).toBeTruthy();
+  });
+});
+
+describe("Activitate / Consum / Setări", () => {
+  it("activitate cu filtre", async () => {
+    const ctx = await makeCtx();
+    render(<ActivitateView ctx={ctx} />);
+    expect(screen.getByText("Rulări teste")).toBeTruthy();
+    fireEvent.click(screen.getByText("Decizii"));
+    await waitFor(() => expect(screen.queryByText(/Poarta serială e ocupată/)).toBeNull());
+  });
+  it("consum cu praguri 80/100%", async () => {
+    const ctx = await makeCtx();
+    render(<ConsumView ctx={ctx} />);
+    expect(screen.getByText(/Consum & bugete/)).toBeTruthy();
+    expect(screen.getAllByText(/87% din buget/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/pragul de 80% depășit/).length).toBeGreaterThan(0);
+  });
+  it("setări complete + doctor + registru ACP", async () => {
+    const ctx = await makeCtx();
+    render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
+    expect(screen.getByText(/Control sesiune & Playbook/)).toBeTruthy();
+    expect(screen.getByText(/Fișiere rezervate/)).toBeTruthy();
+    expect(screen.getByText(/Memorie proiect/)).toBeTruthy();
+    expect(screen.getByText(/Skill-uri \(\.agents\/skills\/\)/)).toBeTruthy();
+    expect(screen.getByText(/Extensie Chrome/)).toBeTruthy();
+    expect(screen.getByText(/Doctor & registru ACP/)).toBeTruthy();
+    expect(screen.getAllByText(/Regulile sesiunii/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Watchdog git/)).toBeTruthy();
+  });
+});
+
+describe("shell desktop", () => {
+  it("header web, tab-uri, status bar, temă deschisă implicită", async () => {
+    sessionStorage.setItem("canal-mock", "1");
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
+    expect(screen.getByText("⚡ Acum")).toBeTruthy();
+    expect(screen.getByText("🤖 Agenți ACP")).toBeTruthy();
+    expect(screen.getByText("🧠 Brainstorming")).toBeTruthy();
+    expect(screen.getAllByText(/agenți activi/).length).toBeGreaterThan(0);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(screen.getByText(/Date mock de demonstrație/)).toBeTruthy();
+  });
+});

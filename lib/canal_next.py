@@ -6,6 +6,8 @@
 - Semafor de calitate `Definition of Done` pentru închiderea lotului/sesiunii
 """
 import os
+import tempfile
+import shutil
 import re
 import subprocess
 import sys
@@ -15,7 +17,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_core as core  # noqa: E402
 
-MEMORY_KINDS = ("decizie", "capcana")
+MEMORY_KINDS = ("decizie", "capcana", "minoritate", "preferinta")
 ACTION_KINDS = ("commit", "push", "stergere", "migrare", "extern", "altele")
 
 NEXT_SCHEMA = """
@@ -49,13 +51,13 @@ CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session, status);
 
 def ensure_schema(c):
     """Creeaza tabelele `project_memory` si `approvals` daca lipsesc si migreaza coloanele noi."""
-    c.executescript(NEXT_SCHEMA)
-    pcols = {r[1] for r in c.execute("PRAGMA table_info(project_memory)")}
-    if "project_dir" not in pcols:
-        c.execute("ALTER TABLE project_memory ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
-    scols = {r[1] for r in c.execute("PRAGMA table_info(sessions)")}
-    if "project_dir" not in scols:
-        c.execute("ALTER TABLE sessions ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
+    core.ensure_schema_sigur(c, NEXT_SCHEMA, ("project_memory", "approvals"))
+    for tabel in ("project_memory", "sessions"):
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({tabel})")}
+        if cols and "project_dir" not in cols:
+            if c.in_transaction:
+                raise core.CanalError("migrarea coloanei project_dir cere o conexiune fără tranzacție deschisă")
+            c.execute(f"ALTER TABLE {tabel} ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
 
 
 def session_project_dir(c, sid=None):
@@ -160,6 +162,21 @@ def promote_message_to_memory(c, sid, msg_n, kind="decizie", title=None, author=
                       project_dir=session_project_dir(c, sid))
 
 
+def add_decision_memory(c, title, decizie, motiv="", raport_minoritar="", author="owner",
+                        source_session=None, project_dir=None):
+    """Decizia se memorează cu motivul și cu raportul minoritar, nu doar cu concluzia.
+    Peste luni, motivul contează mai mult decât concluzia; dezacordul rămâne în arhivă."""
+    text = (decizie or "").strip()
+    if not text:
+        raise core.CanalError("decizia are nevoie de text")
+    if (motiv or "").strip():
+        text += f"\nMotiv: {motiv.strip()}"
+    if (raport_minoritar or "").strip():
+        text += f"\nRaport minoritar: {raport_minoritar.strip()}"
+    return add_memory(c, "decizie", title, text, author=author,
+                      source_session=source_session, project_dir=project_dir)
+
+
 # ── B. Acorduri explicite (REGULI §7) ──
 def request_approval(c, sid, requester, action_kind, scope, reason="", options=None):
     core.get_session(c, sid)
@@ -185,11 +202,14 @@ def request_approval(c, sid, requester, action_kind, scope, reason="", options=N
     aid = int(cur.lastrowid)
     core.bump(c)
     opt_lines = ("\n" + "\n".join(f"- **{i+1}.** {o}" for i, o in enumerate(opts[:4]))) if opts else ""
-    core.post(
+    try:
+        core.post(
         c, sid, requester,
         f"🔐 Cerere acord explicit **#{aid}** (`{ak}`) pe `{scope}`" + (f": {reason_txt.splitlines()[0]}" if (reason_txt and not reason_txt.startswith('Opțiuni:')) else "") + opt_lines,
         catre="owner", tip="întrebare"
-    )
+        )
+    except core.CanalError:
+        pass  # cererea e înregistrată; anunțul eșuat nu o raportează ca eșec (A2)
     return _row_dict(c.execute("SELECT * FROM approvals WHERE id=?", (aid,)).fetchone())
 
 
@@ -212,12 +232,15 @@ def decide_approval(c, sid, approval_id, author="owner", approve=True, note=""):
         (st, "owner", ts, note_clean, row["id"])
     )
     core.bump(c)
-    core.post(
-        c, sid, "owner",
-        f"{'✅ Acord APROBAT' if approve else '⛔ Acord REFUZAT'} **#{row['id']}** (`{row['action_kind']}` pe `{row['scope']}`)"
-        + (f" — {note_clean}" if note_clean else ""),
-        catre=row["requester"], tip="decizie"
-    )
+    try:
+        core.post(
+            c, sid, "owner",
+            f"{'✅ Acord APROBAT' if approve else '⛔ Acord REFUZAT'} **#{row['id']}** (`{row['action_kind']}` pe `{row['scope']}`)"
+            + (f" — {note_clean}" if note_clean else ""),
+            catre=row["requester"], tip="decizie"
+        )
+    except core.CanalError:
+        pass  # decizia e comisă; solicitantul eliminat între timp nu o anulează (A2)
     return _row_dict(c.execute("SELECT * FROM approvals WHERE id=?", (row["id"],)).fetchone())
 
 
@@ -416,11 +439,29 @@ def save_skill(name, content, root=None):
         raise core.CanalError(f"nume skill invalid: {name!r}")
     sdir = os.path.join(root, ".agents", "skills", name)
     fp = os.path.join(sdir, "SKILL.md")
-    if not os.path.isdir(sdir):
-        os.makedirs(sdir, exist_ok=True)
+    os.makedirs(sdir, exist_ok=True)
     text = (content or "").rstrip() + "\n"
-    with open(fp, "w", encoding="utf-8") as f:
-        f.write(text)
+    # scriere atomică (tmp unic + fsync + replace) cu backup, ca _scrie_json din CLI; prin symlink, nu peste el
+    tinta = os.path.realpath(fp) if os.path.islink(fp) else fp
+    parent = os.path.dirname(tinta) or sdir
+    os.makedirs(parent, exist_ok=True)
+    mod_vechi = None
+    if os.path.isfile(tinta):
+        shutil.copy2(tinta, tinta + ".bak")
+        mod_vechi = os.stat(tinta).st_mode
+    fd, tmp = tempfile.mkstemp(prefix=".tmp.", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, tinta)
+        if mod_vechi is not None:
+            os.chmod(tinta, mod_vechi)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     return {"id": name, "path": os.path.relpath(fp, root), "size": len(text.encode("utf-8"))}
 
 

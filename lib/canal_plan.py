@@ -77,9 +77,11 @@ CREATE INDEX IF NOT EXISTS idx_plan_comments_lookup ON plan_comments(session, do
 
 def ensure_schema(c):
     """Creeaza tabelele `plans` si `plan_comments` daca lipsesc si migreaza coloanele noi."""
-    c.executescript(PLAN_SCHEMA)
+    core.ensure_schema_sigur(c, PLAN_SCHEMA, ("plans", "plan_comments"))
     cols = {r[1] for r in c.execute("PRAGMA table_info(plan_comments)")}
     if "quote" not in cols:
+        if c.in_transaction:
+            raise core.CanalError("migrarea coloanei quote cere o conexiune fără tranzacție deschisă")
         c.execute("ALTER TABLE plan_comments ADD COLUMN quote TEXT NOT NULL DEFAULT ''")
 
 
@@ -400,12 +402,15 @@ def submit_plan(c, sid, author, doc_name=None, title=None, content=None, doc_fil
     msg = None
     if announce:
         label = f"v{ver}" + (" (revizie actualizată)" if ver > 1 else "")
-        msg = core.post(
+        try:
+            msg = core.post(
             c, sid, author,
             f"📋 Plan depus spre review: `{doc}` ({label}) — **{title}**.\n"
             f"Deschide în **📄 Documente** pentru comentarii pe secțiuni sau apasă **`🚀 Proceed`**.",
             catre="owner", tip="propunere"
-        )
+            )
+        except core.CanalError:
+            msg = None  # planul e depus; anunțul eșuat nu-l raportează ca eșec (A2)
     return {
         "doc_name": doc,
         "version": ver,
@@ -498,6 +503,14 @@ def request_changes(c, sid, doc_name, author="owner", version=None, summary=None
         ).fetchall()
         if not open_cm and not summary:
             raise core.CanalError("adaugă cel puțin un comentariu pe secțiuni sau o notă înainte să ceri modificări")
+        # destinatarul mesajului de după commit, validat ÎNAINTE de aplicare: dacă autorul planului a fost
+        # eliminat între timp, core.post ar eșua după COMMIT — stare aplicată + eroare înșelătoare
+        dest = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                         (sid, row["author"])).fetchone()
+        if not dest or dest["status"] == "eliminat":
+            raise core.CanalError(
+                f"autorul planului «{row['author']}» nu mai e participant activ — "
+                "modificările nu au fost aplicate; reactivează-l sau cere altcuiva ajustarea")
         c.execute(
             "UPDATE plans SET status='modificari_cerute', updated_at=? WHERE id=? AND status<>'aprobat'",
             (ts, row["id"])
@@ -522,7 +535,10 @@ def request_changes(c, sid, doc_name, author="owner", version=None, summary=None
     lines.append(
         f"\nAjustează planul, marchează rezolvările și depune **v{int(row['version']) + 1}** (`canal plan depune --doc {row['doc_name']}`)."
     )
-    msg = core.post(c, sid, author, "\n".join(lines), catre=row["author"], tip="întrebare")
+    try:
+        msg = core.post(c, sid, author, "\n".join(lines), catre=row["author"], tip="întrebare")
+    except core.CanalError:
+        msg = None  # starea e aplicată (A2)
     return {
         "doc_name": row["doc_name"],
         "version": int(row["version"]),
@@ -543,6 +559,26 @@ def proceed_plan(c, sid, doc_name, author="owner", version=None, note=None,
         raise core.CanalError("doar owner-ul poate aproba Proceed")
     if next_phase not in PHASES:
         raise core.CanalError(f"fază invalidă ({' | '.join(PHASES)})")
+
+    # A3: sarcinile se pre-validează ÎNAINTE de aprobarea comisă — un autor eliminat
+    # (pistă implicită) sau un titlu lipsă nu lasă plan aprobat + sarcini pe jumătate.
+    sarcini_planificate = []
+    if create_tasks:
+        row_pre = _get_version_row(c, sid, doc_name, version)
+        existing_pre, _ = core.derive(core.board_events(c, sid))
+        existing_ids_pre = {t["task"] for t in existing_pre}
+        activi = {p["handle"] for p in core.participants(c, sid) if p["status"] != "eliminat"}
+        for pt in parse_plan_tasks(row_pre["content"]):
+            if pt["task"] in existing_ids_pre:
+                continue
+            if not (pt["titlu"] or "").strip():
+                raise core.CanalError(f"sarcina {pt['task']} din plan nu are titlu — Proceed oprit înainte de aprobare")
+            pista = pt["pista"] if (pt["pista"] and pt["pista"] in activi) else row_pre["author"]
+            if pista not in activi:
+                raise core.CanalError(
+                    f"autorul planului «{row_pre['author']}» nu mai e activ și sarcina {pt['task']} "
+                    "nu are pistă activă — Proceed oprit înainte de aprobare")
+            sarcini_planificate.append((pt, pista))
 
     ts = core.now()
     note_clean = (note or "").strip() or None
@@ -570,34 +606,34 @@ def proceed_plan(c, sid, doc_name, author="owner", version=None, note=None,
             c.execute("ROLLBACK")
         raise
 
-    created_tasks = []
-    if create_tasks:
-        existing_tasks, _ = core.derive(core.board_events(c, sid))
-        existing_ids = {t["task"] for t in existing_tasks}
-        known_parts = {p["handle"] for p in core.participants(c, sid)}
-        for pt in parse_plan_tasks(row["content"]):
-            if pt["task"] in existing_ids:
-                continue
-            pista = pt["pista"] if (pt["pista"] and pt["pista"] in known_parts) else row["author"]
+    created_tasks, task_errors = [], []
+    for pt, pista in sarcini_planificate:
+        try:
             core.add_task(
                 c, sid, "owner", pt["task"], pt["titlu"], pista=pista,
                 text=f"Creat automat la Proceed din {row['doc_name']} v{row['version']}"
             )
             created_tasks.append(pt["task"])
-            existing_ids.add(pt["task"])
+        except core.CanalError as e:
+            task_errors.append(f"{pt['task']}: {e}")
 
     extra = []
     if note_clean:
         extra.append(f"Notă owner: {note_clean}")
     if created_tasks:
         extra.append(f"Sarcini create pe Tablou ({len(created_tasks)}): {', '.join(created_tasks)}")
-    msg = core.post(
+    if task_errors:
+        extra.append("⚠ Sarcini necreate: " + "; ".join(task_errors))
+    try:
+        msg = core.post(
         c, sid, "owner",
         f"🚀 **PROCEED aprobat** pentru `{row['doc_name']}` (**v{row['version']}** — {row['title']}).\n"
         f"Faza sesiunii a trecut automat la **`{next_phase}`** — codul este deblocat pentru implementare."
         + ("\n" + "\n".join(extra) if extra else ""),
         catre="toți", tip="decizie"
-    )
+        )
+    except core.CanalError:
+        msg = None  # aprobarea e comisă (A2)
     return {
         "doc_name": row["doc_name"],
         "version": int(row["version"]),
@@ -607,6 +643,7 @@ def proceed_plan(c, sid, doc_name, author="owner", version=None, note=None,
         "approved_note": note_clean,
         "phase": next_phase,
         "created_tasks": created_tasks,
+        "task_errors": task_errors,
         "message": msg,
     }
 

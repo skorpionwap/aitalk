@@ -227,11 +227,15 @@ class TestReparatiiOpencode(unittest.TestCase):
         stare, detaliu, reparatie, text = doctor.proba_hookului(self.sid, "cid-proba", fmt="agy")
         self.assertEqual(stare, doctor.OK, detaliu)
 
-    def test_plugin_template_sends_tool_input_and_dynamic_root(self):
+    def test_plugin_template_sends_tool_input_and_baked_root(self):
+        # ROOT copt absolut la instalare (nu derivat ../../ din locul pluginului, care la instalare
+        # globală nimerește ~/.config și garda murea tăcut) + eșec închis dacă scriptul nu rulează
         text = doctor.plugin_opencode(ROOT)
         self.assertIn("tool_input", text)
         self.assertNotIn("toolInput:", text)
-        self.assertIn("import.meta.url", text)
+        self.assertIn(f"ROOT = {ROOT!r}", text)
+        self.assertNotIn("import.meta.url", text)
+        self.assertIn("r.status === null", text)
 
     def test_pretooluse_matcher_covers_multiedit(self):
         events = {}
