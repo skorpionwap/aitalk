@@ -17,7 +17,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_core as core  # noqa: E402
 
-MEMORY_KINDS = ("decizie", "capcana")
+MEMORY_KINDS = ("decizie", "capcana", "minoritate", "preferinta")
 ACTION_KINDS = ("commit", "push", "stergere", "migrare", "extern", "altele")
 
 NEXT_SCHEMA = """
@@ -160,6 +160,21 @@ def promote_message_to_memory(c, sid, msg_n, kind="decizie", title=None, author=
     ttl = (title or "").strip() or first_line[:120]
     return add_memory(c, kind, ttl, text, author=author, source_session=sid, source_msg=int(msg_n),
                       project_dir=session_project_dir(c, sid))
+
+
+def add_decision_memory(c, title, decizie, motiv="", raport_minoritar="", author="owner",
+                        source_session=None, project_dir=None):
+    """Decizia se memorează cu motivul și cu raportul minoritar, nu doar cu concluzia.
+    Peste luni, motivul contează mai mult decât concluzia; dezacordul rămâne în arhivă."""
+    text = (decizie or "").strip()
+    if not text:
+        raise core.CanalError("decizia are nevoie de text")
+    if (motiv or "").strip():
+        text += f"\nMotiv: {motiv.strip()}"
+    if (raport_minoritar or "").strip():
+        text += f"\nRaport minoritar: {raport_minoritar.strip()}"
+    return add_memory(c, "decizie", title, text, author=author,
+                      source_session=source_session, project_dir=project_dir)
 
 
 # ── B. Acorduri explicite (REGULI §7) ──

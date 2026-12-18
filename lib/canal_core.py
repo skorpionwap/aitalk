@@ -213,7 +213,9 @@ def delete_session(c, sid):
     try:
         for tbl in ("participants", "messages", "board", "reservations", "runs"):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
-        for tbl in ("approvals", "plans", "plan_comments", "project_memory"):
+        for tbl in ("approvals", "plans", "plan_comments", "project_memory",
+                    "brainstorms", "brainstorm_items", "predictions",
+                    "role_assignments", "mode_history", "agent_contracts"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:

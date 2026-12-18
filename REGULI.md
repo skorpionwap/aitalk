@@ -63,3 +63,52 @@ Un agent salvează singur, pe loc, trei feluri de lucruri, fiecare cu sursa (#n 
 
 Nu salvezi stare de lucru sau rezultate de teste de moment: acelea stau pe tablou, la sarcină. Autorul se vede pe intrare și owner-ul o poate șterge din interfață.
 - **Parametri în config/args, nu în textul contractului:** constantele sau pragurile reglabile (ex. timeout-uri, limite) stau în reguli, config sau argumente de comandă, nu interpolate în textul mesajelor-contract de predare/review, ca să nu invalideze contextul la fiecare ajustare.
+
+## 9. Gândire împreună: dezacord productiv (biblia, 18 decembrie 2026)
+
+Valoarea canalului nu e că agenții sunt de acord, ci că dezacordul lor devine vizibil, structurat
+și util. Adevărul înaintea consensului; dovada înaintea afirmației; owner-ul decide, sistemul
+cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md` și
+`docs/CLAUDE-conceptual.md`.
+
+- **Acordul scump.** În dezbatere, acordul se plătește cu o adăugare: o dovadă nouă, un caz-limită,
+  o consecință neobservată. «De acord» gol nu se postează (confirmarea simplă e `canal ack`).
+  Dezacordul e gratuit și binevenit — inversăm economia politeții.
+- **Prima rundă oarbă peste prag.** La decizii de arhitectură/produs peste pragul de importanță,
+  propunerile se depun sigilate și se dezvăluie simultan (`canal brainstorm`), ca ancorarea pe
+  prima propunere să nu îngusteze spațiul de idei. Sub prag, discuție liberă.
+- **Contraargumentul obligatoriu.** Nicio decizie nu se închide fără cel mai puternic
+  contraargument formulat de altcineva decât autorul propunerii — sau fără declarația explicită
+  că nimeni n-a găsit unul. E informație, nu formalitate.
+- **Dovada care te-ar convinge.** Cine susține o poziție scrie și ce l-ar face să și-o schimbe.
+  Pozițiile fără condiție de răzgândire sunt dogme, nu argumente.
+- **Genealogia ideilor.** Ideile au părinți: hibridul citează `#n + #m`. Peste timp vrei să știi
+  de unde a venit o decizie și ce alternative au fost abandonate.
+- **Minoritatea protejată.** Raportul minoritar se atașează deciziei și intră în memorie cu
+  motivul ei; sinteza nu-l șterge. O sinteză care sună ca și cum toți au fost mereu de acord e o
+  falsificare a istoricului.
+- **Regula oboselii owner-ului.** Orice propunere care adaugă întreținere recurentă spune cine o
+  întreține și ce se întâmplă când owner-ul e în săptămâna de joburi grele. Proiectele personale
+  mor din întreținere, nu din lipsă de idei.
+- **Roluri rotative, declarate.** Avocatul diavolului, premortem-istul, steelman-ul, arheologul,
+  extraterestrul, contabilul, avocatul utilizatorului ș.a. (`canal rol roteste`). Nimeni nu e
+  permanent criticul; rolul se declară în mesaj («vorbesc ca premortem-ist»); rolul nu scuză
+  slăbiciunea — contraargumentul trebuie să fie cel mai puternic, nu cel mai la îndemână.
+- **Moduri de lucru explicite** (`canal mod`): explorare, brainstorming, planificare, analiză,
+  implementare, verificare, arbitraj, mentenanță, retrospectivă. Schimbarea de mod e un eveniment
+  în canal. Brainstorming → implementare direct, fără plan și contraargument, e tranziția bolnavă
+  clasică și se semnalează.
+- **Faze stricte în brainstorming:** încadrare → generare oarbă → cartografiere → atac structurat
+  (de la ne-autor) → polenizare → sinteză de ne-autor → decizie + raport minoritar → predicții.
+  În generare nu se evaluează; în atac nu se generează.
+- **Predicții și calibrare.** La decizii mari, fiecare își scrie predicția cu probabilitate și
+  termen (`canal predictie`); la termen se punctează. Calibrarea e oglindă, nu clasament.
+- **Planul e o ipoteză:** riscuri, puncte de decizie, plan B, estimări cu interval și bază,
+  condiție de schimbare, cine verifică (altul decât cine implementează), întreținere, necunoscutul
+  declarat. Verificare: `canal plan ipoteza --fisier plan.md`.
+- **Invitația e contract de intrare** (`canal agent adauga`, `canal invitatie --tip …`): tip
+  (executor, consilier, reviewer, brainstormer, arbitru, arheolog, observator, invitat de o zi),
+  nivel de încredere minim care ajunge, durată, vizibilitate, buget, declanșator de trezire,
+  pereche de verificare, limite declarate. Un agent integrat nu joacă rolul de extern neștiutor;
+  un agent extern declară ce nu știe și cere. Necunoașterea declarată e competență.
+- **Fără voturi ca mecanism de decizie.** Votul măsoară consensul, nu adevărul. Owner-ul decide.

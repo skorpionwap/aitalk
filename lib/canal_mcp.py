@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 import canal_core as core  # noqa: E402
 import canal_digest as dgst  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
+import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
@@ -210,6 +211,80 @@ TOOLS = [
                                                      "toate": {"type": "boolean", "description": "listează din toate proiectele"},
                                                      "mesaj": _num("numărul mesajului #n din canal (la «promoveaza»)")},
                      "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_brainstorm",
+     "description": "Brainstorming cu dezacord productiv: deschide | faza | propune (sigilat în runda oarbă) | "
+                    "cartografie | contraargument (de la ne-autor) | steelman | hibrid (genealogie) | sinteza "
+                    "(de ne-autor) | minoritate | experiment | premortem | pozitie | decide (doar owner) | stare | lista.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["deschide", "faza", "propune", "cartografie",
+                                                                                            "contraargument", "steelman", "hibrid", "sinteza",
+                                                                                            "minoritate", "experiment", "premortem", "pozitie",
+                                                                                            "decide", "stare", "lista"]},
+                                                     "id": _num("id brainstorming (implicit cel activ)"),
+                                                     "titlu": _str("titlul (la deschide)"),
+                                                     "problema": _str("încadrarea problemei"),
+                                                     "constrangeri": _str("constrângerile rundei"),
+                                                     "criterii": _str("criteriile de alegere"),
+                                                     "buget": _str("bugetul de dezbatere"),
+                                                     "prag": {"type": "string", "enum": ["mic", "mare"]},
+                                                     "anonim": {"type": "boolean"},
+                                                     "la": {"type": "string", "enum": list(gandire.FAZE_BRAINSTORM)},
+                                                     "tinta": _num("itemul vizat"),
+                                                     "parinti": {"type": "array", "items": {"type": "integer"}},
+                                                     "dovada": _str("ce dovadă te-ar convinge"),
+                                                     "motiv": _str("motivul deciziei"),
+                                                     "fara_contraargument": {"type": "boolean"},
+                                                     "text": _str("textul itemului")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_mod",
+     "description": "Modul de lucru al sesiunii (explorare|brainstorming|planificare|analiza|implementare|verificare|"
+                    "arbitraj|mentenanta|retrospectiva): stare | seteaza. Schimbarea e eveniment în canal; "
+                    "brainstorming->implementare direct e semnalat.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["stare", "seteaza"]},
+                                                     "mod": {"type": "string", "enum": list(gandire.MODURI)},
+                                                     "motiv": _str("motivul schimbării")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_rol",
+     "description": "Roluri rotative (execuție/gândire/proces): lista | atribuie | roteste. Nimeni nu e permanent criticul.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["lista", "atribuie", "roteste"]},
+                                                     "pe": _str("handle sau handle-uri separate prin virgulă (roteste)"),
+                                                     "rol": {"type": "string", "enum": sorted(gandire.ROLURI)},
+                                                     "roluri": _str("pool de roluri separate prin virgulă (roteste)")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_predictie",
+     "description": "Predicții cu probabilitate, termen și calibrare (Brier): adauga | lista | puncteaza.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["adauga", "lista", "puncteaza"]},
+                                                     "id": _num("id predicție (puncteaza)"),
+                                                     "text": _str("predicția"),
+                                                     "probabilitate": {"type": "number", "description": "0–1 sau procente"},
+                                                     "termen": _str("data revizitării AAAA-LL-ZZ"),
+                                                     "rezultat": {"type": "boolean"},
+                                                     "nota": _str("notă la punctare")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_agent",
+     "description": "Contracte de intrare ale agenților (tip invitație, încredere, durată, vizibilitate, buget, "
+                    "trezire, pereche): lista | adauga. «owner» și reactivarea eliminatului nu trec prin MCP.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["lista", "adauga"]},
+                                                     "pe": _str("handle-ul agentului adăugat"),
+                                                     "tip": {"type": "string", "enum": list(gandire.TIPURI_INVITATIE)},
+                                                     "incredere": {"type": "string", "enum": list(gandire.NIVELURI_INCREDERE)},
+                                                     "durata": {"type": "string", "enum": list(gandire.DURATE)},
+                                                     "vizibilitate": {"type": "string", "enum": list(gandire.VIZIBILITATI)},
+                                                     "buget": _str("buget declarat"),
+                                                     "trezire": {"type": "string", "enum": list(gandire.DECLANSATOARE_TREZIRE)},
+                                                     "pereche": _str("perechea de verificare"),
+                                                     "integrat": {"type": "boolean"},
+                                                     "limite": _str("limite declarate")},
+                     "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_gandire",
+     "description": "Hook-uri de gândire: consens prematur, detector de ecou, contor de dezacord, memento de memorie.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "id": _num("id brainstorming (implicit cel activ)")},
+                     "additionalProperties": False}},
 ]
 
 
@@ -332,9 +407,15 @@ def tool_post(c, a):
     me = _handle(c, a, sid)
     rl = a.get("raspuns_la")
     text = a.get("text") if a.get("handle") else ident.semneaza(ident.client_id(), me, a.get("text"), sid)
+    avertisment = gandire.phase_guard(c, sid, me, text, tip=a.get("tip") or "info")
+    if gandire.active_brainstorm(c, sid):
+        gandire.agreement_guard(text)
     r = core.post(c, sid, me, text, a.get("catre") or core.CATRE_TOȚI,
                   a.get("tip") or "info", _numar(rl, "raspuns_la") if rl not in (None, "") else None)
-    return {"ok": True, "sesiune": sid, "de": me, **r}
+    out = {"ok": True, "sesiune": sid, "de": me, **r}
+    if avertisment:
+        out["avertisment"] = avertisment
+    return out
 
 
 def tool_board(c, a):
@@ -521,6 +602,122 @@ def tool_memorie(c, a):
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | adauga | promoveaza)")
 
 
+def _bs_id(c, sid, a):
+    if a.get("id") not in (None, ""):
+        return _numar(a.get("id"), "id")
+    bs = gandire.active_brainstorm(c, sid)
+    if not bs:
+        raise core.CanalError("nu există brainstorming activ; dă «id» sau deschide unul")
+    return bs["id"]
+
+
+def tool_brainstorm(c, a):
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "lista":
+        return {"brainstorminguri": gandire.list_brainstorms(c, sid)}
+    me = _handle(c, a, sid)
+    if act == "deschide":
+        return gandire.open_brainstorm(c, sid, me, a.get("titlu") or "", problema=a.get("problema") or "",
+                                       constrangeri=a.get("constrangeri") or "", criterii=a.get("criterii") or "",
+                                       buget=a.get("buget") or "", prag=a.get("prag") or "mare",
+                                       anonim=bool(a.get("anonim")))
+    bid = _bs_id(c, sid, a)
+    if act == "stare":
+        return gandire.brainstorm_state(c, bid, pentru=me)
+    if act == "faza":
+        return gandire.set_brainstorm_phase(c, bid, me, a.get("la"))
+    if act == "propune":
+        return {"item": gandire.submit_proposal(c, bid, me, a.get("text"), dovada_convingere=a.get("dovada") or "")}
+    if act == "cartografie":
+        return gandire.cartograph(c, bid, me)
+    if act == "contraargument":
+        return {"item": gandire.add_counterargument(c, bid, me, _numar(a.get("tinta"), "tinta"),
+                                                    a.get("text"), dovada_convingere=a.get("dovada") or "")}
+    if act == "steelman":
+        return {"item": gandire.add_steelman(c, bid, me, _numar(a.get("tinta"), "tinta"), a.get("text"))}
+    if act == "hibrid":
+        return {"item": gandire.add_hybrid(c, bid, me, a.get("text"), a.get("parinti") or [])}
+    if act == "sinteza":
+        tinta = _numar(a.get("tinta"), "tinta") if a.get("tinta") not in (None, "") else None
+        return {"item": gandire.add_synthesis(c, bid, me, a.get("text"), castigator=tinta)}
+    if act == "minoritate":
+        return {"item": gandire.add_minority_report(c, bid, me, a.get("text"), dovada_convingere=a.get("dovada") or "")}
+    if act == "experiment":
+        return {"item": gandire.add_experiment(c, bid, me, a.get("text"))}
+    if act == "premortem":
+        return {"item": gandire.add_premortem(c, bid, me, a.get("text"))}
+    if act == "pozitie":
+        return {"item": gandire.change_position(c, bid, me, a.get("text"))}
+    if act == "decide":
+        return gandire.decide_brainstorm(c, bid, me, a.get("text"), motiv=a.get("motiv") or "",
+                                         fara_contraargument=bool(a.get("fara_contraargument")))
+    raise core.CanalError(f"acțiune invalidă: {act!r}")
+
+
+def tool_mod(c, a):
+    sid = resolve_sid(c, a)
+    if a.get("actiune") == "stare":
+        return {"mod": gandire.get_mode(c, sid), "cod_permis": gandire.mode_allows_code(c, sid),
+                "istoric": gandire.mode_history(c, sid, limit=5)}
+    me = _handle(c, a, sid)
+    return gandire.set_mode(c, sid, me, a.get("mod"), motiv=a.get("motiv") or "")
+
+
+def tool_rol(c, a):
+    sid = resolve_sid(c, a)
+    if a.get("actiune") == "lista":
+        return {"roluri_active": gandire.active_roles(c, sid),
+                "roluri_disponibile": {k: v[1] for k, v in sorted(gandire.ROLURI.items())}}
+    me = _handle(c, a, sid)
+    if a.get("actiune") == "atribuie":
+        return gandire.assign_role(c, sid, me, a.get("pe"), a.get("rol"))
+    if a.get("actiune") == "roteste":
+        handles = [h.strip() for h in (a.get("pe") or "").split(",") if h.strip()]
+        roluri = [r.strip() for r in (a.get("roluri") or "").split(",") if r.strip()] or None
+        return {"atribuiri": gandire.rotate_roles(c, sid, me, handles, roluri=roluri)}
+    raise core.CanalError(f"acțiune invalidă: {a.get('actiune')!r}")
+
+
+def tool_predictie(c, a):
+    sid = resolve_sid(c, a)
+    if a.get("actiune") == "lista":
+        return {"predictii": gandire.list_predictions(c, sid), "calibrare": gandire.calibration(c, sid)}
+    me = _handle(c, a, sid)
+    if a.get("actiune") == "adauga":
+        return {"id": gandire.add_prediction(c, sid, me, a.get("text"), a.get("probabilitate"), a.get("termen"))}
+    if a.get("actiune") == "puncteaza":
+        return gandire.score_prediction(c, sid, me, _numar(a.get("id"), "id"),
+                                        bool(a.get("rezultat")), nota=a.get("nota") or "")
+    raise core.CanalError(f"acțiune invalidă: {a.get('actiune')!r}")
+
+
+def tool_agent(c, a):
+    sid = resolve_sid(c, a)
+    if a.get("actiune") == "lista":
+        return {"contracte": gandire.list_contracts(c, sid)}
+    me = _handle(c, a, sid)
+    pe = (a.get("pe") or "").strip()
+    # aceleași gărzi ca la canal_intra: owner nu se înregistrează prin MCP, eliminatul nu se reactivează
+    if pe == "owner":
+        raise core.CanalError("«owner» nu se poate adăuga prin canal_agent — owner-ul intră prin CLI/UI")
+    row = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, pe)).fetchone()
+    if row and row["status"] == "eliminat":
+        raise core.CanalError(f"handle-ul «{pe}» a fost eliminat din sesiune — reactivarea o face owner-ul (CLI/UI)")
+    return gandire.set_contract(c, sid, me, pe, a.get("tip"), incredere=a.get("incredere"),
+                                durata=a.get("durata") or "sesiune", vizibilitate=a.get("vizibilitate") or "tot",
+                                buget=a.get("buget") or "", trezire=a.get("trezire") or "mentiune",
+                                pereche=a.get("pereche") or "", integrat=bool(a.get("integrat")),
+                                limite=a.get("limite") or "")
+
+
+def tool_gandire(c, a):
+    sid = resolve_sid(c, a)
+    bid = _numar(a.get("id"), "id") if a.get("id") not in (None, "") else None
+    return gandire.thinking_hooks(c, sid, bid=bid)
+
+
+
 TOOL_FUNCS = {
     "canal_sync": tool_sync,
     "canal_asteapta": tool_asteapta,
@@ -540,6 +737,12 @@ TOOL_FUNCS = {
     "canal_plan": tool_plan,
     "canal_acord": tool_acord,
     "canal_memorie": tool_memorie,
+    "canal_brainstorm": tool_brainstorm,
+    "canal_mod": tool_mod,
+    "canal_rol": tool_rol,
+    "canal_predictie": tool_predictie,
+    "canal_agent": tool_agent,
+    "canal_gandire": tool_gandire,
 }
 
 

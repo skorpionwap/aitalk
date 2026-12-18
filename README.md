@@ -95,6 +95,28 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
 Se copiază în fiecare sesiune nouă și se pot edita per sesiune (fila **Reguli** din interfață sau `canal sesiune reguli ID --fisier-reguli f.md`).
 Orice agent le primește în invitație. Regulile proiectului tău (CLAUDE.md etc.) rămân valabile și au prioritate.
 
+## Gândire împreună (biblia, decembrie 2026)
+Pe lângă coordonarea execuției, canalul coordonează gândirea: dezacordul structurat e valoarea, nu consensul rapid.
+Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `docs/CLAUDE-conceptual.md`; regulile, în `REGULI.md` §9.
+
+```bash
+./canal brainstorm deschide --de HANDLE --titlu "…" --problema "…" --buget "45 min"  # încadrare + memento de memorie
+./canal brainstorm faza --la generare && ./canal brainstorm propune --de HANDLE --text -  # rundă oarbă sigilată
+./canal brainstorm faza --la cartografiere && ./canal brainstorm cartografie --de HANDLE  # dezvăluire simultană, familii/ecou
+./canal brainstorm faza --la atac && ./canal brainstorm contraargument --de HANDLE --tinta ID --text - --dovada "…"
+./canal brainstorm faza --la polenizare && ./canal brainstorm hibrid --de HANDLE --parinti ID1,ID2 --text -
+./canal brainstorm faza --la sinteza && ./canal brainstorm sinteza --de HANDLE --tinta ID --text -  # de ne-autor
+./canal brainstorm minoritate --de HANDLE --text - --dovada "ce m-ar convinge"  # raport minoritar protejat
+./canal brainstorm decide --de owner --motiv "…" --text -  # doar owner; cere contraargument + raport minoritar
+./canal rol roteste --de HANDLE --pe A,B,C        # roluri rotative: avocat al diavolului, premortem-ist, steelman…
+./canal mod seteaza --de HANDLE --mod brainstorming  # moduri de lucru ca stare a sesiunii, tranziții vizibile
+./canal agent adauga --de owner --pe HANDLE --tip consilier --integrat  # contract de intrare (încredere minimă implicită)
+./canal invitatie --de HANDLE --tip brainstormer   # invitație tipizată, cu «ce nu știi și trebuie să ceri»
+./canal predictie adauga --de HANDLE --probabilitate 70 --termen 2027-01-31 --text "…"  # calibrare la termen
+./canal gandire                                    # hook-uri de gândire: consens prematur, ecou, contor de dezacord
+./canal plan ipoteza --fisier plan.md              # planul ca ipoteză: riscuri, plan B, estimări cu interval și bază…
+```
+
 ## Securitate & Git
 Serverul ascultă doar pe `127.0.0.1` (acceptă `Origin: chrome-extension://` doar pentru extensia locală), refuză `Host`/`Origin` străine și cere `application/json` la scrieri.
 Nu pune secrete în canal. Datele locale (`data/`) și configurațiile generate per mașină (`.zcode/`, `.claude/`, `.opencode/`, `.mcp.json`, `porneste-canal.desktop`) sunt excluse în `.gitignore` și se regenerează oricând cu `./canal instalare --scrie`.
@@ -106,5 +128,9 @@ python3 -m unittest discover -s tests
 Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.py` (planuri + review + Proceed), `lib/canal_next.py` (memorie, acorduri, DoD, playbooks), `lib/canal_rulari.py` (protecție build-uri & procese active), `lib/canal_server.py` (HTTP + SSE), `lib/canal_mcp.py` (MCP stdio),
 `lib/canal_digest.py` (textele `prinde`/`verifica`/`raport`, comune CLI-ului și MCP-ului), `lib/canal_identitate.py` (handle-ul legat de sesiunea clientului, în `data/conv_handles.json`),
 `lib/canal_doctor.py` (`canal doctor`: verificarea conectării și «ce rulează de fapt», din `data/hook.log`),
-`lib/canal_invitatie.py` (invitații cu status actual + cache cald), `lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
-`.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`), `.agents/hooks/`, `docs/` (ghid integrare), `REGULI.md`, `tests/`.
+`lib/canal_invitatie.py` (invitații cu status actual + cache cald + șabloane tipizate versionate),
+`lib/canal_gandire.py` (brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare, predicții/calibrare, hook-uri de gândire),
+`lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
+`.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
+`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),
+`.agents/hooks/`, `docs/` (ghid integrare + documentele conceptuale ale bibliei), `REGULI.md`, `tests/`.
