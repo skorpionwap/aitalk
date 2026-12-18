@@ -326,13 +326,87 @@ def trust_allows(c, sid, handle, nivel):
     return NIVELURI_INCREDERE.index(contract["incredere"]) >= NIVELURI_INCREDERE.index(nivel)
 
 
+# ───────────────────────── gărzi aplicate: contract + mod ─────────────────────────
+# Permisiunile nu mai sunt declarative (review 18 decembrie 2026): contractul de intrare și
+# modul de lucru sunt impuse în post, rezervări și hook-ul de editare, nu doar afișate.
+def guard_post(c, sid, de, tip="info"):
+    """Nivelul «citire» nu postează (observator/arheolog); «decizie» o postează doar owner-ul
+    când vorbitorul are contract — decizia e a omului, agenții cartografiază."""
+    if de == "owner":
+        return
+    contract = get_contract(c, sid, de)
+    if not contract:
+        return
+    if not trust_allows(c, sid, de, "comentariu"):
+        raise core.CanalError(
+            f"contractul tău de intrare e «{contract['incredere']}» (tip {contract['tip_invitatie']}): "
+            "nu poți posta în canal; cere owner-ului un nivel mai mare dacă ai nevoie să vorbești")
+    if (tip or "info") == "decizie":
+        raise core.CanalError("«decizie» o postează owner-ul; tu propui, ataci, sintetizezi "
+                              "(tip propunere/info) — decizia și merge-ul sunt ale omului")
+
+
+def _relativ(path):
+    """Cale relativă la rădăcina proiectului (verificarea de document de planificare
+    respinge căile absolute; agenții ACP dau căi absolute)."""
+    if path and os.path.isabs(path):
+        rel = os.path.relpath(path, core.ROOT)
+        while rel.startswith(".." + os.sep):
+            rel = rel[3:]
+        return rel
+    return path or ""
+
+
+def guard_reserve(c, sid, handle, paths):
+    """Rezervarea cere «scriere-rezervata» în contract și un mod care permite cod
+    (în brainstorming/planificare se rezervă doar documente de planificare)."""
+    if handle != "owner" and not trust_allows(c, sid, handle, "scriere-rezervata"):
+        contract = get_contract(c, sid, handle)
+        raise core.CanalError(
+            f"contractul tău de intrare e «{contract['incredere']}»: rezervarea de fișiere cere "
+            "«scriere-rezervata»; cere owner-ului ridicarea nivelului sau lucrează prin pereche")
+    if not mode_allows_code(c, sid):
+        import canal_plan as plan_mod
+        blocked = [p for p in paths if not plan_mod.is_planning_doc_path(_relativ(p))]
+        if blocked:
+            raise core.CanalError(
+                f"modul de lucru «{get_mode(c, sid)}» nu permite rezervarea codului ("
+                + ", ".join(blocked) + "); doar documente de planificare până la schimbarea modului")
+
+
+def guard_edit(c, sid, handle, path):
+    """Garda hook-ului de editare: contract + mod, pentru fișierul concret. Întoarce motivul
+    blocării sau '' dacă editarea e permisă. Fără handle cunoscut nu blocăm aici (identitatea
+    necunoscută e tratată de hook ca «ask» la Antigravity / tăcere în rest)."""
+    if not handle or handle == "owner":
+        return ""
+    contract = get_contract(c, sid, handle)
+    if contract and not trust_allows(c, sid, handle, "scriere-rezervata"):
+        return (f"contractul de intrare al lui «{handle}» e «{contract['incredere']}»: "
+                "editarea cere «scriere-rezervata»")
+    if not mode_allows_code(c, sid):
+        import canal_plan as plan_mod
+        if not plan_mod.is_planning_doc_path(_relativ(path)):
+            return (f"modul de lucru «{get_mode(c, sid)}» nu permite editarea codului "
+                    f"(«{path}»); doar documente de planificare")
+    return ""
+
+
 # ───────────────────────── brainstorming ─────────────────────────
-def _bs(c, bid):
+def _bs(c, bid, sid=None):
     ensure_schema(c)
     r = c.execute("SELECT * FROM brainstorms WHERE id=?", (bid,)).fetchone()
     if r is None:
         raise core.CanalError(f"brainstormingul #{bid} nu există")
+    if sid is not None and r["session"] != sid:
+        # brainstormingul nu e citibil cross-sesiune după id (review 18 decembrie 2026):
+        # fiecare sesiune își vede doar dezbaterile ei
+        raise core.CanalError(f"brainstormingul #{bid} nu există în această sesiune")
     return _row(r)
+
+
+def check_brainstorm_session(c, bid, sid):
+    return _bs(c, bid, sid=sid)
 
 
 def _items(c, bid, tip=None):
@@ -655,8 +729,8 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
             "contraargumente": len(contra)}
 
 
-def brainstorm_state(c, bid, pentru=None):
-    bs = _bs(c, bid)
+def brainstorm_state(c, bid, pentru=None, sid=None):
+    bs = _bs(c, bid, sid=sid)
     itemi = list_items(c, bid, pentru=pentru)
     return {**bs, "itemi": itemi, "contor": disagreement_counter(c, bid)}
 
@@ -759,7 +833,7 @@ def agreement_guard(text):
 
 def thinking_hooks(c, sid, bid=None):
     """Toate hook-urile de gândire, într-un raport: consens, ecou, contor, memento."""
-    bs = _bs(c, bid) if bid else active_brainstorm(c, sid)
+    bs = _bs(c, bid, sid=sid) if bid else active_brainstorm(c, sid)
     out = {"consens": consensus_check(c, sid, bid=bs["id"] if bs else None)}
     if bs:
         out["brainstorm"] = bs["id"]

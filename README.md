@@ -117,6 +117,19 @@ Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `d
 ./canal plan ipoteza --fisier plan.md              # planul ca ipoteză: riscuri, plan B, estimări cu interval și bază…
 ```
 
+## Agenți porniți prin ACP (decembrie 2026)
+Canalul poate porni agenți direct, prin ACP (Agent Client Protocol v1) — fără terminale deschise și fără prompturi lipite manual.
+ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de politicile canalului), MCP rămâne planul de colaborare
+(agentul pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
+
+```bash
+./canal agent adauga --de owner --pe claude-rev --via acp --preset claude --tip reviewer --rol reviewer --mod verificare --sarcina "recenzie PR"
+./canal acp lista | prompt --pe HANDLE --text "…" | anuleaza --pe HANDLE | opreste --pe HANDLE | presetari
+./canal acp aproba --de owner --id N   # permisiune ireversibilă cerută de un agent ACP (refuz implicit la timeout)
+```
+Presetări: `claude` (adaptor oficial), `gemini` și `opencode` (nativ), `codex` (adaptor), sau `--comanda` custom.
+Antigravity/ZCode nu vorbesc ACP și rămân pe invitație manuală/extensie.
+
 ## Securitate & Git
 Serverul ascultă doar pe `127.0.0.1` (acceptă `Origin: chrome-extension://` doar pentru extensia locală), refuză `Host`/`Origin` străine și cere `application/json` la scrieri.
 Nu pune secrete în canal. Datele locale (`data/`) și configurațiile generate per mașină (`.zcode/`, `.claude/`, `.opencode/`, `.mcp.json`, `porneste-canal.desktop`) sunt excluse în `.gitignore` și se regenerează oricând cu `./canal instalare --scrie`.
@@ -130,6 +143,7 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `lib/canal_doctor.py` (`canal doctor`: verificarea conectării și «ce rulează de fapt», din `data/hook.log`),
 `lib/canal_invitatie.py` (invitații cu status actual + cache cald + șabloane tipizate versionate),
 `lib/canal_gandire.py` (brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare, predicții/calibrare, hook-uri de gândire),
+`lib/canal_acp.py` (client ACP v1 stdlib + supervizor per agent + politici de permisiune aplicate),
 `lib/ui/index.html`, `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
 `.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
 `canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),

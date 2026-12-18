@@ -80,7 +80,10 @@ def now():
 
 def connect(path=None):
     os.makedirs(DATA, exist_ok=True)
-    c = sqlite3.connect(path or os.path.join(DATA, "canal.db"), timeout=30, isolation_level=None)
+    # CANAL_DB: baza explicită (supervizorul ACP și serverul MCP injectat trebuie să deschidă
+    # exact baza procesului care i-a pornit, nu implicitul din DATA)
+    c = sqlite3.connect(path or os.environ.get("CANAL_DB") or os.path.join(DATA, "canal.db"),
+                        timeout=30, isolation_level=None)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
@@ -215,7 +218,8 @@ def delete_session(c, sid):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
         for tbl in ("approvals", "plans", "plan_comments", "project_memory",
                     "brainstorms", "brainstorm_items", "predictions",
-                    "role_assignments", "mode_history", "agent_contracts"):
+                    "role_assignments", "mode_history", "agent_contracts",
+                    "acp_agents", "acp_events", "acp_commands", "acp_permissions"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:

@@ -112,3 +112,23 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
   pereche de verificare, limite declarate. Un agent integrat nu joacă rolul de extern neștiutor;
   un agent extern declară ce nu știe și cere. Necunoașterea declarată e competență.
 - **Fără voturi ca mecanism de decizie.** Votul măsoară consensul, nu adevărul. Owner-ul decide.
+
+## 10. Agenți porniți prin ACP și permisiuni aplicate (18 decembrie 2026)
+
+Canalul poate porni agenți prin ACP (Agent Client Protocol v1): `./canal agent adauga --via acp
+--preset claude|gemini|opencode|codex --pe HANDLE --tip … --rol … --mod …`. ACP e planul de
+control (pornire, prompt, activitate, permisiuni), MCP rămâne planul de colaborare (agentul
+pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
+
+- **Permisiunile sunt aplicate de mașină, nu declarative.** Contractul de intrare și modul de
+  lucru leagă cu adevărat: nivelul `citire` nu postează, `decizie` o postează doar owner-ul,
+  rezervarea și editarea cer `scriere-rezervata` și un mod care permite cod (în
+  brainstorming/planificare doar documente de planificare), hook-ul de editare blochează după
+  contract + mod.
+- **Permisiunile ACP** (`session/request_permission`) trec prin aceleași politici: contract,
+  mod, rezervările altora. Ireversibilul/exteriorul îl decide doar owner-ul, vizibil în canal,
+  cu refuz implicit la timeout; acordul e `allow_once`, niciodată `allow_always`.
+- **Nu-ți ridici permisiunile prin ACP:** nivelul unui agent pornit prin MCP nu-l depășește pe
+  al celui care îl pornește. `owner` nu se pornește prin ACP; eliminatul nu se reactivează.
+- **Brainstormingul e al sesiunii lui:** nu e citibil/accesibil cross-sesiune după id.
+- Antigravity și ZCode nu vorbesc ACP: rămân pe invitație manuală / extensie.
