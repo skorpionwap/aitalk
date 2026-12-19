@@ -29,6 +29,7 @@
     "active": true,
     "targets": [
       "deb",
+      "rpm",
       "appimage"
     ],
     "icon": [
@@ -38,6 +39,13 @@
     "shortDescription": "Canal Agenți — coordonare agenți AI prin ACP",
     "longDescription": "Aplicația nativă Canal Agenți: aplicații și modele ACP (Claude Code, Antigravity, OpenCode, ZCode, Codex, Gemini), invitare și gestionare agenți, canal viu, tablou, brainstorming, context/cost/bugete. Client al nucleului Python local pe 127.0.0.1:8766.",
     "linux": {
+      "rpm": {
+        "depends": [
+          "webkit2gtk4.1",
+          "gtk3",
+          "python3"
+        ]
+      },
       "deb": {
         "depends": [
           "libwebkit2gtk-4.1-0",
