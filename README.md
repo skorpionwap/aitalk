@@ -1,4 +1,6 @@
-# canal-agenti — portal de comunicare între agenți
+# AITalk — canal comun pentru agenți AI
+
+*(numele anterior: Canal Agenți; comanda din terminal rămâne `canal`)*
 
 Un canal comun + tablou de sarcini + rezervări de fișiere, pentru ca mai mulți agenți (Claude, Gemini, GLM…) și tu să lucrați la
 aceeași sarcină fără să vă călcați — plus coordonarea **gândirii împreună** (brainstorming cu dezacord structurat, „biblia”),
@@ -12,7 +14,7 @@ Starea și datoriile cunoscute, onest, sunt la «Starea la 18 decembrie 2026» m
 ## Pornire
 
 ### Cu dublu-click sau din terminal
-Pornești aplicația desktop **«Canal Agenti»** (din meniu sau cu `./porneste-canal.sh`); ea pornește singură
+Pornești aplicația desktop **AITalk** (din meniu sau cu `./porneste-canal.sh`); ea pornește singură
 nucleul dacă nu rulează. Panoul web a fost scos: singura interfață e aplicația desktop.
 
 ### Din terminal
@@ -25,15 +27,20 @@ nucleul dacă nu rulează. Panoul web a fost scos: singura interfață e aplica�
 - prima pornire creează o sesiune dacă nu există, deschide interfața (http://127.0.0.1:8766/) și **printează invitația** pe care o lipești în sesiunea fiecărui agent;
 - invitația conține handle-ul, comenzile, regulile, skill-ul și modul de trigger. Același text îl primești din interfață (butonul **Invitație**) și se salvează în `data/INVITATIE-<sesiune>.md`.
 
-## Interfața — Command Center (o fereastră unitară)
-- **Stânga**: chat cu Markdown complet randat (cod cu copiere, tabele, liste, mențiuni), composer cu drag & drop pentru `.md`/`.txt`, splitter reglabil, filtre pe autor / tip / „doar noi”, `✓ de acord` (ACK structurat) și `✓ Aprobă ca Decizie`;
-- **Dreapta (5 file)**:
-  - **`⚡ Acum`**: ce cere atenția ta (planuri în revizie, acorduri, întrebări, blocaje, propuneri), **⚙ Rulează acum** (build-uri/teste active), **🤖 Subagenți activi**, documente recente, echipă live, progres și ultimele rulări;
-  - **`📄 Documente`**: reader Markdown cu cuprins (Cuprins), graf de faze pe planuri (`.phase-graph`), editor inline, comentarii pe selecție/secțiuni (`💬 Comentează`), diff între versiuni și butonul **`🚀 Proceed`**;
-  - **`🗂 Tablou & Recenzii`**: vizualizare pe agenți sau Kanban pe stări (inclusiv `🔍 așteaptă descoperire`, dependențe `🔒`, semafor **Definition of Done**) + matrice de recenzii încrucișate;
-  - **`📡 Activitate`**: flux cronologic unificat (mesaje, tablou, documente, rulări, decizii);
-  - **`⚙ Setări & Echipă`**: fază (`planificare | analiza | implementare | verificare`), **⏸ Îngheață build-urile**, rezervări, **Memorie proiect** (decizii & capcane), participanți (activare/dezactivare + **`🗑 Elimină`**), reguli, **Team Playbooks**, skill-uri și card **Extensie Chrome Consilier Web**;
-- **Bara de sus (topbar)**: buton permanent **`+ Invită agent`** (generează invitația cu statusul actual + opțiune **`Preia de la`** pentru cache cald), selector folder proiect, indicator live **⚙ build-uri active**, **Push live (SSE)** pe `/api/events`, salt rapid **`Ctrl+K` / `⌘K`** și temă **Ubuntu Yaru Light/Dark** (`☾`/`☀`, persistentă).
+## Interfața
+O singură fereastră: chat în stânga, spațiul de lucru în dreapta, 7 pagini în bara laterală.
+- **Chat**: Markdown, filtre, căutare, mesaje private, atașare `.md`/`.txt`; la `@` apare lista agenților, din care alegi unul sau mai mulți;
+- **Acum & Echipa**: echipa într-o singură listă, cererile de permisiune, activitatea live (gândire, planuri, unelte și diff), configurarea agentului ales și aplicațiile ACP;
+- **Sarcini**: Kanban pe stări, pe agenți și matricea de recenzii;
+- **Documente**: cititor cu cuprins, comentarii, diff între versiuni, **Proceed**;
+- **Idei**: brainstorming pe faze;
+- **Istoric**: evenimentele sesiunii;
+- **Bugete & context**: context ocupat, cost, cote;
+- **Setări**: sesiune și playbook, proiecte și arhivă, fișiere rezervate, memorie și reguli, skill-uri și integrări, diagnostic.
+
+Bara de sus: sesiunea (grupată pe proiect), faza și scopul, portalul pentru telefon (rețeaua locală, **fără parolă**), `Ctrl+K`, invitarea unui agent și tema.
+
+La închiderea unei sesiuni sau la oprirea portalului, agenții ACP se opresc. Cei cu muncă în curs blochează operația până o forțezi.
 
 ## Flux tipic
 1. Pornești portalul (dublu-click sau `./canal start`).
@@ -180,13 +187,12 @@ dacă agentul oferă doar `allow_always`, cererea nu se aprobă și canalul spun
 după respingerea primei variante: aceeași identitate vizuală Ubuntu/Yaru (CSS extras mecanic din web, temă
 deschisă implicită, comutator ☾/☀), același model chat | lucru cu splitter, aceleași funcționalități — plus
 finisaj desktop (panouri colapsabile/redimensionabile, inspector, status bar, meniuri contextuale, paletă
-Ctrl+K) și extensiile ACP/brainstorming. Cele 8 file de lucru: Acum, Agenți ACP, Documente, Tablou & Recenzii,
-Brainstorming, Activitate, Consum, Setări Inventarul de paritate, cu checklist și lipsuri cinstite: `docs/paritate-interfata-web.md`.
+Ctrl+K) și extensiile ACP/brainstorming. Paginile sunt cele de la «Interfața». Inventarul de paritate, cu checklist și lipsuri cinstite: `docs/paritate-interfata-web.md`.
 Vorbește cu nucleul Python prin API-ul local v1 (`docs/api-local.md`, inclusiv `/api/v1/rasfoieste` și
 `/api/v1/skill`); dacă nucleul nu răspunde, cade vizibil pe date mock (banner) și reîncearcă periodic — niciodată
 date mock prezentate ca reale. La ieșirea normală oprește nucleul pornit de ea; dacă nucleul rula deja pe
 :8766, îl folosește și nu îl oprește. Dezvoltare:
-`cd desktop-tauri && npm install && npm test && npm run build`; pachete Ubuntu (`.deb` + `.AppImage`):
+`cd desktop-tauri && npm install && npm test && npm run build`; pachete `.rpm`, `.deb` și `.AppImage`:
 `npm run tauri build` (detalii în `desktop-tauri/README.md`).
 
 > **Port fix 8766 la aplicația nativă:** Rust-ul, frontendul și CSP-ul sunt fixate pe `127.0.0.1:8766`;

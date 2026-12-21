@@ -1,4 +1,4 @@
-# Canal Agenți — aplicația nativă (Tauri + React)
+# AITalk — aplicația nativă (Tauri + React)
 
 Aplicația nativă e client al nucleului Python local (`lib/canal_server.py`,
 API v1 pe `127.0.0.1:8766`, contractul în `docs/api-local.md`).
@@ -12,31 +12,12 @@ desktop. Inventarul complet, cu checklist și lipsuri cinstite:
 
 ## Ecrane
 
-Coloana de chat (filtre, căutare cu salt, composer complet) + tab-uri de lucru:
+Coloana de chat plus 7 pagini: **Acum & Echipa** (`Lucru.tsx`), **Sarcini** (`Board.tsx`), **Documente**
+(`Docs.tsx`), **Idei** (`Brainstorm.tsx`), **Istoric**, **Bugete & context** și **Setări** (`Rest.tsx`).
+Descrierea lor e în `../README.md`, iar lista funcțiilor de păstrat în `../docs/inventar-functii.md`.
 
-- **⚡ Acum** — scop, rulează acum, subagenți, „Cere atenția ta” (planuri cu
-  Proceed, acorduri, întrebări, blocaje, recenzii), documente recente,
-  echipă live, progres + rulări; permisiuni/elicitation ACP inline deasupra.
-- **🤖 Agenți ACP** — aplicații și modelele descoperite (sondare explicită;
-  nesondat = „necunoscut”, cinstit), invitare cu model+rol+mod+tip+încredere+
-  buget, gestionare completă: prompt direct marcat ca nepostat în canal,
-  slash, config, mod ACP, anulare, oprire, transfer, sesiuni ACP,
-  autentificare, rutare/delegare per tip de sarcină.
-- **📄 Documente** — listă + reader markdown cu TOC, planuri cu banner,
-  versiuni, diff, comentarii pe secțiuni, highlight citate, comentariu pe
-  selecție, Proceed / cere modificări.
-- **🗂 Tablou & Recenzii** — pe agenți / kanban pe stări, DoD, carduri
-  expandabile cu istoric, matrice recenzii încrucișate, inspector sarcină.
-- **🧠 Brainstorming** — faze stricte, rundă oarbă sigilată, contraargumente/
-  steelman/hibrizi, raport minoritar, predicții + calibrare Brier.
-- **📡 Activitate**, **📊 Context & bugete** (context curent/cost, praguri 80/100%), **⚙ Setări**
-  (control sesiune, rezervări + watchdog, memorie, skill-uri, hook-uri/MCP,
-  extensie Chrome, doctor + registru ACP, regulile sesiunii).
-
-Desktop: splitter drag persistat, panouri colapsabile (Ctrl+1/2), inspector
-(Ctrl+I), status bar, meniuri contextuale pe obiecte, paletă Ctrl+K cu
-navigare săgeți+Enter, Alt+1…8 tab-uri, focus vizibil. Starea nu se pierde la
-navigare (drafturi, scroll, tab, document, panouri — persistate ca în web).
+Desktop: splitter persistat, panouri colapsabile (Ctrl+1/2), inspector (Ctrl+I), paletă Ctrl+K,
+Alt+1…7 pentru pagini (în modul web, Alt+1…6), meniuri contextuale.
 
 ## Arhitectură
 
@@ -65,10 +46,11 @@ npm run dev          # frontend în browser (http://127.0.0.1:5173, ?mock=1 pent
 npm test             # teste frontend (vitest)
 npm run build        # tsc + vite build → dist/
 npm run tauri dev    # aplicația nativă în dev (pornește și nucleul dacă lipsește)
-npm run tauri build  # pachete Ubuntu: .deb + .AppImage (target/release/bundle/)
+npm run tauri build  # pachete .rpm, .deb, .AppImage (target/release/bundle/)
 ./scripts/capturi.sh # capturi fiecare ecran, date mock (Tauri sub Xvfb; cere dev + cargo build)
 ```
 
+Pe Fedora ai nevoie de `webkit2gtk4.1-devel`, `openssl-devel`, `librsvg2-devel` și toolchain Rust.
 Dependențe de sistem pentru compilarea Tauri pe Ubuntu:
 `libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev
 libayatana-appindicator3-dev librsvg2-dev` + toolchain Rust (rustup).
