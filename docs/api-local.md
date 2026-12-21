@@ -188,6 +188,11 @@ tabloul, rezervările, rulările și logurile lor se șterg definitiv.
 - `GET /api/v1/arhiva/{id}/documente/{nume}` → `{name, text}`
 - `POST /api/v1/arhiva/{id}/sterge` `{de: "owner"}` → `{"ok": true}` — șterge definitiv documentele și rezumatul.
 
+### `POST /api/v1/sesiuni/{s}/secretar` `{de: "owner", handle}` → `{secretar}`
+Owner-ul numește secretarul sesiunii (cel mult unul, orice agent; `handle` gol îl scoate).
+Agentul primește sarcinile printr-un mesaj. `session.secretar` apare în snapshot și în `GET sesiuni/{s}`.
+La invitare: `POST …/acp/agenti` acceptă `secretar: true`.
+
 ### `GET /api/v1/sesiuni/{s}/reguli` → `{"rules": "…"}`
 ### `POST /api/v1/sesiuni/{s}/reguli` `{de: "owner", text}` → `{"ok": true}`
 

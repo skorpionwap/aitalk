@@ -176,6 +176,11 @@ def cmd_sesiune(a):
         arhiva = core.delete_session(c, a.nume)
         ident.unbind_session(a.nume)
         print(f"ok sesiune ștearsă: {a.nume} (documentele și rezumatul: canal arhiva arata {arhiva})")
+    elif a.act == "secretar":
+        if a.pe is None:
+            print(core.get_secretar(c, a.nume) or "(niciun secretar)")
+        else:
+            print(f"ok secretar: {core.set_secretar(c, a.nume, a.pe) or '(niciunul)'}")
     elif a.act == "reguli":
         if a.fisier_reguli:
             with open(a.fisier_reguli, encoding="utf-8") as f:
@@ -1626,7 +1631,8 @@ def main():
     sub("opreste", cmd_opreste, "oprește serverul pornit cu --fundal")
 
     q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli")
-    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli"])
+    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli", "secretar"])
+    q.add_argument("--pe", help="la «secretar»: agentul numit ('' îl scoate)")
     q.add_argument("nume", nargs="?", help="numele (nou) sau id-ul sesiunii")
     q.add_argument("--scop")
     q.add_argument("--proiect", help="folderul de proiect asociat sesiunii")

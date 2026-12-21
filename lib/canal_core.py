@@ -79,6 +79,7 @@ MIGRATIONS = [
     ("participants", "status", "TEXT NOT NULL DEFAULT 'activ'"),
     ("sessions", "phase", "TEXT NOT NULL DEFAULT 'implementare'"),
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
+    ("sessions", "secretar", "TEXT NOT NULL DEFAULT ''"),
     ("runs", "pid", "INTEGER"),
     ("runs", "ppid", "INTEGER"),  # pid-ul învelișului (canal serial): rularea nu e «întreruptă» cât încă trăiește el
     # rafinări 19 dec 2026: idempotență la postare + mesaje de sistem (nu trezesc agenții ACP)
@@ -376,6 +377,38 @@ def update_session(c, sid, goal=None, phase=None, project_dir=None):
             post(c, sid, "owner", "ℹ Sesiunea s-a schimbat — " + "; ".join(schimbari), sistem=True)
         except CanalError:
             pass  # sesiune veche fără participantul owner: schimbarea rămâne făcută
+
+
+SARCINILE_SECRETARULUI = (
+    "răspunzi primul la întrebările simple ale owner-ului; notezi deciziile lui în memoria proiectului; "
+    "faci rezumate scurte când ți se cer; iei treburile de rutină. Nu modifici cod fără să ți se ceară.")
+
+
+def get_secretar(c, sid):
+    """Secretarul sesiunii, ales de owner ("" = niciunul). Unul eliminat nu mai e secretar."""
+    r = c.execute("SELECT s.secretar AS h FROM sessions s JOIN participants p "
+                  "ON p.session=s.id AND p.handle=s.secretar WHERE s.id=? AND p.status<>'eliminat'",
+                  (sid,)).fetchone()
+    return r["h"] if r else ""
+
+
+def set_secretar(c, sid, handle):
+    """Owner-ul numește (sau, cu handle gol, scoate) secretarul. Orice agent poate fi."""
+    get_session(c, sid)
+    handle = (handle or "").strip()
+    if handle and not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=? AND kind='agent' "
+                                "AND status<>'eliminat'", (sid, handle)).fetchone():
+        raise CanalError(f"«{handle}» nu e un agent din această sesiune")
+    vechi = get_secretar(c, sid)
+    if handle == vechi:
+        return handle
+    c.execute("UPDATE sessions SET secretar=? WHERE id=?", (handle, sid))
+    bump(c)
+    if handle:
+        post(c, sid, "owner", f"De acum ești secretarul sesiunii: {SARCINILE_SECRETARULUI}", catre=handle)
+    else:
+        post(c, sid, "owner", f"«{vechi}» nu mai e secretarul sesiunii.", sistem=True)
+    return handle
 
 
 def get_nume_owner(c):

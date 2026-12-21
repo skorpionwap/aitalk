@@ -111,6 +111,8 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     if cons:
         ch = cons[0]["handle"]
         cons_note = f"\n> **Consilier Web disponibil (`{ch}`):** în brainstorming, arhitectură sau pentru o a doua opinie, îl poți consulta menționând `@{ch}` în mesaj (extensia Chrome îi trimite contextul și aduce răspunsul în canal). Nu are acces la fișiere locale, deci include în mesaj contextul și întrebarea concretă.\n"
+    if handle and core.get_secretar(c, sid) == handle:
+        lista += f"\n\n**Ești secretarul sesiunii:** {core.SARCINILE_SECRETARULUI}"
     cmd = f'"{CANAL_BIN}"'
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
     # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație

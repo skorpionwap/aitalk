@@ -82,7 +82,8 @@ def session_view(c, sid):
     return {"id": s["id"], "name": s["name"], "goal": s["goal"],
             "phase": s["phase"] if "phase" in s.keys() and s["phase"] else "implementare",
             "project_dir": next_mod.session_project_dir(c, sid),
-            "closed": bool(s["closed_at"]), "created_at": s["created_at"]}
+            "closed": bool(s["closed_at"]), "created_at": s["created_at"],
+            "secretar": core.get_secretar(c, sid)}
 
 
 def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
@@ -303,6 +304,9 @@ def handle(c, method, path, query, body, port=8766):
             return 200, plan_mod.delete_doc_comment(c, sid, doc, _int(rest[3]), _cere_de(d, "ștergerea"))
         if rest[2:] == ["review"] and method == "POST":
             return 201, plan_mod.send_doc_review(c, sid, doc, _cere_de(d, "review-ul"), d.get("nota"))
+    if rest == ["secretar"] and method == "POST":
+        _cere_owner(d, "alegerea secretarului")
+        return 200, {"secretar": core.set_secretar(c, sid, d.get("handle"))}
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         if d.get("goal") is not None:
@@ -572,6 +576,8 @@ def _acp(c, sid, rest, method, q, d):
             model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
             mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"))
+        if _bool(d.get("secretar")):
+            core.set_secretar(c, sid, d.get("pe"))
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))
