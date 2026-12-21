@@ -8,8 +8,8 @@ import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { Icon, pendingAttention } from "./components/ui";
 import {
-  DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
-  NewSessionDialog, NewTaskDialog, StopPortalDialog,
+  AtribuieProiectDialog, DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
+  NewSessionDialog, NewTaskDialog, ProiecteManageDialog, StopPortalDialog,
 } from "./components/Dialogs";
 import { Chat, type ChatHandle } from "./views/Chat";
 import { AcumView } from "./views/Acum";
@@ -28,6 +28,30 @@ import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
    Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + noi canal.rail/dock/dockwide/dockw. */
 
 const PHASES = SESSION_PHASES;
+
+/* Owner #345: proiectul e obiect — sesiunile apar doar grupate per proiect.
+   Proiectele cu nume înregistrat primele, apoi folderele fără nume, iar
+   sesiunile fără proiect la urmă (marcate acolo pentru atribuire). */
+export function grupeazaSesiuniPerProiect(
+  sessions: { id: string; name: string; closed: boolean; projectDir: string }[],
+  numePt: (dir: string) => string,
+): { dir: string; nume: string; sesiuni: typeof sessions }[] {
+  const ordine: string[] = [];
+  const peDir = new Map<string, typeof sessions>();
+  for (const s of sessions) {
+    const dir = s.projectDir || "";
+    if (!peDir.has(dir)) { peDir.set(dir, []); ordine.push(dir); }
+    peDir.get(dir)!.push(s);
+  }
+  const cuNume = ordine.filter((d) => d && numePt(d));
+  const faraNume = ordine.filter((d) => d && !numePt(d));
+  const faraProiect = ordine.filter((d) => !d);
+  return [...cuNume, ...faraNume, ...faraProiect].map((dir) => ({
+    dir,
+    nume: dir ? (numePt(dir) || dir.split("/").filter(Boolean).pop() || dir) : "Fără proiect",
+    sesiuni: peDir.get(dir) || [],
+  }));
+}
 
 /** Rail: fără „Documente" — documentele se deschid din chat sau din butonul Panou. */
 const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string }[] = [
@@ -128,6 +152,8 @@ export default function App() {
     return w >= 340 && w <= 760 ? w : 408;
   });
   const [sesMenu, setSesMenu] = React.useState(false);
+  /* numele proiectelor înregistrate, pentru antetele de grup din meniul de sesiuni */
+  const [proiecteNume, setProiecteNume] = React.useState<Record<string, string>>({});
 
   const tab = layout.tab;
   const setLayoutPersist = React.useCallback((next: Layout | ((prev: Layout) => Layout)) => {
@@ -454,6 +480,15 @@ export default function App() {
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead, inspector, setInspectorCb, refreshCb,
   ]);
+  /* numele proiectelor pentru gruparea sesiunilor în meniu — la deschiderea meniului */
+  React.useEffect(() => {
+    if (!sesMenu || !ctx) return;
+    let viu = true;
+    ctx.api.proiecte().then((ps) => {
+      if (viu) setProiecteNume(Object.fromEntries(ps.map((p) => [p.dir, p.nume])));
+    }).catch(() => {});
+    return () => { viu = false; };
+  }, [sesMenu, ctx]);
 
   const att = snap ? pendingAttention(snap, dismissed) : null;
   const attTotal = (att?.total || 0) + (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
@@ -692,18 +727,45 @@ export default function App() {
             <Icon name="chd" className="s14" />
           </button>
           {sesMenu && (
-            <div className="sesmenu on" style={{ position: "absolute", left: 0, top: "calc(100% + 6px)" }}
+            <div className="sesmenu on" style={{ position: "absolute", left: 0, top: "calc(100% + 6px)", minWidth: 320, maxHeight: "70vh", overflowY: "auto" }}
               onClick={(e) => e.stopPropagation()}>
-              <div className="shd">Sesiuni</div>
-              {snap.sessions.map((s) => (
-                <button key={s.id} className={"srow" + (s.id === sid ? " cur" : "")}
-                  onClick={() => { setSid(s.id); setSesMenu(false); toast("Sesiune activă: " + s.name); }}>
-                  <span style={{ color: s.closed ? "var(--dim2)" : undefined, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
-                  <span className="ph">{s.closed ? "închisă" : (s as { phase?: string }).phase || ""}</span>
-                  {s.id === sid && <Icon name="check" className="s14" />}
-                </button>
+              <div className="shd">Sesiuni per proiect</div>
+              {grupeazaSesiuniPerProiect(snap.sessions, (dir) => proiecteNume[dir] || "").map((g) => (
+                <React.Fragment key={g.dir || "fara-proiect"}>
+                  <div className="shd" style={{ fontSize: 11, padding: "7px 10px 3px", color: "var(--dim2)", display: "flex", gap: 5, alignItems: "center" }}>
+                    <Icon name="folder" className="s14" />
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{g.dir ? g.nume : "⚠ Fără proiect"}</span>
+                    {g.dir && <span style={{ color: "var(--dim2)", fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis" }}>{g.dir}</span>}
+                  </div>
+                  {g.sesiuni.length === 0 && <div className="srow" style={{ color: "var(--dim)", fontSize: 12.5, cursor: "default" }}>fără sesiuni încă</div>}
+                  {g.sesiuni.map((s) => s.projectDir ? (
+                    <button key={s.id} className={"srow" + (s.id === sid ? " cur" : "")}
+                      onClick={() => { setSid(s.id); setSesMenu(false); toast("Sesiune activă: " + s.name); }}>
+                      <span style={{ color: s.closed ? "var(--dim2)" : undefined, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
+                      <span className="ph">{s.closed ? "închisă" : (s as { phase?: string }).phase || ""}</span>
+                      {s.id === sid && <Icon name="check" className="s14" />}
+                    </button>
+                  ) : (
+                    <div key={s.id} className={"srow" + (s.id === sid ? " cur" : "")} role="button" tabIndex={0}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => { setSid(s.id); setSesMenu(false); toast("Sesiune activă: " + s.name); }}>
+                      <span style={{ color: s.closed ? "var(--dim2)" : undefined, overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
+                      <button className="vb" style={{ color: "var(--warn)", flex: "none" }}
+                        title="Sesiunea nu are proiect — atribuie-i unul"
+                        onClick={(e) => { e.stopPropagation(); setSesMenu(false); setDialog({ node: <AtribuieProiectDialog ctx={ctx} sid={s.id} nume={s.name} /> }); }}>
+                        atribuie…</button>
+                      {s.id === sid && <Icon name="check" className="s14" />}
+                    </div>
+                  ))}
+                </React.Fragment>
               ))}
               <hr />
+              <button className="srow new" onClick={() => {
+                setSesMenu(false);
+                setDialog({ node: <ProiecteManageDialog ctx={ctx} /> });
+              }}>
+                <Icon name="folder" className="s14" />Gestionează proiectele…
+              </button>
               <button className="srow new" onClick={() => {
                 setSesMenu(false);
                 setDialog({ node: <NewSessionDialog ctx={ctx} onCreated={(id, invita) => {

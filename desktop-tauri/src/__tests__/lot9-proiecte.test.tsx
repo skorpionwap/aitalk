@@ -5,9 +5,11 @@ import { MockApi } from "../api/mock";
 import { HttpApi } from "../api/http";
 import type { ViewProps } from "../components/context";
 import { SetariView } from "../views/Rest";
+import { AtribuieProiectDialog, NewSessionDialog, ProiecteManageDialog } from "../components/Dialogs";
+import { grupeazaSesiuniPerProiect } from "../App";
 
-/* Lot 9 — proiecte: înregistrare cu folder existent (validat de nucleu),
- * listă cu sesiuni/arhive/memorii, deînregistrare doar fără sesiuni. */
+/* Lot 9 — proiectele ca obiect (owner #345): sesiunea nouă te întreabă în ce proiect,
+ * sesiunile apar grupate per proiect, iar gestionarea trăiește lângă sesiuni, nu în Setări. */
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => ({ mock: false })),
@@ -67,15 +69,63 @@ describe("Lot 9: proiecte înregistrate", () => {
     expect(bodies[2]).toMatchObject({ de: "owner", dir: "/x" });
   });
 
-  it("Setări: panoul Proiecte listează, înregistrează și deînregistrează", async () => {
+  it("grupeazaSesiuniPerProiect: cu nume → fără nume → fără proiect, la urmă", () => {
+    const ses = [
+      { id: "a", name: "A", closed: false, projectDir: "/p/alfa" },
+      { id: "b", name: "B", closed: false, projectDir: "" },
+      { id: "c", name: "C", closed: true, projectDir: "/x/vechi" },
+      { id: "d", name: "D", closed: false, projectDir: "/p/alfa" },
+    ];
+    const grup = grupeazaSesiuniPerProiect(ses, (d) => (d === "/p/alfa" ? "Alfa" : ""));
+    expect(grup.map((g) => g.dir)).toEqual(["/p/alfa", "/x/vechi", ""]);
+    expect(grup[0].nume).toBe("Alfa");
+    expect(grup[1].nume).toBe("vechi");
+    expect(grup[2].nume).toBe("Fără proiect");
+    expect(grup[0].sesiuni.map((s) => s.id)).toEqual(["a", "d"]);
+    expect(grup[2].sesiuni.map((s) => s.id)).toEqual(["b"]);
+  });
+
+  it("Sesiune nouă: cere proiectul, iar „+ Proiect nou…” înregistrează și creează sesiunea în el", async () => {
+    const ctx = await makeCtx();
+    const spyAdauga = vi.spyOn(ctx.api, "proiectAdauga").mockResolvedValue({ dir: "/nou", nume: "Nou" });
+    const spyCreate = vi.spyOn(ctx.api, "createSession").mockResolvedValue("sesiune-noua");
+    render(<NewSessionDialog ctx={ctx} onCreated={vi.fn()} />);
+    // pasul 1: selectul de proiect se umple din listă (Canal Agenti din mock)
+    const selects = await screen.findAllByRole("combobox");
+    const selProiect = selects.find((s) => Array.from(s.querySelectorAll("option")).some((o) => o.textContent?.includes("Canal Agenti")));
+    expect(selProiect).toBeTruthy();
+    // aleg „proiect nou”
+    fireEvent.change(selProiect!, { target: { value: "__nou__" } });
+    fireEvent.change(screen.getByPlaceholderText("cale existentă (validată de nucleu)"), { target: { value: "/nou" } });
+    fireEvent.change(screen.getByPlaceholderText("ex. Canal Agenti"), { target: { value: "Nou" } });
+    fireEvent.click(screen.getByText("Continuă →"));
+    fireEvent.change(screen.getByPlaceholderText(/Ce trebuie rezolvat/), { target: { value: "să reparăm X" } });
+    fireEvent.click(screen.getByText("Continuă →"));
+    fireEvent.click(screen.getByText("Creează sesiunea"));
+    await waitFor(() => expect(spyAdauga).toHaveBeenCalledWith("/nou", "Nou"));
+    await waitFor(() => expect(spyCreate).toHaveBeenCalledWith("", "să reparăm X", "/nou", "implementare"));
+  });
+
+  it("AtribuieProiectDialog: sesiunea fără proiect primește unul existent", async () => {
+    const ctx = await makeCtx();
+    const spyUpdate = vi.spyOn(ctx.api, "updateSession").mockResolvedValue(undefined);
+    render(<AtribuieProiectDialog ctx={ctx} sid="s1" nume="Sesiune orfană" />);
+    const sel = await screen.findByRole("combobox");
+    // primul proiect din listă e preselectat (Canal Agenti din mock)
+    await waitFor(() => expect((sel as HTMLSelectElement).value).toBe("/home/mircea/proiecte/canal-agenti"));
+    fireEvent.click(screen.getByText("Atribuie"));
+    await waitFor(() => expect(spyUpdate).toHaveBeenCalledWith("s1", { projectDir: "/home/mircea/proiecte/canal-agenti" }));
+  });
+
+  it("ProiecteManageDialog: înregistrează și deînregistrează (mutat lângă sesiuni, din Setări)", async () => {
     const ctx = await makeCtx();
     const spyAdauga = vi.spyOn(ctx.api, "proiectAdauga").mockResolvedValue({ dir: "/nou", nume: "Nou" });
     const spySterge = vi.spyOn(ctx.api, "proiectSterge").mockResolvedValue(undefined);
-    render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
-    const head = await screen.findByText(/📁 Proiecte/);
-    fireEvent.click(head);
+    render(<ProiecteManageDialog ctx={ctx} />);
     await waitFor(() => expect(screen.getByText(/Canal Agenti/)).toBeTruthy());
     // înregistrare: folder gol → atenție; cu folder → apel spre nucleu
+    fireEvent.click(screen.getByText("+ Înregistrează"));
+    expect(screen.getByText(/Scrie folderul proiectului/)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/folderul proiectului/), { target: { value: "/nou" } });
     fireEvent.change(screen.getByPlaceholderText(/nume \(opțional\)/), { target: { value: "Nou" } });
     fireEvent.click(screen.getByText("+ Înregistrează"));
@@ -84,5 +134,12 @@ describe("Lot 9: proiecte înregistrate", () => {
     fireEvent.click(screen.getByText(/🗑 Deînregistrează/));
     fireEvent.click(screen.getByText(/Sigur\?/));
     await waitFor(() => expect(spySterge).toHaveBeenCalledWith("/home/mircea/proiecte/canal-agenti"));
+  });
+
+  it("Setări: nu mai afișează panoul Proiecte (mutat în meniul de sesiuni)", async () => {
+    const ctx = await makeCtx();
+    render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
+    await screen.findByPlaceholderText("owner");
+    expect(screen.queryByText(/📁 Proiecte/)).toBeNull();
   });
 });

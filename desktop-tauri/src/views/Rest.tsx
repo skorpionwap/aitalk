@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, Proiect } from "../api/types";
+import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, SkillDialog,
@@ -306,7 +306,6 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
           </div>
         </details>
 
-        <ProiectePanel ctx={ctx} />
 
         <ArhivaPanel ctx={ctx} />
 
@@ -519,75 +518,6 @@ function ArhivaPanel({ ctx }: { ctx: ViewProps }) {
             </div>
           </div>
         )}
-      </div>
-    </details>
-  );
-}
-
-/** Lot 9 — proiecte înregistrate: sesiunile grupate pe folder. Înregistrarea cere un
- *  folder EXISTENT pe disc (nucleul validează); ștergerea doar dacă nicio sesiune. */
-function ProiectePanel({ ctx }: { ctx: ViewProps }) {
-  const [proiecte, setProiecte] = React.useState<Proiect[] | null>(null);
-  const [nou, setNou] = React.useState<{ dir: string; nume: string }>({ dir: "", nume: "" });
-  const [confirma, setConfirma] = React.useState<string | null>(null);
-  const load = React.useCallback(() => {
-    ctx.api.proiecte().then(setProiecte).catch(() => setProiecte([]));
-  }, [ctx.api]);
-  React.useEffect(() => { load(); }, [load]);
-  const adauga = async () => {
-    if (!nou.dir.trim()) { ctx.toast("Alege folderul proiectului (trebuie să existe pe disc)."); return; }
-    await ctx.act(async () => {
-      await ctx.api.proiectAdauga(nou.dir.trim(), nou.nume.trim() || undefined);
-      setNou({ dir: "", nume: "" }); load();
-    }, "Proiect înregistrat.");
-  };
-  const sterge = async (dir: string) => {
-    if (confirma !== dir) { setConfirma(dir); return; }
-    await ctx.act(async () => {
-      await ctx.api.proiectSterge(dir);
-      setConfirma(null); load();
-    }, "Proiect deînregistrat (folderul a rămas pe disc).");
-  };
-  return (
-    <details className="panel">
-      <summary><span className="lbl"><Icon name="flag" className="s14" />📁 Proiecte ({proiecte?.length ?? "…"})</span>
-        <span className="cnt">sesiunile grupate pe folderul lor</span>
-        <Icon name="chd" className="s14 chev" /></summary>
-      <div className="pbody" style={{ paddingTop: 6 }}>
-        {(proiecte || []).map((p) => (
-          <div key={p.dir} className="item">
-            <div className="itmain">
-              <div className="ithead">
-                <b>{p.nume}</b>
-                {p.inregistrat && <span className="vb ok">înregistrat</span>}
-                {!p.inregistrat && <span className="vb" style={{ color: "var(--dim)" }}>din sesiuni</span>}
-                <code className="cmd" style={{ fontSize: 12 }}>{p.dir}</code>
-              </div>
-              <div className="ittxt" style={{ color: "var(--dim)", fontSize: 12.5 }}>
-                {p.sesiuni.length} sesiuni ({p.sesiuni.filter((x) => !x.closed_at).length} deschise) ·
-                {" "}{p.arhive} arhive · {p.memorii} memorii
-              </div>
-            </div>
-            {p.inregistrat && !p.sesiuni.length && (
-              <button className="btn bad" onClick={() => sterge(p.dir)}>
-                {confirma === p.dir ? "Sigur?" : "🗑 Deînregistrează"}</button>
-            )}
-            {p.inregistrat && p.sesiuni.length > 0 && (
-              <span className="vb" style={{ color: "var(--dim)" }}>are sesiuni — nu se poate deînregistra</span>
-            )}
-          </div>
-        ))}
-        {!proiecte?.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
-          Niciun proiect înregistrat. Sesiunile fără folder apar la „fără proiect”.</div>}
-        <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <input className="inp" placeholder="folderul proiectului (cale existentă)" value={nou.dir}
-            style={{ flex: 2, minWidth: 200, fontSize: 12.5 }}
-            onChange={(e) => setNou({ ...nou, dir: e.target.value })} />
-          <input className="inp" placeholder="nume (opțional)" value={nou.nume}
-            style={{ flex: 1, minWidth: 120, fontSize: 12.5 }}
-            onChange={(e) => setNou({ ...nou, nume: e.target.value })} />
-          <button className="btn pri" onClick={adauga}>+ Înregistrează</button>
-        </div>
       </div>
     </details>
   );

@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "./context";
-import type { PlanDetail, PermissionMode, Preset, Trezire } from "../api/types";
+import type { PlanDetail, PermissionMode, Preset, Proiect, Trezire } from "../api/types";
 import { PERMISSION_MODES, SESSION_PHASES } from "../api/types";
 import { Md } from "./ui";
 
@@ -16,10 +16,14 @@ const chkLbl: React.CSSProperties = {
   fontWeight: 400, display: "flex", gap: 7, alignItems: "center", cursor: "pointer",
 };
 
+/* valori-sentinelă pentru alegerea proiectului la sesiunea nouă / atribuire */
+const PROIECT_NOU = "__nou__";
+const FARA_PROIECT = "__fara__";
+
 export function NewSessionDialog({ ctx, onCreated, initial }: {
   /** invita=true → apelantul deschide invitația DUPĂ ce sesiunea nouă e activă (sid-ul ei). */
   ctx: ViewProps; onCreated: (id: string, invita?: boolean) => void;
-  initial?: { name: string; pb: string; proj: string; goal: string };
+  initial?: { name: string; pb: string; proj: string; goal: string; alegere?: string; numeProiect?: string };
 }) {
   const pbs = ctx.snap.settings?.playbooks || {};
   const [pas, setPas] = React.useState(1);
@@ -28,12 +32,22 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
   const [proj, setProj] = React.useState(initial?.proj ?? ctx.snap.session.projectDir ?? "");
   const [goal, setGoal] = React.useState(initial?.goal || "");
   const [invita, setInvita] = React.useState(true);
+  /* proiectul e obiect, nu câmp liber (owner #345): ales din lista înregistrată,
+     creat acolo (folder + nume) sau lăsat „fără proiect” (apare marcat în listă). */
+  const [proiecte, setProiecte] = React.useState<Proiect[] | null>(null);
+  const [alegere, setAlegere] = React.useState<string>(
+    initial?.alegere || (initial?.proj !== undefined ? PROIECT_NOU : (ctx.snap.session.projectDir || FARA_PROIECT)));
+  const [numeProiect, setNumeProiect] = React.useState(initial?.numeProiect || "");
+  React.useEffect(() => { ctx.api.proiecte().then(setProiecte).catch(() => setProiecte([])); }, [ctx.api]);
   const scopOk = goal.trim().length > 0;
-  const pasLabels = ["1 · Folderul", "2 · Scopul", "3 · Agenții"];
+  const pasLabels = ["1 · Proiectul", "2 · Scopul", "3 · Agenții"];
+  /* folderul curent al sesiunii poate lipsi din lista înregistrată — îl arăt oricum, derivat */
+  const alegereDerivata = alegere !== PROIECT_NOU && alegere !== FARA_PROIECT
+    && !(proiecte || []).some((p) => p.dir === alegere);
   return (
     <div>
       <h3>Sesiune nouă — pornire în 3 pași</h3>
-      <p className="ddesc">Folderul unde lucrează echipa, scopul în câteva cuvinte, apoi inviți agenții imediat după crearea canalului.</p>
+      <p className="ddesc">Proiectul în care lucrezi (sesiunile se grupează per proiect), scopul în câteva cuvinte, apoi inviți agenții imediat după crearea canalului.</p>
       <div className="phase-steps" style={{ marginTop: 4 }}>
         {pasLabels.map((lbl, i) => (
           <React.Fragment key={lbl}>
@@ -48,17 +62,48 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
         {pas === 1 && (
           <>
             <div className="frow2">
-              <label>Folder proiect (opțional)</label>
+              <label>În ce proiect</label>
               <div style={{ display: "flex", gap: 8 }}>
-                <input value={proj} onChange={(e) => setProj(e.target.value)}
-                  placeholder="Folder proiect (opțional — implicit canal-agenti)" style={{ flex: 1, minWidth: 0 }} />
-                <button className="btn" onClick={() => ctx.openDialog(
-                  <FolderPicker ctx={ctx} start={proj || ctx.snap.session.projectDir}
-                    onSelect={(p) => ctx.openDialog(
-                      <NewSessionDialog ctx={ctx} onCreated={onCreated}
-                        initial={{ name, pb, proj: p, goal }} />)} />)}>📁 Răsfoiește</button>
+                <select value={alegere} style={{ flex: 1, minWidth: 0 }} onChange={(e) => {
+                  const v = e.target.value;
+                  setAlegere(v);
+                  if (v === FARA_PROIECT) setProj("");
+                  else if (v !== PROIECT_NOU) setProj(v);
+                  else setProj("");
+                }}>
+                  {proiecte === null && <option value={FARA_PROIECT}>se încarcă…</option>}
+                  {(proiecte || []).map((p) => (
+                    <option key={p.dir} value={p.dir}>
+                      {p.nume || p.dir.split("/").filter(Boolean).pop()} — {p.dir}{p.inregistrat ? "" : " (din sesiuni)"}
+                    </option>
+                  ))}
+                  {alegereDerivata && <option value={alegere}>{alegere.split("/").filter(Boolean).pop()} — {alegere} (din sesiuni)</option>}
+                  <option value={PROIECT_NOU}>+ Proiect nou…</option>
+                  <option value={FARA_PROIECT}>Fără proiect — îl atribui mai târziu</option>
+                </select>
               </div>
             </div>
+            {alegere === PROIECT_NOU && (
+              <>
+                <div className="frow2">
+                  <label>Folderul proiectului nou</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input value={proj} onChange={(e) => setProj(e.target.value)}
+                      placeholder="cale existentă (validată de nucleu)" style={{ flex: 1, minWidth: 0 }} />
+                    <button className="btn" onClick={() => ctx.openDialog(
+                      <FolderPicker ctx={ctx} start={proj || ctx.snap.session.projectDir}
+                        onSelect={(p) => ctx.openDialog(
+                          <NewSessionDialog ctx={ctx} onCreated={onCreated}
+                            initial={{ name, pb, proj: p, goal, alegere: PROIECT_NOU, numeProiect }} />)} />)}>📁 Răsfoiește</button>
+                  </div>
+                </div>
+                <div className="frow2">
+                  <label>Numele proiectului (opțional)</label>
+                  <input value={numeProiect} onChange={(e) => setNumeProiect(e.target.value)}
+                    placeholder="ex. Canal Agenti" />
+                </div>
+              </>
+            )}
             <div className="frow2">
               <label>Playbook</label>
               <select value={pb} onChange={(e) => setPb(e.target.value)}>
@@ -101,10 +146,153 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
           onClick={() => setPas(pas + 1)}>Continuă →</button>}
         {pas === 3 && <button className="btn pri" disabled={!scopOk} onClick={async () => {
           try {
-            const id = await ctx.api.createSession(name, goal, proj, pb);
+            if (alegere === PROIECT_NOU) {
+              if (!proj.trim()) { ctx.toast("Proiectul nou are nevoie de un folder existent."); return; }
+              await ctx.api.proiectAdauga(proj.trim(), numeProiect.trim());
+            }
+            const dir = alegere === FARA_PROIECT ? "" : proj.trim();
+            const id = await ctx.api.createSession(name, goal, dir, pb);
             ctx.closeDialog(); onCreated(id, invita);
           } catch (e) { ctx.toast((e as Error).message); }
         }}>Creează sesiunea</button>}
+      </div>
+    </div>
+  );
+}
+
+/* Owner #345: gestionarea proiectelor trăiește lângă sesiuni (meniul de sesiuni),
+   nu ascunsă în Setări. Înregistrare = folder existent + nume opțional; scoaterea
+   doar pentru proiecte fără sesiuni (regula nucleului). */
+export function ProiecteManageDialog({ ctx }: { ctx: ViewProps }) {
+  const [proiecte, setProiecte] = React.useState<Proiect[] | null>(null);
+  const [nou, setNou] = React.useState({ dir: "", nume: "" });
+  const [confirma, setConfirma] = React.useState<string | null>(null);
+  const [eroare, setEroare] = React.useState("");
+  const reincarca = React.useCallback(() => {
+    ctx.api.proiecte().then(setProiecte).catch(() => setProiecte([]));
+  }, [ctx.api]);
+  React.useEffect(() => { reincarca(); }, [reincarca]);
+  const adauga = async () => {
+    if (!nou.dir.trim()) { setEroare("Scrie folderul proiectului (cale existentă)."); return; }
+    try {
+      await ctx.api.proiectAdauga(nou.dir.trim(), nou.nume.trim());
+      setNou({ dir: "", nume: "" }); setEroare(""); reincarca();
+      ctx.toast("Proiect înregistrat.");
+    } catch (e) { setEroare((e as Error).message); }
+  };
+  const sterge = async (dir: string) => {
+    if (confirma !== dir) { setConfirma(dir); return; }
+    try { await ctx.api.proiectSterge(dir); setConfirma(null); reincarca(); }
+    catch (e) { ctx.toast((e as Error).message); }
+  };
+  return (
+    <div>
+      <h3>Proiecte</h3>
+      <p className="ddesc">Un proiect = un folder + sesiunile lui. Sesiunile apar grupate per proiect în lista de sesiuni; cele fără proiect sunt marcate acolo pentru atribuire.</p>
+      <div className="dbody">
+        {(proiecte || []).map((p) => (
+          <div key={p.dir} className="item">
+            <div className="itmain">
+              <div className="ithead">
+                <b>{p.nume}</b>
+                {p.inregistrat && <span className="vb ok">înregistrat</span>}
+                {!p.inregistrat && <span className="vb" style={{ color: "var(--dim)" }}>din sesiuni</span>}
+                <code className="cmd" style={{ fontSize: 12 }}>{p.dir}</code>
+              </div>
+              <div className="ittxt" style={{ color: "var(--dim)", fontSize: 12.5 }}>
+                {p.sesiuni.length} sesiuni ({p.sesiuni.filter((x) => !x.closed_at).length} deschise) ·
+                {" "}{p.arhive} arhive · {p.memorii} memorii
+              </div>
+            </div>
+            {p.inregistrat && !p.sesiuni.length && (
+              <button className="btn bad" onClick={() => sterge(p.dir)}>
+                {confirma === p.dir ? "Sigur?" : "🗑 Deînregistrează"}</button>
+            )}
+            {p.inregistrat && p.sesiuni.length > 0 && (
+              <span className="vb" style={{ color: "var(--dim)" }}>are sesiuni — nu se poate deînregistra</span>
+            )}
+          </div>
+        ))}
+        {!proiecte?.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
+          Niciun proiect înregistrat. Sesiunile fără folder apar la „fără proiect”.</div>}
+        <div className="frow2" style={{ marginTop: 8 }}>
+          <label>Înregistrează un proiect</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <input className="inp" placeholder="folderul proiectului (cale existentă)" value={nou.dir}
+              style={{ flex: 2, minWidth: 200, fontSize: 12.5 }}
+              onChange={(e) => setNou({ ...nou, dir: e.target.value })} />
+            <input className="inp" placeholder="nume (opțional)" value={nou.nume}
+              style={{ flex: 1, minWidth: 120, fontSize: 12.5 }}
+              onChange={(e) => setNou({ ...nou, nume: e.target.value })} />
+            <button className="btn pri" onClick={() => void adauga()}>+ Înregistrează</button>
+          </div>
+          {eroare && <div style={{ color: "var(--bad)", fontSize: 12.5, marginTop: 4 }}>{eroare}</div>}
+        </div>
+      </div>
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Închide</button>
+      </div>
+    </div>
+  );
+}
+
+/* Sesiune fără proiect: apare în listă marcată și aici îi atribui unul —
+   existent sau nou (folder + nume), scris direct în sesiune. */
+export function AtribuieProiectDialog({ ctx, sid, nume, onDone }: {
+  ctx: ViewProps; sid: string; nume?: string; onDone?: () => void;
+}) {
+  const [proiecte, setProiecte] = React.useState<Proiect[] | null>(null);
+  const [alegere, setAlegere] = React.useState<string>(PROIECT_NOU);
+  const [dirNou, setDirNou] = React.useState("");
+  const [numeNou, setNumeNou] = React.useState("");
+  React.useEffect(() => {
+    ctx.api.proiecte().then((ps) => {
+      setProiecte(ps);
+      if (ps.length) setAlegere(ps[0].dir);
+    }).catch(() => setProiecte([]));
+  }, [ctx.api]);
+  const atribuie = async () => {
+    const dir = alegere === PROIECT_NOU ? dirNou.trim() : alegere;
+    if (!dir) { ctx.toast("Alege un proiect sau scrie folderul unuia nou."); return; }
+    try {
+      if (alegere === PROIECT_NOU) await ctx.api.proiectAdauga(dir, numeNou.trim());
+      await ctx.api.updateSession(sid, { projectDir: dir });
+      ctx.closeDialog();
+      ctx.toast("Sesiunea are acum proiect.");
+      onDone?.();
+    } catch (e) { ctx.toast((e as Error).message); }
+  };
+  return (
+    <div>
+      <h3>Atribuie sesiunea la un proiect</h3>
+      <p className="ddesc">{nume ? <><b>{nume}</b> </> : null}nu are proiect. Alege unul existent sau înregistrează unul nou (folderul trebuie să existe).</p>
+      <div className="dbody">
+        <div className="frow2">
+          <label>Proiect</label>
+          <select value={alegere} onChange={(e) => setAlegere(e.target.value)}>
+            {(proiecte || []).map((p) => (
+              <option key={p.dir} value={p.dir}>{p.nume || p.dir.split("/").filter(Boolean).pop()} — {p.dir}</option>
+            ))}
+            <option value={PROIECT_NOU}>+ Proiect nou…</option>
+          </select>
+        </div>
+        {alegere === PROIECT_NOU && (
+          <>
+            <div className="frow2">
+              <label>Folderul proiectului nou</label>
+              <input value={dirNou} onChange={(e) => setDirNou(e.target.value)}
+                placeholder="cale existentă (validată de nucleu)" />
+            </div>
+            <div className="frow2">
+              <label>Numele proiectului (opțional)</label>
+              <input value={numeNou} onChange={(e) => setNumeNou(e.target.value)} placeholder="ex. Canal Agenti" />
+            </div>
+          </>
+        )}
+      </div>
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        <button className="btn pri" onClick={() => void atribuie()}>Atribuie</button>
       </div>
     </div>
   );
