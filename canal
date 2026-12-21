@@ -500,13 +500,23 @@ def cmd_hook(a):
                   ms=int((time.time() - t0) * 1000), parinte=_parintele())
 
 
+def _sesiunea_hook(c, fixata, cid):
+    """Sesiunea scrisă în comanda hook-ului rămâne cea din ziua instalării, deci la o sesiune nouă e veche.
+    Contează întâi sesiunea deschisă în care a intrat clientul (`canal intra`). Fără o asemenea legătură
+    rămâne cea fixată: dacă nu există, garda de editare blochează în continuare (fail-closed, D7)."""
+    legata = ident.session_of(cid) if fixata else ""
+    if legata and any(s["id"] == legata and not s["closed_at"] for s in core.list_sessions(c)):
+        return legata
+    return fixata
+
+
 def _hook(a, p, fmt, agy, ev):
     c = None
     try:
         c = core.connect()
         if agy and not (a.de or os.environ.get("CANAL_DE")) and p.get("conversationId"):
             ident.pending_add(str(p["conversationId"]))  # Antigravity fără identitate: îl leagă următorul `canal intra`
-        sid = a.sesiune or os.environ.get("CANAL_SESIUNE") or None
+        sid = _sesiunea_hook(c, a.sesiune or os.environ.get("CANAL_SESIUNE") or None, ident.client_id(p))
         de = ident.resolve(a.de, sid, p)
         tc = p.get("toolCall")
         ti = (tc.get("args") if isinstance(tc, dict) else None) or p.get("tool_input") or p.get("toolInput")
