@@ -104,9 +104,15 @@ time,.cnt,.sbar,.tid,.mono-num{font-variant-numeric:tabular-nums}
 /* ── cochilie: antet 46px · corp grid 5 coloane · status 28px ── */
 .shell{display:flex;flex-direction:column;height:100vh}
 .main{flex:1;min-height:0;display:grid;grid-template-columns:auto var(--chat-w) 5px minmax(0,1fr) var(--dock-w);position:relative}
+/* coloane fixe: un panou ascuns (display:none) nu trebuie să le mute pe celelalte */
+.main>.rail{grid-area:1/1}
+.main>.chat{grid-area:1/2}
+.main>.split-h{grid-area:1/3}
+.main>.work{grid-area:1/4}
+.main>.dock{grid-area:1/5}
 body.chat-hidden .main{grid-template-columns:auto 0 0 minmax(0,1fr) var(--dock-w)}
 body.chat-hidden .chat,body.chat-hidden .split-h{display:none}
-body.work-hidden .main{grid-template-columns:auto var(--chat-w) 0 0 var(--dock-w)}
+body.work-hidden .main{grid-template-columns:auto minmax(0,1fr) 0 0 var(--dock-w)}
 body.work-hidden .work,body.work-hidden .split-h{display:none}
 body.dock-open{--dock-w:408px}
 body.dock-wide{--dock-w:620px}

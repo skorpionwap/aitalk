@@ -1018,6 +1018,16 @@ export default function App() {
           <Icon name="bolt" className="s14" /><b style={{ fontWeight: 600 }}>{attTotal}</b>&nbsp;în așteptare
         </button>
         {chatUnread > 0 && <span className="si">{chatUnread} mesaje noi</span>}
+        {layout.chatHidden && (
+          <button onClick={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: false }))}>
+            <Icon name="chat" className="s14" />Arată chatul
+          </button>
+        )}
+        {layout.workHidden && (
+          <button onClick={() => setLayoutPersist((prev) => ({ ...prev, workHidden: false }))}>
+            <Icon name="kanban" className="s14" />Arată zona de lucru
+          </button>
+        )}
         <span className="sp" />
         <span className="live">{live ? "live · SSE" : "reconectez…"}</span>
         <span style={{ color: "var(--dim2)" }}>
