@@ -241,6 +241,14 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
           </select>
         </div>
 
+        {(a.status === "mort" || a.status === "eroare" || a.status === "oprit") && (
+          <button className="btn pri" style={{ marginTop: 8 }}
+            title="Pornește agentul cu aceleași alegeri și îi redă contextul canalului (sarcini, rezervări, ultimele mesaje)"
+            onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
+              "Agentul se repornește cu contextul canalului.")}>
+            🔄 Repornește și continuă</button>
+        )}
+
         {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
           <div className="acard elic">
             <div className="acard-h"><b><Icon name="lock" className="s14" /> Autentificare necesară</b></div>

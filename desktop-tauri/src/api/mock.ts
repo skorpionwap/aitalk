@@ -293,6 +293,7 @@ function initialSnapshot(): Snapshot {
     ],
     tasks: [
       { id: "A1", title: "Sesiuni ACP complete (list/load/resume/fork/close)", lane: "claude-acp", state: "facut", at: now(20),
+        important: true,
         dependsOn: [], blockedBy: [], reviewNs: [1],
         history: [
           { at: now(50), by: "owner", state: "preluata", text: "Din planul aprobat #115" },
@@ -712,6 +713,16 @@ export class MockApi implements CanalApi {
   }
   async setSecretar(_sid: string, handle: string): Promise<void> {
     this.snap.secretar = handle || "";
+    this.emit();
+  }
+  async setTaskImportant(_sid: string, task: string, activ: boolean): Promise<void> {
+    const t = this.snap.tasks.find((x) => x.id === task);
+    if (t) t.important = activ;
+    this.emit();
+  }
+  async restartAgentContinue(_sid: string, handle: string): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (a) { a.status = "pornire"; }
     this.emit();
   }
   async getRunLog(_sid: string, pk: number): Promise<string> {

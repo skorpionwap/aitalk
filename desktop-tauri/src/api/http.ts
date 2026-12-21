@@ -409,6 +409,7 @@ export class HttpApi implements CanalApi {
       })),
       ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
       secretar: sess.secretar ? str(sess.secretar) : undefined,
+      // important pe sarcină se mapează la rândul tasks (jos)
       tasks: arr(st.tasks).map((t) => ({
         id: str(t.task ?? t.id), title: str(t.titlu), owner: t.de ? str(t.de) : undefined,
         lane: t.pista ? str(t.pista) : undefined, state: str(t.stare, "preluata"),
@@ -418,6 +419,7 @@ export class HttpApi implements CanalApi {
         blockedBy: Array.isArray(t.blocat_de) ? t.blocat_de.map((x) => str(x)) : [],
         handoff: t.predare ? { to: str((t.predare as Json).catre) } : undefined,
         reviewNs: Array.isArray(t.recenzii) ? t.recenzii.map((x) => num(x as number)) : [],
+        important: Boolean(t.important),
         history: arr(t.istoric).map((h) => ({
           at: str(h.ts), by: str(h.de), state: str(h.stare),
           text: h.text ? str(h.text) : undefined,
@@ -658,6 +660,13 @@ export class HttpApi implements CanalApi {
   /** Lot 11: secretarul sesiunii (handle gol scoate). */
   async setSecretar(s: string, handle: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/secretar`, { de: "owner", handle: handle || "" });
+  }
+  async setTaskImportant(s: string, task: string, activ: boolean): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/important`,
+      { de: "owner", activ });
+  }
+  async restartAgentContinue(s: string, handle: string): Promise<void> {
+    await postJson(this.agentPath(s, handle, "reporneste"), { de: "owner" });
   }
   /** Lot 8: logul unei rulări (mășcat de secrete) și ștergerea lui. */
   async getRunLog(s: string, pk: number): Promise<string> {

@@ -109,12 +109,24 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                       label: `${ST[st].icon} Marchează: ${ST[st].label}`,
                       fn: () => ctx.act(() => ctx.api.setTaskState(sid, t.id, st), `${t.id} → ${ST[st].label}`),
                     })),
+                    "---",
+                    { label: t.important ? "⭐ Scoate importantă" : "⭐ Marchează importantă (gata abia după verificare)",
+                      fn: () => ctx.act(() => ctx.api.setTaskImportant(sid, t.id, !t.important),
+                        t.important ? "Marca de importantă scoasă." : "Sarcină marcată importantă.") },
                   ])}>
                   <span className="tt">
                     <span className="tid">{t.id}</span>
                     {t.blockedBy.length > 0
                       ? <span className="vb bad">🔒 {t.blockedBy.join(", ")}</span>
                       : t.dependsOn.length > 0 && <span className="vb ok">✓ dep: {t.dependsOn.join(", ")}</span>}
+                    {t.important && (
+                      <span className="vb ok" title={t.state !== "facut"
+                        ? "Sarcină importantă: „gata” abia după verificarea altui agent"
+                        : "Sarcină importantă"}>⭐ importantă</span>
+                    )}
+                    {t.important && t.state !== "facut" && (
+                      <span className="vb warn">așteaptă verificarea altui agent</span>
+                    )}
                     {t.handoff && <span className="vb">🤝 → {t.handoff.to}</span>}
                     {last && <span className={`vb ${VCLS[last.verdict]}`}>{VL[last.verdict]} ({rv.length})</span>}
                     <small style={{ marginLeft: "auto", color: "var(--dim2)", fontSize: 12 }}>{rel(t.at)}</small>

@@ -387,7 +387,17 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                     {x.status === "eliminat" && <span className="vb bad">eliminat</span>}
                     {x.unread > 0 && <span className="vb warn">{x.unread} necitite</span>}
                     {x.status !== "eliminat" && x.unread > 0 && x.ageMin >= 2 && (
-                      <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
+                      <>
+                        <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
+                        <button className="btn sm" title="Copiază textul de lipit în terminalul agentului, ca să continue"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigator.clipboard.writeText(
+                              `Ai ${x.unread} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${x.p.handle} — apoi continuă ce ai de făcut.`
+                            ).then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
+                              .catch(() => ctx.toast("Nu pot copia automat."));
+                          }}>📋 copiază continuarea</button>
+                      </>
                     )}
                     <span title={x.p.role || ""}>{rel(x.p.lastSeen)}{x.p.role ? " · " + x.p.role : ""}</span>
                     {x.turDe && (

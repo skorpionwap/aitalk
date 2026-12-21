@@ -111,6 +111,8 @@ export interface TaskHistory {
 export interface Task {
   id: string; title: string; owner?: string; lane?: string; state: string;
   text?: string; at?: string;
+  /** Lot 12: sarcină importantă — „facut” abia după verificarea altui agent. */
+  important?: boolean;
   dependsOn: string[]; blockedBy: string[];
   handoff?: { to: string };
   reviewNs: number[];
@@ -379,6 +381,10 @@ export interface CanalApi {
   setOwnerNume(nume: string): Promise<string>;
   /** Lot 11: alege/scoate secretarul sesiunii (owner-only; handle gol scoate). */
   setSecretar(sessionId: string, handle: string): Promise<void>;
+  /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
+  setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
+  /** Lot 12: repornește un agent oprit/căzut și îi redă contextul canalului. */
+  restartAgentContinue(sessionId: string, handle: string): Promise<void>;
   /** Lot 10: invitația scurtă implicit; completa=true pune toate comenzile și regulile. */
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean,
     takeFrom?: string, completa?: boolean): Promise<string>;
