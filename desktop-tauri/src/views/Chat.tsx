@@ -30,7 +30,8 @@ function injectDoclinks(html: string, docNames: string[]): string {
 export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
   onUnread: (n: number) => void;
-}>(function Chat({ ctx, onUnread }, ref) {
+  onHide?: () => void;
+}>(function Chat({ ctx, onUnread, onHide }, ref) {
   const { snap, sid } = ctx;
   const [tipf, setTipf] = React.useState<Set<string>>(new Set());
   const [who, setWho] = React.useState<Set<string>>(new Set());
@@ -198,7 +199,8 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => setTipf((prev) => { const n = new Set(prev); n.has(t) ? n.delete(t) : n.add(t); return n; })}>{t}</button>
           ))}
         </div>
-        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat">
+        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"
+          onClick={onHide}>
           <Icon name="chvs-l" />
         </button>
       </div>

@@ -328,8 +328,21 @@ def set_rules(c, sid, text):
     bump(c)
 
 
+def antet_stare(c, sid, handle):
+    """Un rând cu starea curentă, pus în `prinde` și la fiecare trezire: invitația e
+    un instantaneu și îmbătrânește (faza/scopul se pot schimba după ea)."""
+    s = get_session(c, sid)
+    tasks, _ = derive(board_events(c, sid))
+    ale_mele = [t["task"] for t in tasks
+                if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
+    scop = " ".join((s["goal"] or "").split())
+    scop = (scop[:160] + "…") if len(scop) > 160 else (scop or "(nespecificat)")
+    return (f"Stare acum — fază: {s['phase'] or 'implementare'} · scop: {scop} · "
+            f"sarcinile tale: {', '.join(ale_mele[:6]) or 'niciuna'}")
+
+
 def update_session(c, sid, goal=None, phase=None, project_dir=None):
-    get_session(c, sid)
+    vechi = get_session(c, sid)
     # validăm tot ÎNAINTE de prima scriere: o fază invalidă nu lasă scopul deja schimbat
     ph = None
     if phase is not None:
@@ -344,6 +357,17 @@ def update_session(c, sid, goal=None, phase=None, project_dir=None):
     if pdir is not None:
         c.execute("UPDATE sessions SET project_dir=? WHERE id=?", (pdir, sid))
     bump(c)
+    schimbari = []
+    if ph is not None and ph != vechi["phase"]:
+        schimbari.append(f"faza: {vechi['phase']} → {ph}")
+    if goal is not None and (goal or "").strip() != vechi["goal"]:
+        schimbari.append(f"scop: {(goal or '').strip() or '(nespecificat)'}")
+    if schimbari and not c.in_transaction:
+        # mesaj de sistem: se vede în chat, nu trezește pe nimeni
+        try:
+            post(c, sid, "owner", "ℹ Sesiunea s-a schimbat — " + "; ".join(schimbari), sistem=True)
+        except CanalError:
+            pass  # sesiune veche fără participantul owner: schimbarea rămâne făcută
 
 
 def get_freeze(c):

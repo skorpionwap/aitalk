@@ -1810,6 +1810,23 @@ def main():
     q.add_argument("--seed", type=int)
     q.add_argument("--json", action="store_true")
 
+    q = with_sess(sub("predictie", cmd_predictie, "predicții cu termen și calibrare: adauga | puncteaza | lista"))
+    q.add_argument("act", choices=["adauga", "puncteaza", "lista"])
+    q.add_argument("--de")
+    q.add_argument("--id", type=int, help="la «adauga»: brainstormingul; la «puncteaza»: predicția")
+    q.add_argument("--text", help="textul, sau «-» pentru stdin")
+    q.add_argument("--fisier")
+    q.add_argument("--probabilitate", type=float, help="0–100 (sau 0–1)")
+    q.add_argument("--termen", help="AAAA-LL-ZZ")
+    q.add_argument("--rezultat", choices=["da", "nu"])
+    q.add_argument("--nota")
+    q.add_argument("--deschise", action="store_true")
+    q.add_argument("--scadente", action="store_true")
+
+    q = with_sess(sub("gandire", cmd_gandire, "semnale de gândire: consens prematur, ecou, dezacord"))
+    q.add_argument("--id", type=int, help="id brainstorming")
+    q.add_argument("--json", action="store_true")
+
     a = p.parse_args()
     try:
         a.fn(a)

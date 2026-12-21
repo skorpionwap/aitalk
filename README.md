@@ -77,7 +77,7 @@ Din linie de comandă echivalentul e:
 | `canal instalare --client zcode\|claude\|antigravity\|opencode [--scrie]` | hook-uri / plugin + server MCP pentru clientul ales |
 | `canal doctor` | verifică conectarea ta cap-coadă (identitate, configurația hook-urilor, acordul din ZCode, **ce rulează de fapt în sesiunea ta**, trigger, MCP, portal) și spune, lângă fiecare problemă, cum o repari; exit 1 = e o eroare. Proba lui de hook arată ce s-ar livra, fără să-ți avanseze cursorul |
 | `canal export` (alias `exporta`) / `canal importa` | transcriptul sesiunii ca Markdown / import canal vechi (.jsonl) |
-| `canal brainstorm\|rol\|mod\|agent\|predictie\|gandire …` | gândire împreună: faze stricte, rundă oarbă sigilată, roluri rotative, contracte de intrare, predicții (secțiunea «Gândire împreună») |
+| `canal brainstorm\|predictie\|gandire …` | gândire împreună: faze stricte, rundă oarbă sigilată, predicții (secțiunea «Gândire împreună») |
 | `canal agent adauga --via acp …` / `canal acp …` | agenți porniți de canal prin ACP v1: presetări, modele, slash, permisiuni, transfer, rutare (secțiunea «Agenți porniți prin ACP», detalii `docs/acp.md`) |
 
 Sesiunea implicită: `--sesiune ID`, altfel `$CANAL_SESIUNE`, altfel singura sesiune deschisă. Datele: `data/` (sau `$CANAL_DATA`).
@@ -85,10 +85,10 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
 (`export CANAL_SESIUNE` nu supraviețuiește între apelurile de shell din ZCode și Claude Code).
 
 ## Integrări în medii de agenți (opțional, dar recomandat)
-- **MCP** (`lib/canal_mcp.py`, doar stdlib): 25 de unelte, fără shell escaping — coordonare (`canal_sync` noutăți compact și pe pagini,
+- **MCP** (`lib/canal_mcp.py`, doar stdlib): 20 de unelte, fără shell escaping — coordonare (`canal_sync` noutăți compact și pe pagini,
   `canal_prinde`, `canal_asteapta`, `canal_read`, `canal_post`, `canal_board`, `canal_reserve`, `canal_release`, `canal_docs`,
   `canal_intra`, `canal_iesi`, `canal_cine`, `canal_verifica`, `canal_raport`, `canal_doctor`, `canal_plan`, `canal_acord`,
-  `canal_memorie`), gândire (`canal_brainstorm`, `canal_mod`, `canal_rol`, `canal_predictie`, `canal_agent`, `canal_gandire`)
+  `canal_memorie`), gândire (`canal_brainstorm`)
   și control ACP (`canal_acp`). Identitatea e declarativă cu două legături tari: `owner` e respins pe toate uneltele MCP, iar
   agentul pornit prin ACP primește identitatea legată (`CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`) — detalii și limite oneste în
   `docs/integrare-mcp-hooks.md`.
@@ -116,8 +116,7 @@ Pe lângă coordonarea execuției, canalul coordonează gândirea: dezacordul st
 Implementat complet (18 decembrie 2026): brainstorming pe faze stricte (încadrare → generare oarbă → cartografiere → atac →
 polenizare → sinteză → decizie → închis) cu **rundă oarbă sigilată** peste pragul mare (propunerile se depun sigilate și se
 dezvăluie simultan; sigilatele nu curg prin snapshot/API/MCP, nici prin `dovada_convingere` sau anunțuri), **roluri rotative**
-(rolurile de proces cu putere — moderator, sintetizator, arbitru, păstrător-minoritate — nu se auto-atribuie), **moduri de lucru**
-ca stare a sesiunii, **contracte de intrare** cu încredere minimă implicită și invitații tipizate, **predicții cu calibrare**
+declarate în mesaj (rolurile de proces cu putere nu se auto-atribuie), **predicții cu calibrare**
 (Brier) și **hook-uri de gândire** (consens prematur, ecou, contor de dezacord, memento de memorie).
 Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `docs/CLAUDE-conceptual.md`; regulile, în `REGULI.md` §9.
 
@@ -131,10 +130,7 @@ Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `d
 ./canal brainstorm minoritate --de HANDLE --text - --dovada "ce m-ar convinge"  # raport minoritar protejat
 ./canal brainstorm decide --de owner --motiv "…" --text -  # doar owner; cere contraargument + raport minoritar
 # faza o avansează owner-ul, creatorul dezbaterii sau moderatorul — nu oricine
-./canal rol roteste --de HANDLE --pe A,B,C        # roluri rotative: avocat al diavolului, premortem-ist, steelman…
-./canal mod seteaza --de HANDLE --mod brainstorming  # moduri de lucru ca stare a sesiunii, tranziții vizibile
-./canal agent adauga --de owner --pe HANDLE --tip consilier --integrat  # contract de intrare (încredere minimă implicită)
-./canal invitatie --de HANDLE --tip brainstormer   # invitație tipizată, cu «ce nu știi și trebuie să ceri»
+./canal invitatie --de HANDLE --rol "…"            # invitația pentru un agent cu CLI-ul lui
 ./canal predictie adauga --de HANDLE --probabilitate 70 --termen 2027-01-31 --text "…"  # calibrare la termen
 ./canal gandire                                    # hook-uri de gândire: consens prematur, ecou, contor de dezacord
 ./canal plan ipoteza --fisier plan.md              # planul ca ipoteză: riscuri, plan B, estimări cu interval și bază…
@@ -296,7 +292,7 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `lib/canal_digest.py` (textele `prinde`/`verifica`/`raport`, comune CLI-ului și MCP-ului), `lib/canal_identitate.py` (handle-ul legat de sesiunea clientului, în `data/conv_handles.json`),
 `lib/canal_doctor.py` (`canal doctor`: verificarea conectării și «ce rulează de fapt», din `data/hook.log`),
 `lib/canal_invitatie.py` (invitații cu status actual + cache cald + șabloane tipizate versionate),
-`lib/canal_gandire.py` (brainstorming cu rundă oarbă, roluri rotative, moduri, contracte de intrare, predicții/calibrare, hook-uri de gândire),
+`lib/canal_gandire.py` (brainstorming cu rundă oarbă, predicții/calibrare, hook-uri de gândire),
 `lib/canal_acp.py` (client ACP v1 complet stdlib + supervizor per agent + politici de permisiune aplicate),
 `lib/canal_api.py` (API-ul local v1 pentru aplicația nativă, contract în `docs/api-local.md`),
 `lib/ui/index.html` (panoul web), `desktop-tauri/` (aplicația nativă React/TypeScript + Tauri 2),

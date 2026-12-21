@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
+import { SESSION_PHASES } from "./api/types";
 import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { Icon, pendingAttention } from "./components/ui";
@@ -26,7 +27,7 @@ import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
    strip de context, status bar 28px. Identitate Ubuntu păstrată: ◈, #e95420 raționat.
    Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + noi canal.rail/dock/dockwide/dockw. */
 
-const PHASES = ["explorare", "planificare", "implementare", "verificare", "retrospectiva"] as const;
+const PHASES = SESSION_PHASES;
 
 /** Rail: fără „Documente" — documentele se deschid din chat sau din butonul Panou. */
 const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string }[] = [
@@ -480,8 +481,13 @@ export default function App() {
       if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdk(true); return; }
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) { e.preventDefault(); location.reload(); return; }
       if (e.key === "Escape") {
-        setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false);
-        setSesMenu(false); setDockOpen((prev) => prev); return;
+        // întâi se închide ce e deasupra; dock-ul abia când nu mai e nimic peste el
+        if (dialog || ctxMenuState || overflow || cmdk || sesMenu) {
+          setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); setSesMenu(false);
+        } else {
+          setDockOpen(false); localStorage.setItem("canal.dock", "0");
+        }
+        return;
       }
       const target = e.target as HTMLElement;
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
@@ -497,7 +503,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goTab, setLayoutPersist, openDock]);
+  }, [goTab, setLayoutPersist, openDock, dialog, ctxMenuState, overflow, cmdk, sesMenu]);
 
   const onSplitterDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -771,7 +777,8 @@ export default function App() {
         </nav>
 
         {/* ── chat ── */}
-        <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread} />
+        <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread}
+          onHide={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: true }))} />
         <div className="split-h" title="Trage pentru a redimensiona (24–60%)"
           onMouseDown={onSplitterDown}
           onDoubleClick={() => { setSplit("33%"); localStorage.setItem("canal.splitW", "33%"); }} />

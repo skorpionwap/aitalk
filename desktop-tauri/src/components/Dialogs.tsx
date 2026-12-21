@@ -1,7 +1,7 @@
 import React from "react";
 import type { ViewProps } from "./context";
 import type { PlanDetail, PermissionMode, Preset } from "../api/types";
-import { PERMISSION_MODES } from "../api/types";
+import { PERMISSION_MODES, SESSION_PHASES } from "../api/types";
 import { Md } from "./ui";
 
 /* Dialogurile interfeței web, reproduse ca componente (aceleași câmpuri și texte),
@@ -96,7 +96,7 @@ export function EditGoalDialog({ ctx }: { ctx: ViewProps }) {
         <div className="frow2">
           <label>Fază</label>
           <select value={phase} onChange={(e) => setPhase(e.target.value)}>
-            {["planificare", "analiza", "implementare", "verificare"].map((ph) => <option key={ph} value={ph}>{ph}</option>)}
+            {SESSION_PHASES.map((ph) => <option key={ph} value={ph}>{ph}</option>)}
           </select>
         </div>
         <div className="frow2">

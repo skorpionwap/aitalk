@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { budgetFraction, budgetLevel } from "../api/types";
+import { budgetFraction, budgetLevel, SESSION_PHASES } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, SkillDialog,
@@ -191,7 +191,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
             <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Fază:</label>
               <select value={snap.session.phase} onChange={(e) => ctx.act(
                 () => ctx.api.updateSession(sid, { phase: e.target.value }), "Fază actualizată.")}>
-                {["planificare", "analiza", "implementare", "verificare"].map((ph) =>
+                {SESSION_PHASES.map((ph) =>
                   <option key={ph} value={ph}>{ph}</option>)}
               </select>
               <button className={`btn ${snap.freeze ? "bad" : "warn"}`}

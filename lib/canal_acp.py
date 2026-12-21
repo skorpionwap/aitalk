@@ -573,6 +573,19 @@ MODURI_PERMISIUNE = ("intreaba", "deplin")
 # Răspunsul exact prin care un agent trezit de un mesaj neadresat alege
 # tăcerea: supervizorul îl suprimă, nu ajunge mesaj în chat.
 TACERE = "[[tac]]"
+LIMITA_CHAT = 3500
+
+
+def segment_final(bucati, limite):
+    """(răspunsul pentru chat, textul de parcurs). Apelurile de unealtă despart turul
+    în segmente; în chat merge ultimul segment care are text — un raport scris înaintea
+    ultimei unelte nu se pierde dacă după ea nu mai vine nimic."""
+    capete = [0] + [i for i in limite if 0 <= i <= len(bucati)] + [len(bucati)]
+    segmente = ["".join(bucati[a:b]).strip() for a, b in zip(capete, capete[1:])]
+    segmente = [s for s in segmente if s]
+    if not segmente:
+        return "", ""
+    return segmente[-1], "\n\n".join(segmente[:-1])
 
 
 def _norm_mod_permisiune(mod):
@@ -2567,6 +2580,11 @@ class Supervisor:
             if continut.get("type") == "text" and not self._replay:
                 self._ganduri.append(continut.get("text") or "")
         elif fel in ("tool_call", "tool_call_update"):
+            if fel == "tool_call" and not self._replay:
+                # textul de dinaintea unui apel de unealtă e narațiune de parcurs
+                limite = getattr(self, "_limite", None)
+                if limite is not None:
+                    limite.append(len(self._text_curent))
             self._tool_call(upd, fel)
         elif fel == "plan":
             intrari = upd.get("entries") or []
@@ -2888,6 +2906,7 @@ class Supervisor:
 
     def _ruleaza_prompt_locked(self, blocuri, eticheta="prompt"):
         self._text_curent = []
+        self._limite = []
         self._ganduri = []
         self._prompt_activ.set()
         try:
@@ -2905,11 +2924,15 @@ class Supervisor:
             raise
         finally:
             self._prompt_activ.clear()
-        raspuns = "".join(self._text_curent).strip()
+        raspuns, intermediar = segment_final(self._text_curent, getattr(self, "_limite", []))
         ganduri = "".join(self._ganduri).strip()
         if ganduri:
             _event(self.db(), self.sid, self.handle, "gandire", ganduri[:2000],
                    date={"lungime": len(ganduri)})
+        if intermediar:
+            # nu ajunge în chat, dar nu se pierde: rămâne în activitatea agentului
+            _event(self.db(), self.sid, self.handle, "text_intermediar", intermediar,
+                   date={"text": intermediar[:7000], "lungime": len(intermediar)})
         _event(self.db(), self.sid, self.handle, "prompt_gata", f"{eticheta}: stopReason={stop}")
         if raspuns == TACERE:
             # tăcere reală: agentul neadresat fără nimic material nu postează
@@ -2917,9 +2940,20 @@ class Supervisor:
             _event(self.db(), self.sid, self.handle, "tacere",
                    f"{eticheta}: agentul a ales tăcerea (neadresat / nimic material)")
         elif raspuns:
-            self._post(raspuns[:3500] + ("…" if len(raspuns) > 3500 else ""),
-                       sistem=False)
+            self._post(self._pentru_chat(raspuns), sistem=False)
         return stop
+
+    def _pentru_chat(self, raspuns):
+        """Un răspuns lung nu se taie: textul întreg devine document al sesiunii,
+        iar în chat rămâne începutul și numele documentului."""
+        if len(raspuns) <= LIMITA_CHAT:
+            return raspuns
+        nume = f"raspuns-{core.slug(self.handle)}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**6:06d}.md"
+        try:
+            nume = core.save_doc(self.db(), self.sid, nume, redacteaza(raspuns))
+        except Exception as e:  # noqa: BLE001 — fără document, măcar spunem că e tăiat
+            return raspuns[:LIMITA_CHAT] + f"…\n\n⚠ Răspuns tăiat: documentul nu s-a putut salva ({e})."
+        return raspuns[:LIMITA_CHAT] + f"…\n\n📄 Textul întreg ({len(raspuns)} caractere): `{nume}`"
 
     # — comenzi din coadă —
     def _revendica(self, row):
@@ -2970,7 +3004,8 @@ class Supervisor:
         dar regula de tăcere îl ține din a răspunde la tot."""
         c = self.db()
         linii = ["Mesaje noi în chatul comun al canalului (canalul de așteptare te-a trezit; "
-                 "nu e un prompt separat, e conversația echipei):"]
+                 "nu e un prompt separat, e conversația echipei):",
+                 core.antet_stare(c, self.sid, self.handle)]
         adresat_mie = False
         for r in randuri:
             mesaj = {"de": r["de"], "catre": r["catre"], "tip": r["tip"], "text": r["text"]}

@@ -173,10 +173,17 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
 
   React.useEffect(() => {
     let live = true;
-    ctx.api.agentDetail(sid, agent.handle).then((d) => { if (live) setDetail(d); }).catch(() => {});
     ctx.api.listAgentSessions(sid, agent.handle).then((s) => { if (live) setSessions(s); }).catch(() => setSessions([]));
     return () => { live = false; };
   }, [ctx.api, agent.handle, sid, snap.counts.c]);
+
+  // detaliul (unelte, plan, evenimente) se recitește la orice instantaneu nou, nu doar
+  // la mesaje noi în chat: activitatea agentului se schimbă fără să se scrie nimic
+  React.useEffect(() => {
+    let live = true;
+    ctx.api.agentDetail(sid, agent.handle).then((d) => { if (live) setDetail(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [ctx.api, agent.handle, sid, snap]);
 
   // detaliul completează doar ce snapshotul nu are proaspăt (plan/toolCalls/
   // evenimente/sesiuni) — statusul/modelul/contextul vin din snapshot (E-M17)

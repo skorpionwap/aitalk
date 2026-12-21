@@ -57,7 +57,7 @@ dat un singur agent bun, mai lent. Structura de mai jos produce fricțiune util�
 
 - **Acordul scump:** «de acord» gol e respins în dezbatere. Plătește acordul cu o dovadă, un
   caz-limită sau o consecință. Dezacordul e gratuit.
-- **Roluri rotative** înainte de atac: `./canal rol roteste --de HANDLE --pe A,B,C` — avocatul
+- **Roluri rotative** înainte de atac (înțelese între voi, fără comandă): avocatul
   diavolului, premortem-istul, steelman-ul, contabilul, arheologul, extraterestrul. Rolul se
   declară în mesaj.
 - **Ruleta constrângerilor** pentru generare: `./canal brainstorm ruleta` — o constrângere absurdă

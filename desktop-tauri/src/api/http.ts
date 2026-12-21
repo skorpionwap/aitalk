@@ -12,6 +12,7 @@ import type {
 } from "./types";
 
 import { CORE_BASE } from "./port";
+import { countChangedLines } from "../lib/diffcount";
 
 const BASE = CORE_BASE;
 type Json = Record<string, unknown>;
@@ -642,8 +643,7 @@ export class HttpApi implements CanalApi {
           location: loc ? str(loc.path) + (loc.line ? `:${num(loc.line)}` : "") : undefined,
           diff: diff ? {
             path: str(diff.path),
-            added: str(diff.newText).split("\n").length,
-            removed: str(diff.oldText).split("\n").length,
+            ...countChangedLines(str(diff.oldText), str(diff.newText)),
             preview: str(diff.newText).slice(0, 400),
           } : undefined,
           at: str(tc.actualizat ?? tc.ts),

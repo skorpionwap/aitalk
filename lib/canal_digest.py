@@ -18,7 +18,8 @@ def prinde(c, sid, de, limit=30):
     s = core.get_session(c, sid)
     d = core.digest(c, sid, de)
     batch, total = core.hook_data(c, sid, de, limit=limit)  # cursorul: doar până la ultimul livrat
-    out = [f"── {s['name']} ──", f"   scop: {_text(s['goal'] or '(nespecificat)', 300)}"]
+    out = [f"── {s['name']} ──", f"   scop: {_text(s['goal'] or '(nespecificat)', 300)}",
+           f"   {core.antet_stare(c, sid, de)}"]
     mem = next_mod.list_memory(c, sid=sid)
     if mem:
         out.append(f"── memorie proiect ({len(mem)} — text complet: canal memorie lista) ──")

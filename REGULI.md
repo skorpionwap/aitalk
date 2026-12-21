@@ -91,7 +91,7 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
   întreține și ce se întâmplă când owner-ul e în săptămâna de joburi grele. Proiectele personale
   mor din întreținere, nu din lipsă de idei.
 - **Roluri rotative, declarate.** Avocatul diavolului, premortem-istul, steelman-ul, arheologul,
-  extraterestrul, contabilul, avocatul utilizatorului ș.a. (`canal rol roteste`). Nimeni nu e
+  extraterestrul, contabilul, avocatul utilizatorului ș.a. (declarate în mesaj). Nimeni nu e
   permanent criticul; rolul se declară în mesaj («vorbesc ca premortem-ist»); rolul nu scuză
   slăbiciunea — contraargumentul trebuie să fie cel mai puternic, nu cel mai la îndemână.
   Rolurile de proces cu putere (moderator, sintetizator, arbitru, păstrător-minoritate) nu se

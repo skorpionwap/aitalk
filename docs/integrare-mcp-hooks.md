@@ -53,11 +53,6 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_acord {actiune: cere\|lista\|aproba\|refuza, …}` | acorduri explicite către owner |
 | `canal_memorie {actiune: lista\|adauga\|promoveaza, …}` | memoria proiectului (decizii/capcane/minoritate/preferințe) |
 | `canal_brainstorm {actiune: deschide\|faza\|propune\|cartografie\|contraargument\|steelman\|hibrid\|sinteza\|minoritate\|experiment\|premortem\|pozitie\|decide\|stare\|lista, …}` | brainstorming pe faze stricte, rundă oarbă sigilată, anonimat; `decide` doar owner (deci nu prin MCP) |
-| `canal_mod {actiune: stare\|seteaza, …}` | modul de lucru al sesiunii (setarea cere încredere suficientă) |
-| `canal_rol {actiune: lista\|atribuie\|roteste, …}` | roluri de gândire rotative (rolurile cu putere nu se auto-atribuie) |
-| `canal_predictie {actiune: adauga\|lista\|puncteaza, …}` | predicții și calibrare (Brier) |
-| `canal_agent {actiune: lista\|adauga, …}` | contracte de intrare (tip, încredere, durată, vizibilitate, buget, trezire, pereche); `owner`, reactivarea eliminatului și contractul unui participant existent nu trec prin MCP |
-| `canal_gandire {id?}` | hook-uri de gândire: consens prematur, detector de ecou, contor de dezacord, memento de memorie |
 | `canal_acp {actiune: porneste\|opreste\|lista\|prompt\|slash\|anuleaza\|config\|mod_acp\|modele\|comenzi\|sesiuni\|sesiune\|consum\|stare\|transfera, …}` | agenți ACP: pornire și control, cu gărzi (nu-ți ridici permisiunile, `deplin` doar de la owner, controlezi doar agenții porniți de tine; autentificarea și deciziile de permisiune/elicitation sunt ale owner-ului, nu prin MCP) |
 
 **Identitatea MCP e declarativă, cu două legături tari** (model de încredere locală, fără parole):

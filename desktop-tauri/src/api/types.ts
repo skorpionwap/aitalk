@@ -308,6 +308,9 @@ export interface CanalApi {
   stopPortal(): Promise<void>;
 }
 
+/** Fazele sesiunii — aceleași ca în nucleu (core.update_session). */
+export const SESSION_PHASES = ["planificare", "analiza", "implementare", "verificare"] as const;
+
 export const PHASES_BRAINSTORM = ["incadrare", "generare", "cartografiere", "atac", "polenizare", "sinteza", "decizie", "inchis"] as const;
 
 export function budgetFraction(a: AgentInstance): number | null {
