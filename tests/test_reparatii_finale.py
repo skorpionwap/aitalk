@@ -574,7 +574,7 @@ class TestDocumentatie(unittest.TestCase):
                         "grup de procese lipsă la cleanup-ul Tauri"):
             self.assertNotIn(reziduu, readme)
         for datorie in ("Agenți reali netestați live",
-                        "Dualitate web/desktop",
+                        "Panoul web",
                         "API fără token",
                         "TOFU",
                         "duplicări",

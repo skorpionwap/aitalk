@@ -2,7 +2,7 @@
 
 Un canal comun + tablou de sarcini + rezervări de fișiere, pentru ca mai mulți agenți (Claude, Gemini, GLM…) și tu să lucrați la
 aceeași sarcină fără să vă călcați — plus coordonarea **gândirii împreună** (brainstorming cu dezacord structurat, „biblia”),
-agenți porniți direct de canal prin **ACP v1** și o **aplicație nativă Tauri** la paritate cu panoul web.
+agenți porniți direct de canal prin **ACP v1** și o **aplicație nativă Tauri**.
 Nucleul e fără dependențe (Python 3 standard), baza locală SQLite, interfață web locală.
 Reutilizabil pe orice proiect: fiecare sarcină = o **sesiune**, păstrată în baza locală `data/canal.db`.
 
@@ -12,22 +12,14 @@ Starea și datoriile cunoscute, onest, sunt la «Starea la 18 decembrie 2026» m
 ## Pornire
 
 ### Cu dublu-click sau din terminal
-În folderul proiectului: **`./porneste-canal.sh`** (scurtătura `.desktop` ți-o faci tu, dacă vrei dublu-click din desktop).
-- pornește portalul în fundal dacă nu rulează deja, așteaptă până răspunde, apoi deschide interfața în browser;
-- dacă portalul rulează deja, doar redeschide pagina — nu strică nimic;
-- nu deschide terminal și nu printează nimic; jurnalul pornirii e în `${XDG_STATE_HOME:-~/.local/state}/canal-start.log`,
-  iar dacă pornirea eșuează, scriptul iese cu eroare și nu deschide browserul degeaba.
-
-Din linie de comandă echivalentul e:
-```bash
-./porneste-canal.sh          # sau: ./canal start --fundal ; apoi deschide http://127.0.0.1:8766/
-```
+Pornești aplicația desktop **«Canal Agenti»** (din meniu sau cu `./porneste-canal.sh`); ea pornește singură
+nucleul dacă nu rulează. Panoul web a fost scos: singura interfață e aplicația desktop.
 
 ### Din terminal
 ```bash
 ./canal start                # pornește interfața și printează invitația pentru agenți (Ctrl+C oprește)
 ./canal start --fundal       # serverul în fundal; oprire: ./canal opreste
-./canal start --port 9000    # alt port (implicit 8766) — pentru panoul web/CLI; desktopul rămâne fixat pe 8766 (vezi nota de port fix)
+./canal start --port 9000    # alt port (implicit 8766) — pentru CLI; desktopul rămâne fixat pe 8766 (vezi nota de port fix)
 ./canal opreste              # oprește serverul pornit cu --fundal
 ```
 - prima pornire creează o sesiune dacă nu există, deschide interfața (http://127.0.0.1:8766/) și **printează invitația** pe care o lipești în sesiunea fiecărui agent;
@@ -85,8 +77,8 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
 (`export CANAL_SESIUNE` nu supraviețuiește între apelurile de shell din ZCode și Claude Code).
 
 ## Integrări în medii de agenți (opțional, dar recomandat)
-- **MCP** (`lib/canal_mcp.py`, doar stdlib): 20 de unelte, fără shell escaping — coordonare (`canal_sync` noutăți compact și pe pagini,
-  `canal_prinde`, `canal_asteapta`, `canal_read`, `canal_post`, `canal_board`, `canal_reserve`, `canal_release`, `canal_docs`,
+- **MCP** (`lib/canal_mcp.py`, doar stdlib): 21 de unelte, fără shell escaping — coordonare (`canal_sync` noutăți compact și pe pagini,
+  `canal_prinde`, `canal_asteapta`, `canal_read`, `canal_post`, `canal_cauta`, `canal_board`, `canal_reserve`, `canal_release`, `canal_docs`,
   `canal_intra`, `canal_iesi`, `canal_cine`, `canal_verifica`, `canal_raport`, `canal_doctor`, `canal_plan`, `canal_acord`,
   `canal_memorie`), gândire (`canal_brainstorm`)
   și control ACP (`canal_acp`). Identitatea e declarativă cu două legături tari: `owner` e respins pe toate uneltele MCP, iar
@@ -159,7 +151,7 @@ configurare per sesiune (model/efort/mod, descoperite din anunțul agentului, nu
 comenzi slash, elicitation către owner, terminal gestionat prin poarta serială, conținut
 bogat, consum/bugete, autentificare condusă de owner — toate gated pe capabilitățile
 anunțate de agent. API-ul local pentru aplicația nativă: `docs/api-local.md`
-(`/api/v1/…` + SSE pe același server 127.0.0.1:8766, panoul web rămâne).
+(`/api/v1/…` + SSE pe același server 127.0.0.1:8766).
 Presetări (6 aplicații): `claude` și `codex` prin adaptoarele oficiale `@agentclientprotocol/*`,
 `gemini`, `opencode` și `antigravity`/`agy` nativ oficial (`agy acp --process-per-session`),
 `zcode` prin puntea **terță, neoficială** `zcode-agent acp` (nu e de la Z.ai; alternativă `--comanda "zcode-acp-server"`),
@@ -182,13 +174,12 @@ Aprobarea unei permisiuni e mereu **`allow_once`**, niciodată `allow_always` (e
 dacă agentul oferă doar `allow_always`, cererea nu se aprobă și canalul spune clar de ce).
 
 ## Aplicația nativă (Tauri, Ubuntu)
-`desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2), reconstruită la **paritate cu panoul web**
+`desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2), care a înlocuit panoul web
 după respingerea primei variante: aceeași identitate vizuală Ubuntu/Yaru (CSS extras mecanic din web, temă
 deschisă implicită, comutator ☾/☀), același model chat | lucru cu splitter, aceleași funcționalități — plus
 finisaj desktop (panouri colapsabile/redimensionabile, inspector, status bar, meniuri contextuale, paletă
 Ctrl+K) și extensiile ACP/brainstorming. Cele 8 file de lucru: Acum, Agenți ACP, Documente, Tablou & Recenzii,
-Brainstorming, Activitate, Consum, Setări (panoul web are 5 file în dreapta; filele ACP/Brainstorming/Consum
-sunt extensia nativă). Inventarul de paritate, cu checklist și lipsuri cinstite: `docs/paritate-interfata-web.md`.
+Brainstorming, Activitate, Consum, Setări Inventarul de paritate, cu checklist și lipsuri cinstite: `docs/paritate-interfata-web.md`.
 Vorbește cu nucleul Python prin API-ul local v1 (`docs/api-local.md`, inclusiv `/api/v1/rasfoieste` și
 `/api/v1/skill`); dacă nucleul nu răspunde, cade vizibil pe date mock (banner) și reîncearcă periodic — niciodată
 date mock prezentate ca reale. La ieșirea normală oprește nucleul pornit de ea; dacă nucleul rula deja pe
@@ -200,7 +191,7 @@ date mock prezentate ca reale. La ieșirea normală oprește nucleul pornit de e
 > `CANAL_PORT` **nu mai e respectat de partea desktop** (scos din Rust, review pct. 22) — un `CANAL_PORT`
 > moștenit din shell e ignorat și mediul nucleului pornit de aplicație e fixat la 8766, deci nu mai poate
 > rupe comunicarea interfață↔nucleu. Variabila rămâne doar pentru pornirea manuală (`porneste-canal.sh`,
-> `./canal start --port N`, panou web/CLI): un nucleu pornit manual pe alt port nu e folosit de desktop.
+> `./canal start --port N`, CLI): un nucleu pornit manual pe alt port nu e folosit de desktop.
 
 **Agenți reali, onest:** tot ce e testat aici folosește agenți ACP falși, scriptați în teste
 (`tests/test_acp.py`, `tests/test_acp_complet.py` și suita de reparații).
@@ -256,8 +247,7 @@ nativă Tauri (respinsă o dată, reconstruită la paritate cu web-ul), apoi dou
 - **Agenți reali netestați live încă.** Totul e verificat cu agent fals; prima pornire reală controlată
   urmează (condițiile de mai sus). Nu e gata de rulare nesupravegheată/multi-agent până la închiderea
   datoriilor de mai jos.
-- **Dualitate web/desktop asumată:** panoul web (`lib/ui/index.html`) și aplicația nativă coexistă, pe
-  același instantaneu și același API; paritatea se ține manual (checklist în `docs/paritate-interfata-web.md`).
+- **Panoul web** (descris mai sus în istoricul din 18 decembrie) a fost scos ulterior; rămâne doar desktopul.
 - **API fără token** (pct. 5, decizia de mai sus) și, sub același model de încredere locală: un client
   MCP local nelegat poate declara handle-ul existent al altui agent (non-owner).
 - **TOFU extensie:** prima extensie Chrome văzută pe rutele de consilier se fixează în
@@ -295,7 +285,7 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `lib/canal_gandire.py` (brainstorming cu rundă oarbă, predicții/calibrare, hook-uri de gândire),
 `lib/canal_acp.py` (client ACP v1 complet stdlib + supervizor per agent + politici de permisiune aplicate),
 `lib/canal_api.py` (API-ul local v1 pentru aplicația nativă, contract în `docs/api-local.md`),
-`lib/ui/index.html` (panoul web), `desktop-tauri/` (aplicația nativă React/TypeScript + Tauri 2),
+`desktop-tauri/` (aplicația nativă React/TypeScript + Tauri 2),
 `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
 `.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
 `canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),

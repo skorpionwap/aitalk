@@ -302,10 +302,10 @@ class Handler(BaseHTTPRequestHandler):
             c = core.connect()
             try:
                 if u.path in ("/", "/index.html"):
-                    with open(os.path.join(HERE, "ui", "index.html"), "rb") as f:
-                        body = f.read()
+                    # panoul web a fost scos (decizia owner-ului): interfața e aplicația desktop
+                    body = "Canal Agenti rulează. Interfața este aplicația desktop.\n".encode("utf-8")
                     self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()

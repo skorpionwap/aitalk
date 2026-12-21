@@ -469,6 +469,81 @@ def add_comment(c, sid, doc_name, section_anchor="sec-general", section_title="G
     return _comment_row(saved)
 
 
+# ───────────── comentarii pe documente obișnuite: se adună, apoi un singur review ─────────────
+# Stau în plan_comments cu version=0 (planurile încep de la v1): «deschis» = netrimis.
+def _doc_comment(r):
+    return {k: r[k] for k in ("id", "doc_name", "section_anchor", "section_title", "quote",
+                              "author", "text", "status", "ts")}
+
+
+def list_doc_comments(c, sid, doc_name):
+    ensure_schema(c)
+    return [_doc_comment(r) for r in c.execute(
+        "SELECT * FROM plan_comments WHERE session=? AND doc_name=? AND version=0 ORDER BY id",
+        (sid, os.path.basename(doc_name or "")))]
+
+
+def add_doc_comment(c, sid, doc_name, author, text, section_anchor="", section_title="", quote=""):
+    core.get_session(c, sid)
+    ensure_schema(c)
+    author = core._actor(c, sid, author)
+    text = (text or "").strip()
+    if not text:
+        raise core.CanalError("comentariul are nevoie de text")
+    doc_name = os.path.basename((doc_name or "").strip())
+    if doc_name not in {d["name"] for d in core.list_docs(sid)}:
+        raise core.CanalError(f"documentul «{doc_name}» nu există în sesiune")
+    cur = c.execute(
+        "INSERT INTO plan_comments(session,doc_name,version,section_anchor,section_title,author,text,quote,status,ts) "
+        "VALUES(?,?,0,?,?,?,?,?,'deschis',?)",
+        (sid, doc_name, (section_anchor or "sec-general").strip()[:80],
+         (section_title or "General").strip()[:160], author, text, (quote or "").strip()[:600], core.now()))
+    core.bump(c)
+    return _doc_comment(c.execute("SELECT * FROM plan_comments WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def delete_doc_comment(c, sid, doc_name, comment_id, de):
+    """Doar un comentariu netrimis, de către autorul lui sau owner."""
+    ensure_schema(c)
+    de = core._actor(c, sid, de)
+    n = c.execute("DELETE FROM plan_comments WHERE id=? AND session=? AND doc_name=? AND version=0 "
+                  "AND status='deschis' AND (author=? OR ?='owner')",
+                  (comment_id, sid, os.path.basename(doc_name or ""), de, de)).rowcount
+    if not n:
+        raise core.CanalError("comentariul nu există, e deja trimis sau nu e al tău")
+    core.bump(c)
+    return {"ok": True}
+
+
+def send_doc_review(c, sid, doc_name, de, nota=None):
+    """UN singur mesaj cu toate comentariile netrimise ale lui [de] pe document."""
+    ensure_schema(c)
+    de = core._actor(c, sid, de)
+    doc_name = os.path.basename((doc_name or "").strip())
+    mele = [x for x in list_doc_comments(c, sid, doc_name)
+            if x["status"] == "deschis" and x["author"] == de]
+    if not mele:
+        raise core.CanalError("nu ai comentarii netrimise pe acest document")
+    linii = [f"📝 Review pe `{doc_name}` — {len(mele)} comentarii:"]
+    if (nota or "").strip():
+        linii.append(nota.strip())
+    for i, x in enumerate(mele, 1):
+        citat = f"\n> „{x['quote']}”" if x["quote"] else ""
+        linii.append(f"\n**{i}. {x['section_title']}**{citat}\n{x['text']}")
+    ids = [x["id"] for x in mele]
+    semne = ",".join("?" * len(ids))
+    # revendicăm înainte de postare: două apăsări simultane nu trimit de două ori
+    if c.execute(f"UPDATE plan_comments SET status='trimis' WHERE status='deschis' AND id IN ({semne})",
+                 ids).rowcount != len(ids):
+        raise core.CanalError("comentariile tocmai au fost trimise")
+    try:
+        r = core.post(c, sid, de, "\n".join(linii), tip="întrebare")
+    except Exception:
+        c.execute(f"UPDATE plan_comments SET status='deschis' WHERE id IN ({semne})", ids)
+        raise
+    return {"n": r["n"], "trimise": len(ids)}
+
+
 def resolve_comment(c, sid, comment_id, author, note=None, reopen=False):
     """Marcheaza un comentariu de review ca `rezolvat` (sau il redeschide)."""
     core.get_session(c, sid)

@@ -590,14 +590,6 @@ class TestSerialSiScripturi(Baza):
         self.assertEqual(run[0], 0)
         self.assertIsNotNone(run[1])
 
-    def test_porneste_canal_port_invalid(self):
-        env = dict(os.environ, CANAL_PORT="8766; echo spart")
-        r = subprocess.run(["bash", os.path.join(ROOT, "porneste-canal.sh")],
-                           capture_output=True, text=True, env=env, cwd=ROOT, timeout=15)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("CANAL_PORT invalid", r.stderr)
-        self.assertNotIn("spart\n", r.stdout)
-
     def test_check_rezerva_fail_closed_cu_motiv(self):
         # copie fără canal lângă script: blocare cu motiv, nu tăcere
         baza = tempfile.mkdtemp(prefix="canal-inchidere-shim-")

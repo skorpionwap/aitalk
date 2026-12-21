@@ -68,12 +68,6 @@ class TestInviteSnapshot(unittest.TestCase):
         self.assertEqual(st0, 200)
         self.assertNotIn("Statusul actual al sesiunii", d0["text"])
 
-    def test_ui_has_topbar_invite_and_handover_select(self):
-        with open(os.path.join(ROOT, "lib", "ui", "index.html"), encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("topInvBtn", html)
-        self.assertIn("ipreia", html)
-        self.assertIn("icustare", html)
 
 
 if __name__ == "__main__":

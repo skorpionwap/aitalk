@@ -53,12 +53,7 @@ class TestWorkflowLot2(unittest.TestCase):
         msgs = core.messages(self.c, self.sid)
         self.assertIn("(Recomandat) A", msgs[-1]["text"])
 
-    def test_w7_w8_ui_and_batch_skill(self):
-        with open(os.path.join(ROOT, "lib", "ui", "index.html"), encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("phase-graph", html)
-        self.assertIn("asteapta_descoperire", html)
-        self.assertIn("subagents", html)
+    def test_w8_batch_skill(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, ".agents", "skills", "canal-batch", "SKILL.md")))
 
 

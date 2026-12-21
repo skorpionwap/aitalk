@@ -683,7 +683,7 @@ class ServerHttp(Baza):
 
         cod, _, date = cere("GET", "/")
         self.assertEqual(cod, 200)
-        self.assertIn(b"<html", date.lower())
+        self.assertNotIn(b"<html", date.lower())  # panoul web a fost scos
         cod, _, date = cere("GET", "/api/v1/sanatate")
         self.assertEqual(json.loads(date)["ok"], True)
         cod, _, date = cere("GET", f"/api/state?s={self.sid}&t=0")

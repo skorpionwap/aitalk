@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import unicodedata
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -566,6 +567,50 @@ def messages(c, sid, after=0, last=0):
     else:
         rows = c.execute("SELECT * FROM messages WHERE session=? AND n>? ORDER BY n", (sid, after))
     return [{k: r[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la", "text")} for r in rows]
+
+
+def _fara_diacritice(t):
+    return "".join(ch for ch in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(ch)).casefold()
+
+
+def search_messages(c, sid, q="", autor="", tip="", limit=50, before=0):
+    """Toate potrivirile, cele mai noi primele, fără diferență de majuscule/diacritice."""
+    get_session(c, sid)
+    cuvinte = _fara_diacritice(q).split()
+    tip = norm_tip(tip) if tip else ""
+    if not (cuvinte or autor or tip):
+        raise CanalError("dă un text, un autor sau un tip de căutat")
+    gasite = [m for m in messages(c, sid)
+              if (not autor or m["de"] == autor) and (not tip or m["tip"] == tip)
+              and all(w in _fara_diacritice(m["text"]) for w in cuvinte)]
+    total = len(gasite)
+    if before:
+        gasite = [m for m in gasite if m["n"] < before]
+    limit = max(1, min(int(limit or 50), 500))
+    return {"total": total, "rezultate": gasite[::-1][:limit]}
+
+
+def thread(c, sid, n):
+    """Firul mesajului #n: rădăcina și toate răspunsurile, crescător."""
+    get_session(c, sid)
+    toate = {m["n"]: m for m in messages(c, sid)}
+    if n not in toate:
+        raise CanalError(f"mesajul #{n} nu există în această sesiune")
+    radacina, vazute = n, set()
+    while toate[radacina]["raspuns_la"] in toate and radacina not in vazute:
+        vazute.add(radacina)
+        radacina = toate[radacina]["raspuns_la"]
+    fir = {radacina}
+    for k in sorted(toate):
+        if toate[k]["raspuns_la"] in fir:
+            fir.add(k)
+    return [toate[k] for k in sorted(fir)]
+
+
+def messages_before(c, sid, before, limit=200):
+    """Pagina mai veche decât #before (crescător), pentru încărcare la nevoie."""
+    limit = max(1, min(int(limit or 200), 500))
+    return [m for m in messages(c, sid) if m["n"] < before][-limit:]
 
 
 def counts(c, sid):

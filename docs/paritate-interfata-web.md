@@ -1,3 +1,5 @@
+> **Arhivă.** Panoul web (`lib/ui/index.html`) a fost scos; aplicația desktop e singura interfață.
+
 # Paritate interfață web ↔ aplicația nativă Tauri
 
 *Reconstrucție 18 decembrie 2026, după respingerea primei interfețe native

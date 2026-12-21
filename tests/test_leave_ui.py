@@ -73,12 +73,6 @@ class TestLeaveApiAndUi(unittest.TestCase):
         self.assertEqual(st, 400)
         self.assertIn("owner", res.get("error", "").lower())
 
-    def test_ui_has_leave_button(self):
-        with open(os.path.join(ROOT, "lib", "ui", "index.html"), encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("data-pleave", html)
-        self.assertIn("/api/leave", html)
-        self.assertIn("_allKeys", html)
 
     def test_hook_ignores_removed_or_eliminat_participant(self):
         import subprocess

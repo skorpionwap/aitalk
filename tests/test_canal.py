@@ -341,7 +341,7 @@ class Server(unittest.TestCase):
         self.assertEqual(len(s1["acks"]), 1)
         st, page = self.call("/")
         self.assertEqual(st, 200)
-        self.assertIn(b"Canal agen", page)
+        self.assertIn(b"desktop", page)
 
     def test_command_center_apis_si_sse(self):
         st, r = self.call("/api/session", {"nume": "CC", "scop": "scop inițial"})

@@ -194,8 +194,7 @@ class PlanTestCase(unittest.TestCase):
         try:
             st, html = req("/")
             self.assertEqual(st, 200)
-            self.assertIn("showProceedDialog", html)
-            self.assertIn("plan-banner", html)
+            self.assertIn("desktop", html)  # panoul web a fost scos
 
             st, body = req("/api/plan/submit", {"s": self.sid, "de": "gemini", "doc": "http-plan.md", "text": PLAN_V1})
             self.assertEqual(st, 200, body)

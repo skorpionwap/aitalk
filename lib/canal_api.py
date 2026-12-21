@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
+from urllib.parse import unquote
+
 import canal_core as core  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
@@ -242,8 +244,33 @@ def handle(c, method, path, query, body, port=8766):
                      "counts": core.counts(c, sid), "version": core.version(c)}
     if rest == ["stare"] and method == "GET":
         cv = _int(q["v"], None) if q.get("v") not in (None, "") else None
-        return 200, snapshot(c, sid, _int(q.get("c")), _int(q.get("b")),
-                             _int(q.get("r"), -1), cv)
+        r = snapshot(c, sid, _int(q.get("c")), _int(q.get("b")), _int(q.get("r"), -1), cv)
+        ultimele = _int(q.get("ultimele"))
+        if ultimele > 0:
+            r["messages_total"] = core.counts(c, sid)["c"]
+            r["messages"] = r["messages"][-ultimele:]
+        return 200, r
+    # ── căutare, fire, pagini de istoric ──
+    if rest == ["cautare"] and method == "GET":
+        return 200, core.search_messages(c, sid, q.get("q") or "", autor=q.get("autor") or "",
+                                         tip=q.get("tip") or "", limit=_int(q.get("limita"), 50),
+                                         before=_int(q.get("inainte_de")))
+    if len(rest) == 2 and rest[0] == "fir" and method == "GET":
+        return 200, {"mesaje": core.thread(c, sid, _int(rest[1]))}
+    # ── comentarii pe documente + review adunat ──
+    if len(rest) >= 3 and rest[0] == "documente":
+        doc = unquote(rest[1])
+        if rest[2:] == ["comentarii"] and method == "GET":
+            return 200, plan_mod.list_doc_comments(c, sid, doc)
+        if rest[2:] == ["comentarii"] and method == "POST":
+            return 201, plan_mod.add_doc_comment(
+                c, sid, doc, _cere_de(d, "comentariul"), d.get("text"),
+                section_anchor=d.get("section_anchor") or "", section_title=d.get("section_title") or "",
+                quote=d.get("quote") or "")
+        if len(rest) == 5 and rest[2] == "comentarii" and rest[4] == "sterge" and method == "POST":
+            return 200, plan_mod.delete_doc_comment(c, sid, doc, _int(rest[3]), _cere_de(d, "ștergerea"))
+        if rest[2:] == ["review"] and method == "POST":
+            return 201, plan_mod.send_doc_review(c, sid, doc, _cere_de(d, "review-ul"), d.get("nota"))
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         if d.get("goal") is not None:
@@ -318,6 +345,8 @@ def handle(c, method, path, query, body, port=8766):
         return 200, r
     # ── canal (mesaje) ──
     if rest == ["mesaje"] and method == "GET":
+        if q.get("inainte_de"):
+            return 200, core.messages_before(c, sid, _int(q.get("inainte_de")), _int(q.get("limita"), 200))
         return 200, core.messages(c, sid, after=_int(q.get("dupa")),
                                   last=_int(q.get("ultimele")))
     if rest == ["mesaje"] and method == "POST":

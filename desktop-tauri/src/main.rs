@@ -179,7 +179,7 @@ fn is_canal_server() -> bool {
 }
 
 /// Unde e nucleul Python: întâi în resursele împachetate (bundle.resources din
-/// tauri.conf.json — .deb/AppImage includ lib/*.py + lib/ui + canal + REGULI.md),
+/// tauri.conf.json — .deb/AppImage includ lib/*.py + canal + REGULI.md),
 /// apoi lângă executabil / CANAL_ROOT / arborele de dezvoltare.
 fn find_server_script(app: Option<&tauri::AppHandle>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
@@ -296,7 +296,7 @@ fn restart_core_sync(app: &tauri::AppHandle) -> Result<(), String> {
     }
     if is_canal_server() && !state.ours_alive() {
         return Err("nucleul rulează, dar nu a fost pornit de aplicație — nu-l pot reporni de aici; \
-             oprește-l din CLI (`./canal opreste`) sau din panoul web, apoi repornește-l"
+             oprește-l din CLI (`./canal opreste`) apoi repornește-l"
             .to_string());
     }
     state.stop();

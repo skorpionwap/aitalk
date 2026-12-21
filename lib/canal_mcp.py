@@ -231,6 +231,16 @@ TOOLS = [
                                                      "toate": {"type": "boolean", "description": "listează din toate proiectele"},
                                                      "mesaj": _num("numărul mesajului #n din canal (la «promoveaza»)")},
                      "required": ["actiune"], "additionalProperties": False}},
+    {"name": "canal_cauta",
+     "description": "Caută în mesajele sesiunii (toate potrivirile, fără diferență de majuscule/diacritice) sau, cu «fir», arată firul unui mesaj.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "text": _str("cuvintele căutate"),
+                                                     "autor": _str("doar mesajele acestui handle"),
+                                                     "tip": _str("propunere | întrebare | decizie | info | blocaj"),
+                                                     "limita": _num("câte rezultate (implicit 20)"),
+                                                     "inainte_de": _num("pagina mai veche: doar sub #n"),
+                                                     "fir": _num("numărul unui mesaj: rădăcina și răspunsurile")},
+                     "additionalProperties": False}},
     {"name": "canal_brainstorm",
      "description": "Brainstorming cu dezacord productiv: deschide | faza | propune (sigilat în runda oarbă) | "
                     "cartografie | contraargument (de la ne-autor) | steelman | hibrid (genealogie) | sinteza "
@@ -720,6 +730,16 @@ def tool_memorie(c, a):
     raise core.CanalError(f"acțiune invalidă: {act!r} (lista | adauga | promoveaza)")
 
 
+def tool_cauta(c, a):
+    sid = resolve_sid(c, a)
+    _handle(c, a, sid)
+    if a.get("fir") not in (None, ""):
+        return {"mesaje": [_m(m) for m in core.thread(c, sid, _numar(a.get("fir"), "fir"))]}
+    r = core.search_messages(c, sid, a.get("text") or "", autor=a.get("autor") or "", tip=a.get("tip") or "",
+                             limit=_int(a.get("limita"), 20, 1, 100), before=_int(a.get("inainte_de"), 0, 0, 10**9))
+    return {"total": r["total"], "rezultate": [_m(m) for m in r["rezultate"]]}
+
+
 def _bs_id(c, sid, a):
     if a.get("id") not in (None, ""):
         bid = _numar(a.get("id"), "id")
@@ -889,6 +909,7 @@ TOOL_FUNCS = {
     "canal_plan": tool_plan,
     "canal_acord": tool_acord,
     "canal_memorie": tool_memorie,
+    "canal_cauta": tool_cauta,
     "canal_brainstorm": tool_brainstorm,
     "canal_acp": tool_acp,
 }

@@ -125,7 +125,7 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.
 **Handle-ul tău:** `{who}`{f' — rol: {role}' if role else ''}
 **Scopul sesiunii:** {s['goal'] or '(nespecificat — întreabă owner-ul în canal)'}
-**Interfața vizuală (owner):** {url or 'rulează `canal start` ca să o pornești'}
+**Interfața vizuală (owner):** aplicația desktop «Canal Agenti»{f' (nucleul: {url})' if url else ''}
 
 ## Participanți acum
 {lista}{cons_note}
