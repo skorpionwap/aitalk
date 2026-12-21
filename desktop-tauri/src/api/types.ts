@@ -54,6 +54,9 @@ export interface AgentInstance {
   plan: PlanStep[]; toolCalls: ToolCall[]; thought?: string;
   usage: Usage; budgetPercent?: number; budgetWarning?: string;
   permissionMode?: PermissionMode;
+  /** Lot 6: „mereu” = se trezește la orice mesaj; „chemat” = doar la @mențiune,
+   *  mesaj direct, răspuns la mesajul lui sau blocaj. Schimbabil live de owner. */
+  trezire?: Trezire;
   capabilities?: string[];
   authMethods?: { id: string; name: string; type?: string }[];
   acpModes?: { id: string; name: string }[];
@@ -268,9 +271,14 @@ export interface AgentSessionInfo {
 export interface InviteRequest {
   /** Legea permisiunilor (18 dec): „deplin” = lege (îl acordă doar owner-ul),
    *  „intreaba” = owner-ul decide fiecare operație în chat. */
-  permissionMode?: PermissionMode; preset: Preset; model: string; handle: string;
+  permissionMode?: PermissionMode;
+  /** Lot 6 — când se trezește agentul: „mereu” (implicit, la orice mesaj) sau
+   *  „chemat” (doar la @mențiune, mesaj direct, răspuns la mesajul lui, blocaj). */
+  trezire?: Trezire; preset: Preset; model: string; handle: string;
   role: string; cwd?: string; task: string;
 }
+
+export type Trezire = "mereu" | "chemat";
 
 export interface FolderEntry { name: string; path: string; isGit: boolean }
 export interface FolderListing { path: string; parent: string; dirs: FolderEntry[] }
@@ -323,6 +331,8 @@ export interface CanalApi {
   deleteDocComment(sessionId: string, doc: string, commentId: number, from?: string): Promise<void>;
   /** n = numărul mesajului din chat, trimise = câte comentarii au plecat. */
   requestDocReview(sessionId: string, doc: string, from?: string, nota?: string): Promise<{ n: number; trimise: number }>;
+  /** Lot 6: schimbă când se trezește agentul (owner-only, efectiv de la următorul mesaj). */
+  setAgentTrezire(sessionId: string, handle: string, trezire: Trezire): Promise<void>;
   /** Lot 4: căutare în tot istoricul (fără diacritice), firul unui mesaj, pagina mai veche. */
   searchMessages(sessionId: string, opts: { q?: string; autor?: string; tip?: string;
     limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: SearchHit[] }>;

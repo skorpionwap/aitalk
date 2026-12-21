@@ -219,6 +219,20 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
           {(a.capabilities || []).map((c) => <span key={c} className="vb">{c}</span>)}
         </div>
 
+        {/* Lot 6: când se trezește agentul — schimbabil live, efectiv de la următorul mesaj */}
+        <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12.5, color: "var(--dim)" }}>Trezire:</span>
+          <select value={a.trezire ?? "mereu"} style={{ padding: "3px 8px", fontSize: 12.5 }}
+            onChange={(e) => ctx.act(async () => {
+              await ctx.api.setAgentTrezire(sid, a.handle, e.target.value as "mereu" | "chemat");
+            }, e.target.value === "chemat"
+              ? "Agentul se va trezi de acum doar când e chemat."
+              : "Agentul se va trezi la orice mesaj.")}>
+            <option value="mereu">la orice mesaj (principal)</option>
+            <option value="chemat">doar când e chemat (verificator)</option>
+          </select>
+        </div>
+
         {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
           <div className="acard elic">
             <div className="acard-h"><b><Icon name="lock" className="s14" /> Autentificare necesară</b></div>

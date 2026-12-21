@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "./context";
-import type { PlanDetail, PermissionMode, Preset } from "../api/types";
+import type { PlanDetail, PermissionMode, Preset, Trezire } from "../api/types";
 import { PERMISSION_MODES, SESSION_PHASES } from "../api/types";
 import { Md } from "./ui";
 
@@ -647,6 +647,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const [cwd, setCwd] = React.useState(ctx.snap.session.projectDir || "");
   const [task, setTask] = React.useState("");
   const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
+  const [trezire, setTrezire] = React.useState<Trezire>("mereu");
   React.useEffect(() => {
     setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
     setHandle((h) => h || `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`);
@@ -693,6 +694,13 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           </select>
         </div>
         <div className="frow2">
+          <label>Trezire</label>
+          <select value={trezire} onChange={(e) => setTrezire(e.target.value as Trezire)}>
+            <option value="mereu">la orice mesaj (principal)</option>
+            <option value="chemat">doar când e chemat (verificator)</option>
+          </select>
+        </div>
+        <div className="frow2">
           <label>Sarcina inițială</label>
           <textarea rows={3} placeholder="Sarcina e primul prompt al agentului…"
             value={task} onChange={(e) => setTask(e.target.value)} />
@@ -706,7 +714,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           onClick={() => ctx.act(async () => {
             await ctx.api.inviteAgent(ctx.sid, {
               preset, model, handle: handle.trim(), role: role.trim(),
-              cwd: cwd.trim() || undefined, task, permissionMode: permMode,
+              cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire,
             });
             ctx.closeDialog(); ctx.goTab("agenti");
           }, `Agentul «${handle.trim()}» pornește…`)}>Invită și pornește</button>

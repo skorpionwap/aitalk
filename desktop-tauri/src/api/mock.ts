@@ -197,7 +197,7 @@ function initialSnapshot(): Snapshot {
       {
         handle: "claude-acp", preset: "claude", appName: "Claude Code", model: "claude-opus-4-5",
         role: "executor",
-        status: "lucreaza", permissionMode: "intreaba", acpSessionId: "acp_9f31c2e8aa",
+        status: "lucreaza", permissionMode: "intreaba", trezire: "mereu", acpSessionId: "acp_9f31c2e8aa",
         task: "A10: API local complet + SSE", startedAt: now(47),
         configOptions: configTemplate(["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"], "claude-opus-4-5"),
         slashCommands: apps()[0].slashCommands,
@@ -649,6 +649,7 @@ export class MockApi implements CanalApi {
       handle: req.handle, preset: req.preset, appName: app?.name || req.preset,
       model: req.model, role: req.role,
       status: "pornire", permissionMode: req.permissionMode ?? "deplin",
+      trezire: req.trezire ?? "mereu",
       task: req.task, startedAt: now(0),
       cwd: req.cwd || "",
       configOptions: app?.configOptions || [], slashCommands: app?.slashCommands || [],
@@ -695,6 +696,11 @@ export class MockApi implements CanalApi {
     if (a?.slashCommands.length && !a.slashCommands.some((c) => c.name === name)) {
       throw new Error(`Comanda /${name} nu e anunțată de ${handle}. Disponibile: ${a.slashCommands.map((c) => "/" + c.name).join(" ")}`);
     }
+    this.emit();
+  }
+  async setAgentTrezire(_sid: string, handle: string, trezire: "mereu" | "chemat"): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (a) a.trezire = trezire;
     this.emit();
   }
   async cancelAgent(): Promise<void> { this.emit(); }

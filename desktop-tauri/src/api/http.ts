@@ -213,6 +213,7 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     budgetPercent: typeof consum?.procent === "number" ? consum.procent : undefined,
     budgetWarning: consum?.avertisment ? str(consum.avertisment) : undefined,
     permissionMode: a.mod_permisiune ? str(a.mod_permisiune) as AgentInstance["permissionMode"] : undefined,
+    trezire: a.trezire ? str(a.trezire) as AgentInstance["trezire"] : undefined,
     capabilities: a.capabilitati ? capList(a.capabilitati as Json) : [],
     authMethods: arr(a.metode_autentificare).map((m) => ({
       id: str(m.id), name: str(m.name ?? m.id), type: m.type ? str(m.type) : undefined,
@@ -603,6 +604,7 @@ export class HttpApi implements CanalApi {
       rol: req.role, cwd: req.cwd || null,
       sarcina: req.task, model: req.model || null,
       mod_permisiune: req.permissionMode ?? "deplin",
+      trezire: req.trezire ?? "mereu",
     });
   }
   /** „Conectare” = sondare explicită (initialize, fără prompt, fără consum de model). */
@@ -623,6 +625,10 @@ export class HttpApi implements CanalApi {
   }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
+  }
+  /** Lot 6: schimbă când se trezește agentul (supervizorul citește modul din bază la fiecare livrare). */
+  async setAgentTrezire(s: string, handle: string, trezire: AgentInstance["trezire"]): Promise<void> {
+    await postJson(this.agentPath(s, handle, "trezire"), { de: "owner", trezire });
   }
   async cancelAgent(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "anuleaza"), { de: "owner" });
