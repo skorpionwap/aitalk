@@ -115,7 +115,7 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "subagents": core.active_subagents(c, sid),
         "reservations": core.reservations(c, sid),
         # — extinderi v1 (adiționale) —
-        "acp_agents": acp.list_agents(c, sid),
+        "acp_agents": acp.agenti_cu_activitate(c, sid),
         "acp_presetari": acp.list_presets(c),
         "permisiuni_in_asteptare": acp.list_permissions(c, sid),
         "elicitari_in_asteptare": acp.list_elicitations(c, sid),
@@ -525,7 +525,7 @@ class _RutaNecunoscuta(Exception):
 
 def _acp(c, sid, rest, method, q, d):
     if rest == ["agenti"] and method == "GET":
-        return 200, acp.list_agents(c, sid)
+        return 200, acp.agenti_cu_activitate(c, sid)
     if rest == ["agenti"] and method == "POST":
         r = acp.start_agent(
             c, sid, _cere_de(d, "pornirea unui agent ACP"), d.get("pe"),

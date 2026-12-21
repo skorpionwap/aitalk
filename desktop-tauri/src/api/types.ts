@@ -57,6 +57,8 @@ export interface AgentInstance {
   /** Lot 6: „mereu” = se trezește la orice mesaj; „chemat” = doar la @mențiune,
    *  mesaj direct, răspuns la mesajul lui sau blocaj. Schimbabil live de owner. */
   trezire?: Trezire;
+  /** Lot 7: fapte de activitate (doar-fapte, fără interpretare). */
+  turDe?: string; unealta?: string; ultimContact?: string;
   capabilities?: string[];
   authMethods?: { id: string; name: string; type?: string }[];
   acpModes?: { id: string; name: string }[];

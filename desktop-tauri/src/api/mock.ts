@@ -198,6 +198,7 @@ function initialSnapshot(): Snapshot {
         handle: "claude-acp", preset: "claude", appName: "Claude Code", model: "claude-opus-4-5",
         role: "executor",
         status: "lucreaza", permissionMode: "intreaba", trezire: "mereu", acpSessionId: "acp_9f31c2e8aa",
+        turDe: now(6), unealta: "Edit — src/views/Acum.tsx", ultimContact: now(0),
         task: "A10: API local complet + SSE", startedAt: now(47),
         configOptions: configTemplate(["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"], "claude-opus-4-5"),
         slashCommands: apps()[0].slashCommands,

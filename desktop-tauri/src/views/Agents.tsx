@@ -219,6 +219,14 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
           {(a.capabilities || []).map((c) => <span key={c} className="vb">{c}</span>)}
         </div>
 
+        {/* Lot 7: fapte de activitate — doar ce se măsoară, fără interpretare */}
+        {(a.turDe || a.ultimContact) && (
+          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+            {a.turDe && <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
+              🔄 tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 50)}` : ""}</span>}
+            {!a.turDe && a.ultimContact && <span className="vb" title={`Ultimul semn: ${a.ultimContact}`}>ultim semn {rel(a.ultimContact)}</span>}
+          </div>
+        )}
         {/* Lot 6: când se trezește agentul — schimbabil live, efectiv de la următorul mesaj */}
         <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, color: "var(--dim)" }}>Trezire:</span>

@@ -214,6 +214,9 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     budgetWarning: consum?.avertisment ? str(consum.avertisment) : undefined,
     permissionMode: a.mod_permisiune ? str(a.mod_permisiune) as AgentInstance["permissionMode"] : undefined,
     trezire: a.trezire ? str(a.trezire) as AgentInstance["trezire"] : undefined,
+    turDe: a.tur_de ? str(a.tur_de) : undefined,
+    unealta: a.unealta ? str(a.unealta) : undefined,
+    ultimContact: a.ultim_contact ? str(a.ultim_contact) : undefined,
     capabilities: a.capabilitati ? capList(a.capabilitati as Json) : [],
     authMethods: arr(a.metode_autentificare).map((m) => ({
       id: str(m.id), name: str(m.name ?? m.id), type: m.type ? str(m.type) : undefined,

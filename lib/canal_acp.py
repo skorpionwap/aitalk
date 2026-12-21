@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS acp_preset_probe(
 TREZIRI = ("mereu", "chemat")
 
 _MIGRARI = [
+    ("acp_agents", "tur_de", "TEXT NOT NULL DEFAULT ''"),  # de când rulează turul curent; gol = stă
     ("acp_agents", "trezire", "TEXT NOT NULL DEFAULT 'mereu'"),
     ("acp_agents", "titlu", "TEXT NOT NULL DEFAULT ''"),
     ("acp_agents", "agent_info_json", "TEXT NOT NULL DEFAULT '{}'"),
@@ -1363,6 +1364,24 @@ def list_agents(c, sid):
     ensure_schema(c)
     return [agent_view(c, _row(r)) for r in c.execute(
         "SELECT * FROM acp_agents WHERE session=? ORDER BY handle", (sid,))]
+
+
+def agenti_cu_activitate(c, sid):
+    """Agenții plus faptele despre activitatea lor, pentru interfața owner-ului: de când
+    lucrează, ce unealtă rulează și când au dat ultimul semn. Titlurile uneltelor pot veni
+    din tururi private, de aceea nu intră în listele pe care le citesc agenții."""
+    agenti = list_agents(c, sid)
+    for a in agenti:
+        cheie = (sid, a["handle"])
+        a["tur_de"] = (a.get("tur_de") or "") if a["supervizor_viu"] else ""
+        u = c.execute("SELECT titlu FROM acp_tool_calls WHERE session=? AND handle=? AND actualizat>=? "
+                      "AND status IN ('pending','in_progress') ORDER BY actualizat DESC LIMIT 1",
+                      (*cheie, a["tur_de"])).fetchone() if a["tur_de"] else None
+        a["unealta"] = redacteaza(u["titlu"])[:200] if u else ""
+        e = c.execute("SELECT ts FROM acp_events WHERE session=? AND handle=? ORDER BY id DESC LIMIT 1",
+                      cheie).fetchone()
+        a["ultim_contact"] = e["ts"] if e else ""
+    return agenti
 
 
 def _set_status(c, sid, handle, status, detalii=None, **campuri):
@@ -2937,6 +2956,7 @@ class Supervisor:
         self._limite = []
         self._ganduri = []
         self._prompt_activ.set()
+        self._marcheaza_tur(core.now())
         try:
             timeout = int(os.environ.get("CANAL_ACP_PROMPT_TIMEOUT", "1800"))
             stop = self.client.prompt_blocks(blocuri, timeout=timeout)
@@ -2952,6 +2972,7 @@ class Supervisor:
             raise
         finally:
             self._prompt_activ.clear()
+            self._marcheaza_tur("")
         raspuns, intermediar = segment_final(self._text_curent, getattr(self, "_limite", []))
         ganduri = "".join(self._ganduri).strip()
         if ganduri:
@@ -2970,6 +2991,12 @@ class Supervisor:
         elif raspuns:
             self._post(self._pentru_chat(raspuns), sistem=False)
         return stop
+
+    def _marcheaza_tur(self, de_cand):
+        c = self.db()
+        c.execute("UPDATE acp_agents SET tur_de=? WHERE session=? AND handle=?", (de_cand, self.sid, self.handle))
+        core.touch(c, self.sid, self.handle)  # «văzut ultima dată» în echipă: și când tace
+        core.bump(c)
 
     def _pentru_chat(self, raspuns):
         """Un răspuns lung nu se taie: textul întreg devine document al sesiunii,

@@ -116,7 +116,10 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
     const ageMin = p.lastSeen ? (nowT - new Date(p.lastSeen).getTime()) / 60000 : 999;
     const status = p.status || "activ";
     const dotCls = status === "eliminat" ? "off" : ageMin < 5 ? "onl" : ageMin < 15 ? "idle" : "dim";
-    return { p, mine, cur, unread, status, dotCls, ageMin, pct: progress(mine).pct };
+    // Lot 7: fapte despre activitate din nucleu (tur în curs, unealta curentă, ultimul semn)
+    const ag = snap.agents.find((a) => a.handle === p.handle);
+    return { p, mine, cur, unread, status, dotCls, ageMin, pct: progress(mine).pct,
+      turDe: ag?.turDe || "", unealta: ag?.unealta || "", ultimContact: ag?.ultimContact || "" };
   });
 
   const dismiss = (k: string) => ctx.setDismissed(new Set(ctx.dismissed).add(k));
@@ -379,6 +382,13 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                       <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
                     )}
                     <span title={x.p.role || ""}>{rel(x.p.lastSeen)}{x.p.role ? " · " + x.p.role : ""}</span>
+                    {x.turDe && (
+                      <span className="vb" title={`Tur pornit ${rel(x.turDe)}${x.unealta ? ` · unealtă: ${x.unealta}` : ""}`}>
+                        🔄 tur în curs · {rel(x.turDe)}{x.unealta ? ` · ${x.unealta.slice(0, 40)}` : ""}</span>
+                    )}
+                    {x.ultimContact && !x.turDe && (
+                      <span className="vb" title={`Ultimul semn: ${x.ultimContact}`}>ultim semn {rel(x.ultimContact)}</span>
+                    )}
                   </div>
                   <div className="rsv" title={x.cur ? `${x.cur.id}: ${x.cur.title}` : ""}>
                     {x.cur

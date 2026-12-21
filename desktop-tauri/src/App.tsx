@@ -459,6 +459,54 @@ export default function App() {
     document.title = (attTotal ? `(${attTotal}) ` : "") + "Canal agenți — " + (snap?.session.name || "");
   }, [attTotal, snap?.session.name]);
 
+  // Lot 7: notificări selective — întrebări/blocaje către owner și agenți oprit/prăbușit.
+  // Prima încărcare marchează văzut fără notificare (ce era deja acolo te așteaptă în ⚡ Acum).
+  // numerele mesajelor se repetă între sesiuni: cheile și „prima încărcare” sunt pe sesiune
+  const sesiuniVazute = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    if (!snap || !isTauri()) return;
+    const atent = att ?? pendingAttention(snap, dismissed);
+    const s = snap.session.id;
+    // un agent care și-a revenit poate fi anunțat din nou la următoarea cădere
+    for (const a of snap.agents) {
+      if (a.status === "mort" || a.status === "eroare") continue;
+      notificate.current.delete(`agent-${s}-${a.handle}-mort`);
+      notificate.current.delete(`agent-${s}-${a.handle}-eroare`);
+    }
+    if (!sesiuniVazute.current.has(s)) {
+      sesiuniVazute.current.add(s);
+      for (const q of atent.questions) notificate.current.add(`msg-${s}-${q.n}`);
+      for (const b of atent.blocks) notificate.current.add(`msg-${s}-${b.n}`);
+      for (const a of snap.agents) {
+        if (a.status === "mort" || a.status === "eroare") notificate.current.add(`agent-${s}-${a.handle}-${a.status}`);
+      }
+      return;
+    }
+    for (const q of atent.questions) {
+      const cheie = `msg-${s}-${q.n}`;
+      if (notificate.current.has(cheie)) continue;
+      notificate.current.add(cheie);
+      invoke("notify", { title: "Întrebare nouă în canal",
+        body: `${q.from}: ${(q.text || "").replace(/\s+/g, " ").slice(0, 120)}` }).catch(() => {});
+    }
+    for (const b of atent.blocks) {
+      const cheie = `msg-${s}-${b.n}`;
+      if (notificate.current.has(cheie)) continue;
+      notificate.current.add(cheie);
+      invoke("notify", { title: "Blocaj raportat",
+        body: `${b.from}: ${(b.text || "").replace(/\s+/g, " ").slice(0, 120)}` }).catch(() => {});
+    }
+    for (const a of snap.agents) {
+      if (a.status !== "mort" && a.status !== "eroare") continue;
+      const cheie = `agent-${s}-${a.handle}-${a.status}`;
+      if (notificate.current.has(cheie)) continue;
+      notificate.current.add(cheie);
+      invoke("notify", { title: a.status === "mort" ? "Agent oprit" : "Agent în eroare",
+        body: `${a.handle} — vezi ecranul „Agenți ACP”.` }).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap, dismissed]);
+
   React.useEffect(() => {
     if (!snap) return;
     if (tab === "tablou" || seenBoardB < 0) {
