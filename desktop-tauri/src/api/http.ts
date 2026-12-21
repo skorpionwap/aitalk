@@ -8,6 +8,7 @@
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
+  ArhivaEntry, ArhivaDetaliu,
   ElicitationField, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot,
 } from "./types";
 
@@ -649,6 +650,49 @@ export class HttpApi implements CanalApi {
   async deleteRunLog(s: string, pk: number): Promise<number> {
     const r = await postJson(`/api/v1/sesiuni/${enc(s)}/rulari/${pk}/log/sterge`, { de: "owner" }) as Json;
     return num(r.sterse);
+  }
+  // ── Lot 9: arhiva sesiunilor șterse (rute ne-legate de sesiune) ──
+  async arhiva(proiect?: string): Promise<ArhivaEntry[]> {
+    const r = await getJson(`/api/v1/arhiva${proiect ? `?proiect=${enc(proiect)}` : ""}`) as Json;
+    return arr(r).map((a) => ({
+      id: str(a.id), session: str(a.session), name: str(a.name), goal: str(a.goal),
+      project_dir: str(a.project_dir), created_at: str(a.created_at), deleted_at: str(a.deleted_at),
+      documente: arr(a.documente).map((d) => str(d)),
+    }));
+  }
+  async arhivaDetaliu(id: string): Promise<ArhivaDetaliu> {
+    const a = await getJson(`/api/v1/arhiva/${enc(id)}`) as Json;
+    return {
+      id: str(a.id), session: str(a.session), name: str(a.name), goal: str(a.goal),
+      project_dir: str(a.project_dir), created_at: str(a.created_at), deleted_at: str(a.deleted_at),
+      documente: arr(a.documente).map((d) => str(d)), rezumat: str(a.rezumat),
+    };
+  }
+  async arhivaDocument(id: string, nume: string): Promise<{ name: string; text: string }> {
+    const d = await getJson(`/api/v1/arhiva/${enc(id)}/documente/${enc(nume)}`) as Json;
+    return { name: str(d.name ?? nume), text: str(d.text) };
+  }
+  async arhivaSterge(id: string): Promise<void> {
+    await postJson(`/api/v1/arhiva/${enc(id)}/sterge`, { de: "owner" });
+  }
+  // ── Lot 9: proiecte înregistrate (sesiunile grupate pe folder) ──
+  async proiecte(): Promise<import("./types").Proiect[]> {
+    const r = await getJson("/api/v1/proiecte") as Json;
+    return arr(r).map((pr) => ({
+      dir: str(pr.dir), nume: str(pr.nume), inregistrat: Boolean(pr.inregistrat),
+      sesiuni: arr(pr.sesiuni).map((x) => ({
+        id: str(x.id), name: str(x.name), goal: str(x.goal),
+        closed_at: x.closed_at ? str(x.closed_at) : undefined,
+      })),
+      arhive: num(pr.arhive), memorii: num(pr.memorii),
+    }));
+  }
+  async proiectAdauga(dir: string, nume?: string): Promise<{ dir: string; nume: string }> {
+    const r = await postJson("/api/v1/proiecte", { de: "owner", dir, nume: nume || "" }) as Json;
+    return { dir: str(r.dir ?? dir), nume: str(r.nume ?? nume ?? "") };
+  }
+  async proiectSterge(dir: string): Promise<void> {
+    await postJson("/api/v1/proiecte/sterge", { de: "owner", dir });
   }
   async cancelAgent(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "anuleaza"), { de: "owner" });

@@ -715,6 +715,46 @@ export class MockApi implements CanalApi {
     void pk;
     return 1;
   }
+  private arhivaCms: import("./types").ArhivaEntry[] = [
+    { id: "test-arhiva-20261221-130000", session: "test-arhiva", name: "Sesiune de probă ștearsă",
+      goal: "proba de arhivare", project_dir: "", created_at: now(600), deleted_at: now(30),
+      documente: ["analiza.md"] },
+  ];
+  async arhiva(proiect?: string): Promise<import("./types").ArhivaEntry[]> {
+    return this.arhivaCms.filter((a) => !proiect || a.project_dir === proiect).map((a) => ({ ...a }));
+  }
+  async arhivaDetaliu(id: string): Promise<import("./types").ArhivaDetaliu> {
+    const a = this.arhivaCms.find((x) => x.id === id);
+    if (!a) throw new Error("intrarea nu există în arhivă");
+    return { ...a, rezumat: `# ${a.name}\n\nSesiune ștearsă la ${a.deleted_at}.\n\n- 2 sarcini făcute\n- 1 decizie înregistrată` };
+  }
+  async arhivaDocument(_id: string, nume: string): Promise<{ name: string; text: string }> {
+    return { name: nume, text: `# ${nume}\n\nconținut arhivat` };
+  }
+  async arhivaSterge(id: string): Promise<void> {
+    this.arhivaCms = this.arhivaCms.filter((a) => a.id !== id);
+    this.emit();
+  }
+  private proiecteMock: import("./types").Proiect[] = [
+    { dir: "/home/mircea/proiecte/canal-agenti", nume: "Canal Agenti", inregistrat: true,
+      sesiuni: [], arhive: 1, memorii: 3 },
+  ];
+  async proiecte(): Promise<import("./types").Proiect[]> {
+    return this.proiecteMock.map((p) => ({ ...p, sesiuni: p.sesiuni.map((x) => ({ ...x })) }));
+  }
+  async proiectAdauga(dir: string, nume?: string): Promise<{ dir: string; nume: string }> {
+    const existent = this.proiecteMock.find((p) => p.dir === dir);
+    if (existent) return { dir: existent.dir, nume: existent.nume };
+    const proiect = { dir, nume: nume || dir.split("/").filter(Boolean).pop() || dir,
+      inregistrat: true, sesiuni: [], arhive: 0, memorii: 0 };
+    this.proiecteMock.push(proiect);
+    this.emit();
+    return { dir: proiect.dir, nume: proiect.nume };
+  }
+  async proiectSterge(dir: string): Promise<void> {
+    this.proiecteMock = this.proiecteMock.filter((p) => p.dir !== dir);
+    this.emit();
+  }
   async cancelAgent(): Promise<void> { this.emit(); }
   async stopAgent(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);

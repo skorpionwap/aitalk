@@ -163,6 +163,20 @@ export interface PlanDetail {
 
 export interface MemoryItem { id: number; kind: string; title: string; text: string; author: string; at: string }
 
+/** Lot 9 — sesiune ștearsă: rămân documentele + rezumatul (fără AI) în arhivă. */
+export interface ArhivaEntry {
+  id: string; session: string; name: string; goal: string; project_dir: string;
+  created_at: string; deleted_at: string; documente: string[];
+}
+export interface ArhivaDetaliu extends ArhivaEntry { rezumat: string }
+
+/** Lot 9 — proiect înregistrat: sesiunile grupate pe folder. */
+export interface Proiect {
+  dir: string; nume: string; inregistrat: boolean;
+  sesiuni: { id: string; name: string; goal: string; closed_at?: string }[];
+  arhive: number; memorii: number;
+}
+
 export interface RunInfo {
   id: number; by: string; name: string; command: string; status: string;
   exitCode?: number; durationS?: number; at: string; endedAt?: string;
@@ -342,6 +356,14 @@ export interface CanalApi {
   /** Lot 8: logul unei rulări (ultimele ~200 rânduri, mascate de secrete) + ștergere. */
   getRunLog(sessionId: string, pk: number): Promise<string>;
   deleteRunLog(sessionId: string, pk: number): Promise<number>;
+  /** Lot 9: arhiva sesiunilor șterse (opțional filtrată pe proiect) + detaliu cu rezumat. */
+  arhiva(proiect?: string): Promise<ArhivaEntry[]>;
+  arhivaDetaliu(id: string): Promise<ArhivaDetaliu>;
+  arhivaDocument(id: string, nume: string): Promise<{ name: string; text: string }>;
+  arhivaSterge(id: string): Promise<void>;
+  proiecte(): Promise<Proiect[]>;
+  proiectAdauga(dir: string, nume?: string): Promise<{ dir: string; nume: string }>;
+  proiectSterge(dir: string): Promise<void>;
   /** Lot 4: căutare în tot istoricul (fără diacritice), firul unui mesaj, pagina mai veche. */
   searchMessages(sessionId: string, opts: { q?: string; autor?: string; tip?: string;
     limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: SearchHit[] }>;

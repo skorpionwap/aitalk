@@ -74,8 +74,9 @@ export function DeleteSessionDialog({ ctx, sid, name, onDeleted }: {
   return (
     <div>
       <h3>Șterge definitiv sesiunea</h3>
-      <p className="ddesc">Sesiunea <b>{name || sid}</b> (<code className="cmd">{sid}</code>), împreună cu toate mesajele,
-        tabloul, planurile, rezervările și documentele ei, va fi ștearsă definitiv.</p>
+      <p className="ddesc">Sesiunea <b>{name || sid}</b> (<code className="cmd">{sid}</code>) va fi ștearsă definitiv,
+        împreună cu mesajele, tabloul, planurile și rezervările ei.
+        <b style={{ color: "var(--ok)" }}> Rămân în arhivă:</b> documentele, memoriile de proiect și un rezumat al sesiunii.</p>
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
         <button className="btn danger-solid" onClick={() => ctx.act(async () => {
