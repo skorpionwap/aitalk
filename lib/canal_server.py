@@ -368,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                         f"http://127.0.0.1:{self.port}/",
                         cu_stare=(q.get("cu_stare", "1") != "0"),
                         preia_de=q.get("preia_de") or None,
+                        completa=q.get("completa") == "1",
                     )})
                 return self._json(404, {"error": "necunoscut"})
             finally:

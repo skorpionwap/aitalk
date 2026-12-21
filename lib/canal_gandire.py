@@ -48,7 +48,14 @@ CREATE TABLE IF NOT EXISTS brainstorm_items(
 CREATE INDEX IF NOT EXISTS idx_bs_items ON brainstorm_items(brainstorm, tip);
 """
 
-_MIGRARI = [("brainstorms", "nivel", "TEXT NOT NULL DEFAULT 'complet'")]
+_MIGRARI = [("brainstorms", "nivel", "TEXT NOT NULL DEFAULT 'complet'"),
+            ("brainstorms", "auto", "INTEGER NOT NULL DEFAULT 0")]
+
+# butonul «pasul următor»: cum i se spune fazei în care ducem dezbaterea
+ETICHETE_PAS = {"generare": "Cere idei (fiecare scrie fără să vadă ce scriu ceilalți)",
+                "cartografiere": "Arată ideile tuturor", "atac": "Cere obiecții",
+                "polenizare": "Cere combinații între idei", "sinteza": "Cere o sinteză",
+                "decizie": "Treci la decizie"}
 
 
 def ensure_schema(c):
@@ -241,7 +248,56 @@ def submit_proposal(c, bid, de, text, dovada_convingere=""):
         core.post(c, bs["session"], semnatar,
                   f"🔒 Brainstorming #{bid}: propunere sigilată depusă (item #{iid}). "
                   "Conținutul se dezvăluie simultan la cartografiere.", tip="info")
+    _avanseaza_automat(c, bid)
     return iid
+
+
+# ───────────────── cine a depus, ce urmează ─────────────────
+def depuneri(c, bid):
+    """Cine dintre agenții activi a depus o idee și cine lipsește."""
+    bs = _bs(c, bid)
+    activi = [r["handle"] for r in c.execute(
+        "SELECT handle FROM participants WHERE session=? AND kind='agent' AND status='activ' ORDER BY handle",
+        (bs["session"],))]
+    autori = {i["autor"] for i in _items(c, bid, tip="propunere")}
+    return {"depus": [h for h in activi if h in autori], "lipsesc": [h for h in activi if h not in autori]}
+
+
+def pas_urmator(bs):
+    """Ce face butonul «pasul următor»: o fază nouă, decizia, sau nimic (închis)."""
+    faza = bs["faza"]
+    if faza == "inchis":
+        return None
+    urmeaza_decizia = faza == "decizie" or (bs["nivel"] == "minimal" and faza == "cartografiere")
+    if bs["nivel"] == "complet" and faza == "sinteza":
+        urmeaza_decizia = False
+    if urmeaza_decizia:
+        return {"actiune": "decide", "faza": None, "eticheta": "Scrie decizia"}
+    if bs["nivel"] == "minimal" and faza not in ("incadrare", "generare"):
+        tinta = "decizie"
+    else:
+        tinta = FAZE_BRAINSTORM[FAZE_BRAINSTORM.index(faza) + 1]
+    return {"actiune": "faza", "faza": tinta, "eticheta": ETICHETE_PAS[tinta]}
+
+
+def _avanseaza_automat(c, bid):
+    """Numai dacă owner-ul a pornit «automat»: când au depus toți, ideile se dezvăluie singure."""
+    bs = _bs(c, bid)
+    if not bs["auto"] or bs["faza"] != "generare":
+        return
+    d = depuneri(c, bid)
+    if d["depus"] and not d["lipsesc"]:
+        set_brainstorm_phase(c, bid, "owner", "cartografiere")
+
+
+def set_auto(c, bid, de, auto):
+    bs = _bs(c, bid)
+    if _actor(c, bs["session"], de) != "owner":
+        raise core.CanalError("mersul automat îl pornește sau îl oprește doar owner-ul")
+    c.execute("UPDATE brainstorms SET auto=? WHERE id=?", (1 if auto else 0, bid))
+    core.bump(c)
+    _avanseaza_automat(c, bid)
+    return {"id": bid, "auto": bool(auto)}
 
 
 def list_items(c, bid, pentru=None, tip=None):
@@ -479,7 +535,12 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
 def brainstorm_state(c, bid, pentru=None, sid=None):
     bs = _bs(c, bid, sid=sid)
     itemi = list_items(c, bid, pentru=pentru)
+    d = depuneri(c, bid)
+    numar = {"depuse": len(d["depus"]), "asteptate": len(d["depus"]) + len(d["lipsesc"])}
+    if bs["anonim"] and bs["faza"] not in ("polenizare", "sinteza", "decizie", "inchis"):
+        d = {"depus": None, "lipsesc": None}  # la anonim, numele ar trăda autorii: doar numărul
     return {**bs, "itemi": itemi, "contor": disagreement_counter(c, bid),
+            "depuneri": {**d, **numar}, "pas_urmator": pas_urmator(bs),
             "consens": consensus_check(c, bs["session"], bid=bid)}
 
 

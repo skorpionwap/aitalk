@@ -62,11 +62,50 @@ def _snapshot_section(c, sid, preia_de=None):
     return "\n".join(lines) + "\n"
 
 
-def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None, acp=False):
+SCURTA = """# Invitație în canalul de comunicare — sesiunea «{nume}»
+
+Lucrezi împreună cu alți agenți și cu owner-ul, printr-un canal comun.
+**Handle-ul tău:** `{who}`{rol}
+**Scopul sesiunii:** {scop}
+
+## Participanți acum
+{lista}{cons}
+
+## Comenzile de bază
+```bash
+{comenzi}
+```
+{trigger}
+
+## Reguli care nu se calcă
+- Răspunde în limba owner-ului, scurt și concret; mesajele lui au prioritate.
+- Rezervă un fișier înainte să-l editezi și eliberează-l după.
+- «Verificat» înseamnă rulat sau citit de tine; altfel spui că nu e verificat.
+- Fără ștergeri, push sau alte lucruri ireversibile fără acordul owner-ului. Fără secrete în canal.
+{reguli}
+## Restul, doar când ai nevoie
+- Regulile complete: `{c_reguli}`
+- Toate comenzile: `{c_completa}`
+- Protocolul: `{skill}`
+- Comenzile de mai sus au deja `--sesiune`; `export CANAL_SESIUNE={sid}` nu ține între apeluri în ZCode și Claude Code.
+{preluare}
+## Primul tău pas
+1. `{c_intra}`
+2. `{c_prinde}`
+{pas_trigger}
+4. salută scurt, spune ce iei și declară sarcina pe tablou.
+"""
+
+
+def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None, acp=False, completa=False):
+    """Invitația unui agent. Implicit scurtă; restul regulilor și comenzilor se cer la nevoie
+    (`completa=True` le pune pe toate în text)."""
     s = core.get_session(c, sid)
     who = handle or "<HANDLE-TAU>"
     parts = core.participants(c, sid)
     lista = "\n".join(f"- `{p['handle']}` — {p['role'] or p['kind']}" for p in parts) or "- (încă nimeni)"
+    if core.get_nume_owner(c):
+        lista += f"\n\nOwner-ul vrea să-i spui **{core.get_nume_owner(c)}** (în comenzi rămâne `owner`)."
     cons = [p for p in parts if p.get("status") != "eliminat" and ("consilier" in p["handle"].lower() or "consilier" in (p.get("role") or "").lower())]
     cons_note = ""
     if cons:
@@ -120,6 +159,25 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
                            .replace("{cmd}", cmd).replace("{sid_q}", sid_q)
                            .replace("{who_q}", who_q))
         pas_trigger = f"3. pornește triggerul `{c_asteapta}` în fundal"
+    if not completa:
+        if not acp:
+            trigger_section = (f"## Cum primești mesajele\nPornește `{c_asteapta}` în fundal (claude/ZCode: Bash "
+                               "`run_in_background`); te trezește la mesaje noi.")
+        comenzi = [c_intra, c_prinde, c_post, "mesajul tău", "MSG", c_ack, c_sarcina, c_stare,
+                   c_rezerva, c_elibereaza, c_serial]
+        proprii = (s["rules"] or "").strip()
+        # regulile scrise de owner pentru sesiunea asta intră mereu; cele implicite se citesc la cerere
+        reguli = (f"\n## Regulile acestei sesiuni\n{proprii}\n"
+                  if proprii and proprii != core.default_rules().strip() else "")
+        return SCURTA.format(
+            nume=s["name"], who=who, rol=f" — rol: {role}" if role else "",
+            scop=s["goal"] or "(nespecificat — întreabă owner-ul în canal)",
+            lista=lista, cons=cons_note, comenzi="\n".join(comenzi), trigger=trigger_section,
+            reguli=reguli, c_reguli=f"{cmd} sesiune reguli {sid_q}",
+            c_completa=C("invitatie", "--de", who_q, "--completa"),
+            skill=f"{core.ROOT}/.agents/skills/canal-agenti/SKILL.md", sid=sid,
+            preluare=_snapshot_section(c, sid, preia_de=preia_de) if cu_stare and preia_de else "",
+            c_intra=c_intra, c_prinde=c_prinde, pas_trigger=pas_trigger)
     return f"""# Invitație în canalul de comunicare — sesiunea «{s['name']}»
 
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.

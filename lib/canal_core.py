@@ -378,6 +378,26 @@ def update_session(c, sid, goal=None, phase=None, project_dir=None):
             pass  # sesiune veche fără participantul owner: schimbarea rămâne făcută
 
 
+def get_nume_owner(c):
+    """Numele sub care vrea owner-ul să apară ("" = «owner»). Doar de afișare: identitatea
+    din comenzi și permisiuni rămâne «owner»."""
+    r = c.execute("SELECT value FROM meta WHERE key='owner_nume'").fetchone()
+    return r["value"] if r and r["value"] else ""
+
+
+def set_nume_owner(c, nume):
+    nume = " ".join((nume or "").split())
+    if len(nume) > 40:
+        raise CanalError("numele e prea lung (max 40 de caractere)")
+    if nume and c.execute("SELECT 1 FROM participants WHERE handle<>'owner' AND lower(handle)=lower(?)",
+                          (nume,)).fetchone():
+        raise CanalError(f"«{nume}» e deja numele unui agent — alege altul")
+    c.execute("INSERT INTO meta(key,value) VALUES('owner_nume',?) "
+              "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (nume,))
+    bump(c)
+    return nume
+
+
 def get_freeze(c):
     r = c.execute("SELECT value FROM meta WHERE key='freeze_builds'").fetchone()
     return r["value"] if r and r["value"] else ""

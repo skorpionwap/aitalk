@@ -160,7 +160,7 @@ Salvează un skill în `.agents/skills/<name>/SKILL.md` (echivalentul v1 al vech
 mesaje, ultimul}]` (deschise întâi, apoi după ultima activitate).
 
 ### `POST /api/v1/sesiuni`
-Corp: `{nume, scop?, project_dir?, playbook?}` → `{"id": "slug"}`.
+Corp: `{nume, scop, project_dir?, playbook?}` → `{"id": "slug"}`. `scop` e obligatoriu; fără `nume`, se iau primele cuvinte din scop.
 Owner-ul e participant automat.
 
 ### `GET /api/v1/sesiuni/{s}`
@@ -521,6 +521,18 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
   (la nivel `complet`, decizia vine după sinteză; la `minimal`, decizia cere
   propunere dezvăluită + contraargument, fără scăpare; re-decizia e refuzată)
 - `POST /api/v1/sesiuni/{s}/brainstorming/ruleta` `{seed?}` → `{"constrangere": "…"}`
+- `GET …/brainstorming/{id}` mai întoarce `depuneri: {depus, lipsesc, depuse, asteptate}` (agenții activi;
+  la anonim, până după atac, `depus`/`lipsesc` sunt `null` și rămân doar numerele),
+  `pas_urmator: {actiune: "faza"|"decide", faza, eticheta}` sau `null` când e închis, și `auto: 0|1`.
+  Butonul «pasul următor» cheamă `…/faza` cu `la = pas_urmator.faza`, respectiv deschide decizia.
+- `POST …/brainstorming/{id}/auto` `{de: "owner", auto: bool}` → `{id, auto}` — doar dacă owner-ul îl
+  pornește: când au depus toți, ideile se dezvăluie singure. Restul pașilor rămân manuali.
+
+Invitația (`GET …/invitatie`) e scurtă; `?completa=1` pune toate comenzile și regulile.
+
+### Numele afișat al owner-ului
+- `GET /api/v1/owner/nume` → `{nume}`; `POST` `{de: "owner", nume}` → `{nume}` (gol = revine la «owner»).
+  Același în toate sesiunile; apare și în snapshot ca `owner_nume`. E doar de afișare: `de: "owner"` nu se schimbă.
 
 ## Planuri
 

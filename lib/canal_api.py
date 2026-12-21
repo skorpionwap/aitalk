@@ -98,6 +98,7 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
     return {
         "session": session_view(c, sid),
         "participants": participants_view(c, sid),
+        "owner_nume": core.get_nume_owner(c),
         "messages": core.messages(c, sid, after=cm, pentru="owner"),
         "events": core.board_events(c, sid, after=cb),
         "tasks": tasks,
@@ -173,6 +174,11 @@ def handle(c, method, path, query, body, port=8766):
                      "port": port}
     if seg == ["capabilitati"] and method == "GET":
         return 200, capabilities(c)
+    if seg == ["owner", "nume"] and method == "GET":
+        return 200, {"nume": core.get_nume_owner(c)}
+    if seg == ["owner", "nume"] and method == "POST":
+        _cere_owner(d, "schimbarea numelui afișat")
+        return 200, {"nume": core.set_nume_owner(c, d.get("nume"))}
     if seg == ["setari"] and method == "GET":
         ssid = core.resolve_session(c, q.get("s")) if q.get("s") else None
         sroot = next_mod.session_project_dir(c, ssid) if ssid else core.ROOT
@@ -249,7 +255,11 @@ def handle(c, method, path, query, body, port=8766):
         out = [dict(s) for s in core.list_sessions(c)]
         return 200, out
     if seg == ["sesiuni"] and method == "POST":
-        sid = core.new_session(c, d.get("nume"), d.get("scop") or "",
+        if not str(d.get("scop") or "").strip():
+            raise core.CanalError("scopul sesiunii e obligatoriu: scrie în câteva cuvinte ce vrei să iasă")
+        # numele e opțional în pornirea în 3 pași: îl luăm din primele cuvinte ale scopului
+        nume = str(d.get("nume") or "").strip() or " ".join(str(d["scop"]).split()[:6])[:48]
+        sid = core.new_session(c, nume, d.get("scop"),
                                project_dir=d.get("project_dir") or "")
         if d.get("playbook"):
             next_mod.apply_playbook(c, sid, d.get("playbook"))
@@ -332,7 +342,8 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"text": inv.build(c, sid, q.get("handle") or None,
                                        q.get("role") or None, f"http://127.0.0.1:{port}/",
                                        cu_stare=(q.get("cu_stare", "1") != "0"),
-                                       preia_de=q.get("preia_de") or None)}
+                                       preia_de=q.get("preia_de") or None,
+                                       completa=_bool(q.get("completa")))}
 
     # ── participanți ──
     if rest == ["participanti"] and method == "GET":
@@ -685,6 +696,8 @@ def _brainstorm(c, sid, rest, method, q, d):
     dovada = d.get("dovada") or ""
     if actiune == "faza":
         return 200, gandire.set_brainstorm_phase(c, bid, de, d.get("la"))
+    if actiune == "auto":
+        return 200, gandire.set_auto(c, bid, de, _bool(d.get("auto")))
     if actiune == "propuneri":
         return 201, {"id": gandire.submit_proposal(c, bid, de, text, dovada_convingere=dovada)}
     if actiune == "cartografie":

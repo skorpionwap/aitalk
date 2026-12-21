@@ -215,7 +215,7 @@ class Core(unittest.TestCase):
         self.assertEqual(len(core.messages(self.c, self.sid)), 1)
 
     def test_invitatia_contine_comenzi_reguli_si_trigger(self):
-        t = inv.build(self.c, self.sid, "A-test", "recenzent", "http://127.0.0.1:8766/")
+        t = inv.build(self.c, self.sid, "A-test", "recenzent", "http://127.0.0.1:8766/", completa=True)
         for s in ("A-test", "asteapta", "Regulile canalului", "scop de test", "CANAL_SESIUNE=" + self.sid, "run_in_background"):
             self.assertIn(s, t)
 

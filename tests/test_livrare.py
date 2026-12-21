@@ -68,7 +68,7 @@ class Baza(unittest.TestCase):
 
 class Invitatie(Baza):
     def test_fiecare_comanda_poarta_sesiunea(self):
-        t = inv.build(self.c, self.sid, "X-agent", "test", "http://127.0.0.1:8766/")
+        t = inv.build(self.c, self.sid, "X-agent", "test", "http://127.0.0.1:8766/", completa=True)
         bloc = t.split("```bash\n")[1].split("```")[0]
         comenzi = [l for l in bloc.splitlines() if l.startswith('"' + inv.CANAL_BIN)]
         self.assertGreaterEqual(len(comenzi), 15)

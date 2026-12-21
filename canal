@@ -158,7 +158,9 @@ def cmd_sesiune(a):
         if a.fisier_reguli:
             with open(a.fisier_reguli, encoding="utf-8") as f:
                 rules = f.read()
-        sid = core.new_session(c, a.nume, a.scop or "", rules, project_dir=getattr(a, "proiect", "") or "")
+        if not (a.scop or "").strip():
+            sys.exit("scopul e obligatoriu: canal sesiune nou NUME --scop \"ce vrei să iasă\"")
+        sid = core.new_session(c, a.nume, a.scop, rules, project_dir=getattr(a, "proiect", "") or "")
         print(f"ok sesiune {sid}   (export CANAL_SESIUNE={sid})")
     elif a.act == "lista":
         for s in core.list_sessions(c):
@@ -695,7 +697,7 @@ def cmd_participanti(a):
 def cmd_invitatie(a):
     c = core.connect()
     sid = sess(c, a)
-    print(inv.build(c, sid, handle=a.de or "<HANDLE-TAU>", role=a.rol))
+    print(inv.build(c, sid, handle=a.de or "<HANDLE-TAU>", role=a.rol, completa=a.completa))
 
 
 def _dubleaza_iesirea(proc, maxim=200_000):
@@ -1740,6 +1742,7 @@ def main():
     q.add_argument("--rol", help="rolul agentului, text liber")
     q.add_argument("--port", type=int, default=8766)
     q.add_argument("--sarcina", help="sarcina concretă a invitatului")
+    q.add_argument("--completa", action="store_true", help="toate comenzile și regulile în text")
 
     q = sub("serial", cmd_serial, "rulează o comandă printr-o poartă serială (un singur executant odată)")
     q.add_argument("--sesiune", help="id sesiune (implicit $CANAL_SESIUNE sau singura sesiune deschisă)")
