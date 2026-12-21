@@ -42,6 +42,26 @@ export const Chat = React.forwardRef<ChatHandle, {
   const q = qRaw.trim().toLowerCase();
   const [hideOps, setHideOps] = React.useState(() => localStorage.getItem("canal.hideOps") === "1");
   const [onlyNew, setOnlyNew] = React.useState(false);
+  // reorganizare (brainstorming #2): filtrele stau într-un singur meniu, ca antetul să nu mai fie tăiat
+  const [filtre, setFiltre] = React.useState(false);
+  const [optiuni, setOptiuni] = React.useState(false);
+  const filtreRef = React.useRef<HTMLDivElement>(null);
+  const nrFiltre = tipf.size + (who.size ? 1 : 0) + (hideOps ? 1 : 0) + (onlyNew ? 1 : 0);
+  React.useEffect(() => {
+    if (!filtre) return;
+    const inchide = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent) { if (e.key !== "Escape") return; e.stopPropagation(); }
+      else if (filtreRef.current?.contains(e.target as Node)) return;
+      setFiltre(false);
+    };
+    document.addEventListener("mousedown", inchide);
+    document.addEventListener("keydown", inchide, true);
+    return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", inchide, true); };
+  }, [filtre]);
+  const stergeFiltrele = () => {
+    setTipf(new Set()); setWho(new Set()); setOnlyNew(false); setHideOps(false);
+    localStorage.setItem("canal.hideOps", "0");
+  };
   const [lastSeen, setLastSeen] = React.useState(() => {
     const v = +(localStorage.getItem(keyS(sid, "lastSeen")) ?? -1);
     return v;
@@ -277,9 +297,24 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   return (
     <section className="chat" aria-label="Canalul sesiunii" style={{ position: "relative" }}>
-      <div className="chat-h">
+      <div className="chat-h" style={{ position: "relative", overflow: "visible" }}>
         <span className="ct"><Icon name="chat" />Canal<em>#{maxN}</em></span>
-        <div className="chips" role="group" aria-label="Filtre pe tipul mesajului">
+        <div className="searchrow" style={{ display: "flex", flex: 1, minWidth: 0 }}>
+          <input placeholder="Caută în tot istoricul… (Enter = toate potrivirile, ‹› între ele)" value={qRaw}
+            style={{ height: 26, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 9px", outline: "none", fontSize: 12.5, minWidth: 0, flex: 1 }}
+            onChange={(e) => setQRaw(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && qRaw.trim()) { void runSearch(); }
+              if (e.key === "Escape") { setSres(null); setSidx(-1); }
+            }} />
+        </div>
+        <div ref={filtreRef}>
+          <button className={`chip${nrFiltre ? " on" : ""}`} aria-expanded={filtre} title="Filtrează mesajele"
+            onClick={() => setFiltre((v) => !v)}>Filtre{nrFiltre ? ` (${nrFiltre})` : ""}</button>
+          <div style={{ display: filtre ? "grid" : "none", gap: 10, position: "absolute", left: 8, right: 8, top: "100%",
+            zIndex: 40, maxHeight: "50vh", overflowY: "auto", padding: 12, background: "var(--panel)",
+            border: "1px solid var(--line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
+        <div className="chips" role="group" aria-label="Filtre pe tipul mesajului" style={{ flexWrap: "wrap", overflow: "visible" }}>
           <button className={`chip${tipf.size ? "" : " on"}`}
             onClick={() => setTipf(new Set())}>Toți</button>
           {TIPS.map((t) => (
@@ -287,13 +322,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => setTipf((prev) => { const n = new Set(prev); n.has(t) ? n.delete(t) : n.add(t); return n; })}>{t}</button>
           ))}
         </div>
-        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"
-          onClick={onHide}>
-          <Icon name="chvs-l" />
-        </button>
-      </div>
-      <div className="chat-h" style={{ paddingTop: 0 }}>
-        <div className="chips" role="group" aria-label="Filtre pe autor">
+        <div className="chips" role="group" aria-label="Filtre pe autor" style={{ flexWrap: "wrap", overflow: "visible" }}>
           <button className={`chip${who.size ? "" : " on"}`} onClick={() => setWho(new Set())}>toți</button>
           <button className={`chip${who.has("__to_owner") ? " on" : ""}`}
             style={{ "--c": "var(--warn)" } as React.CSSProperties}
@@ -304,14 +333,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => setWho(new Set([p.handle]))}>{p.handle}</button>
           ))}
         </div>
-        <div className="searchrow" style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 180 }}>
-          <input placeholder="Caută în tot istoricul… (Enter = toate potrivirile, ‹› între ele)" value={qRaw}
-            style={{ height: 26, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 9px", outline: "none", fontSize: 12.5, minWidth: 0, flex: 1 }}
-            onChange={(e) => setQRaw(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && qRaw.trim()) { void runSearch(); }
-              if (e.key === "Escape") { setSres(null); setSidx(-1); }
-            }} />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center" }}>
           <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)", whiteSpace: "nowrap" }}
             title="Ascunde mesajele scurte de prezență/intrare/eliminare">
             <input type="checkbox" checked={hideOps} onChange={(e) => {
@@ -320,7 +342,15 @@ export const Chat = React.forwardRef<ChatHandle, {
             }} /> fără zgomot</label>
           <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)", whiteSpace: "nowrap" }}>
             <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> noi</label>
+            <button className="btn sm" style={{ marginLeft: "auto" }} disabled={!nrFiltre}
+              onClick={stergeFiltrele}>Șterge filtrele</button>
+          </div>
+          </div>
         </div>
+        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"
+          onClick={onHide}>
+          <Icon name="chvs-l" />
+        </button>
       </div>
 
       {sres && (
@@ -420,7 +450,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                   } : undefined}
                   dangerouslySetInnerHTML={{ __html: html }} />
                 {(m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
-                  <div className="m-a">
+                  <div className="m-a" style={{ flexWrap: "wrap" }}>
                     {m.replyTo != null && (
                       <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
                         onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
@@ -507,7 +537,7 @@ export const Chat = React.forwardRef<ChatHandle, {
           if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
         }}>
         <div className="crow2">
-          <select aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
+          <select style={optiuni || type !== "info" || from !== "owner" ? undefined : { display: "none" }} aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="info">info</option><option value="decizie">decizie</option>
             <option value="întrebare">întrebare</option><option value="propunere">propunere</option>
             <option value="blocaj">blocaj</option>
@@ -516,10 +546,11 @@ export const Chat = React.forwardRef<ChatHandle, {
             <option value="toți">către: toți</option>
             {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
           </select>
-          <select aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
+          <select style={optiuni || type !== "info" || from !== "owner" ? undefined : { display: "none" }} aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
             {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
           </select>
-          <span className="hint"><span className="kbd">↑↓</span> istoric · <span className="kbd">@</span> mențiuni</span>
+          <button className="chip" aria-expanded={optiuni} title="Tipul mesajului și cine scrie (@ = mențiuni, ↑↓ = istoric)"
+            onClick={() => setOptiuni((v) => !v)}>⋯ opțiuni</button>
         </div>
         <div className="cbox">
           {replyToN != null && (

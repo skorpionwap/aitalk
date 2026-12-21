@@ -373,8 +373,9 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const openDocCount = (docCms || []).filter((c) => c.status === "deschis").length;
 
   return (
-    <div className="doclayout" style={{ height: "100%" }}>
-      <div className="doclist">
+    <div className="doclayout" style={{ height: "100%", ...(ctx.wideRead ? { gridTemplateColumns: "1fr", flex: 1, minHeight: 0 } : {}) }}>
+      {/* cititul mare: doar documentul; lista revine la «Standard» sau Esc */}
+      <div className="doclist" style={ctx.wideRead ? { display: "none" } : undefined}>
         <div className="dlhead">
           <input className="inp" placeholder="Filtrează…" value={filter}
             style={{ flex: 1, padding: "4px 8px", fontSize: 13 }}

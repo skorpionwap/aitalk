@@ -225,8 +225,8 @@ describe("shell desktop", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
     expect(screen.getByText("⚡ Acum")).toBeTruthy();
-    expect(screen.getByText("🤖 Agenți ACP")).toBeTruthy();
-    expect(screen.getByText("🧠 Brainstorming")).toBeTruthy();
+    expect(screen.getByText("👥 Echipa (Agenți ACP)")).toBeTruthy();
+    expect(screen.getByText("🧠 Idei (Brainstorming)")).toBeTruthy();
     expect(screen.getAllByText(/agenți activi/).length).toBeGreaterThan(0);
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByText(/Date mock de demonstrație/)).toBeTruthy();

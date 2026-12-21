@@ -127,76 +127,8 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
 
   return (
     <div className="view on" data-v="acum" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
-      {/* ── Scopul sesiunii ── */}
-      <details className="panel" open>
-        <summary>
-          <span className="lbl"><Icon name="flag" className="s14" />Scopul sesiunii</span>
-          <span className="cnt">{snap.session.phase || "—"}{snap.freeze ? " · build înghețat" : ""}</span>
-          <Icon name="chd" className="s14 chev" />
-        </summary>
-        <div className="pbody">
-          <div className={`atxt${gLong && !goalExpanded ? " mdtext clamp-sm" : ""}`}>{snap.session.goal || "(nespecificat)"}</div>
-          <div className="acard-act">
-            {gLong && <button className="btn" onClick={() => setGoalExpanded(!goalExpanded)}>
-              {goalExpanded ? "▴ Restrânge" : "⋯ Arată tot"}</button>}
-            <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>✏ Editează scop / fază</button>
-            <button className={`btn${snap.freeze ? " bad" : ""}`}
-              onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
-              {snap.freeze ? "▶ Deblochează build" : "⏸ Îngheață build"}</button>
-          </div>
-        </div>
-      </details>
-
+      {/* Reorganizare (brainstorming #2): 1. te așteaptă · 2. cine lucrează · 3. cât e gata · 4. documente */}
       <PermissionCards ctx={ctx} />
-
-      {snap.activeRuns.length > 0 && (
-        <details className="panel" open>
-          <summary>
-            <span className="lbl"><Icon name="terminal" className="s14" />Rulează acum ({snap.activeRuns.length})</span>
-            <span className="vchip warn">protecție build activă</span>
-            <Icon name="chd" className="s14 chev" />
-          </summary>
-          <div className="pbody">
-            {snap.activeRuns.map((ar, i) => (
-              <div key={i} className="item">
-                <div className="itmain">
-                  <div className="ithead">
-                    <span className="vb warn">{ar.what || "build"}</span><b>{ar.who || "extern"}</b>
-                    <span>{ar.source}</span>{ar.pid ? <span className="vb">pid {ar.pid}</span> : null}
-                    <time>{rel(ar.since)}</time>
-                  </div>
-                  <div className="ittxt"><code className="cmd">{ar.cmd}</code></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-
-      {snap.subagents.length > 0 && (
-        <details className="panel" open>
-          <summary>
-            <span className="lbl"><Icon name="branch" className="s14" />Subagenți activi ({snap.subagents.length})</span>
-            <span className="cnt">fără worktree · fișiere asociate</span>
-            <Icon name="chd" className="s14 chev" />
-          </summary>
-          <div className="pbody">
-            {snap.subagents.map((sa, i) => (
-              <div key={i} className="item">
-                <Avatar handle={sa.by} color={colorOf(snap, sa.by)} small />
-                <div className="itmain">
-                  <div className="ithead"><b>{sa.by}</b> → <b>{sa.name}</b>
-                    {sa.task && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--a-text)", background: "var(--a-soft)", borderRadius: 5, padding: "1px 6px", fontWeight: 600 }}>{sa.task}</span>}
-                    <time>{rel(sa.at)}</time></div>
-                  <div className="ittxt">{sa.files.length
-                    ? sa.files.map((f) => <code key={f} className="cmd" style={{ marginRight: 4 }}>{f}</code>)
-                    : <span style={{ color: "var(--dim)" }}>fără fișiere declarate</span>}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
 
       {/* ── Cere atenția ta ── */}
       <details className="panel" open>
@@ -317,7 +249,157 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
         </div>
       </details>
 
-      {/* ── Progres & rulări · Echipă live · Documente recente ── */}
+      {/* ── Cine lucrează ── */}
+      <details className="panel" open>
+        <summary>
+          <span className="lbl"><Icon name="users" className="s14" />Echipă live ({team.length})</span>
+          <span className="cnt">{team.filter((x) => x.status !== "eliminat").length} activi</span>
+          <button className="btn pri" title="Invită un agent nou"
+            onClick={(e) => { e.preventDefault(); ctx.openDialog(<InviteTextDialog ctx={ctx} />); }}>+ Invită</button>
+          <Icon name="chd" className="s14 chev" />
+        </summary>
+        <div className="pbody" style={{ paddingTop: 6 }}>
+          {team.map((x) => (
+            <div key={x.p.handle} className="prow"
+              onContextMenu={(e) => ctx.ctxMenu(e, x.p.handle, [
+                { label: "🔔 Notifică să verifice canalul", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
+                ...(x.p.kind === "agent" ? [{
+                  label: snap.secretar === x.p.handle ? "⭐ Scoate secretarul" : "⭐ Fă-l secretar",
+                  fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
+                    snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
+                }] : []),
+                { label: x.status === "eliminat" ? "▶ Reactivează" : "⏸ Dezactivează", fn: () => ctx.act(
+                  () => ctx.api.setParticipantStatus(sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.") },
+                "---",
+                { label: "🗑 Elimină definitiv", danger: true, fn: () => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />) },
+              ])}>
+              <Avatar handle={x.p.handle} color={x.p.color} />
+              <div className="pi" style={{ minWidth: 0 }}>
+                <div className="pn">
+                  <b style={{ "--c": x.p.color } as React.CSSProperties}>{numeAfisat(snap, x.p.handle)}</b>
+                  {snap.secretar === x.p.handle && (
+                    <span className="vb ok" title="Secretarul sesiunii: răspunde primul la întrebările simple, notează decizii">⭐ secretar</span>
+                  )}
+                  {x.status === "eliminat" && <span className="vb bad">eliminat</span>}
+                  {x.unread > 0 && <span className="vb warn">{x.unread} necitite</span>}
+                  {x.status !== "eliminat" && x.unread > 0 && x.ageMin >= 2 && (
+                    <>
+                      <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
+                      <button className="btn sm" title="Copiază textul de lipit în terminalul agentului, ca să continue"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard.writeText(
+                            `Ai ${x.unread} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${x.p.handle} — apoi continuă ce ai de făcut.`
+                          ).then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
+                            .catch(() => ctx.toast("Nu pot copia automat."));
+                        }}>📋 copiază continuarea</button>
+                    </>
+                  )}
+                  <span title={x.p.role || ""}>{rel(x.p.lastSeen)}{x.p.role ? " · " + x.p.role : ""}</span>
+                  {x.turDe && (
+                    <span className="vb" title={`Tur pornit ${rel(x.turDe)}${x.unealta ? ` · unealtă: ${x.unealta}` : ""}`}>
+                      🔄 tur în curs · {rel(x.turDe)}{x.unealta ? ` · ${x.unealta.slice(0, 40)}` : ""}</span>
+                  )}
+                  {x.ultimContact && !x.turDe && (
+                    <span className="vb" title={`Ultimul semn: ${x.ultimContact}`}>ultim semn {rel(x.ultimContact)}</span>
+                  )}
+                  {x.usage?.contextUsed != null && x.usage?.contextSize && !x.cota?.ferestre?.length ? (
+                    <span className="vb" title={`Ocupare context: ${x.usage.contextUsed}/${x.usage.contextSize} tokeni. Agentul ăsta nu raportează cota abonamentului prin conexiunea ACP — arăt doar contextul.`}>
+                      context {Math.round((x.usage.contextUsed / x.usage.contextSize) * 100)}%</span>
+                  ) : null}
+                  {(x.cota?.ferestre || []).map((f) => {
+                    const pr = f.procent;
+                    const cls = pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
+                    const cand = f.reset ? new Date(f.reset) : null;
+                    // altă zi decât azi: ora singură ar înșela, arătăm și ziua
+                    const resetOra = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
+                      + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+                    return (
+                      <span key={f.id} className={`vb ${cls}`}
+                        title={`Fereastră „${f.eticheta}”: ${pr == null ? "?" : Math.round(pr) + "% folosit"}${resetOra ? ` · se reia la ${resetOra}` : ""}. Date de la adaptorul agentului.`}>
+                        ⏳ {f.eticheta}: {pr == null ? "?" : Math.round(pr) + "%"}{resetOra ? ` · se reia ${resetOra}` : ""}
+                      </span>
+                    );
+                  })}
+                </div>
+                <div className="rsv" title={x.cur ? `${x.cur.id}: ${x.cur.title}` : ""}>
+                  {x.cur
+                    ? `${(ST[x.cur.state] || ST.preluata).icon} ${x.cur.id}: ${x.cur.title}`
+                    : `${x.mine.filter((t) => t.state === "facut").length}/${x.mine.length} sarcini făcute`}
+                </div>
+              </div>
+              <span className="pr">
+                <span className={`dot ${x.dotCls}`} title={x.status} />
+                <span className="bar6" title={`${x.pct}% din sarcinile lui`}>
+                  <i style={{ width: `${x.mine.length ? x.pct : 0}%`, background: x.p.color }} />
+                </span>
+                <b style={{ fontSize: 12.5 }}>{x.pct}%</b>
+                <button className="btn" title="Notifică să verifice canalul"
+                  onClick={() => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.")}>🔔</button>
+                <button className={`btn${x.status === "eliminat" ? " ok" : ""}`}
+                  title={x.status === "eliminat" ? "Reactivează" : "Dezactivează"}
+                  onClick={() => ctx.act(() => ctx.api.setParticipantStatus(
+                    sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.")}>
+                  {x.status === "eliminat" ? "▶" : "⏸"}</button>
+                <button className="btn bad" title="Elimină definitiv din sesiune (mesajele rămân)"
+                  onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />)}>🗑</button>
+              </span>
+            </div>
+          ))}
+          {!team.length && <div style={{ color: "var(--dim)" }}>Încă niciun agent.</div>}
+        </div>
+      </details>
+
+      {snap.activeRuns.length > 0 && (
+        <details className="panel" open>
+          <summary>
+            <span className="lbl"><Icon name="terminal" className="s14" />Rulează acum ({snap.activeRuns.length})</span>
+            <span className="vchip warn">protecție build activă</span>
+            <Icon name="chd" className="s14 chev" />
+          </summary>
+          <div className="pbody">
+            {snap.activeRuns.map((ar, i) => (
+              <div key={i} className="item">
+                <div className="itmain">
+                  <div className="ithead">
+                    <span className="vb warn">{ar.what || "build"}</span><b>{ar.who || "extern"}</b>
+                    <span>{ar.source}</span>{ar.pid ? <span className="vb">pid {ar.pid}</span> : null}
+                    <time>{rel(ar.since)}</time>
+                  </div>
+                  <div className="ittxt"><code className="cmd">{ar.cmd}</code></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {snap.subagents.length > 0 && (
+        <details className="panel" open>
+          <summary>
+            <span className="lbl"><Icon name="branch" className="s14" />Subagenți activi ({snap.subagents.length})</span>
+            <span className="cnt">fără worktree · fișiere asociate</span>
+            <Icon name="chd" className="s14 chev" />
+          </summary>
+          <div className="pbody">
+            {snap.subagents.map((sa, i) => (
+              <div key={i} className="item">
+                <Avatar handle={sa.by} color={colorOf(snap, sa.by)} small />
+                <div className="itmain">
+                  <div className="ithead"><b>{sa.by}</b> → <b>{sa.name}</b>
+                    {sa.task && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--a-text)", background: "var(--a-soft)", borderRadius: 5, padding: "1px 6px", fontWeight: 600 }}>{sa.task}</span>}
+                    <time>{rel(sa.at)}</time></div>
+                  <div className="ittxt">{sa.files.length
+                    ? sa.files.map((f) => <code key={f} className="cmd" style={{ marginRight: 4 }}>{f}</code>)
+                    : <span style={{ color: "var(--dim)" }}>fără fișiere declarate</span>}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {/* ── Cât e gata · Ultimele documente ── */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(330px,1fr))", gap: 12, alignItems: "start" }}>
         <details className="panel" open>
           <summary>
@@ -357,107 +439,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
 
         <details className="panel" open>
           <summary>
-            <span className="lbl"><Icon name="users" className="s14" />Echipă live ({team.length})</span>
-            <span className="cnt">{team.filter((x) => x.status !== "eliminat").length} activi</span>
-            <button className="btn pri" title="Invită un agent nou"
-              onClick={(e) => { e.preventDefault(); ctx.openDialog(<InviteTextDialog ctx={ctx} />); }}>+ Invită</button>
-            <Icon name="chd" className="s14 chev" />
-          </summary>
-          <div className="pbody" style={{ paddingTop: 6 }}>
-            {team.map((x) => (
-              <div key={x.p.handle} className="prow"
-                onContextMenu={(e) => ctx.ctxMenu(e, x.p.handle, [
-                  { label: "🔔 Notifică să verifice canalul", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
-                  ...(x.p.kind === "agent" ? [{
-                    label: snap.secretar === x.p.handle ? "⭐ Scoate secretarul" : "⭐ Fă-l secretar",
-                    fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
-                      snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
-                  }] : []),
-                  { label: x.status === "eliminat" ? "▶ Reactivează" : "⏸ Dezactivează", fn: () => ctx.act(
-                    () => ctx.api.setParticipantStatus(sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.") },
-                  "---",
-                  { label: "🗑 Elimină definitiv", danger: true, fn: () => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />) },
-                ])}>
-                <Avatar handle={x.p.handle} color={x.p.color} />
-                <div className="pi" style={{ minWidth: 0 }}>
-                  <div className="pn">
-                    <b style={{ "--c": x.p.color } as React.CSSProperties}>{numeAfisat(snap, x.p.handle)}</b>
-                    {snap.secretar === x.p.handle && (
-                      <span className="vb ok" title="Secretarul sesiunii: răspunde primul la întrebările simple, notează decizii">⭐ secretar</span>
-                    )}
-                    {x.status === "eliminat" && <span className="vb bad">eliminat</span>}
-                    {x.unread > 0 && <span className="vb warn">{x.unread} necitite</span>}
-                    {x.status !== "eliminat" && x.unread > 0 && x.ageMin >= 2 && (
-                      <>
-                        <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
-                        <button className="btn sm" title="Copiază textul de lipit în terminalul agentului, ca să continue"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            navigator.clipboard.writeText(
-                              `Ai ${x.unread} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${x.p.handle} — apoi continuă ce ai de făcut.`
-                            ).then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
-                              .catch(() => ctx.toast("Nu pot copia automat."));
-                          }}>📋 copiază continuarea</button>
-                      </>
-                    )}
-                    <span title={x.p.role || ""}>{rel(x.p.lastSeen)}{x.p.role ? " · " + x.p.role : ""}</span>
-                    {x.turDe && (
-                      <span className="vb" title={`Tur pornit ${rel(x.turDe)}${x.unealta ? ` · unealtă: ${x.unealta}` : ""}`}>
-                        🔄 tur în curs · {rel(x.turDe)}{x.unealta ? ` · ${x.unealta.slice(0, 40)}` : ""}</span>
-                    )}
-                    {x.ultimContact && !x.turDe && (
-                      <span className="vb" title={`Ultimul semn: ${x.ultimContact}`}>ultim semn {rel(x.ultimContact)}</span>
-                    )}
-                    {x.usage?.contextUsed != null && x.usage?.contextSize && !x.cota?.ferestre?.length ? (
-                      <span className="vb" title={`Ocupare context: ${x.usage.contextUsed}/${x.usage.contextSize} tokeni. Agentul ăsta nu raportează cota abonamentului prin conexiunea ACP — arăt doar contextul.`}>
-                        context {Math.round((x.usage.contextUsed / x.usage.contextSize) * 100)}%</span>
-                    ) : null}
-                    {(x.cota?.ferestre || []).map((f) => {
-                      const pr = f.procent;
-                      const cls = pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
-                      const cand = f.reset ? new Date(f.reset) : null;
-                      // altă zi decât azi: ora singură ar înșela, arătăm și ziua
-                      const resetOra = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
-                        + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-                      return (
-                        <span key={f.id} className={`vb ${cls}`}
-                          title={`Fereastră „${f.eticheta}”: ${pr == null ? "?" : Math.round(pr) + "% folosit"}${resetOra ? ` · se reia la ${resetOra}` : ""}. Date de la adaptorul agentului.`}>
-                          ⏳ {f.eticheta}: {pr == null ? "?" : Math.round(pr) + "%"}{resetOra ? ` · se reia ${resetOra}` : ""}
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <div className="rsv" title={x.cur ? `${x.cur.id}: ${x.cur.title}` : ""}>
-                    {x.cur
-                      ? `${(ST[x.cur.state] || ST.preluata).icon} ${x.cur.id}: ${x.cur.title}`
-                      : `${x.mine.filter((t) => t.state === "facut").length}/${x.mine.length} sarcini făcute`}
-                  </div>
-                </div>
-                <span className="pr">
-                  <span className={`dot ${x.dotCls}`} title={x.status} />
-                  <span className="bar6" title={`${x.pct}% din sarcinile lui`}>
-                    <i style={{ width: `${x.mine.length ? x.pct : 0}%`, background: x.p.color }} />
-                  </span>
-                  <b style={{ fontSize: 12.5 }}>{x.pct}%</b>
-                  <button className="btn" title="Notifică să verifice canalul"
-                    onClick={() => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.")}>🔔</button>
-                  <button className={`btn${x.status === "eliminat" ? " ok" : ""}`}
-                    title={x.status === "eliminat" ? "Reactivează" : "Dezactivează"}
-                    onClick={() => ctx.act(() => ctx.api.setParticipantStatus(
-                      sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.")}>
-                    {x.status === "eliminat" ? "▶" : "⏸"}</button>
-                  <button className="btn bad" title="Elimină definitiv din sesiune (mesajele rămân)"
-                    onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />)}>🗑</button>
-                </span>
-              </div>
-            ))}
-            {!team.length && <div style={{ color: "var(--dim)" }}>Încă niciun agent.</div>}
-          </div>
-        </details>
-
-        <details className="panel" open>
-          <summary>
-            <span className="lbl"><Icon name="file" className="s14" />Documente recente</span>
+            <span className="lbl"><Icon name="file" className="s14" />Ultimele documente</span>
             <button className="btn" onClick={(e) => { e.preventDefault(); ctx.goTab("docs"); }}>Toate ({snap.docs.length}) →</button>
             <Icon name="chd" className="s14 chev" />
           </summary>
@@ -479,6 +461,26 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
           </div>
         </details>
       </div>
+
+      {/* ── Scopul sesiunii ── */}
+      <details className="panel">
+        <summary>
+          <span className="lbl"><Icon name="flag" className="s14" />Scopul sesiunii</span>
+          <span className="cnt">{snap.session.phase || "—"}{snap.freeze ? " · build înghețat" : ""}</span>
+          <Icon name="chd" className="s14 chev" />
+        </summary>
+        <div className="pbody">
+          <div className={`atxt${gLong && !goalExpanded ? " mdtext clamp-sm" : ""}`}>{snap.session.goal || "(nespecificat)"}</div>
+          <div className="acard-act">
+            {gLong && <button className="btn" onClick={() => setGoalExpanded(!goalExpanded)}>
+              {goalExpanded ? "▴ Restrânge" : "⋯ Arată tot"}</button>}
+            <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>✏ Editează scop / fază</button>
+            <button className={`btn${snap.freeze ? " bad" : ""}`}
+              onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
+              {snap.freeze ? "▶ Deblochează build" : "⏸ Îngheață build"}</button>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

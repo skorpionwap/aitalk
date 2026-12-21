@@ -28,7 +28,7 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
       <PermissionCards ctx={ctx} />
 
       <div className="vhead">
-        <h1><Icon name="bot" className="s20" />Agenți ACP</h1>
+        <h1><Icon name="bot" className="s20" />Echipa <span style={{ fontSize: 13, fontWeight: 400, color: "var(--dim)", marginLeft: 8 }}>(Agenți ACP)</span></h1>
         <span className="sub">adaptoare instalate · instanțe active în sesiune</span>
         <span className="sp" />
         <button className="btn pri" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>

@@ -32,10 +32,10 @@ const PHASES = SESSION_PHASES;
 /** Rail: fără „Documente" — documentele se deschid din chat sau din butonul Panou. */
 const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string }[] = [
   { id: "acum", label: "Acum", icon: "bolt", leg: "⚡ Acum", cap: "Spațiu de lucru" },
-  { id: "agenti", label: "Agenți ACP", icon: "bot", leg: "🤖 Agenți ACP" },
-  { id: "tablou", label: "Tablou & Recenzii", icon: "kanban", leg: "🗂 Tablou & Recenzii" },
-  { id: "brainstorm", label: "Brainstorming", icon: "bulb", leg: "🧠 Brainstorming" },
-  { id: "activitate", label: "Activitate", icon: "pulse", leg: "📡 Activitate", cap: "Observare" },
+  { id: "tablou", label: "Sarcini", icon: "kanban", leg: "🗂 Sarcini & Recenzii" },
+  { id: "brainstorm", label: "Idei", icon: "bulb", leg: "🧠 Idei (Brainstorming)" },
+  { id: "agenti", label: "Echipa", icon: "bot", leg: "👥 Echipa (Agenți ACP)" },
+  { id: "activitate", label: "Istoric", icon: "pulse", leg: "📡 Istoric (Activitate)", cap: "Observare" },
   { id: "consum", label: "Context & bugete", icon: "pie", leg: "📊 Context & bugete" },
 ];
 const RAIL_TABS: TabId[] = [...RAIL.map((r) => r.id), "control"];
@@ -151,6 +151,7 @@ export default function App() {
   }, []);
   const goTab = React.useCallback((t: TabId) => {
     if (t === "docs") { openDock("docs"); return; }
+    setWideRead(false);
     setVisited((prev) => new Set(prev).add(t));
     setLayoutPersist((prev) => ({ ...prev, tab: t, workHidden: false }));
   }, [setLayoutPersist, openDock]);
@@ -176,9 +177,10 @@ export default function App() {
     document.body.classList.toggle("rail-open", railOpen);
   }, [railOpen]);
   React.useEffect(() => {
-    document.body.classList.toggle("dock-open", dockOpen);
-    document.body.classList.toggle("dock-wide", dockWide && dockOpen);
-  }, [dockOpen, dockWide]);
+    // la cititul mare panoul lateral se strânge: documentul e deja în zona de lucru
+    document.body.classList.toggle("dock-open", dockOpen && !(wideRead && docName));
+    document.body.classList.toggle("dock-wide", dockWide && dockOpen && !(wideRead && docName));
+  }, [dockOpen, dockWide, wideRead, docName]);
   React.useEffect(() => {
     document.body.classList.toggle("dock-free", dockOpen && dockW !== 408);
     document.body.style.setProperty("--dock-user", dockW + "px");
@@ -529,9 +531,11 @@ export default function App() {
       if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdk(true); return; }
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) { e.preventDefault(); location.reload(); return; }
       if (e.key === "Escape") {
-        // întâi se închide ce e deasupra; dock-ul abia când nu mai e nimic peste el
+        // întâi se închide ce e deasupra; apoi cititul mare; dock-ul abia la urmă
         if (dialog || ctxMenuState || overflow || cmdk || sesMenu) {
           setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); setSesMenu(false);
+        } else if (wideRead) {
+          setWideRead(false);
         } else {
           setDockOpen(false); localStorage.setItem("canal.dock", "0");
         }
@@ -789,7 +793,7 @@ export default function App() {
       )}
       {error && snap.source === "real" && <div className="err-banner">{error}</div>}
 
-      <main className="main" style={{ "--chat-w": wideRead ? "25%" : split } as React.CSSProperties}>
+      <main className="main" style={{ "--chat-w": split } as React.CSSProperties}>
         {/* ── rail extensibil ── */}
         <nav className="rail" aria-label="Vederi">
           <button className="rail-exp" title="Extinde / restrânge railul"
@@ -838,7 +842,7 @@ export default function App() {
 
         {/* ── masa de lucru: strip + vederi ── */}
         <section className="work">
-          <div className="strip">
+          <div className="strip" style={wideRead && docName ? { display: "none" } : undefined}>
             <div className="goal">
               <span className="gl">Scop</span>
               <p title={sess.goal || ""}>{sess.goal || "(fără scop — clic ca să adaugi)"}</p>
@@ -873,8 +877,37 @@ export default function App() {
           </div>
           <div className="views" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div className="workbody" style={{ flex: 1, minHeight: 0, overflowY: "auto",
-              display: tab === "docs" ? "flex" : undefined, flexDirection: "column" }}>
-              {workBody}
+              display: tab === "docs" || wideRead ? "flex" : undefined, flexDirection: "column", position: "relative" }}>
+              {tab !== "acum" && attTotal > 0 && (
+                <button style={{ display: "flex", gap: 8, alignItems: "center", width: "100%", textAlign: "left",
+                  background: "var(--a-soft)", color: "var(--a-text)", border: 0, borderRadius: 0,
+                  padding: "7px 16px", fontWeight: 500, fontSize: 13.5 }}
+                  onClick={() => goTab("acum")}
+                  title="Deschide Acum pentru lista completă">
+                  ✋ {attTotal} lucruri te așteaptă — deschide „Acum”
+                </button>
+              )}
+              {wideRead && docName ? (
+                <>
+                  <DocsView key={"mare:" + sid + ":" + docName} ctx={ctx} />
+                  {(snap?.permissions.length || 0) > 0 && (
+                    <div style={{ position: "absolute", right: 16, bottom: 16, width: "min(360px, 90%)", zIndex: 40,
+                      background: "var(--panel)", border: "2px solid var(--aub)", borderRadius: 12,
+                      padding: "10px 12px", boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
+                      {(snap?.permissions || []).map((p) => (
+                        <div key={p.id} style={{ marginBottom: 10 }}>
+                          <b style={{ fontSize: 13 }}>{p.handle} cere voie</b>
+                          <div style={{ fontSize: 12.5, color: "var(--dim)", margin: "3px 0 6px" }}>{p.title}</div>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button className="btn pri" onClick={() => act(() => activeApi.decidePermission(sid, p.id, "allow_once"), "Permis o dată ✓")}>Permite o dată</button>
+                            <button className="btn" onClick={() => act(() => activeApi.decidePermission(sid, p.id, "reject_once"), "Refuzat.")}>Refuză</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : workBody}
             </div>
           </div>
         </section>
@@ -901,7 +934,11 @@ export default function App() {
                 onClick={() => toggleDock()}><Icon name="x" className="s15" /></button>
             </div>
             <div className={"dpane" + (dockCat === "docs" ? " on" : "")} data-p="docs">
-              {docName ? (
+              {wideRead && docName ? (
+                <div style={{ padding: 18, color: "var(--dim2)", fontSize: 13.5 }}>
+                  Documentul e deschis mare în zona de lucru. Închide-l cu ✕ sau Esc.
+                </div>
+              ) : docName ? (
                 <>
                   <div className="dock-docs" role="tablist" aria-label="Documente">
                     {snap.docs.map((d) => (
