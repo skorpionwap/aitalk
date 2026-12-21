@@ -11,6 +11,7 @@ Agenți:    ./canal intra | citeste | post | asteapta | tablou … | rezerva | e
 Ajutor:    ./canal --help   sau   ./canal <comanda> --help      (documentație completă: README.md, reguli: REGULI.md)
 """
 import argparse
+import collections
 import fcntl
 import itertools
 import json
@@ -19,6 +20,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -658,6 +660,29 @@ def cmd_invitatie(a):
     print(inv.build(c, sid, handle=a.de or "<HANDLE-TAU>", role=a.rol))
 
 
+def _dubleaza_iesirea(proc, maxim=200_000):
+    """Trimite mai departe stdout/stderr ale copilului și ține în memorie doar coada lor."""
+    coada, lacat, marime = collections.deque(), threading.Lock(), [0]
+
+    def pompa(sursa, tinta):
+        for bucata in iter(lambda: sursa.read1(65536), b""):
+            with lacat:
+                coada.append(bucata)
+                marime[0] += len(bucata)
+                while marime[0] > maxim and len(coada) > 1:
+                    marime[0] -= len(coada.popleft())
+            try:
+                tinta.buffer.write(bucata)
+                tinta.flush()
+            except (OSError, ValueError):
+                pass  # cine citea a plecat; copilul nu trebuie blocat de asta
+    fire = [threading.Thread(target=pompa, args=p, daemon=True)
+            for p in ((proc.stdout, sys.stdout), (proc.stderr, sys.stderr))]
+    for fir in fire:
+        fir.start()
+    return coada, fire
+
+
 def cmd_serial(a):
     cmdline = list(a.comanda[1:]) if a.comanda and a.comanda[0] == "--" else list(a.comanda)
     if not cmdline:
@@ -702,11 +727,21 @@ def cmd_serial(a):
                 time.sleep(2)
         try:
             pk = core.run_start(c, sid, de, a.nume, " ".join(cmdline), pid=None, ppid=os.getpid()) if de else None
-            proc = subprocess.Popen(cmdline)
+            # ieșirea se păstrează doar pentru o rulare jurnalizată; la un terminal de om rămâne neatinsă
+            captez = pk is not None and not sys.stdout.isatty()
+            proc = subprocess.Popen(cmdline, **({"stdout": subprocess.PIPE, "stderr": subprocess.PIPE} if captez else {}))
+            coada, fire = _dubleaza_iesirea(proc) if captez else (None, [])
             pid = proc.pid
             if pk is not None:
                 c.execute("UPDATE runs SET pid=? WHERE pk=?", (pid, pk))  # jurnalul scrie pid-ul: «în curs» = proces viu
             code = proc.wait()
+            for fir in fire:
+                fir.join(timeout=2)  # un proces rămas în fundal ține țeava deschisă; nu-l așteptăm
+            if coada is not None:
+                try:
+                    rulari.salveaza_log(sid, pk, b"".join(list(coada)).decode("utf-8", "replace"), acp.redacteaza)
+                except OSError as e:
+                    print(f"[canal serial] logul nu s-a putut păstra: {e}", file=sys.stderr)
         except Exception:
             if pk is not None:
                 try:
@@ -724,6 +759,13 @@ def cmd_serial(a):
 
 def cmd_rulari(a):
     c = core.connect()
+    if a.log is not None:
+        sys.stdout.write(rulari.citeste_log(sess(c, a), a.log))
+        return
+    if a.sterge_log:
+        pk = None if a.sterge_log == "toate" else int(a.sterge_log)
+        print(f"ok {rulari.sterge_loguri(sess(c, a), pk)} loguri șterse")
+        return
     s = rulari.stare(c)
     randuri = rulari.randuri(s)
     print("\n".join(randuri) if randuri else "nimic în lucru — nici o rulare pe poartă, nici un compilator, nici înghețat")
@@ -1662,6 +1704,8 @@ def main():
     q.add_argument("comanda", nargs=argparse.REMAINDER)
 
     q = with_sess(sub("rulari", cmd_rulari, "ce rulează acum: rulări pe poartă, compilatoare din afara porții, înghețat"))
+    q.add_argument("--log", type=int, help="arată ultimele rânduri ale rulării cu acest număr")
+    q.add_argument("--sterge-log", help="numărul rulării sau «toate»")
 
     q = with_sess(sub("prinde", cmd_prinde, "TRIGGER la început de tur: noutăți, întrebări, sarcini, recenzii, rezervări"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")

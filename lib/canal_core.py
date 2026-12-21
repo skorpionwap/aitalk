@@ -7,7 +7,9 @@ Mesajele și evenimentele sunt append-only (nu se editează; se răspunde cu un 
 import contextlib
 import datetime
 import fnmatch
+import hashlib
 import shlex
+import subprocess
 import tempfile
 import json
 import os
@@ -840,7 +842,8 @@ def derive(events):
         elif e["tip"] == "stare" and e["task"] in tasks:
             t = tasks[e["task"]]
             t["stare"], t["la"] = e["stare"], e["ts"]
-            t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": e["stare"], "text": e.get("text"), "run": e.get("run")})
+            t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": e["stare"], "text": e.get("text"), "run": e.get("run"),
+                                 "modificari": e.get("modificari")})
         elif e["tip"] == "nota" and e.get("task") in tasks:
             t = tasks[e["task"]]
             t["pasi"].append({"ts": e["ts"], "de": e["de"], "pas": e.get("pas"), "text": e.get("text")})
@@ -948,7 +951,39 @@ def latest_run_for(c, sid, de=None):
     return dict(r) if r else None
 
 
+def amprenta_modificari(c, sid):
+    """Ce era pe disc la «gata»: commitul curent și o amprentă a modificărilor necomise
+    (inclusiv fișierele noi). Doar citește depozitul; None dacă proiectul nu e în git."""
+    folder = (get_session(c, sid)["project_dir"] or "").strip()
+    if not folder or not os.path.isdir(folder):
+        return None
+
+    def git(*args):
+        return subprocess.run(["git", "-C", folder, "--no-optional-locks", *args],
+                              capture_output=True, timeout=15, check=True).stdout
+    try:
+        commit = git("rev-parse", "--short", "HEAD").decode().strip()
+        h = hashlib.sha256(git("diff", "HEAD", "--binary", "--no-ext-diff"))
+        schimbate = [x for x in git("diff", "HEAD", "--name-only", "-z").split(b"\0") if x]
+        noi = [x for x in git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0") if x]
+        radacina = git("rev-parse", "--show-toplevel").decode().strip()
+        for nume in noi:
+            cale = os.path.join(os.fsencode(folder), nume)
+            h.update(nume + b"\0")
+            if os.path.isfile(cale) and os.path.getsize(cale) <= 5_000_000:
+                with open(cale, "rb") as f:
+                    h.update(f.read())
+            elif os.path.exists(cale):
+                h.update(str(os.path.getsize(cale)).encode())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {"commit": commit, "hash": h.hexdigest()[:12], "fisiere": len(schimbate) + len(noi),
+            "depozit": os.path.basename(radacina)}
+
+
 def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
+    # git rulează în afara tranzacției, ca să nu țină baza blocată
+    modificari = amprenta_modificari(c, sid) if stare == "facut" else None
     with _tx(c):
         de = _actor(c, sid, de)
         if stare not in STARI:
@@ -964,7 +999,8 @@ def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
             if not fara_dovada and own_run and _minute_de_la(own_run["ts_end"]) < 20 and own_run["exit"] not in (0, None):
                 raise CanalError(f"ultima rulare a lui «{de}» (#{own_run['pk']} {own_run['nume']}) a picat cu exit {own_run['exit']} — repară sau folosește --fara-dovada")
             run_info = own_run or latest_run_for(c, sid)
-        return _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info})
+        return _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info,
+                                        **({"modificari": modificari} if modificari else {})})
 
 
 def add_review(c, sid, de, despre, verdict, text, task=None):

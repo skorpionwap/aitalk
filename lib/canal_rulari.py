@@ -340,3 +340,49 @@ def randuri(s):
     for p in s["procese"]:
         out.append(f"▶ în afara porții: {p['tool']} — {p['cmd'][:90]} (pid {p['pid']}, în {p['cwd']}, de la {p['inceput'][11:16]})")
     return out
+
+
+# ───────────────────────── logurile rulărilor ─────────────────────────
+LOG_RANDURI = 200
+LOG_PASTRATE = 50  # pe sesiune; cele mai vechi se șterg singure
+
+
+def _cale_log(sid, pk):
+    return os.path.join(core.DATA, "loguri", core.slug(sid), f"{int(pk)}.log")
+
+
+def salveaza_log(sid, pk, text, curata):
+    """Păstrează ultimele rânduri ale unei rulări, trecute prin [curata] (mascarea secretelor)."""
+    randuri = curata(text).splitlines()[-LOG_RANDURI:]
+    cale = _cale_log(sid, pk)
+    folder = os.path.dirname(cale)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with open(cale, "w", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+        f.write("\n".join(r[:2000] for r in randuri) + "\n")
+    vechi = sorted((n for n in os.listdir(folder) if n.endswith(".log") and n[:-4].isdigit()),
+                   key=lambda n: int(n[:-4]))[:-LOG_PASTRATE]
+    for n in vechi:
+        os.remove(os.path.join(folder, n))
+
+
+def citeste_log(sid, pk):
+    try:
+        with open(_cale_log(sid, pk), encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        raise core.CanalError(f"rularea #{pk} nu are log păstrat")
+
+
+def sterge_loguri(sid, pk=None):
+    """Șterge logul unei rulări sau, fără [pk], toate logurile sesiunii. Întoarce câte."""
+    if pk is not None:
+        cai = [_cale_log(sid, pk)]
+    else:
+        folder = os.path.dirname(_cale_log(sid, 0))
+        cai = [os.path.join(folder, n) for n in os.listdir(folder)] if os.path.isdir(folder) else []
+    n = 0
+    for cale in cai:
+        if os.path.isfile(cale):
+            os.remove(cale)
+            n += 1
+    return n

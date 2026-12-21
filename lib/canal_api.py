@@ -494,6 +494,11 @@ def handle(c, method, path, query, body, port=8766):
     # ── consum / rulări / doctor / documente ──
     if rest == ["consum"] and method == "GET":
         return 200, acp.consum_sesiune(c, sid)
+    if len(rest) == 3 and rest[0] == "rulari" and rest[2] == "log" and method == "GET":
+        return 200, {"log": rulari.citeste_log(sid, _int(rest[1]))}
+    if len(rest) == 4 and rest[0] == "rulari" and rest[2:] == ["log", "sterge"] and method == "POST":
+        _cere_owner(d, "ștergerea logului")
+        return 200, {"sterse": rulari.sterge_loguri(sid, _int(rest[1]))}
     if rest == ["rulari"] and method == "GET":
         return 200, {"jurnal": core.list_runs(c, sid, limit=_int(q.get("limita"), 10)),
                      "stare": rulari.compact(rulari.stare(c))}
