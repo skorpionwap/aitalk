@@ -287,7 +287,7 @@ TOOLS = [
                                                                                             "modele", "comenzi",
                                                                                             "sesiuni", "sesiune",
                                                                                             "consum", "stare",
-                                                                                            "transfera"]},
+                                                                                            "transfera", "trezire"]},
                                                      "pe": _str("handle-ul agentului ACP"),
                                                      "preset": {"type": "string", "enum": sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES)},
                                                      "comanda": _str("comandă ACP custom (în loc de presetare)"),
@@ -295,6 +295,8 @@ TOOLS = [
                                                      "cwd": _str("directorul de lucru al agentului (în workspace)"),
                                                      "model": _str("modelul ales la pornire (din opțiunea anunțată)"),
                                                      "sarcina": _str("sarcina din invitație"),
+                                                     "trezire": {"type": "string", "enum": list(acp.TREZIRI),
+                                                                 "description": "când e trezit: la orice mesaj sau doar când e chemat (pornire / actiune=trezire)"},
                                                      "text": _str("promptul (la actiune=prompt)"),
                                                      "nume": _str("comanda slash fără / (la actiune=slash)"),
                                                      "argumente": _str("argumentele comenzii slash"),
@@ -847,7 +849,7 @@ def tool_acp(c, a):
                                cwd=a.get("cwd"),
                                sarcina=a.get("sarcina") or "",
                                model=a.get("model"),
-                               mod_permisiune=a.get("mod_permisiune"))
+                               mod_permisiune=a.get("mod_permisiune"), trezire=a.get("trezire"))
     asteapta = a.get("asteapta") or 0
     if act == "transfera":
         # recuperarea la cotă: agent nou preia contextul; nu-ți ridici permisiunile
@@ -873,6 +875,8 @@ def tool_acp(c, a):
                                asteapta=asteapta)
     if act == "anuleaza":
         return acp.cancel_agent(c, sid, me, pe)
+    if act == "trezire":
+        return acp.set_trezire(c, sid, me, pe, a.get("trezire"))
     if act == "opreste":
         return acp.stop_agent(c, sid, me, pe)
     if act == "config":

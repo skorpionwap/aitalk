@@ -1183,7 +1183,7 @@ def cmd_agent(a):
                             timeout_permisiune=a.timeout_permisiune or 120,
                             model=a.model,
                             config=config_acp or None, mod_acp=a.mod_acp,
-                            mod_permisiune=a.mod_permisiune)
+                            mod_permisiune=a.mod_permisiune, trezire=a.trezire)
         print(f"ok agent ACP {r['handle']} pornit ({r['preset']}"
               + (f", rol {r['rol']}" if r["rol"] else "") + f", acces {r['mod_permisiune']}, pid {r['pid']}). "
               f"Stare: canal acp lista · prompt: canal acp prompt --pe {r['handle']} --text … · "
@@ -1321,6 +1321,9 @@ def cmd_acp(a):
     elif a.act == "anuleaza":
         acp.cancel_agent(c, sid, de, a.pe)
         print(f"ok cancel trimis lui {a.pe}")
+    elif a.act == "trezire":
+        r = acp.set_trezire(c, sid, de, a.pe, a.trezire)
+        print(f"ok {r['handle']}: trezire = {r['trezire']}")
     elif a.act == "opreste":
         acp.stop_agent(c, sid, de, a.pe)
         print(f"ok oprire cerută pentru {a.pe}")
@@ -1739,6 +1742,7 @@ def main():
     q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")
     q.add_argument("--sarcina", help="sarcina din invitație")
+    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="când e trezit: mereu (implicit) sau doar când e chemat")
     q.add_argument("--cwd", help="directorul de lucru al agentului ACP (implicit: proiectul sesiunii)")
     q.add_argument("--timeout-permisiune", type=int, default=120,
                    help="secunde de așteptare a deciziei owner-ului la permisiuni (refuz implicit)")
@@ -1755,14 +1759,14 @@ def main():
                                        "sesiuni | sesiune-noua | incarca | reia | bifurca | inchide-sesiune | "
                                        "sterge-sesiune | titlu | optiuni | autentifica | deconecteaza | "
                                        "auth-stare | aproba | refuza | elicitare | consum | "
-                                       "mod-permisiune | transfera"))
+                                       "mod-permisiune | transfera | trezire"))
     q.add_argument("act", choices=["lista", "presetari", "sondeaza", "prompt", "slash", "anuleaza",
                                    "opreste", "stare", "config", "mod-acp", "modele", "comenzi",
                                    "sesiuni", "sesiune-noua", "incarca", "reia", "bifurca",
                                    "inchide-sesiune", "sterge-sesiune", "titlu", "optiuni",
                                    "autentifica", "deconecteaza", "auth-stare",
                                    "aproba", "refuza", "elicitare", "consum",
-                                   "mod-permisiune", "transfera"])
+                                   "mod-permisiune", "transfera", "trezire"])
     q.add_argument("--de")
     q.add_argument("--pe", help="handle-ul agentului ACP")
     q.add_argument("--id", type=int, help="id permisiune (aproba/refuza) sau elicitation")
@@ -1791,6 +1795,7 @@ def main():
     q.add_argument("--actiune", choices=["accept", "decline", "cancel"],
                    help="răspunsul la elicitation")
     q.add_argument("--continut", help="conținutul formularului de elicitation, JSON")
+    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="trezire: alegerea nouă (mereu | chemat)")
     q.add_argument("--la", help="handle-ul țintă (transfera: fork/quota relay pe alt agent)")
     q.add_argument("--model", help="modelul țintei (transfera)")
     q.add_argument("--sarcina", help="sarcină suplimentară la transfer")

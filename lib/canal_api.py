@@ -532,7 +532,7 @@ def _acp(c, sid, rest, method, q, d):
             cwd=d.get("cwd"), timeout_permisiune=_int(d.get("timeout_permisiune"), 120),
             model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
-            mod_permisiune=d.get("mod_permisiune"))
+            mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"))
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))
@@ -586,7 +586,9 @@ def _acp(c, sid, rest, method, q, d):
             c, sid, de, handle_agent, d.get("la"), preset=d.get("preset"),
             comanda=d.get("comanda"), model=d.get("model"),
             rol=d.get("rol"), mod_permisiune=d.get("mod_permisiune"),
-            sarcina_extra=d.get("sarcina") or "")
+            sarcina_extra=d.get("sarcina") or "", trezire=d.get("trezire"))
+    if sub == ["trezire"]:
+        return 200, acp.set_trezire(c, sid, de, handle_agent, d.get("trezire"))
     if sub == ["comanda-slash"]:
         return _command_response(acp.slash_agent(
             c, sid, de, handle_agent, d.get("nume"), d.get("argumente") or "",

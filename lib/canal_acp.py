@@ -129,7 +129,11 @@ CREATE TABLE IF NOT EXISTS acp_preset_probe(
 """
 
 # coloane adăugate aditiv peste bazele existente (nu ștergem nimic)
+# Când se trezește un agent: la orice mesaj, sau doar când e chemat (restul așteaptă și vine grupat)
+TREZIRI = ("mereu", "chemat")
+
 _MIGRARI = [
+    ("acp_agents", "trezire", "TEXT NOT NULL DEFAULT 'mereu'"),
     ("acp_agents", "titlu", "TEXT NOT NULL DEFAULT ''"),
     ("acp_agents", "agent_info_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("acp_agents", "capabilitati_json", "TEXT NOT NULL DEFAULT '{}'"),
@@ -1645,9 +1649,28 @@ def _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj):
         core.bump(c)
 
 
+def _norm_trezire(trezire):
+    t = (trezire or "").strip().lower()
+    if t not in TREZIRI:
+        raise core.CanalError(f"trezire invalidă: {trezire!r} ({' | '.join(TREZIRI)})")
+    return t
+
+
+def set_trezire(c, sid, de, handle, trezire):
+    ensure_schema(c)
+    trezire = _norm_trezire(trezire)
+    verifica_control(c, sid, de, handle)
+    if not c.execute("UPDATE acp_agents SET trezire=?, actualizat=? WHERE session=? AND handle=?",
+                     (trezire, core.now(), sid, handle)).rowcount:
+        raise core.CanalError(f"«{handle}» nu e un agent ACP în sesiune")
+    core.bump(c)
+    return {"handle": handle, "trezire": trezire}
+
+
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
                 sarcina="", cwd=None, timeout_permisiune=120,
-                spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None):
+                spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None,
+                trezire=None):
     """Adaugă un agent prin ACP: supervizor detașat + invitație (handle, rol,
     sarcină) + serverul MCP al canalului. Accesul e legea permisiunilor:
     «deplin» îl acordă doar owner-ul. model/config/mod_acp se aplică după
@@ -1668,14 +1691,14 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
         fcntl.flock(lock_f, fcntl.LOCK_EX)
         return _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                                    sarcina, cwd, timeout_permisiune, spawn,
-                                   model, config, mod_acp, mod_permisiune)
+                                   model, config, mod_acp, mod_permisiune, trezire)
     finally:
         lock_f.close()
 
 
 def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                         sarcina, cwd, timeout_permisiune, spawn, model, config,
-                        mod_acp, mod_permisiune):
+                        mod_acp, mod_permisiune, trezire=None):
     # ── validări complete, înainte de orice scriere ──
     de = gandire._actor(c, sid, de)
     mod_explicit = mod_permisiune is not None and str(mod_permisiune).strip()
@@ -1718,6 +1741,8 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
     if _agent_ruleaza(curent):
         raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}, "
                               f"status {curent['status']}) — oprește-l întâi")
+    # nespusă la repornire = rămâne alegerea de data trecută
+    trezire = _norm_trezire(trezire or (curent or {}).get("trezire") or "mereu")
     preset = canonical_preset(preset)
     cmd = preset_command(preset, comanda)
     # binarul se verifică înainte de a scrie: eroare clară, fără stare pe jumătate
@@ -1762,6 +1787,7 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                        rol or "", sarcina or "", de,
                        timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
                        mod_permisiune))
+            c.execute("UPDATE acp_agents SET trezire=? WHERE session=? AND handle=?", (trezire, sid, handle))
             # B-M7: comenzile rămase «asteapta» din generația anterioară expiră — noul
             # supervizor nu execută prompturi vechi, adresate altei generații
             c.execute("UPDATE acp_commands SET status='expirata', procesat_la=?, "
@@ -2392,7 +2418,7 @@ def build_transfer_context(c, sid, de_la, limita_mesaje=20):
 
 
 def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
-                   rol=None, mod_permisiune=None, sarcina_extra=""):
+                   rol=None, mod_permisiune=None, sarcina_extra="", trezire=None):
     """Fork de conversație pe alt agent / quota relay manual: contextul
     canalului merge la agentul țintă — prompt dacă rulează, invitație nouă
     (handle, rol, sarcină) dacă nu. Nu pornește nimic fără cererea explicită.
@@ -2416,7 +2442,7 @@ def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
     else:
         rezultat = start_agent(c, sid, de, la, preset=preset or "claude", comanda=comanda,
                                rol=rol, sarcina=context,
-                               model=model, mod_permisiune=mod_permisiune)
+                               model=model, mod_permisiune=mod_permisiune, trezire=trezire)
         mod_transfer = "invitare"
     _event(c, sid, de_la, "transfer",
            f"context predat către `{la}` ({mod_transfer}) de {de}")
@@ -2998,6 +3024,19 @@ class Supervisor:
             "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit') "
             "ORDER BY d.message_n LIMIT ?", (self.sid, self.handle, limita)).fetchall()
 
+    def _e_chemat(self):
+        """Printre mesajele în așteptare (toate, nu doar lotul) e vreunul pentru mine:
+        mențiune, destinatar, răspuns la un mesaj al meu sau un blocaj (nu poate aștepta)."""
+        c = self.db()
+        randuri = c.execute(
+            "SELECT m.catre, m.tip, m.text, p.de AS autor_parinte FROM message_deliveries d "
+            "JOIN messages m ON m.session=d.session AND m.n=d.message_n "
+            "LEFT JOIN messages p ON p.session=m.session AND p.n=m.raspuns_la "
+            "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit')",
+            (self.sid, self.handle)).fetchall()
+        return any(r["tip"] == "blocaj" or r["autor_parinte"] == self.handle or adresare_mesaj(
+            c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle) == "tie" for r in randuri)
+
     def _prompt_livrari(self, randuri):
         """Promptul de trezire: mesajele noi, cu adresarea spusă explicit.
         `@handle` e adresare, nu trigger — agentul primește tot ce s-a scris,
@@ -3030,6 +3069,11 @@ class Supervisor:
         al agenților CLI. Întoarce câte mesaje a livrat."""
         randuri = self._livrari_in_asteptare()
         if not randuri:
+            return 0
+        # se citește la fiecare tur: owner-ul poate schimba alegerea cât agentul rulează
+        ales = self.db().execute("SELECT trezire FROM acp_agents WHERE session=? AND handle=?",
+                                 (self.sid, self.handle)).fetchone()
+        if ales and ales["trezire"] == "chemat" and not self._e_chemat():
             return 0
         grupare = getattr(self, "_grupare_sec", None)
         if grupare is None:
