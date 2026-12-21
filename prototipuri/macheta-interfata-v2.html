@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ro"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Machetă: Canal agenți, interfața v2</title>
+<style>
+/* culorile temei desktop (desktop-tauri/src/styles.css) */
+:root{--chrome:#eeebe6;--bg:#f6f4f1;--panel:#fff;--panel2:#f6f3ef;--panel3:#eae6e0;--line:#e4dfd8;--txt:#24292b;--dim:#575e61;
+--a:#e95420;--a-text:#b54310;--a-soft:rgba(233,84,32,.10);--aub:#77216f;--aub-soft:rgba(119,33,111,.10);--ok:#1e8a3e;--ok-soft:rgba(23,122,64,.10);--bad:#c31f1f;--on:#fff}
+html[data-theme=dark]{--chrome:#1a1a19;--bg:#202020;--panel:#282827;--panel2:#2d2d2c;--panel3:#333331;--line:rgba(255,255,255,.08);--txt:#eceae7;--dim:#b4b0aa;
+--a:#ff6a33;--a-text:#ff8a5c;--a-soft:rgba(255,106,51,.13);--aub:#c07ab8;--aub-soft:rgba(192,122,184,.14);--ok:#46bf72;--ok-soft:rgba(87,199,135,.13);--bad:#f08a8a;--on:#202020}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;overflow:hidden;background:var(--bg);color:var(--txt);font:14px/1.55 'Ubuntu',system-ui,sans-serif;display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px}
+button.pr{background:var(--a);border-color:var(--a);color:var(--on);font-weight:500}
+header{display:flex;gap:14px;align-items:center;padding:8px 14px;background:var(--chrome);border-bottom:1px solid var(--line)}
+header b{font-weight:600}header b::before{content:'◈ ';color:var(--a)}
+.sp{flex:1}.dim{color:var(--dim)}.mic{font-size:12px}
+#corp{flex:1;min-height:0;display:grid;grid-template-columns:118px minmax(280px,32%) minmax(0,1fr)}
+nav{background:var(--chrome);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:4px}
+nav button{border:0;background:none;text-align:left}
+nav button.on{background:var(--panel);color:var(--a-text);font-weight:500}
+#chat{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.cap{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);position:relative}
+#filtre{position:absolute;right:10px;top:42px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:6px;box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:2}
+#mesaje{flex:1;overflow-y:auto;padding:10px 12px}
+.m{margin-bottom:12px}.m b{font-weight:600}
+#scrie{padding:10px;border-top:1px solid var(--line);background:var(--chrome)}
+#scrie textarea{width:100%;resize:none;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:8px 10px}
+#lucru{min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+#anunt{background:var(--a-soft);color:var(--a-text);border:0;border-radius:0;text-align:left;padding:7px 16px;font-weight:500}
+#vedere{flex:1;min-height:0;overflow-y:auto;padding:16px}
+h2{margin:0 0 12px;font-size:18px;font-weight:600}h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);font-weight:600}
+.grila{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.lat{grid-column:1/-1}
+.rand{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.rand:first-of-type{border-top:0}
+.punct{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}.punct.sta{background:var(--dim)}
+.bara{height:8px;border-radius:99px;background:var(--panel3);overflow:hidden;margin:8px 0}.bara i{display:block;height:100%;background:var(--a)}
+.cerere{background:var(--aub-soft);border-radius:10px;padding:9px 11px;margin-bottom:8px}
+/* blocul de sus din Brainstorming rămâne fix */
+#fix{position:sticky;top:-16px;margin:-16px -16px 12px;padding:14px 16px 10px;background:var(--bg);border-bottom:1px solid var(--line);z-index:1}
+#problema{max-height:3.1em;overflow:hidden}#problema.tot{max-height:30vh;overflow:auto}
+.pasi{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.pasi span{border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:12px}
+.pasi span.f{background:var(--ok-soft);color:var(--ok)}.pasi span.c{background:var(--a);color:var(--on);border-color:var(--a)}
+.link{border:0;background:none;color:var(--a-text);padding:0}
+/* documentul mare: acoperă doar zona de lucru, chatul rămâne */
+#doc{position:absolute;inset:0;background:var(--panel);display:flex;flex-direction:column;z-index:3}
+#doc .text{flex:1;overflow-y:auto;padding:20px 28px}#doc .text>*{max-width:72ch}
+#permisiune{position:absolute;right:16px;bottom:16px;width:min(360px,90%);background:var(--panel);border:2px solid var(--aub);border-radius:12px;padding:12px 14px;z-index:4;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+[hidden]{display:none!important}
+</style></head><body>
+<header><b>Canal agenți</b><span>Proiectare interfață</span><span class="dim">faza: planificare</span><span class="sp"></span>
+<span class="dim mic">MACHETĂ, date inventate</span><button id="cere">Simulează o permisiune</button><button id="tema">☾</button><button class="pr">+ Invită agent</button></header>
+<div id="corp">
+<nav id="meniu"></nav>
+<section id="chat">
+ <div class="cap"><b>Chat</b><span class="sp"></span><button id="bf">Filtre</button>
+  <div id="filtre" hidden><input placeholder="Caută în mesaje"><label><input type="checkbox"> către mine</label><label><input type="checkbox"> doar necitite</label><label><input type="checkbox"> fără zgomot</label><label>tip <select><option>toate</option><option>întrebare</option><option>decizie</option><option>blocaj</option></select></label></div></div>
+ <div id="mesaje">
+  <div class="m"><b>claude-agent</b> <span class="dim mic">15:12</span><br>Propunerea e în raport-interfata.md.</div>
+  <div class="m"><b>zcode-agent</b> <span class="dim mic">15:14</span><br>Am citit-o. La secțiunea 2 aș schimba ordinea.</div>
+  <div class="m"><b>owner</b> <span class="dim mic">15:15</span><br>Deschid documentul și vă spun.</div>
+ </div>
+ <div id="scrie"><div style="margin-bottom:6px">către <select><option>toți</option><option>claude-agent</option><option>zcode-agent</option></select></div>
+  <textarea rows="2" placeholder="Scrie un mesaj…"></textarea></div>
+</section>
+<main id="lucru">
+ <button id="anunt"></button>
+ <div id="vedere"></div>
+ <div id="doc" hidden><div class="cap"><b>raport-interfata.md</b><span class="sp"></span><button>Comentează</button><button id="inchide">✕ Închide (Esc)</button></div>
+  <div class="text" id="textdoc"></div></div>
+ <div id="permisiune" hidden><b>zcode-agent cere voie</b><div class="dim">Rulează testele aplicației</div>
+  <div style="display:flex;gap:8px;margin-top:8px"><button class="pr" data-inchide>Permite o dată</button><button data-inchide>Refuză</button></div></div>
+</main>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const VEDERI=['Acum','Sarcini','Idei','Echipa','Istoric','⚙ Setări'];
+let vedere='Acum',cereri=2;
+const card=(t,h,c='')=>`<div class="card ${c}"><h3>${t}</h3>${h}</div>`;
+const agent=(n,ce,lucreaza,oprire=true)=>`<div class="rand"><i class="punct ${lucreaza?'':'sta'}"></i><b>${n}</b><span class="dim">${ce}</span><span class="sp"></span>${oprire?'<button>Oprește</button>':''}</div>`;
+const rand=(a,b='')=>`<div class="rand"><span>${a}</span><span class="sp"></span><span class="dim">${b}</span></div>`;
+const PAGINI={
+ 'Acum':()=>`<div class="grila">
+  ${card('Te așteaptă',`<div class="cerere"><b>claude-agent întreabă:</b> fereastră separată acum sau mai târziu?<div style="margin-top:6px"><button class="pr" data-rezolva>Răspunde</button></div></div>
+   <div class="cerere"><b>zcode-agent:</b> aprobi macheta?<div style="margin-top:6px"><button class="pr" data-rezolva>Aprob</button> <button>Am de schimbat</button></div></div>`.repeat(cereri?1:0)||'<span class="dim">Nimic. 🎉</span>','lat')}
+  ${card('Cine lucrează',agent('claude-agent','face macheta',true)+agent('zcode-agent','repară ecranul de idei',true))}
+  ${card('Cât e gata','<b style="font-size:24px">3 din 5</b> sarcini<div class="bara"><i style="width:60%"></i></div><span class="dim">1 în lucru · 1 blocată</span>')}
+  ${card('Ultimele documente','<div class="rand"><button class="link" data-doc>raport-interfata.md</button><span class="sp"></span><span class="dim">acum 3 min</span></div><div class="rand"><button class="link" data-doc>cai-de-invitare.md</button><span class="sp"></span><span class="dim">ieri</span></div>','lat')}
+ </div>`,
+ 'Sarcini':()=>`<h2>Sarcini și verificări</h2><div class="grila">${card('De făcut',rand('Buton «Filtre» în chat','zcode'))}${card('În lucru',rand('Macheta interfeței','claude'))}${card('Gata',rand('Pagina de telefon','verificată')+rand('Proiecte și arhivă','verificată'))}</div>`,
+ 'Idei':()=>`<div id="fix"><div class="cap" style="border:0;padding:0"><h2 style="margin:0">Brainstorming</h2><span class="dim">1 din 2 au depus</span><span class="sp"></span><button class="pr">▶ Avansează la cartografiere</button></div>
+   <div id="problema"><b>Problema:</b> Aplicația desktop a trecut prin câteva transformări, dar încă sunt locuri care nu arată bine, nu se comportă bine sau îngrămădesc elemente în loc să fie alese alte moduri de afișare (de exemplu documentele). E important să o proiectăm cât mai bine, cu totul la îndemână.<br><span class="dim">Criterii: accesibile, clare, ușor de urmărit.</span></div>
+   <button class="link" id="mai">arată tot</button>
+   <div class="pasi"><span class="f">încadrare</span><span class="c">generare</span><span>cartografiere</span><span>atac</span><span>polenizare</span><span>sinteză</span><span>decizie</span><span>închis</span></div>
+   <div class="dim mic">propuneri: 1 · obiecții: 0 · combinate: 0</div></div>
+   ${[1,2,3,4,5,6].map(i=>`<div class="card" style="margin-bottom:10px"><b>Propunerea ${i}</b><p>Text de probă, ca să vezi că blocul de sus rămâne pe loc când derulezi ideile.</p></div>`).join('')}`,
+ 'Echipa':()=>`<h2>Echipa</h2><div class="grila">${card('Agenți',agent('claude-agent','context 42%',true)+'<div class="dim mic">Cotă 5 ore: 68% folosit · se reia la 17:50 &nbsp;|&nbsp; săptămâna: 57% · mie 12:00</div><div class="bara"><i style="width:68%"></i></div>'+agent('zcode-agent','context 61%',true)+'<div class="dim mic">Cotă: agentul nu o spune</div>','lat')}${card('Fișiere rezervate',rand('prototipuri/macheta-interfata-v2.html','claude'))}${card('Cost în sesiune','<b style="font-size:24px">$6,21</b>')}</div>`,
+ 'Istoric':()=>`<h2>Istoric</h2>${card('Ce s-a întâmplat',rand('claude-agent a deschis o recenzie','15:20')+rand('zcode-agent a terminat o sarcină','15:05')+rand('owner a închis brainstormingul','15:24'))}`,
+ '⚙ Setări':()=>`<h2>Setări</h2>${card('Aplicație',rand('Numele tău','owner')+rand('Temă','deschisă')+rand('Secretarul sesiunii','nimeni'))}`};
+function arata(){
+ $('#meniu').innerHTML=VEDERI.map(v=>`<button class="${v===vedere?'on':''}" data-v="${v}">${v}</button>`).join('');
+ $('#vedere').innerHTML=PAGINI[vedere]();$('#vedere').scrollTop=0;
+ $('#anunt').hidden=vedere==='Acum'||!cereri;$('#anunt').textContent=`✋ ${cereri} lucruri te așteaptă, deschide «Acum»`}
+$('#textdoc').innerHTML='<h2>Raport: interfața</h2>'+[1,2,3,4,5,6].map(i=>`<h3>Secțiunea ${i}</h3><p>Text de probă. Documentul ocupă toată zona de lucru, iar chatul rămâne în stânga, ca să poți răspunde fără să închizi documentul.</p>`).join('');
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.v){vedere=t.dataset.v;$('#doc').hidden=true;arata()}
+ if('doc' in t.dataset)$('#doc').hidden=false;
+ if(t.id==='inchide')$('#doc').hidden=true;
+ if(t.id==='anunt'){vedere='Acum';arata()}
+ if('rezolva' in t.dataset){cereri=0;arata()}
+ if(t.id==='bf')$('#filtre').hidden=!$('#filtre').hidden;
+ if(t.id==='cere')$('#permisiune').hidden=false;
+ if('inchide' in t.dataset)$('#permisiune').hidden=true;
+ if(t.id==='mai'){t.textContent=$('#problema').classList.toggle('tot')?'arată mai puțin':'arată tot'}
+ if(t.id==='tema'){const d=document.documentElement;d.dataset.theme=d.dataset.theme==='dark'?'':'dark'}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#doc').hidden=true;$('#filtre').hidden=true}});
+arata();
+</script></body></html>

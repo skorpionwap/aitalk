@@ -66,6 +66,7 @@ def _echipa(c, sid):
         else:
             fel, stare = "terminal", "în terminal · văzut " + ((p["last_seen"] or "")[11:16] or "niciodată")
         out.append({"handle": p["handle"], "stare": stare, "fel": fel, "opribil": opribil,
+                    "cota": ((a or {}).get("cota") or {}).get("ferestre") or [],
                     "rol": p["role"] or ""})
     return out
 
@@ -256,6 +257,8 @@ const cine=h=>h==='owner'?S.nume:h;
 function avatar(h){const a=el('div','av',cine(h).slice(0,2));if(S.culori[h])a.style.background=S.culori[h];return a}
 function optiuni(sel,lista,ales){const semn=JSON.stringify(lista);if(sel.dataset.semn!==semn){sel.dataset.semn=semn;
   sel.replaceChildren(...lista.map(([v,t])=>{const o=el('option','',t);o.value=v;return o}))}sel.value=ales}
+const cand=iso=>iso?new Date(iso).toLocaleString('ro-RO',{weekday:'short',hour:'2-digit',minute:'2-digit'}):'';
+function cota(f){return el('div','stare',f.eticheta+': '+(f.procent===null?'?':Math.round(f.procent)+'% folosit')+(f.reset?' · se reia '+cand(f.reset):''))}
 function faraRaspuns(){raspunsLa=null;$('raspuns').replaceChildren()}
 function raspunde(n,de){raspunsLa=n;tab='chat';if(de!=='owner')$('catre').value=de;
   $('raspuns').replaceChildren(buton('↩ la #'+n+' ✕',faraRaspuns,'mic'));deseneaza(true);$('text').focus()}
@@ -291,7 +294,7 @@ function deseneaza(fortat){
   if(tab==='chat')out.push(...S.mesaje.map(mesaj));
   if(tab==='echipa')for(const a of S.echipa){
     const d=el('div','card',el('div','rand',avatar(a.handle),el('div','col',el('b','',a.handle),
-      el('div','stare',el('i','punct '+a.fel),a.stare+(a.rol?' · '+a.rol:'')))));
+      el('div','stare',el('i','punct '+a.fel),a.stare+(a.rol?' · '+a.rol:'')),...a.cota.map(cota))));
     if(a.opribil)d.append(el('div','butoane',buton('Oprește agentul',
       ()=>{if(confirm('Oprești «'+a.handle+'»?'))fa('/opreste',{handle:a.handle})},'bad')));
     out.push(d)}

@@ -144,6 +144,7 @@ _MIGRARI = [
     ("acp_agents", "moduri_acp_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("acp_agents", "comenzi_slash_json", "TEXT NOT NULL DEFAULT '[]'"),
     ("acp_agents", "consum_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "cota_json", "TEXT NOT NULL DEFAULT ''"),  # cât s-a folosit din cota contului
     ("acp_agents", "config_dorita_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("acp_agents", "buget_prag_atins", "INTEGER NOT NULL DEFAULT 0"),
     ("acp_agents", "buget_avertisment", "TEXT NOT NULL DEFAULT ''"),
@@ -1349,9 +1350,28 @@ def agent_view(c, d):
     d["comenzi_slash"] = _loads(d.get("comenzi_slash_json"), [])
     consum = _loads(d.get("consum_json"), {})
     d["consum"] = consum or None
+    d["cota"] = _loads(d.get("cota_json"), {}) or None
     d["titlu"] = redacteaza(d.get("titlu") or "")
     d["detalii"] = redacteaza(d.get("detalii") or "")
     return d
+
+
+_NUME_FERESTRE = {"five_hour": "5 ore", "seven_day": "săptămâna"}
+
+
+def ferestre_cota(raspuns):
+    """Din răspunsul `quota/status` (extensie anunțată de adaptorul Claude): ferestrele
+    cu procent folosit și ora reînnoirii. Ce lipsește rămâne lipsă, nu se ghicește."""
+    out = []
+    for pool in (raspuns or {}).get("pools") or []:
+        for m in pool.get("meters") or []:
+            procent = m.get("usedPercent")
+            if not isinstance(procent, (int, float)) and not m.get("resetsAt"):
+                continue
+            out.append({"id": str(m.get("meterId") or "")[:60], "eticheta": _NUME_FERESTRE.get(m.get("meterId")) or str(m.get("label") or "")[:80],
+                        "procent": procent if isinstance(procent, (int, float)) else None,
+                        "reset": str(m.get("resetsAt") or "")[:40]})
+    return out
 
 
 def get_agent(c, sid, handle):
@@ -2751,6 +2771,24 @@ class Supervisor:
                date={"toolCallId": tc_id, "kind": upd.get("kind"), "status": stare,
                      "locations": upd.get("locations") or []})
 
+    def _cota(self, raspuns):
+        """Cota contului, doar de la agenții care o anunță."""
+        ferestre = ferestre_cota(raspuns)
+        if not ferestre:
+            return
+        self.db().execute("UPDATE acp_agents SET cota_json=? WHERE session=? AND handle=?",
+                          (json.dumps({"ferestre": ferestre, "ts": core.now()}, ensure_ascii=False),
+                           self.sid, self.handle))
+        core.bump(self.db())
+
+    def _cere_cota(self):
+        if "quota" not in (self.client.agent_capabilities or {}):
+            return
+        try:
+            self._cota(self.client.request("quota/status", {}, timeout=10))
+        except AcpError as e:  # cota e doar informativă: agentul lucrează și fără ea
+            _event(self.db(), self.sid, self.handle, "cota", f"necitită: {e}")
+
     def _usage(self, upd):
         c = self.db()
         consum = {"used": upd.get("used"), "size": upd.get("size"),
@@ -2888,6 +2926,8 @@ class Supervisor:
             core.bump(self.db())
             _event(self.db(), self.sid, self.handle, "elicitare",
                    f"completată de agent: {eid_acp}", date=params)
+        elif method == "quota/status_update":
+            self._cota(params)
         elif method == "auth/status_update":
             self.db().execute(
                 "UPDATE acp_agents SET stare_autentificare_json=?, actualizat=? "
@@ -3388,6 +3428,7 @@ class Supervisor:
             except AcpError as e:
                 self._post(f"⚠️ ACP `{self.handle}`: modul ACP ales la invitare nu s-a aplicat: {e}")
         self._salveaza_starea_clientului()
+        self._cere_cota()
 
     def _deschide_sesiune(self):
         """session/new cu MCP injectat; la auth_required așteaptă autentificarea owner-ului
