@@ -59,6 +59,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const [itemTarget, setItemTarget] = React.useState("");
   const [evidence, setEvidence] = React.useState("");
   const [decision, setDecision] = React.useState("");
+  const [problemaTot, setProblemaTot] = React.useState(false);
 
   const [nou, setNou] = React.useState(false);
   if (!bs || bs.phase === "inchis" && nou) {
@@ -107,7 +108,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const synthesis = revealed.filter((i) => i.type === "sinteza");
 
   return (
-    <div className="view on" data-v="brainstorm" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
+    <div className="view on" data-v="brainstorm" onClick={mdClick(ctx.jumpMsg, ctx.toast)}
+      style={{ overflow: "visible" }}>
+      {/* Lot 12/13 feedback: blocul de sus (fază, buton de avansare, problemă, pași, contor) rămâne FIX la derulare */}
+      <div style={{ position: "sticky", top: 0, zIndex: 10, background: "var(--bg)",
+        paddingBottom: 10, borderBottom: "1px solid var(--line)", marginBottom: 10 }}>
       <div className="vhead">
         <h1><Icon name="bulb" className="s20" />Brainstorming</h1>
         <span className="sub">{bs.title} · faza: {bs.phase}</span>
@@ -133,17 +138,26 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         {bs.phase === "inchis" && (
           <button className="btn pri" onClick={() => setNou(true)}>🧠 Brainstorming nou</button>
         )}
-        {bs.pasUrmator && bs.phase !== "inchis" && (
-          <button className="btn pri" title={bs.pasUrmator.eticheta}
-            onClick={() => {
-              const pu = bs.pasUrmator!;
-              if (pu.actiune === "decide") {
-                document.getElementById("bs-decizie")?.scrollIntoView({ behavior: "smooth", block: "start" });
-              } else {
+        {bs.pasUrmator && bs.phase !== "inchis" && (() => {
+          const dep = bs.depuneri;
+          const laGenerare = bs.phase === "generare";
+          const lipsescNume = dep?.lipsesc?.length ? dep.lipsesc.join(", ") : "";
+          const depuneriIncomplete = laGenerare && dep && (dep.lipsesc?.length || (dep.depus == null && dep.depuse < dep.asteptate));
+          const contor = laGenerare && dep ? ` (depuse ${dep.depus != null ? dep.depus.length ?? dep.depuse : dep.depuse}/${dep.asteptate})` : "";
+          return (
+            <button className="btn pri" title={bs.pasUrmator.eticheta + (dep ? contor : "")}
+              onClick={() => {
+                const pu = bs.pasUrmator!;
+                if (pu.actiune === "decide") {
+                  document.getElementById("bs-decizie")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  return;
+                }
+                if (depuneriIncomplete && !confirm(
+                  `Nu au depus toți: ${lipsescNume || `doar ${dep!.depuse} din ${dep!.asteptate}`}. Avansezi oricum?`)) return;
                 ctx.act(() => ctx.api.brainstormAdvance(sid, bs.id, pu.faza), pu.eticheta);
-              }
-            }}>▶ {bs.pasUrmator.eticheta}</button>
-        )}
+              }}>▶ {bs.pasUrmator.eticheta}{contor}</button>
+          );
+        })()}
         {!bs.pasUrmator && nextPhase && bs.phase !== "inchis" && (
           <button className="btn pri"
             title="Fazele se succed strict; trecerea din generare dezvăluie simultan propunerile sigilate"
@@ -154,8 +168,17 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
 
       {/* ── problema ── */}
       <div className="acard" style={{ background: "color-mix(in srgb,var(--aub-soft) 55%,var(--panel))", borderColor: "color-mix(in srgb,var(--aub) 28%,var(--line))" }}>
-        <div className="acard-h"><span className="vchip aub">problema</span><b>{bs.title}</b></div>
-        {bs.problem && <div className="atxt mdtext" dangerouslySetInnerHTML={{ __html: md(bs.problem, false, true) }} />}
+        <div className="acard-h"><span className="vchip aub">problema</span><b>{bs.title}</b>
+          {bs.problem.length > 220 && (
+            <button className="mic" style={{ marginLeft: "auto", color: "var(--acct)" }}
+              onClick={() => setProblemaTot((p) => !p)}>
+              {problemaTot ? "mai puțin" : "arată tot"}</button>
+          )}</div>
+        {bs.problem && (
+          <div className="atxt mdtext" style={problemaTot
+            ? { maxHeight: "30vh", overflowY: "auto" }
+            : { maxHeight: 110, overflow: "hidden" }}
+            dangerouslySetInnerHTML={{ __html: md(bs.problem, false, true) }} />)}
         {(bs.constraints || bs.criteria) && (
           <div className="atxt" style={{ color: "var(--dim)", fontSize: 13, marginTop: 4 }}>
             {bs.constraints && <>Constrângeri: {bs.constraints} </>}
@@ -179,6 +202,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           <div className="atxt" style={{ marginTop: 8, padding: "8px 11px", borderRadius: 9, background: "var(--ok-soft)", color: "var(--ok-text)", fontWeight: 600 }}>
             ✔ Decizie: {bs.decision}</div>
         )}
+      </div>
       </div>
 
       {/* ── rundă oarbă ── */}

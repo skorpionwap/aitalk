@@ -59,6 +59,8 @@ export interface AgentInstance {
   trezire?: Trezire;
   /** Lot 7: fapte de activitate (doar-fapte, fără interpretare). */
   turDe?: string; unealta?: string; ultimContact?: string;
+  /** Lot 11+: cota contului (ferestre cu procent + reset), doar de la adaptoare care o anunță. */
+  cota?: { ferestre: { id: string; eticheta: string; procent: number | null; reset: string }[]; ts: string };
   capabilities?: string[];
   authMethods?: { id: string; name: string; type?: string }[];
   acpModes?: { id: string; name: string }[];

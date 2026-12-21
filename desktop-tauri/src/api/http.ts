@@ -215,6 +215,14 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     budgetWarning: consum?.avertisment ? str(consum.avertisment) : undefined,
     permissionMode: a.mod_permisiune ? str(a.mod_permisiune) as AgentInstance["permissionMode"] : undefined,
     trezire: a.trezire ? str(a.trezire) as AgentInstance["trezire"] : undefined,
+    cota: a.cota ? {
+      ferestre: arr((a.cota as Json).ferestre).map((f) => ({
+        id: str(f.id), eticheta: str(f.eticheta),
+        procent: typeof f.procent === "number" ? f.procent : null,
+        reset: str(f.reset),
+      })),
+      ts: str((a.cota as Json).ts ?? ""),
+    } : undefined,
     turDe: a.tur_de ? str(a.tur_de) : undefined,
     unealta: a.unealta ? str(a.unealta) : undefined,
     ultimContact: a.ultim_contact ? str(a.ultim_contact) : undefined,

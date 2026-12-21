@@ -119,7 +119,8 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
     // Lot 7: fapte despre activitate din nucleu (tur în curs, unealta curentă, ultimul semn)
     const ag = snap.agents.find((a) => a.handle === p.handle);
     return { p, mine, cur, unread, status, dotCls, ageMin, pct: progress(mine).pct,
-      turDe: ag?.turDe || "", unealta: ag?.unealta || "", ultimContact: ag?.ultimContact || "" };
+      turDe: ag?.turDe || "", unealta: ag?.unealta || "", ultimContact: ag?.ultimContact || "",
+      usage: ag?.usage || null, cota: ag?.cota || null };
   });
 
   const dismiss = (k: string) => ctx.setDismissed(new Set(ctx.dismissed).add(k));
@@ -407,6 +408,24 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                     {x.ultimContact && !x.turDe && (
                       <span className="vb" title={`Ultimul semn: ${x.ultimContact}`}>ultim semn {rel(x.ultimContact)}</span>
                     )}
+                    {x.usage?.contextUsed != null && x.usage?.contextSize && !x.cota?.ferestre?.length ? (
+                      <span className="vb" title={`Ocupare context: ${x.usage.contextUsed}/${x.usage.contextSize} tokeni. Agentul ăsta nu raportează cota abonamentului prin conexiunea ACP — arăt doar contextul.`}>
+                        context {Math.round((x.usage.contextUsed / x.usage.contextSize) * 100)}%</span>
+                    ) : null}
+                    {(x.cota?.ferestre || []).map((f) => {
+                      const pr = f.procent;
+                      const cls = pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
+                      const cand = f.reset ? new Date(f.reset) : null;
+                      // altă zi decât azi: ora singură ar înșela, arătăm și ziua
+                      const resetOra = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
+                        + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+                      return (
+                        <span key={f.id} className={`vb ${cls}`}
+                          title={`Fereastră „${f.eticheta}”: ${pr == null ? "?" : Math.round(pr) + "% folosit"}${resetOra ? ` · se reia la ${resetOra}` : ""}. Date de la adaptorul agentului.`}>
+                          ⏳ {f.eticheta}: {pr == null ? "?" : Math.round(pr) + "%"}{resetOra ? ` · se reia ${resetOra}` : ""}
+                        </span>
+                      );
+                    })}
                   </div>
                   <div className="rsv" title={x.cur ? `${x.cur.id}: ${x.cur.title}` : ""}>
                     {x.cur

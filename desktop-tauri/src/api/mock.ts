@@ -199,6 +199,10 @@ function initialSnapshot(): Snapshot {
         role: "executor",
         status: "lucreaza", permissionMode: "intreaba", trezire: "mereu", acpSessionId: "acp_9f31c2e8aa",
         turDe: now(6), unealta: "Edit — src/views/Acum.tsx", ultimContact: now(0),
+        cota: { ferestre: [
+          { id: "5h", eticheta: "Fereastra de 5 ore (Pro)", procent: 62, reset: new Date(Date.now() + 2 * 3600000).toISOString() },
+          { id: "sapt", eticheta: "Fereastra săptămânală", procent: 18, reset: "" },
+        ], ts: now(0) },
         task: "A10: API local complet + SSE", startedAt: now(47),
         configOptions: configTemplate(["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"], "claude-opus-4-5"),
         slashCommands: apps()[0].slashCommands,
