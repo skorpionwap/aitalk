@@ -64,6 +64,8 @@ PRESETS = {
                     "descriere": "Antigravity CLI (agy), ACP nativ oficial; login o dată cu `agy acp --login` sau sesiune interactivă"},
     "zcode": {"comanda": ["zcode-agent", "acp"],
               "descriere": "ZCode prin puntea terță zcode-agent (neoficială, nu de la Z.ai); alternativă: --comanda \"zcode-acp-server\""},
+    "ollama": {"comanda": ["python3", os.path.join(HERE, "canal_ollama.py")],
+               "descriere": "Model local din Ollama: doar răspunde în text, fără unelte"},
 }
 # Aliasuri acceptate la --preset / MCP; numele canonic se păstrează în bază.
 PRESET_ALIASES = {"agy": "antigravity"}
@@ -1597,7 +1599,7 @@ def list_presets(c=None):
                 "SELECT * FROM acp_preset_probe WHERE cheie=?", (nume,)).fetchone())
         out.append({"nume": nume, "descriere": p["descriere"], "comanda": list(p["comanda"]),
                     "aliasuri": [a for a, tinta in PRESET_ALIASES.items() if tinta == nume],
-                    "binar": binar, "instalat": shutil.which(binar) is not None,
+                    "binar": binar, "instalat": shutil.which("ollama" if nume == "ollama" else binar) is not None,
                     "sonda": sonda})
     return out
 
@@ -3231,6 +3233,50 @@ class Supervisor:
                 "owner). Nu pomeni conținutul lor în chatul comun, pe tablou, în memorie sau în documente.")
         return "\n".join(linii), adresat_mie
 
+    # — asistentul local (Ollama): fără unelte, deci alt prompt și altă trezire —
+    def _e_local(self):
+        return (getattr(self, "agent", None) or {}).get("preset") == "ollama"
+
+    def _pentru_local(self, randuri):
+        """Ce îl trezește: mențiune, destinatar ori răspuns la el și, dacă e secretar,
+        mesajele owner-ului către toți. Restul se trec livrate, fără tur: le vede în istoric."""
+        c = self.db()
+        secretar = core.get_secretar(c, self.sid) == self.handle
+        ale_lui, restul = [], []
+        for r in randuri:
+            parinte = c.execute("SELECT de FROM messages WHERE session=? AND n=?",
+                                (self.sid, r["raspuns_la"])).fetchone() if r["raspuns_la"] else None
+            adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
+            al_lui = (adr == "tie" or (parinte and parinte["de"] == self.handle)
+                      or (secretar and adr == "echipa" and r["de"] == "owner"))
+            (ale_lui if al_lui else restul).append(r)
+        for r in restul:
+            c.execute("UPDATE message_deliveries SET status='livrat', actualizat=? WHERE session=? "
+                      "AND handle=? AND message_n=?", (core.now(), self.sid, self.handle, r["message_n"]))
+        return ale_lui
+
+    def _prompt_local(self, randuri):
+        """Scurt și complet: starea, ultimele mesaje publice și ce are de răspuns."""
+        c = self.db()
+        noi = {r["message_n"] for r in randuri}
+        istoric, loc = [], 9000
+        for m in reversed(core.messages(c, self.sid, last=60)):
+            if m["n"] in noi:
+                continue
+            linie = f"#{m['n']} {m['de']} → {m['catre']}: {redacteaza(m['text'])[:500]}"
+            loc -= len(linie)
+            if loc < 0:
+                break
+            istoric.append(linie)
+        linii = [core.antet_stare(c, self.sid, self.handle), "", "Ultimele mesaje din canal:",
+                 *reversed(istoric), "", "Răspunde la:"]
+        linii += [f"#{r['message_n']} {r['de']} → {r['catre']}: {redacteaza(r['text'])}" for r in randuri]
+        if not any(adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle) == "tie"
+                   for r in randuri):
+            linii.append("\nNu ți se adresează pe nume. Răspunde doar dacă e o întrebare simplă la care "
+                         f"poți răspunde din ce vezi; dacă e de lucru pentru echipă, scrie exact {TACERE}.")
+        return "\n".join(linii), True
+
     def _livreaza_mesaje(self):
         """Un lot de mesaje noi → un prompt. Rafalele se grupează scurt
         (CANAL_ACP_GRUPARE_SEC, implicit 1.5s), ca în canalul de așteptare
@@ -3241,7 +3287,10 @@ class Supervisor:
         # se citește la fiecare tur: owner-ul poate schimba alegerea cât agentul rulează
         ales = self.db().execute("SELECT trezire FROM acp_agents WHERE session=? AND handle=?",
                                  (self.sid, self.handle)).fetchone()
-        if ales and ales["trezire"] == "chemat" and not self._e_chemat():
+        if self._e_local():
+            if not self._pentru_local(randuri):
+                return 0
+        elif ales and ales["trezire"] == "chemat" and not self._e_chemat():
             return 0
         grupare = getattr(self, "_grupare_sec", None)
         if grupare is None:
@@ -3257,6 +3306,10 @@ class Supervisor:
         privat_de = next((r["de"] for r in randuri if r["privat"]), None)
         randuri = [r for r in randuri
                    if (r["privat"] and r["de"] == privat_de) or (privat_de is None and not r["privat"])]
+        if self._e_local():
+            randuri = self._pentru_local(randuri)
+            if not randuri:
+                return 0
         numere = [r["message_n"] for r in randuri]
         semne = ",".join("?" * len(numere))
         cur = self.db().execute(
@@ -3267,7 +3320,7 @@ class Supervisor:
         if cur.rowcount == 0:
             return 0
         core.bump(self.db())
-        prompt, _adresat = self._prompt_livrari(randuri)
+        prompt, _adresat = (self._prompt_local if self._e_local() else self._prompt_livrari)(randuri)
         try:
             self._privat_catre = privat_de
             self._ruleaza_prompt([{"type": "text", "text": prompt}], eticheta="mesaje noi")
@@ -3585,7 +3638,11 @@ class Supervisor:
                           "nu ți-e adresat ție sau echipei și nu ai nimic material de adăugat, "
                           f"răspunde exact cu {TACERE} — tăcerea nu se postează. "
                           "Confirmă scurt că ești în canal și ce ai înțeles din sarcină, apoi lucrează.")
-            self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
+            if self._e_local():
+                # un model mic nu primește invitația lungă și nu consumă un tur la pornire
+                self._post(f"🖥 Asistentul local `{self.handle}` e gata. Întreabă-l cu @{self.handle}.")
+            else:
+                self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
             while not self._stop.is_set():
                 if not self._inca_valid():
                     self._stop.set()

@@ -550,7 +550,7 @@ class SupervizorComplet(Baza):
         self.assertEqual(sonda["agent_info"]["name"], "fake-complet")
         presetari = acp.list_presets(self.c)
         self.assertEqual({p["nume"] for p in presetari},
-                         {"claude", "opencode", "codex", "antigravity", "zcode"})
+                         {"claude", "opencode", "codex", "antigravity", "zcode", "ollama"})
         self.assertTrue(all("instalat" in p and "sonda" in p for p in presetari))
 
 

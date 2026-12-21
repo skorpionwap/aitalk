@@ -184,6 +184,13 @@ implicit la timeout. **Implicit la invitare de owner: `deplin`** (încrederea e 
 Aprobarea unei permisiuni e mereu **`allow_once`**, niciodată `allow_always` (eliminat, nici ca fallback:
 dacă agentul oferă doar `allow_always`, cererea nu se aprobă și canalul spune clar de ce).
 
+### Asistentul local (Ollama)
+
+Presetarea `ollama` pune în echipă un model de pe calculatorul tău (din aplicație: „Invită agent” → `ollama` → modelul).
+Doar răspunde în text: nu are unelte, nu modifică fișiere, nu scrie în memoria proiectului. Se trezește când e
+menționat, când îi scrii direct sau îi răspunzi, iar ca secretar și la mesajele tale către toți. Modelul se schimbă
+din „Configurare agent”, unde există și „Eliberează memoria”; la oprire iese din memorie.
+
 ## Aplicația nativă (Tauri, Ubuntu)
 `desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2), care a înlocuit panoul web
 după respingerea primei variante: aceeași identitate vizuală Ubuntu/Yaru (CSS extras mecanic din web, temă

@@ -232,6 +232,14 @@ export function AgentManage({ ctx, agent, faraOprire }: {
           </div>
         )}
         {/* Lot 6: când se trezește agentul — schimbabil live, efectiv de la următorul mesaj */}
+        {a.preset === "ollama" ? (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+            <button className="btn" title="Scoate modelul din memoria plăcii video; agentul rămâne pornit și îl reîncarcă la următoarea întrebare"
+              onClick={() => ctx.act(() => ctx.api.slashAgent(sid, a.handle, "elibereaza"), "Modelul se scoate din memorie.")}>
+              <Icon name="trash" className="s14" />Eliberează memoria</button>
+            <span style={{ fontSize: 12.5, color: "var(--dim)" }}>se trezește când e chemat (@{a.handle}); ca secretar, și la mesajele tale către toți</span>
+          </div>
+        ) : (
         <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, color: "var(--dim)" }}>Trezire:</span>
           <select value={a.trezire ?? "mereu"} style={{ padding: "3px 8px", fontSize: 12.5 }}
@@ -244,6 +252,7 @@ export function AgentManage({ ctx, agent, faraOprire }: {
             <option value="chemat">doar când e chemat (verificator)</option>
           </select>
         </div>
+        )}
 
         {(a.status === "mort" || a.status === "eroare" || a.status === "oprit") && (
           <button className="btn pri" style={{ marginTop: 8 }}

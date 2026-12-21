@@ -6,7 +6,7 @@
 // rulări active, setări, reguli) plus extensiile ACP. Adaptorul HTTP mapează aici;
 // componentele nu văd niciodată JSON brut.
 
-export type Preset = "claude" | "antigravity" | "opencode" | "zcode" | "codex" | "gemini" | "custom";
+export type Preset = "claude" | "antigravity" | "opencode" | "zcode" | "codex" | "gemini" | "ollama" | "custom";
 
 export interface ModelInfo { id: string; label: string; context?: string; note?: string; current?: boolean }
 export interface ConfigOption {

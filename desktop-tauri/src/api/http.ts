@@ -645,6 +645,7 @@ export class HttpApi implements CanalApi {
   /** „Conectare” = sondare explicită (initialize, fără prompt, fără consum de model). */
   async connectApp(preset: string): Promise<void> {
     await postJson("/api/v1/acp/presetari/sondeaza", { de: "owner", preset });
+    this.slowCache = null; // altfel instantaneul arată încă presetarea nesondată
   }
   async authenticateApp(): Promise<void> {
     throw new Error("Autentificarea se face per agent pornit (metodele anunțate de el), nu per aplicație.");

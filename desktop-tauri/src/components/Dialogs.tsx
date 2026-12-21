@@ -901,11 +901,19 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
   const [trezire, setTrezire] = React.useState<Trezire>("mereu");
   const [secretar, setSecretar] = React.useState(false);
+  // modelul local: fără unelte, deci fără «Acces»; trezirea are regula lui
+  const local = preset === "ollama";
   React.useEffect(() => {
-    setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
-    setHandle((h) => h || `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`);
+    setHandle((h) => h || (local ? "local" : `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`));
+    // lista modelelor instalate se citește de fiecare dată: se pot adăuga oricând
+    if (local && app?.installed) void ctx.api.connectApp("ollama").then(ctx.refresh).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);
+  const modele = app?.models.map((m) => m.id).join("|");
+  React.useEffect(() => {
+    setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, modele]);
   return (
     <div>
       <h3>🤖 Invită agent ACP</h3>
@@ -940,6 +948,11 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           <label>Folder de proiect</label>
           <input placeholder="/cale/catre/proiect" value={cwd} onChange={(e) => setCwd(e.target.value)} />
         </div>
+        {local ? (
+          <p className="ddesc">Modelul rulează pe calculatorul tău și doar răspunde în text: nu are unelte, nu modifică
+            fișiere și nu scrie în memoria proiectului. Se trezește când îl menționezi (@handle), îi scrii direct sau îi
+            răspunzi; ca secretar, și la mesajele tale către toți.</p>
+        ) : (<>
         <div className="frow2">
           <label>Acces</label>
           <select value={permMode} onChange={(e) => setPermMode(e.target.value as PermissionMode)}>
@@ -953,6 +966,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
             <option value="chemat">doar când e chemat (verificator)</option>
           </select>
         </div>
+        </>)}
         <div className="frow2">
           <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input type="checkbox" checked={secretar} onChange={(e) => setSecretar(e.target.checked)} />
