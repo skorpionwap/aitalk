@@ -1,6 +1,6 @@
 # CLAUDE.md conceptual — biblia de lucru a sistemului multi-agent
 
-*Document conceptual scris de Muse la cererea lui Mircea, 18 decembrie 2026, pe branch-ul
+*Document conceptual scris de Muse la cererea owner-ului, 18 decembrie 2026, pe branch-ul
 `muse/perspectiva-brainstorming`. Nu înlocuiește `REGULI.md` și nu e încă fișierul de sistem al
 vreunui client. E o propunere de „constituție” a modului de lucru: ce înseamnă un agent în acest
 sistem, cum intră, cu ce rol, în ce mod lucrează, cum gândește împreună cu ceilalți și cum se

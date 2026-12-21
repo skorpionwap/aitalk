@@ -299,3 +299,9 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),
 `.agents/hooks/`, `docs/` (`acp.md`, `api-local.md`, `integrare-mcp-hooks.md`, `paritate-interfata-web.md`
 + documentele conceptuale ale bibliei), `REGULI.md`, `tests/`.
+
+## Licență
+
+Copyright © 2026 skorpionwap.
+
+AITalk e software liber, sub licența **GNU Affero General Public License, versiunea 3 sau ulterioară** (textul complet e în `LICENSE`). Se oferă fără nicio garanție. Cine distribuie o versiune modificată sau o oferă ca serviciu în rețea trebuie să publice și sursa ei.

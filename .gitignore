@@ -8,3 +8,6 @@ __pycache__/
 .zcode/
 porneste-canal.desktop
 desktop-tauri/target/
+setup.log
+setup-fedora.sh
+prototipuri/

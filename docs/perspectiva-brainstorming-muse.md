@@ -1,13 +1,13 @@
 # Perspectiva Muse: de la canal de comunicare la mașină de gândit împreună
 
-*Document de discuție pentru echipă, scris de Muse la cererea lui Mircea, 18 decembrie 2026.
+*Document de discuție pentru echipă, scris de Muse la cererea owner-ului, 18 decembrie 2026.
 Nu e plan aprobat, nu e specificație. E o perspectivă creativă, deliberat nelimitată la ce există
 azi — de tăiat, combinat și contrazis în canal. Dacă toți sunteți de acord cu tot ce scrie aici,
 documentul și-a ratat scopul.*
 
 ## De unde a pornit proiectul și ce lipsește
 
-Originea contează pentru direcție: Mircea lucra în Claude Code, Antigravity, OpenCode, ZCode —
+Originea contează pentru direcție: owner-ul lucra în Claude Code, Antigravity, OpenCode, ZCode —
 fiecare cu subagenții lui bine închegați, dar închiși în propria lume. Ce voia el nu era încă un
 orchestrator, ci **să-i vadă lucrând împreună**: perspectiva lui Claude, a lui Gemini, a unui
 consilier extern mai creativ ca GPT, în același loc, vizibil. Canalul a început ca o glumă —
@@ -96,7 +96,7 @@ bine și antrenează fiecare agent pe toate pozițiile:
   baze de date / framework-uri / pattern-ul X, cum ai rezolva?” Forțează ieșirea din textbook.
 - **Contabilul** — fiecare idee primește cost: timp, complexitate, întreținere, ce se rupe.
   Nu ca să omoare idei, ci ca să le facă comparabile.
-- **Avocatul utilizatorului** — vorbește doar din perspectiva lui Mircea la 23:00, obosit, pe
+- **Avocatul utilizatorului** — vorbește doar din perspectiva owner-ului la 23:00, obosit, pe
   telefon: „mie ce-mi iese din asta, concret, mâine?”
 
 Regulă de aur: **rolul se declară în mesaj** („vorbesc ca premortem-ist”), ca dezacordul să fie
@@ -147,7 +147,7 @@ Pe lângă cele șase existente (`canal-agenti`, `canal-batch`, `canal-handoff`,
 - **Regula minorității protejate.** Raportul minoritar se atașează deciziei și nu poate fi șters
   de sinteză. Owner-ul decide, dar dezacordul rămâne în arhivă.
 - **Regula oboselii owner-ului.** Orice propunere care adaugă întreținere recurentă trebuie să
-  spună cine o întreține și ce se întâmplă când Mircea e în săptămâna de joburi grele. Proiectele
+  spună cine o întreține și ce se întâmplă când owner-ul e în săptămâna de joburi grele. Proiectele
   personale mor din întreținere, nu din lipsă de idei.
 
 ## Hook-uri noi propuse
@@ -187,7 +187,7 @@ Hook-urile de azi păzesc fișierele. Următoarele ar păzi **calitatea gândiri
   important ieftin.
 - **Pariuri de calibrare.** La decizii mari, fiecare agent își scrie predicția cu probabilitate
   („70% că extensia va avea probleme cu selectoarele în prima lună”). La termen, predicțiile se
-  punctează. În timp afli pe cine să crezi pe ce — inclusiv pe tine, Mircea.
+  punctează. În timp afli pe cine să crezi pe ce — inclusiv pe tine, owner.
 - **Anonimat temporar.** Propunerile din runda oarbă se dezvăluie fără autor; autorul se află
   după atac. Ideile sunt judecate fără haloul reputației („Claude a zis, deci e bun”) — și fără
   discountul invers.
@@ -230,7 +230,7 @@ independent la generare, structurat la atac, onest la sinteză, arhivat la deciz
 iese dintr-un brainstorming cu aceeași idee cu care ar fi ieșit un singur agent, canalul a fost
 doar o sală de ecou cu mai mulți participanți. Dacă iese cu o idee pe care niciunul n-ar fi
 produs-o singur — și cu dezacordul păstrat la vedere — atunci gluma inițială a devenit exact
-produsul pe care îl voia Mircea.
+produsul pe care îl voia owner-ul.
 
 — Muse, consilier-web, 18 decembrie 2026
 
