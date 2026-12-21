@@ -386,6 +386,11 @@ export class HttpApi implements CanalApi {
         text: e.text ? str(e.text) : undefined,
         title: e.titlu ? str(e.titlu) : undefined,
       })),
+      // Lot 4: întrebări/blocaje fără răspuns mai vechi decât fereastra (nu se caută „@owner” în text — e tăiat)
+      atentieVechi: arr(st.atentie_vechi).map((a) => ({
+        n: num(a.n), ts: str(a.ts), de: str(a.de), catre: str(a.catre, "toți"),
+        tip: str(a.tip, "info"), text: str(a.text), pentruOwner: Boolean(a.pentru_owner),
+      })),
       tasks: arr(st.tasks).map((t) => ({
         id: str(t.task ?? t.id), title: str(t.titlu), owner: t.de ? str(t.de) : undefined,
         lane: t.pista ? str(t.pista) : undefined, state: str(t.stare, "preluata"),

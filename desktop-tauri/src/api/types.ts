@@ -78,6 +78,15 @@ export interface Message {
   n: number; from: string; to: string; type: MessageType | string;
   text: string; at: string; replyTo?: number;
   acks: { by: string; note?: string }[];
+  /** doar pe elementele din `atentieVechi`: întrebarea e adresată owner-ului (nu se caută „@owner” în text — e tăiat). */
+  pentruOwner?: boolean;
+}
+
+/** Întrebări/blocaje fără răspuns MAI VECHI decât fereastra de istoric (Lot 4) —
+ *  calculate în nucleu, fără cele scrise de owner, fără dubluri cu fereastra. */
+export interface AtentieVechi {
+  n: number; ts: string; de: string; catre: string; tip: string;
+  text: string; pentruOwner: boolean;
 }
 
 export interface BoardEvent {
@@ -233,6 +242,8 @@ export interface Snapshot {
   settings: SettingsData | null;
   permissions: PermissionRequest[]; elicitations: Elicitation[]; approvals: Approval[];
   brainstorm: Brainstorm | null; brainstorms: BrainstormSummary[];
+  /** întrebări/blocaje fără răspuns mai vechi decât fereastra de mesaje (Lot 4). */
+  atentieVechi?: AtentieVechi[];
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
   routingRules: RoutingRule[];
   freeze: string | null; runningNow: string | null;

@@ -142,24 +142,36 @@ export function unresolvedReviews(snap: Snapshot) {
 
 export const attKey = (kind: string, id: string | number) => kind + ":" + id;
 
-/** „Cere atenția ta” — aceeași logică de selecție ca în web (pendingAttention). */
+/** „Cere atenția ta” — aceeași logică de selecție ca în web (pendingAttention).
+ *  Lot 4: la care vin și întrebările/blocajele mai vechi decât fereastra de istoric
+ *  (`snap.atentieVechi`, calculate în nucleu — nucleul garantează lipsa dublurilor). */
 export function pendingAttention(snap: Snapshot, dismissed: Set<string>) {
-  const answered = new Set(snap.messages.filter((m) => m.replyTo).map((m) => m.replyTo));
+  const pool: Snapshot["messages"] = [
+    ...(snap.atentieVechi ?? []).map((v) => ({
+      n: v.n, from: v.de, to: v.catre, type: v.tip, text: v.text, at: v.ts,
+      acks: [] as { by: string; note?: string }[], pentruOwner: v.pentruOwner,
+    })),
+    // cele noi la urmă: ecranul păstrează ultimele N, deci cele vechi nu le scot pe cele noi
+    ...snap.messages,
+  ];
+  const answered = new Set(pool.filter((m) => m.replyTo).map((m) => m.replyTo));
   const doneTasks = new Set(snap.tasks.filter((t) => t.state === "facut" || t.state === "abandonat").map((t) => t.id));
   const keep = (k: string) => !dismissed.has(k);
   const plansPending = snap.plans.filter((p) =>
     (p.status === "in_revizie" || p.status === "modificari_cerute") && keep(attKey("plan", p.doc + "@" + p.version)));
   const pendingApprovals = snap.approvals.filter((a) => a.status === "in_asteptare" && keep(attKey("ap", a.id)));
-  const forOwner = (m: Snapshot["messages"][number]) => m.to === "owner" || /@owner\b/i.test(m.text || "");
-  const allQ = snap.messages.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) && m.type === "întrebare" && forOwner(m) && keep(attKey("msg", m.n)));
-  const allB = snap.messages.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) && m.type === "blocaj" && keep(attKey("msg", m.n)));
+  const forOwner = (m: Snapshot["messages"][number]) =>
+    m.to === "owner" || m.pentruOwner === true || /@owner\b/i.test(m.text || "");
+  const allQ = pool.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) && m.type === "întrebare" &&
+    (m.pentruOwner === true || forOwner(m)) && keep(attKey("msg", m.n)));
+  const allB = pool.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) && m.type === "blocaj" && keep(attKey("msg", m.n)));
   const allR = unresolvedReviews(snap).filter((r) => (!r.task || !doneTasks.has(r.task)) && keep(attKey("rev", r.id)));
   const blkTasks = snap.tasks.filter((t) => t.state === "blocaj" && keep(attKey("blk", t.id + "@" + (t.at || ""))));
   const liveSet = new Set([
     ...snap.plans.filter((p) => p.status === "in_revizie" || p.status === "modificari_cerute").map((p) => attKey("plan", p.doc + "@" + p.version)),
     ...snap.approvals.filter((a) => a.status === "in_asteptare").map((a) => attKey("ap", a.id)),
-    ...snap.messages.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) &&
-      ((m.type === "întrebare" && forOwner(m)) || m.type === "blocaj")).map((m) => attKey("msg", m.n)),
+    ...pool.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) &&
+      ((m.type === "întrebare" && (m.pentruOwner === true || forOwner(m))) || m.type === "blocaj")).map((m) => attKey("msg", m.n)),
     ...unresolvedReviews(snap).filter((r) => !r.task || !doneTasks.has(r.task)).map((r) => attKey("rev", r.id)),
     ...snap.tasks.filter((t) => t.state === "blocaj").map((t) => attKey("blk", t.id + "@" + (t.at || ""))),
   ]);

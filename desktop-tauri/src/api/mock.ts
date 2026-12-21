@@ -516,6 +516,7 @@ function initialSnapshot(): Snapshot {
     inviteTypes: ["executor", "reviewer", "brainstormer", "consilier"],
     trustLevels: ["citire", "comentariu", "scriere-rezervata", "rulari"],
     counts: { c: 125, b: 75, r: 4 },
+    atentieVechi: [],
   };
 }
 
