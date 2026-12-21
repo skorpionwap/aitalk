@@ -595,9 +595,9 @@ export default function App() {
       else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, workHidden: !prev.workHidden })); }
       else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault(); openDock("insp");
-      } else if (!typing && e.altKey && /^[1-6]$/.test(e.key)) {
+      } else if (!typing && e.altKey && /^[1-7]$/.test(e.key)) {
         e.preventDefault();
-        const order: TabId[] = ["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"];
+        const order: TabId[] = ["lucru", "tablou", "documente", "brainstorm", "activitate", "consum", "control"];
         goTab(order[+e.key - 1]);
       }
     };
@@ -899,7 +899,7 @@ export default function App() {
           <div className="grow" />
           <div className="rail-sep" />
           <button className="ritem" aria-current={tab === "control"} onClick={() => goTab("control")}
-            title="Setări" aria-label="Setări">
+            title="Setări (Alt+7)" aria-label="Setări">
             <Icon name="sliders" /><span className="rtxt">Setări</span>
             <span className="sr-legacy">⚙ Setări</span>
           </button>
@@ -1037,7 +1037,7 @@ export default function App() {
                 <span className="lbl" style={{ marginTop: 16 }}>Scurtături</span>
                 <div className="insp-card" style={{ display: "grid", gap: 5 }}>
                   <span><span className="kbd">Ctrl K</span>&nbsp; paletă rapidă</span>
-                  <span><span className="kbd">Alt 1–6</span>&nbsp; vederi</span>
+                  <span><span className="kbd">Alt 1–7</span>&nbsp; vederi</span>
                   <span><span className="kbd">Ctrl 1</span>&nbsp; chat</span>
                   <span><span className="kbd">Ctrl 2</span>&nbsp; lucru</span>
                   <span><span className="kbd">Ctrl I</span>&nbsp; panou → Inspector</span>
@@ -1073,7 +1073,7 @@ export default function App() {
         <span className="sp" />
         <span className="live">{live ? "live · SSE" : "reconectez…"}</span>
         <span style={{ color: "var(--dim2)" }}>
-          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–6</span> vederi ·{" "}
+          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–7</span> vederi ·{" "}
           <span className="kbd">Ctrl 1</span> chat · <span className="kbd">Ctrl 2</span> lucru ·{" "}
           <span className="kbd">Ctrl I</span> inspector
         </span>

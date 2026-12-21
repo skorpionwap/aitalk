@@ -62,9 +62,9 @@ describe("pct. 22/6: port fix unic, fără CANAL_PORT pe jumătate", () => {
       return { ok: true, json: async () => ({ path: "/x", parent: "/", dirs: [] }) };
     }));
     const api = new HttpApi();
-    await api.browseFolders("/home/mircea/proiecte");
+    await api.browseFolders("/home/utilizator/proiecte");
     expect(urls[0]).toBe(
-      "http://127.0.0.1:8766/api/v1/rasfoieste?de=owner&path=%2Fhome%2Fmircea%2Fproiecte");
+      "http://127.0.0.1:8766/api/v1/rasfoieste?de=owner&path=%2Fhome%2Futilizator%2Fproiecte");
     await api.browseFolders("");
     expect(urls[1]).toBe("http://127.0.0.1:8766/api/v1/rasfoieste?de=owner");
   });

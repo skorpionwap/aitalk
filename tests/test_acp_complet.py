@@ -486,8 +486,8 @@ class SupervizorComplet(Baza):
             acp.answer_elicitation(self.c, self.sid, "A", el["id"], "accept",
                                    continut={"nume": "X"})  # doar owner
         acp.answer_elicitation(self.c, self.sid, "owner", el["id"], "accept",
-                               continut={"nume": "Mircea", "nivel": "mare"})
-        self.asteapta_mesaj('elicitation: accept {"nume": "Mircea"')
+                               continut={"nume": "Ana", "nivel": "mare"})
+        self.asteapta_mesaj('elicitation: accept {"nume": "Ana"')
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="ELICITARE_URL")
         self.asteapta(lambda: acp.list_elicitations(self.c, self.sid), "elicitation url")
         el = acp.list_elicitations(self.c, self.sid)[0]

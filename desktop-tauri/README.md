@@ -17,7 +17,7 @@ Coloana de chat plus 7 pagini: **Acum & Echipa** (`Lucru.tsx`), **Sarcini** (`Bo
 Descrierea lor e în `../README.md`, iar lista funcțiilor de păstrat în `../docs/inventar-functii.md`.
 
 Desktop: splitter persistat, panouri colapsabile (Ctrl+1/2), inspector (Ctrl+I), paletă Ctrl+K,
-Alt+1…7 pentru pagini (în modul web, Alt+1…6), meniuri contextuale.
+Alt+1…7 pentru pagini, meniuri contextuale.
 
 ## Arhitectură
 

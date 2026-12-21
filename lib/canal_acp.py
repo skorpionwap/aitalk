@@ -52,7 +52,7 @@ import canal_rulari as rulari  # noqa: E402
 PROTOCOL_VERSION = 1  # ACP v1, versiunea stabilă a firului (decembrie 2026)
 
 # Presetări verificate la 18 decembrie 2026. Fără chei în cod: autentificarea e a fiecărui
-# agent (contul/abonamentul lui Mircea, prin login-ul propriu al uneltei).
+# agent (contul/abonamentul owner-ului, prin login-ul propriu al uneltei).
 PRESETS = {
     "claude": {"comanda": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
                "descriere": "Claude Code prin adaptorul oficial ACP"},

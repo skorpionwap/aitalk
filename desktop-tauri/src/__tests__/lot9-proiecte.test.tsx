@@ -112,9 +112,9 @@ describe("Lot 9: proiecte înregistrate", () => {
     render(<AtribuieProiectDialog ctx={ctx} sid="s1" nume="Sesiune orfană" />);
     const sel = await screen.findByRole("combobox");
     // primul proiect din listă e preselectat (Canal Agenti din mock)
-    await waitFor(() => expect((sel as HTMLSelectElement).value).toBe("/home/mircea/proiecte/canal-agenti"));
+    await waitFor(() => expect((sel as HTMLSelectElement).value).toBe("/home/utilizator/proiecte/canal-agenti"));
     fireEvent.click(screen.getByText("Atribuie"));
-    await waitFor(() => expect(spyUpdate).toHaveBeenCalledWith("s1", { projectDir: "/home/mircea/proiecte/canal-agenti" }));
+    await waitFor(() => expect(spyUpdate).toHaveBeenCalledWith("s1", { projectDir: "/home/utilizator/proiecte/canal-agenti" }));
   });
 
   it("ProiecteManageDialog: înregistrează și deînregistrează (mutat lângă sesiuni, din Setări)", async () => {
@@ -133,7 +133,7 @@ describe("Lot 9: proiecte înregistrate", () => {
     // deînregistrare în doi pași pe proiectul fără sesiuni
     fireEvent.click(screen.getByText(/🗑 Deînregistrează/));
     fireEvent.click(screen.getByText(/Sigur\?/));
-    await waitFor(() => expect(spySterge).toHaveBeenCalledWith("/home/mircea/proiecte/canal-agenti"));
+    await waitFor(() => expect(spySterge).toHaveBeenCalledWith("/home/utilizator/proiecte/canal-agenti"));
   });
 
   it("Setări: nu mai afișează panoul Proiecte (mutat în meniul de sesiuni)", async () => {

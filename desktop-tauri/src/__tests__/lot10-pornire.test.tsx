@@ -71,23 +71,23 @@ describe("Lot 10: pornire în 3 pași și numele owner-ului", () => {
 
   it("Setări: numele afișat al owner-ului se salvează prin API", async () => {
     const ctx = await makeCtx();
-    const spySet = vi.spyOn(ctx.api, "setOwnerNume").mockResolvedValue("Mircea");
+    const spySet = vi.spyOn(ctx.api, "setOwnerNume").mockResolvedValue("Ana");
     render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
     const input = await screen.findByPlaceholderText("owner");
-    fireEvent.change(input, { target: { value: "Mircea" } });
+    fireEvent.change(input, { target: { value: "Ana" } });
     fireEvent.click(screen.getByText("💾 Salvează"));
-    await waitFor(() => expect(spySet).toHaveBeenCalledWith("Mircea"));
+    await waitFor(() => expect(spySet).toHaveBeenCalledWith("Ana"));
   });
 
   it("Chat: autorul „owner” se arată cu numele afișat din snapshot", async () => {
     const ctx = await makeCtx();
-    ctx.snap.ownerNume = "Mircea";
+    ctx.snap.ownerNume = "Ana";
     ctx.snap.messages.push({
       n: 999, from: "owner", to: "toți", type: "info",
       text: "mesaj de la owner", at: "acum", acks: [],
     });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    await waitFor(() => expect(screen.getAllByText("Mircea").length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(screen.getAllByText("Ana").length).toBeGreaterThanOrEqual(1));
   });
 
   it("HttpApi: owner/nume GET și POST; invitația cu completa=1", async () => {
@@ -95,15 +95,15 @@ describe("Lot 10: pornire în 3 pași și numele owner-ului", () => {
     const bodies: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
       urls.push(String(url)); bodies.push(init?.body ? JSON.parse(init.body) : null);
-      return { ok: true, json: async () => ({ nume: "Mircea", text: "invitație" }) };
+      return { ok: true, json: async () => ({ nume: "Ana", text: "invitație" }) };
     }));
     const api = new HttpApi();
-    await api.setOwnerNume("Mircea");
+    await api.setOwnerNume("Ana");
     await api.getOwnerNume();
     await api.invitationText("s1", "h1", "rol", true, "", true);
     expect(urls[0]).toBe("http://127.0.0.1:8766/api/v1/owner/nume");
     expect(urls[1]).toBe("http://127.0.0.1:8766/api/v1/owner/nume");
-    expect(bodies[0]).toMatchObject({ de: "owner", nume: "Mircea" });
+    expect(bodies[0]).toMatchObject({ de: "owner", nume: "Ana" });
     expect(urls[2]).toContain("completa=1");
   });
 });

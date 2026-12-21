@@ -42,6 +42,8 @@ Bara de sus: sesiunea (grupată pe proiect), faza și scopul, portalul pentru te
 
 La închiderea unei sesiuni sau la oprirea portalului, agenții ACP se opresc. Cei cu muncă în curs blochează operația până o forțezi.
 
+Pachetul RPM se numește AITalk, se instalează în `/usr/lib/AITalk`, iar comanda de pornire a rămas `canal-agenti-desktop`.
+
 ## Flux tipic
 1. Pornești portalul (dublu-click sau `./canal start`).
 2. Lipești invitația în fiecare agent (butonul **Invitație**, cu handle propriu, ex. `A-claude`, `B-gemini`).

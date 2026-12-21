@@ -180,16 +180,16 @@ function initialSnapshot(): Snapshot {
     id: "acp-complet", name: "ACP complet + aplicația nativă",
     goal: "Protocol ACP v1 complet în nucleu și aplicația nativă Canal Agenți la nivelul interfeței web: aceeași identitate vizuală, paritate funcțională completă, plus agenți ACP gestionați din interfață.",
     phase: "implementare", mode: "implementare",
-    projectDir: "/home/mircea/workspace/projects/multi-agent-hub",
+    projectDir: "/home/utilizator/workspace/projects/multi-agent-hub",
     closed: false, participants: 6, messages: 128, updatedAt: now(2),
   };
   return {
     source: "mock", coreVersion: "mock",
     sessions: [
       session,
-      { id: "biblie", name: "Biblia conceptuală — implementare", goal: "Brainstorming pe faze, roluri, hook-uri de gândire", phase: "verificare", mode: "verificare", projectDir: "/home/mircea/workspace/projects/multi-agent-hub", closed: false, participants: 4, messages: 342, updatedAt: now(180) },
-      { id: "cardash-adas", name: "Cardash — ADAS unificat", goal: "Optimizări pornire/UI pe TS18", phase: "implementare", mode: "implementare", projectDir: "/home/mircea/workspace/projects/cardash", closed: false, participants: 3, messages: 96, updatedAt: now(1500) },
-      { id: "arhiva", name: "Review 29f0fd04", goal: "Fixuri din review", phase: "verificare", mode: "retrospectiva", projectDir: "/home/mircea/workspace/projects/multi-agent-hub", closed: true, participants: 2, messages: 41, updatedAt: now(4300) },
+      { id: "biblie", name: "Biblia conceptuală — implementare", goal: "Brainstorming pe faze, roluri, hook-uri de gândire", phase: "verificare", mode: "verificare", projectDir: "/home/utilizator/workspace/projects/multi-agent-hub", closed: false, participants: 4, messages: 342, updatedAt: now(180) },
+      { id: "cardash-adas", name: "Cardash — ADAS unificat", goal: "Optimizări pornire/UI pe TS18", phase: "implementare", mode: "implementare", projectDir: "/home/utilizator/workspace/projects/cardash", closed: false, participants: 3, messages: 96, updatedAt: now(1500) },
+      { id: "arhiva", name: "Review 29f0fd04", goal: "Fixuri din review", phase: "verificare", mode: "retrospectiva", projectDir: "/home/utilizator/workspace/projects/multi-agent-hub", closed: true, participants: 2, messages: 41, updatedAt: now(4300) },
     ],
     session,
     apps: apps(),
@@ -416,7 +416,7 @@ function initialSnapshot(): Snapshot {
         { label: "MCP canal", configured: true, path: ".mcp.json", desc: "unelte canal_* pentru agenți" },
         { label: "Hook Gemini CLI", configured: false, path: ".gemini/settings.json", desc: "lipsește — agentul așteaptă sync manual" },
       ],
-      extensionPath: "/home/mircea/workspace/projects/multi-agent-hub/extensions/canal-consilier-chrome",
+      extensionPath: "/home/utilizator/workspace/projects/multi-agent-hub/extensions/canal-consilier-chrome",
     },
     permissions: [
       { id: 1, handle: "opencode-verifier", title: "Șterge directorul de build",
@@ -758,7 +758,7 @@ export class MockApi implements CanalApi {
     this.emit();
   }
   private proiecteMock: import("./types").Proiect[] = [
-    { dir: "/home/mircea/proiecte/canal-agenti", nume: "Canal Agenti", inregistrat: true,
+    { dir: "/home/utilizator/proiecte/canal-agenti", nume: "Canal Agenti", inregistrat: true,
       sesiuni: [], arhive: 1, memorii: 3 },
   ];
   async proiecte(): Promise<import("./types").Proiect[]> {
@@ -1056,7 +1056,7 @@ export class MockApi implements CanalApi {
       "info", toHandle);
   }
   async browseFolders(path: string) {
-    const base = path || "/home/mircea/workspace/projects";
+    const base = path || "/home/utilizator/workspace/projects";
     const dirs = base.endsWith("projects")
       ? [
           { name: "multi-agent-hub", path: base + "/multi-agent-hub", isGit: true },
