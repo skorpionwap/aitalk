@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, InviteRequest, PlanDetail, Snapshot,
+  AgentInstance, AppInfo, CanalApi, DocComment, InviteRequest, PlanDetail, Snapshot,
 } from "./types";
 import { CORE_PORT } from "./port";
 
@@ -524,6 +524,12 @@ export class MockApi implements CanalApi {
   private listeners = new Set<() => void>();
   private msgN = 125;
   private docTexts = { ...DOC_TEXTS };
+  private docCms: DocComment[] = [
+    { id: 1, docName: "analiza-acp-v1.md", sectionAnchor: "sec-general", sectionTitle: "General",
+      author: "owner", text: "Exemplu de comentariu salvat local, netrimis încă în review.",
+      status: "deschis", ts: now(0) },
+  ];
+  private docCmN = 1;
 
   private emit() { this.listeners.forEach((f) => f()); }
   private pushMsg(from: string, to: string, type: string, text: string, replyTo?: number) {
@@ -568,6 +574,44 @@ export class MockApi implements CanalApi {
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
   async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner"): Promise<void> {
     this.pushMsg(from, to, type, text, replyTo);
+  }
+  // Lot 4: căutare (fără majuscule/diacritice), fir, pagina mai veche — peste mesajele mock
+  private static faraDiacritice(t: string): string {
+    return t.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  }
+  async searchMessages(_sid: string, opts: { q?: string; autor?: string; tip?: string;
+    limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: { n: number; ts: string;
+    from: string; to: string; type: string; replyTo?: number; text: string }[] }> {
+    const cuvinte = MockApi.faraDiacritice(opts.q || "").split(" ").filter(Boolean);
+    const toate = this.snap.messages.filter((m) =>
+      (!opts.autor || m.from === opts.autor) && (!opts.tip || m.type === opts.tip)
+      && (!cuvinte.length || cuvinte.every((w) => MockApi.faraDiacritice(m.text).includes(w))));
+    const total = toate.length;
+    let list = toate.slice();
+    if (opts.inainte_de) list = list.filter((m) => m.n < opts.inainte_de!);
+    list.reverse();
+    const lim = Math.max(1, Math.min(opts.limita || 50, 500));
+    return { total, rezultate: list.slice(0, lim).map((m) => ({
+      n: m.n, ts: m.at, from: m.from, to: m.to, type: m.type, replyTo: m.replyTo, text: m.text,
+    })) };
+  }
+  async threadMessages(_sid: string, n: number): Promise<import("./types").Message[]> {
+    const toate = new Map(this.snap.messages.map((m) => [m.n, m]));
+    if (!toate.has(n)) throw new Error(`mesajul #${n} nu există`);
+    let radacina = n;
+    const vazute = new Set<number>();
+    while (true) {
+      const p = toate.get(radacina)!.replyTo;
+      if (p == null || !toate.has(p) || vazute.has(radacina)) break;
+      vazute.add(radacina);
+      radacina = p;
+    }
+    const fir = new Set<number>([radacina]);
+    for (const m of this.snap.messages) if (m.replyTo != null && fir.has(m.replyTo)) fir.add(m.n);
+    return [...fir].sort((a, b) => a - b).map((k) => ({ ...toate.get(k)! }));
+  }
+  async messagesBefore(_sid: string, before: number, limita = 200): Promise<import("./types").Message[]> {
+    return this.snap.messages.filter((m) => m.n < before).slice(-Math.max(1, Math.min(limita, 500)));
   }
   async ack(_sid: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     const m = this.snap.messages.find((x) => x.n === messageN);
@@ -793,6 +837,36 @@ export class MockApi implements CanalApi {
     const pl = this.snap.plans[0];
     if (pl && pl.openComments > 0) { pl.openComments -= 1; pl.resolvedComments += 1; }
     this.emit();
+  }
+  async docComments(_sid: string, doc: string): Promise<DocComment[]> {
+    return this.docCms.filter((c) => c.docName === doc).map((c) => ({ ...c }));
+  }
+  async addDocComment(_sid: string, doc: string,
+    c: { anchor?: string; title?: string; quote?: string; text: string }, from = "owner"): Promise<DocComment> {
+    this.docCmN += 1;
+    const cm: DocComment = {
+      id: this.docCmN, docName: doc, sectionAnchor: c.anchor || "sec-general",
+      sectionTitle: c.title || "General", quote: c.quote, author: from,
+      text: c.text, status: "deschis", ts: now(0),
+    };
+    this.docCms.push(cm);
+    this.emit();
+    return { ...cm };
+  }
+  async deleteDocComment(_sid: string, doc: string, commentId: number): Promise<void> {
+    this.docCms = this.docCms.filter((c) => !(c.id === commentId && c.docName === doc));
+    this.emit();
+  }
+  async requestDocReview(_sid: string, doc: string, _from = "owner", nota?: string): Promise<{ n: number; trimise: number }> {
+    const deschise = this.docCms.filter((c) => c.docName === doc && c.status === "deschis");
+    for (const c of deschise) c.status = "trimis";
+    if (deschise.length) {
+      this.pushMsg(_from, "toți", "propunere",
+        `📨 **Cere review** pe \`${doc}\`: ${deschise.length} comentarii${nota ? ` — „${nota}”` : ""}`);
+    }
+    this.emit();
+    // ca în nucleu: n = numărul mesajului din chat, trimise = câte comentarii au plecat
+    return { n: deschise.length ? this.msgN : 0, trimise: deschise.length };
   }
   async planAction(sid: string, doc: string, action: "request_changes" | "proceed", note: string,
     opts?: { version?: number; createTasks?: boolean; nextPhase?: string }): Promise<void> {

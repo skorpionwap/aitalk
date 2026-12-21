@@ -84,7 +84,7 @@ describe("chat la paritate web", () => {
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
     expect(screen.getAllByText("propunere").length).toBeGreaterThan(0);
     expect(screen.getByText("către mine")).toBeTruthy();
-    expect(screen.getByPlaceholderText(/Caută în chat/)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/Caută în tot istoricul/)).toBeTruthy();
     expect(screen.getByText("fără zgomot")).toBeTruthy();
     // doccard pentru documentul menționat în mesaj
     expect(screen.getAllByText("📖 Deschide").length).toBeGreaterThan(0);

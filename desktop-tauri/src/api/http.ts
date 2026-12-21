@@ -7,8 +7,8 @@
 // răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
-  AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, Elicitation,
-  ElicitationField, InviteRequest, PlanComment, PlanDetail, Snapshot,
+  AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
+  ElicitationField, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -174,6 +174,16 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   oprit: "oprit", eroare: "eroare", mort: "mort",
 };
 
+/** Mesajul în forma nucleului (n/de/catre/tip/raspuns_la/ts) → forma UI. */
+function coreMsg(m: Json): Message {
+  return {
+    n: num(m.n), from: str(m.de), to: str(m.catre, "toți"), type: str(m.tip, "info"),
+    text: str(m.text), at: str(m.ts),
+    replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
+    acks: [],
+  };
+}
+
 export function mapAgent(a: Json, consum?: Json): AgentInstance {
   const c = (consum?.consum ?? a.consum ?? null) as Json | null;
   const cost = (c?.cost ?? null) as Json | null;
@@ -261,7 +271,9 @@ export class HttpApi implements CanalApi {
     const slow = slowFresh ? null : this.slowCache!.data;
     const [stare, presetari, consum, doctor, brainstormList, lansatoare, setari, reguli] =
       await Promise.all([
-        getJson(`${S}/stare`) as Promise<Json>,
+        // Lot 4: fereastră de istoric — snapshotul aduce ultimele 200 mesaje; mai vechile se
+        // încarcă la nevoie prin /mesaje?inainte_de (Chat: buton „↑ Încarcă mai vechi”).
+        getJson(`${S}/stare?ultimele=200`) as Promise<Json>,
         slow ? Promise.resolve(slow.presetari) : getJsonOrNull("/api/v1/acp/presetari"),
         getJsonOrNull(`${S}/consum`) as Promise<Json | null>,
         (slow ? Promise.resolve(slow.doctor) : getJsonOrNull(`${S}/doctor?de=owner`)) as Promise<Json | null>,
@@ -729,6 +741,74 @@ export class HttpApi implements CanalApi {
   async resolvePlanComment(s: string, commentId: number, note?: string, reopen = false): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/planuri/comentarii/${commentId}/rezolva`,
       { de: "owner", nota: note ?? "", redeschide: reopen });
+  }
+
+  // ── Lot 3: comentarii pe documente obișnuite (se salvează local; „Cere review" le trimite pe toate într-un singur mesaj) ──
+  async docComments(s: string, doc: string): Promise<DocComment[]> {
+    const r = await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/documente/${enc(doc)}/comentarii`);
+    return arr(Array.isArray(r) ? r : (r as Json)?.comentarii ?? []).map((c: Json) => ({
+      id: num(c.id), docName: str(c.doc_name ?? doc),
+      sectionAnchor: str(c.section_anchor || "sec-general"),
+      sectionTitle: str(c.section_title || "General"),
+      quote: c.quote ? str(c.quote) : undefined,
+      author: str(c.author), text: str(c.text),
+      status: str(c.status) === "trimis" ? "trimis" : "deschis",
+      ts: str(c.ts),
+    })) as DocComment[];
+  }
+  async addDocComment(s: string, doc: string,
+    c: { anchor?: string; title?: string; quote?: string; text: string }, from = "owner"): Promise<DocComment> {
+    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/documente/${enc(doc)}/comentarii`, {
+      de: from, section_anchor: c.anchor || "sec-general", section_title: c.title || "General",
+      text: c.text, quote: c.quote || "",
+    });
+    const cm = (r ?? {}) as Json;
+    return {
+      id: num(cm.id), docName: str(cm.doc_name ?? doc),
+      sectionAnchor: str(cm.section_anchor || c.anchor || "sec-general"),
+      sectionTitle: str(cm.section_title || c.title || "General"),
+      quote: cm.quote ? str(cm.quote) : undefined,
+      author: str(cm.author || from), text: str(cm.text || c.text),
+      status: str(cm.status) === "trimis" ? "trimis" : "deschis",
+      ts: str(cm.ts),
+    };
+  }
+  async deleteDocComment(s: string, doc: string, commentId: number, from = "owner"): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/documente/${enc(doc)}/comentarii/${commentId}/sterge`, { de: from });
+  }
+  async requestDocReview(s: string, doc: string, from = "owner", nota?: string): Promise<{ n: number; trimise: number }> {
+    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/documente/${enc(doc)}/review`,
+      { de: from, nota: nota ?? "" }) as Json;
+    return { n: num(r?.n), trimise: num(r?.trimise) };
+  }
+
+  // ── Lot 4: căutare în tot istoricul, firul unui mesaj, pagina mai veche ──
+  async searchMessages(s: string, opts: { q?: string; autor?: string; tip?: string;
+    limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: SearchHit[] }> {
+    const p = new URLSearchParams();
+    if (opts.q) p.set("q", opts.q);
+    if (opts.autor) p.set("autor", opts.autor);
+    if (opts.tip) p.set("tip", opts.tip);
+    if (opts.limita) p.set("limita", String(opts.limita));
+    if (opts.inainte_de) p.set("inainte_de", String(opts.inainte_de));
+    const r = await getJson(`/api/v1/sesiuni/${enc(s)}/cautare?${p.toString()}`) as Json;
+    return {
+      total: num(r.total),
+      rezultate: arr(r.rezultate).map((h) => ({
+        n: num(h.n), ts: str(h.ts), from: str(h.de), to: str(h.catre, "toți"),
+        type: str(h.tip, "info"),
+        replyTo: typeof h.raspuns_la === "number" ? h.raspuns_la : undefined,
+        text: str(h.text),
+      })),
+    };
+  }
+  async threadMessages(s: string, n: number): Promise<Message[]> {
+    const r = await getJson(`/api/v1/sesiuni/${enc(s)}/fir/${n}`) as Json;
+    return arr(r.mesaje).map(coreMsg);
+  }
+  async messagesBefore(s: string, before: number, limita = 200): Promise<Message[]> {
+    const r = await getJson(`/api/v1/sesiuni/${enc(s)}/mesaje?inainte_de=${before}&limita=${limita}`);
+    return arr(Array.isArray(r) ? r : (r as Json).mesaje).map(coreMsg);
   }
   async planAction(s: string, doc: string, action: "request_changes" | "proceed", note: string,
     opts?: { version?: number; createTasks?: boolean; nextPhase?: string }): Promise<void> {

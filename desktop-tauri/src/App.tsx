@@ -736,7 +736,7 @@ export default function App() {
       )}
       {error && snap.source === "real" && <div className="err-banner">{error}</div>}
 
-      <main className="main" style={{ "--chat-w": split } as React.CSSProperties}>
+      <main className="main" style={{ "--chat-w": wideRead ? "25%" : split } as React.CSSProperties}>
         {/* ── rail extensibil ── */}
         <nav className="rail" aria-label="Vederi">
           <button className="rail-exp" title="Extinde / restrânge railul"

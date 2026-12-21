@@ -1,5 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
+import type { Message, SearchHit } from "../api/types";
 import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
 import { esc, highlightHtml, kb, md, rel } from "../lib/md";
@@ -8,7 +9,9 @@ import { esc, highlightHtml, kb, md, rel } from "../lib/md";
    filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
    de tip colorat, acțiuni la hover .m-a), bule owner pliabile (.msg.own .m-b),
    doclink-uri pe documentele din snapshot, composer pe trei rânduri (.crow2/.cbox/.crow3)
-   cu send circular disabled până scrii, turnrail cu tick-uri la stânga logului. */
+   cu send circular disabled până scrii, turnrail cu tick-uri la stânga logului.
+   Lot 4: istoric pe fereastră (ultimele 200 din snapshot + „↑ încarcă mai vechi”),
+   căutare în TOT istoricul cu panou de rezultate și ‹›/next-prev, panou de fir pe ↪. */
 
 export interface ChatHandle { jump: (n: number) => void; reply: (n: number) => void }
 
@@ -76,7 +79,22 @@ export const Chat = React.forwardRef<ChatHandle, {
   const taRef = React.useRef<HTMLTextAreaElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
-  const maxN = snap.messages.length ? Math.max(...snap.messages.map((m) => m.n)) : 0;
+  // Lot 4: istoric pe fereastră — snapshotul aduce ultimele 200; paginile mai vechi
+  // trăiesc aici (mesajele sunt append-only, deci paginile vechi nu se schimbă niciodată)
+  const [older, setOlder] = React.useState<Message[]>([]);
+  const [olderBusy, setOlderBusy] = React.useState(false);
+  const [sres, setSres] = React.useState<{ total: number; hits: SearchHit[] } | null>(null);
+  const [sidx, setSidx] = React.useState(-1);
+  const [thread, setThread] = React.useState<{ root: number; msgs: Message[] } | null>(null);
+
+  // mesajele vizibile = paginile vechi + fereastra din snapshot, deduplicate și sortate
+  const msgs = React.useMemo(() => {
+    const map = new Map<number, Message>();
+    for (const m of [...older, ...snap.messages]) map.set(m.n, m);
+    return [...map.values()].sort((a, b) => a.n - b.n);
+  }, [older, snap.messages]);
+
+  const maxN = msgs.length ? Math.max(...msgs.map((m) => m.n)) : 0;
   const docNames = snap.docs.map((d) => d.name);
 
   // lastSeen inițial = tot citit (ca web la prima deschidere a sesiunii)
@@ -119,7 +137,7 @@ export const Chat = React.forwardRef<ChatHandle, {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [away, scheduleSeen]);
 
-  const shown = snap.messages.filter((m) =>
+  const shown = msgs.filter((m) =>
     (!who.size || (who.has("__to_owner") ? (m.to === "owner" || /@owner\b/i.test(m.text || "")) : who.has(m.from))) &&
     (!tipf.size || tipf.has(m.type)) &&
     (!hideOps || !isOperationalNoise(m)) &&
@@ -134,14 +152,76 @@ export const Chat = React.forwardRef<ChatHandle, {
   }, [shownLen, away, sid]);
 
   const jump = React.useCallback((n: number) => {
-    if (!snap.messages.some((m) => m.n === n)) { ctx.toast("Mesajul #" + n + " nu e încărcat."); return; }
+    if (!msgs.some((m) => m.n === n)) { ctx.toast("Mesajul #" + n + " nu e încărcat."); return; }
     setWho(new Set()); setTipf(new Set()); setQRaw(""); setOnlyNew(false);
     setHl(n);
     requestAnimationFrame(() => {
       document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
       window.setTimeout(() => setHl(null), 2100);
     });
-  }, [snap.messages, ctx.toast]);
+  }, [msgs, ctx.toast]);
+
+  // Lot 4: încarcă pagini mai vechi până când mesajul căutat e în fereastră (max 60 pagini)
+  const ensureLoaded = React.useCallback(async (n: number): Promise<boolean> => {
+    let cur = older;
+    let guard = 0;
+    const has = (list: Message[]) => list.some((m) => m.n === n) || snap.messages.some((m) => m.n === n);
+    while (guard++ < 60 && !has(cur)) {
+      const oldest = [...cur, ...snap.messages].map((m) => m.n).sort((a, b) => a - b)[0] ?? n;
+      if (oldest <= 1) break;
+      const prev = await ctx.api.messagesBefore(sid, oldest, 200);
+      if (!prev.length) break;
+      const map = new Map<number, Message>();
+      for (const m of [...prev, ...cur]) map.set(m.n, m);
+      cur = [...map.values()];
+      setOlder(cur);
+    }
+    return has(cur);
+  }, [older, snap.messages, sid, ctx.api]);
+
+  const loadOlder = async () => {
+    const oldest = msgs.length ? msgs[0].n : 0;
+    if (!oldest || olderBusy) return;
+    setOlderBusy(true);
+    try {
+      const prev = await ctx.api.messagesBefore(sid, oldest, 200);
+      setOlder((cur) => {
+        const map = new Map<number, Message>();
+        for (const m of [...prev, ...cur]) map.set(m.n, m);
+        return [...map.values()];
+      });
+    } catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
+    setOlderBusy(false);
+  };
+
+  // Lot 4: căutare în tot istoricul — panou de rezultate cu ‹› / next-prev
+  const runSearch = async () => {
+    if (!qRaw.trim()) return;
+    try {
+      const r = await ctx.api.searchMessages(sid, { q: qRaw.trim(), limita: 50 });
+      setSres({ total: r.total, hits: r.rezultate }); setSidx(-1);
+      if (!r.total) ctx.toast("Nicio potrivire în tot istoricul.");
+    } catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
+  };
+  const goSresTo = async (i: number) => {
+    if (!sres || !sres.hits.length) return;
+    const idx = Math.max(0, Math.min(i, sres.hits.length - 1));
+    setSidx(idx);
+    const hit = sres.hits[idx];
+    if (await ensureLoaded(hit.n)) jump(hit.n);
+    else openThread(hit.n);
+  };
+  const goSres = (d: number) => {
+    if (!sres || !sres.hits.length) return;
+    const start = sidx < 0 ? (d > 0 ? 0 : sres.hits.length - 1) : sidx + d;
+    void goSresTo(start);
+  };
+
+  // Lot 4: panoul firului — rădăcina și toate răspunsurile, chiar dacă nu sunt în fereastră
+  const openThread = async (n: number) => {
+    try { setThread({ root: n, msgs: await ctx.api.threadMessages(sid, n) }); }
+    catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
+  };
 
   // turn navigator: tick → scrollIntoView + flash .hl 1100ms
   const tickTo = React.useCallback((n: number) => {
@@ -185,10 +265,10 @@ export const Chat = React.forwardRef<ChatHandle, {
     setSending(false);
   };
 
-  const replyMsg = replyToN != null ? snap.messages.find((m) => m.n === replyToN) : undefined;
+  const replyMsg = replyToN != null ? msgs.find((m) => m.n === replyToN) : undefined;
 
   return (
-    <section className="chat" aria-label="Canalul sesiunii">
+    <section className="chat" aria-label="Canalul sesiunii" style={{ position: "relative" }}>
       <div className="chat-h">
         <span className="ct"><Icon name="chat" />Canal<em>#{maxN}</em></span>
         <div className="chips" role="group" aria-label="Filtre pe tipul mesajului">
@@ -217,14 +297,12 @@ export const Chat = React.forwardRef<ChatHandle, {
           ))}
         </div>
         <div className="searchrow" style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 180 }}>
-          <input placeholder="Caută în chat… (Enter = sare)" value={qRaw}
+          <input placeholder="Caută în tot istoricul… (Enter = toate potrivirile, ‹› între ele)" value={qRaw}
             style={{ height: 26, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 9px", outline: "none", fontSize: 12.5, minWidth: 0, flex: 1 }}
             onChange={(e) => setQRaw(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && q) {
-                const h = [...snap.messages].reverse().find((m) => m.text.toLowerCase().includes(q));
-                if (h) jump(h.n);
-              }
+              if (e.key === "Enter" && qRaw.trim()) { void runSearch(); }
+              if (e.key === "Escape") { setSres(null); setSidx(-1); }
             }} />
           <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)", whiteSpace: "nowrap" }}
             title="Ascunde mesajele scurte de prezență/intrare/eliminare">
@@ -236,6 +314,31 @@ export const Chat = React.forwardRef<ChatHandle, {
             <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> noi</label>
         </div>
       </div>
+
+      {sres && (
+        <div style={{ maxHeight: 240, overflow: "auto", borderBottom: "1px solid var(--line)", background: "var(--panel)", padding: "6px 8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <b style={{ fontSize: 12.5 }}>{sres.total} rezultate în tot istoricul</b>
+            <button className="btn sm" disabled={!sres.hits.length} title="Potrivirea anterioară" onClick={() => goSres(-1)}>‹</button>
+            <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>
+              {sres.hits.length ? `${Math.min(sidx + 1, sres.hits.length)}/${sres.hits.length}` : "0/0"}</span>
+            <button className="btn sm" disabled={!sres.hits.length} title="Potrivirea următoare" onClick={() => goSres(1)}>›</button>
+            <button className="btn sm" style={{ marginLeft: "auto" }}
+              onClick={() => { setSres(null); setSidx(-1); }}>✕ Închide</button>
+          </div>
+          {sres.hits.map((h, i) => (
+            <button key={h.n} onClick={() => goSresTo(i)}
+              style={{ display: "block", width: "100%", textAlign: "left", padding: "5px 7px", borderRadius: 8,
+                background: i === sidx ? "var(--chrome)" : "transparent", border: 0, cursor: "pointer" }}>
+              <b style={{ color: colorOf(snap, h.from), fontSize: 12.5 }}>#{h.n} {h.from}</b>
+              <span style={{ fontSize: 12, color: "var(--dim2)" }}> · {h.type} · {rel(h.ts)}</span>
+              <div style={{ fontSize: 12.5, color: "var(--dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {(h.text || "").replace(/\s+/g, " ").slice(0, 140)}</div>
+            </button>
+          ))}
+          {!sres.hits.length && <div style={{ fontSize: 12.5, color: "var(--dim)" }}>Nicio potrivire.</div>}
+        </div>
+      )}
 
       <div className="log" ref={logRef}
         onClick={(e) => {
@@ -249,6 +352,12 @@ export const Chat = React.forwardRef<ChatHandle, {
           if (atBottom && !document.hidden) { setAway(false); scheduleSeen(); }
           else setAway(true);
         }}>
+        {snap.counts.c > msgs.length && (
+          <button className="btn sm" style={{ margin: "8px auto", display: "block" }} disabled={olderBusy}
+            onClick={loadOlder}>
+            {olderBusy ? "Se încarcă…" : `↑ Încarcă mai vechi (rămân ${snap.counts.c - msgs.length})`}
+          </button>
+        )}
         <div className="turnrail" aria-label="Navigare între mesaje">
           {shown.map((m) => (
             <button key={m.n} type="button" tabIndex={-1}
@@ -301,7 +410,8 @@ export const Chat = React.forwardRef<ChatHandle, {
                 {(m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
                   <div className="m-a">
                     {m.replyTo != null && (
-                      <button onClick={() => jump(m.replyTo!)}>↪ #{m.replyTo}</button>
+                      <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
+                        onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
                     )}
                     <button onClick={() => reply(m.n)}><Icon name="chr" className="s14" />Răspunde</button>
                     {["propunere", "decizie"].includes(m.type) && !myAck && (
@@ -334,6 +444,39 @@ export const Chat = React.forwardRef<ChatHandle, {
           <div className="empty">{snap.messages.length ? "Niciun mesaj pe filtrele curente." : "Niciun mesaj încă."}</div>
         )}
       </div>
+
+      {thread && (
+        <div style={{ position: "absolute", right: 10, top: 96, bottom: 160, width: 340, zIndex: 30,
+          display: "flex", flexDirection: "column", background: "var(--panel)",
+          border: "1px solid var(--line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)",
+          overflow: "hidden" }} role="dialog" aria-label={`Firul mesajului #${thread.root}`}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
+            <b style={{ fontSize: 13 }}>Fir #{thread.root}</b>
+            <span style={{ fontSize: 12, color: "var(--dim2)" }}>{thread.msgs.length} mesaje</span>
+            <button className="btn sm" style={{ marginLeft: "auto" }} onClick={() => setThread(null)}>✕ Închide</button>
+          </div>
+          <div style={{ overflow: "auto", padding: "6px 10px" }}>
+            {thread.msgs.map((m) => {
+              const incarcat = msgs.some((x) => x.n === m.n);
+              return (
+                <div key={m.n} style={{ padding: "6px 0", borderBottom: "1px dashed var(--line)" }}>
+                  <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+                    <b style={{ color: colorOf(snap, m.from), fontSize: 12.5 }}>{m.from}</b>
+                    <span className={`tp ${m.type}`} style={{ fontSize: 11 }}>{m.type}</span>
+                    <span style={{ fontSize: 11.5, color: "var(--dim2)" }}>#{m.n}</span>
+                    <time style={{ fontSize: 11.5, color: "var(--dim2)", marginLeft: "auto" }}>{rel(m.at)}</time>
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.45, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {(m.text || "").slice(0, 700)}</div>
+                  {incarcat && (
+                    <button className="btn sm" onClick={() => { setThread(null); jump(m.n); }}>↑ sari la mesaj</button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {unseen > 0 && away && (
         <button className="newpill" onClick={() => {

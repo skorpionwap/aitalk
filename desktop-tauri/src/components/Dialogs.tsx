@@ -442,17 +442,18 @@ export function SelectionCommentDialog({ ctx, docName, plan, anchor, sectionTitl
         ctx.closeDialog(); onDone();
         ctx.toast("Comentariu salvat pe plan. Când termini, apasă „🔄 Trimite review”.");
       } else {
-        await ctx.api.postMessage(ctx.sid,
-          `📄 Observație pe \`${docName}\` (**${sectionTitle}**):\n> „${quote}”\n\n${text.trim()}`,
-          "întrebare", "toți", undefined, from);
-        ctx.closeDialog();
-        ctx.toast("Observația a fost postată în canal (fără a schimba faza sesiunii).");
+        // Lot 3: comentariul pe document se salvează local și pleacă doar odată,
+        // cu „📨 Cere review” — nu mai postează fiecare observație în canal (#48).
+        await ctx.api.addDocComment(ctx.sid, docName,
+          { anchor, title: sectionTitle, quote, text: text.trim() }, from);
+        ctx.closeDialog(); onDone();
+        ctx.toast("Comentariu salvat pe document. Când termini, apasă „📨 Cere review”.");
       }
     });
   };
   return (
     <div>
-      <h3>{isPlan ? "💬 Comentează selecția din plan" : "💬 Observație pe document"}</h3>
+      <h3>{isPlan ? "💬 Comentează selecția din plan" : "💬 Comentează selecția din document"}</h3>
       <p className="ddesc">
         {isPlan ? "Plan" : "Document"}: <code className="cmd">{docName}</code> · Secțiune: <b>{sectionTitle}</b></p>
       <div className="plan-quote" style={{ fontSize: 13.5, marginBottom: 10 }}>„{quote}”</div>
@@ -467,7 +468,7 @@ export function SelectionCommentDialog({ ctx, docName, plan, anchor, sectionTitl
       </div>
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn pri" onClick={save}>{isPlan ? "💾 Salvează comentariul" : "💬 Trimite observația în canal"}</button>
+        <button className="btn pri" onClick={save}>💾 Salvează comentariul</button>
       </div>
     </div>
   );

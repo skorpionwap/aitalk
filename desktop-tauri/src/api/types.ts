@@ -114,6 +114,19 @@ export interface PlanComment {
   replyText?: string; resolvedBy?: string;
 }
 
+/** Comentariu pe un document obișnuit (non-plan). „deschis" = încă netrimis în
+ *  review; „trimis" = a plecat către autor cu „📨 Cere review" (un singur mesaj). */
+export interface DocComment {
+  id: number; docName: string; sectionAnchor: string; sectionTitle: string;
+  quote?: string; author: string; text: string; status: "deschis" | "trimis"; ts: string;
+}
+
+/** Un rezultat de căutare în istoric (Lot 4) — forma nucleului, mapată RO→EN. */
+export interface SearchHit {
+  n: number; ts: string; from: string; to: string; type: string;
+  replyTo?: number; text: string;
+}
+
 export interface PlanInfo {
   doc: string; title: string; version: number; status: string; author: string;
   openComments: number; resolvedComments: number; versions: number; updatedAt?: string;
@@ -292,6 +305,18 @@ export interface CanalApi {
   resolvePlanComment(sessionId: string, commentId: number, note?: string, reopen?: boolean): Promise<void>;
   planAction(sessionId: string, doc: string, action: "request_changes" | "proceed", note: string,
     opts?: { version?: number; createTasks?: boolean; nextPhase?: string }): Promise<void>;
+  /** Comentarii pe documente obișnuite (Lot 3): se salvează local, „Cere review" le trimite pe toate într-un singur mesaj. */
+  docComments(sessionId: string, doc: string): Promise<DocComment[]>;
+  addDocComment(sessionId: string, doc: string,
+    c: { anchor?: string; title?: string; quote?: string; text: string }, from?: string): Promise<DocComment>;
+  deleteDocComment(sessionId: string, doc: string, commentId: number, from?: string): Promise<void>;
+  /** n = numărul mesajului din chat, trimise = câte comentarii au plecat. */
+  requestDocReview(sessionId: string, doc: string, from?: string, nota?: string): Promise<{ n: number; trimise: number }>;
+  /** Lot 4: căutare în tot istoricul (fără diacritice), firul unui mesaj, pagina mai veche. */
+  searchMessages(sessionId: string, opts: { q?: string; autor?: string; tip?: string;
+    limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: SearchHit[] }>;
+  threadMessages(sessionId: string, n: number): Promise<Message[]>;
+  messagesBefore(sessionId: string, before: number, limita?: number): Promise<Message[]>;
   addMemory(sessionId: string, kind: string, title: string, text: string): Promise<void>;
   deleteMemory(sessionId: string, id: number): Promise<void>;
   brainstormCreate(sessionId: string, title: string, problem: string, constraints: string, criteria: string): Promise<void>;

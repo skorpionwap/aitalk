@@ -1,11 +1,17 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import type { PlanComment, PlanDetail } from "../api/types";
+import type { DocComment, PlanComment, PlanDetail } from "../api/types";
 import { Avatar, Fmt, Icon, colorOf, mdClick } from "../components/ui";
 import {
   NewDocDialog, ProceedByDocDialog, ProceedDialog, RequestChangesDialog, ResolveCommentDialog, SelectionCommentDialog,
 } from "../components/Dialogs";
 import { esc, kb, md, rel, slugSec } from "../lib/md";
+
+/* Comentarii unificate plan + document obișnuit: PlanComment pentru planuri (fluxul
+   lor e rezolvare/redeschidere), DocComment pentru documente (deschis→trimis prin
+   „📨 Cere review”, un singur mesaj în canal — #48). docOnly marchează ce vine din
+   documente, ca cardul să știe ce acțiuni are (ștergere, nu rezolvare). */
+type AnyComment = PlanComment & { docOnly?: boolean };
 
 /* 📄 Documente — paritate cu web: listă 265px cu filtru +Doc, secțiuni Planuri/Documente
    cu numărători și badge-uri, reader markdown + TOC 215px cu ancore, docbar
@@ -19,6 +25,11 @@ function planStatusPill(st: string) {
   if (st === "modificari_cerute") return <span className="vb warn">🔄 Modificări cerute</span>;
   if (st === "inlocuit") return <span className="vb">Versiune anterioară</span>;
   return <span className="vb new">📋 În revizie</span>;
+}
+
+function docCommentToAny(c: DocComment): AnyComment {
+  return { id: c.id, author: c.author, sectionAnchor: c.sectionAnchor, sectionTitle: c.sectionTitle,
+    text: c.text, quote: c.quote, status: c.status, at: c.ts, docOnly: true };
 }
 
 function DiffBox({ diff }: { diff: NonNullable<PlanDetail["diff"]> }) {
@@ -50,6 +61,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const [editingFor, setEditingFor] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<PlanDetail | null>(null);
   const [planVer, setPlanVer] = React.useState<number | undefined>(undefined);
+  const [docCms, setDocCms] = React.useState<AnyComment[] | null>(null);
   const [showDiff, setShowDiff] = React.useState(false);
   const [openBoxes, setOpenBoxes] = React.useState<Set<string>>(new Set());
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
@@ -81,15 +93,18 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const load = React.useCallback(async (name: string, ver?: number) => {
     const mine = ++loadToken.current;
     try {
-      const [text, pl] = await Promise.all([
+      const [text, pl, cms] = await Promise.all([
         ctx.api.readDoc(sid, name),
         planDocNames.has(name) ? ctx.api.planDetail(sid, name, ver).catch(() => null) : Promise.resolve(null),
+        planDocNames.has(name) ? Promise.resolve(null) : ctx.api.docComments(sid, name).catch(() => null),
       ]);
       if (mine !== loadToken.current) return;
-      setDocText(text); setPlan(pl); setLoadedFor(name);
+      setDocText(text); setPlan(pl);
+      setDocCms(cms ? cms.map(docCommentToAny) : null);
+      setLoadedFor(name);
     } catch (e) {
       if (mine === loadToken.current) {
-        setDocText(null); setPlan(null); setLoadedFor(null); ctx.toast((e as Error).message);
+        setDocText(null); setPlan(null); setDocCms(null); setLoadedFor(null); ctx.toast((e as Error).message);
       }
     }
   }, [sid, ctx.api, ctx.toast, planDocNames]);
@@ -138,14 +153,16 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     });
   }, [headings]);
 
+  // comentarii unificate: planurile din planDetail, documentele din API-ul Lot 3
+  const allCms: AnyComment[] = plan ? plan.comments : (docCms || []);
   const commentsBySec = React.useMemo(() => {
-    const map = new Map<string, PlanComment[]>();
-    for (const cm of plan?.comments || []) {
+    const map = new Map<string, AnyComment[]>();
+    for (const cm of allCms) {
       const a = cm.sectionAnchor || "sec-general";
       map.set(a, [...(map.get(a) || []), cm]);
     }
     return map;
-  }, [plan]);
+  }, [allCms]);
 
   const latestV = plan?.versions.length ? plan.versions[plan.versions.length - 1].version : plan?.version || 1;
   const canPlanBtn = !isPlanDoc && docName && /\.(md|txt)$/i.test(docName);
@@ -172,13 +189,15 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     );
   };
 
-  const commentCard = (cm: PlanComment) => {
+  const commentCard = (cm: AnyComment) => {
     const isRes = cm.status === "rezolvat";
+    const isTrimis = cm.docOnly && cm.status === "trimis";
     return (
-      <div key={cm.id} className={`plan-cm-card${isRes ? " done" : ""}`} data-cmcard={cm.id}>
+      <div key={cm.id} className={`plan-cm-card${isRes || isTrimis ? " done" : ""}`} data-cmcard={cm.id}>
         <div className="ithead" style={{ marginBottom: 4 }}>
           <b style={{ color: colorOf(snap, cm.author) }}>{cm.author}</b>
-          <span className={`vb ${isRes ? "ok" : "warn"}`}>{isRes ? "✓ rezolvat" : "deschis"}</span>
+          <span className={`vb ${isRes || isTrimis ? "ok" : "warn"}`}>
+            {isRes ? "✓ rezolvat" : isTrimis ? "📨 trimis" : "deschis"}</span>
           <span style={{ fontSize: 11.5, color: "var(--dim)" }}>#{cm.id}</span>
           <time>{rel(cm.at)}</time>
         </div>
@@ -190,20 +209,28 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
           </div>
         )}
         <div style={{ marginTop: 6, display: "flex", gap: 6, justifyContent: "flex-end" }}>
-          {!isRes
-            ? <button className="btn sm ok" onClick={() => ctx.openDialog(
-                <ResolveCommentDialog ctx={ctx} commentId={cm.id} onDone={() => docName && load(docName, planVer)} />)}>✓ Rezolvă</button>
-            : <button className="btn sm" onClick={() => ctx.act(async () => {
-                await ctx.api.resolvePlanComment(sid, cm.id, undefined, true);
-                if (docName) load(docName, planVer);
-              })}>↻ Redeschide</button>}
+          {cm.docOnly
+            ? <button className="btn sm bad" title={cm.status === "trimis" ? "A deja plecat în review — nu se mai șterge" : "Șterge comentariul (nu pleacă în canal)"}
+                disabled={cm.status === "trimis"}
+                onClick={() => ctx.act(async () => {
+                  await ctx.api.deleteDocComment(sid, docName!, cm.id);
+                  if (docName) load(docName);
+                }, "Comentariu șters.")}>🗑 Șterge</button>
+            : (!isRes
+              ? <button className="btn sm ok" onClick={() => ctx.openDialog(
+                  <ResolveCommentDialog ctx={ctx} commentId={cm.id} onDone={() => docName && load(docName, planVer)} />)}>✓ Rezolvă</button>
+              : <button className="btn sm" onClick={() => ctx.act(async () => {
+                  await ctx.api.resolvePlanComment(sid, cm.id, undefined, true);
+                  if (docName) load(docName, planVer);
+                })}>↻ Redeschide</button>)}
         </div>
       </div>
     );
   };
 
-  const thread = (anchor: string, title: string, list: PlanComment[]) => {
-    const boxKey = `${docName}:v${plan?.version}:${anchor}`;
+  const verKey = plan ? `v${plan.version}` : "doc";
+  const thread = (anchor: string, title: string, list: AnyComment[]) => {
+    const boxKey = `${docName}:${verKey}:${anchor}`;
     const open = openBoxes.has(boxKey);
     return (
       <div key={boxKey} className="plan-thread">
@@ -228,11 +255,15 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                 const text = (drafts[boxKey] || "").trim();
                 if (!text) return ctx.toast("Scrie un comentariu mai întâi.");
                 ctx.act(async () => {
-                  await ctx.api.planComment(sid, docName!, plan!.version, anchor, title, text);
+                  if (plan) {
+                    await ctx.api.planComment(sid, docName!, plan.version, anchor, title, text);
+                  } else {
+                    await ctx.api.addDocComment(sid, docName!, { anchor, title, text });
+                  }
                   setDrafts({ ...drafts, [boxKey]: "" });
                   setOpenBoxes((prev) => { const n = new Set(prev); n.delete(boxKey); return n; });
                   load(docName!, planVer);
-                }, "Comentariu adăugat.");
+                }, plan ? "Comentariu adăugat." : "Comentariu salvat pe document.");
               }}>Trimite comentariul</button>
               <button className="btn sm" onClick={() =>
                 setOpenBoxes((prev) => { const n = new Set(prev); n.delete(boxKey); return n; })}>Închide</button>
@@ -248,11 +279,12 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     if (!isMd) return "";
     let html = md(src, true, true);
     // highlight citate (mark.plan-hl) — doar în noduri text, niciodată în atribute HTML
-    for (const cm of plan?.comments || []) {
+    for (const cm of allCms) {
       const q = (cm.quote || "").trim();
       if (q.length < 2) continue;
       const eq = esc(q);
-      const markOpen = `<mark class="plan-hl${cm.status === "rezolvat" ? " done" : ""}" data-cmid="${cm.id}" title="#${cm.id} (${esc(cm.author)}): ${esc(cm.text)}">`;
+      const muted = cm.status === "rezolvat" || cm.status === "trimis";
+      const markOpen = `<mark class="plan-hl${muted ? " done" : ""}" data-cmid="${cm.id}" title="#${cm.id} (${esc(cm.author)}): ${esc(cm.text)}">`;
       const parts = html.split(/(<[^>]+>)/g);
       let replaced = false;
       let markDepth = 0;
@@ -274,7 +306,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
       if (replaced) html = parts.join("");
     }
     return html;
-  }, [src, isMd, plan]);
+  }, [src, isMd, allCms]);
 
   const onReaderClick = (e: React.MouseEvent) => {
     const mark = (e.target as HTMLElement).closest<HTMLElement>("mark.plan-hl");
@@ -336,8 +368,9 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
       .filter(([a]) => a !== "sec-general" && !sections.some((s) => s.anchor === a))
       .flatMap(([, arr]) => arr),
   ];
-  const genBoxKey = `${docName}:v${plan?.version}:sec-general`;
+  const genBoxKey = `${docName}:${verKey}:sec-general`;
   const phaseNodes = plan ? headings.filter((h) => h.lvl === 2) : [];
+  const openDocCount = (docCms || []).filter((c) => c.status === "deschis").length;
 
   return (
     <div className="doclayout" style={{ height: "100%" }}>
@@ -383,6 +416,17 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                 {canPlanBtn && <button className="btn sm pri" disabled={!loaded} onClick={() => ctx.act(async () => {
                   await ctx.api.submitPlan(sid, docName); load(docName);
                 }, "Document marcat ca Plan și pus în faza planificare.")}>📋 Trimite ca Plan</button>}
+                {!isPlanDoc && (
+                  <>
+                    <button className="btn sm" onClick={() => toggleBox(genBoxKey)}>
+                      💬 Comentariu general{orphanAndGen.length ? ` (${orphanAndGen.length})` : ""}</button>
+                    <button className="btn sm warn" title="Trimite toate comentariile salvate într-un singur mesaj către autor"
+                      onClick={() => ctx.openDialog(
+                        <DocReviewDialog ctx={ctx} docName={docName} openCount={openDocCount}
+                          onDone={() => docName && load(docName)} />)}>
+                      📨 Cere review{openDocCount ? ` (${openDocCount})` : ""}</button>
+                  </>
+                )}
                 <button className="btn sm" onClick={() => ctx.setWideRead(!ctx.wideRead)}>
                   {ctx.wideRead ? "⤡ Standard" : "⤢ Extinde"}</button>
                 <button className="btn sm" disabled={!loaded} onClick={async () => {
@@ -463,11 +507,11 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                   if (docName) readerScroll.current[docName] = e.currentTarget.scrollTop;
                 }}>
                 {plan && showDiff && plan.diff && <DiffBox diff={plan.diff} />}
-                {plan && (orphanAndGen.length > 0 || openBoxes.has(genBoxKey)) &&
-                  thread("sec-general", "Comentarii generale / secțiuni modificate", orphanAndGen)}
+                {(orphanAndGen.length > 0 || openBoxes.has(genBoxKey)) &&
+                  thread("sec-general", plan ? "Comentarii generale / secțiuni modificate" : "Comentarii generale", orphanAndGen)}
                 {isMd
-                  ? <ReaderBody html={readerHtml} sections={sections} plan={plan}
-                      commentsBySec={commentsBySec} openBoxes={openBoxes}
+                  ? <ReaderBody html={readerHtml} sections={sections} showThreads
+                      verKey={verKey} commentsBySec={commentsBySec} openBoxes={openBoxes}
                       toggleBox={toggleBox}
                       thread={thread} docName={docName} />
                   : <pre><button className="copypre" data-copypre title="Copiază">📋</button><code>{src}</code></pre>}
@@ -523,15 +567,18 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
 
 /** Corpul reader-ului: HTML markdown + butoane „💬 Comentează” și fire după titlurile h2/h3.
  *  Inserarea se face prin portaluri DOM după randare, ca în web (decoratePlanReader),
- *  dar firele sunt componente React montate în containere stabile. */
-function ReaderBody({ html, sections, plan, commentsBySec, openBoxes, toggleBox, thread, docName }: {
+ *  dar firele sunt componente React montate în containere stabile.
+ *  Lot 3: butoanele și firele merg pe ORICE document md (nu doar planuri); verKey
+ *  desparte cheile de draft/box între planuri (pe versiune) și documente simple. */
+function ReaderBody({ html, sections, showThreads, verKey, commentsBySec, openBoxes, toggleBox, thread, docName }: {
   html: string;
   sections: { anchor: string; title: string; lvl: number; idx: number }[];
-  plan: PlanDetail | null;
-  commentsBySec: Map<string, PlanComment[]>;
+  showThreads: boolean;
+  verKey: string;
+  commentsBySec: Map<string, AnyComment[]>;
   openBoxes: Set<string>;
   toggleBox: (k: string) => void;
-  thread: (anchor: string, title: string, list: PlanComment[]) => React.ReactNode;
+  thread: (anchor: string, title: string, list: AnyComment[]) => React.ReactNode;
   docName: string;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -540,14 +587,13 @@ function ReaderBody({ html, sections, plan, commentsBySec, openBoxes, toggleBox,
   React.useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    // butoane de comentariu pe secțiuni (doar planuri)
     root.querySelectorAll(".sec-cm-btn").forEach((b) => b.remove());
     root.querySelectorAll(".thread-slot").forEach((s) => s.remove());
-    if (plan) {
+    if (showThreads) {
       root.querySelectorAll<HTMLElement>("h2[data-sec], h3[data-sec]").forEach((h) => {
         const anchor = h.dataset.sec || "";
         const list = commentsBySec.get(anchor) || [];
-        const boxKey = `${docName}:v${plan.version}:${anchor}`;
+        const boxKey = `${docName}:${verKey}:${anchor}`;
         const btn = document.createElement("button");
         btn.className = "sec-cm-btn" + (list.length ? " has" : "");
         btn.textContent = list.length ? `💬 ${list.length}` : "💬 Comentează";
@@ -564,7 +610,7 @@ function ReaderBody({ html, sections, plan, commentsBySec, openBoxes, toggleBox,
       });
     }
     force();
-  }, [html, plan, commentsBySec, openBoxes, toggleBox, docName]);
+  }, [html, showThreads, verKey, commentsBySec, openBoxes, toggleBox, docName]);
 
   // montează firele React în sloturile DOM create mai sus
   const slots = ref.current ? [...ref.current.querySelectorAll<HTMLElement>(".thread-slot")] : [];
@@ -585,6 +631,41 @@ function ReaderBody({ html, sections, plan, commentsBySec, openBoxes, toggleBox,
 import { createPortal } from "react-dom";
 function ThreadPortal({ slot, children }: { slot: HTMLElement; children: React.ReactNode }) {
   return createPortal(children, slot);
+}
+
+/** Lot 3: dialogul „📨 Cere review” pe documente obișnuite — un singur mesaj cu toate
+ *  comentariile deschise (contractul din #97); comentariile rămân pe document, marcate „trimis”. */
+function DocReviewDialog({ ctx, docName, openCount, onDone }: {
+  ctx: ViewProps; docName: string; openCount: number; onDone: () => void;
+}) {
+  const [nota, setNota] = React.useState("");
+  return (
+    <div>
+      <h3>📨 Cere review — <code className="cmd">{docName}</code></h3>
+      <p className="ddesc">Se trimite <b>un singur mesaj</b> în canal cu toate cele{" "}
+        <b>{openCount}</b> comentarii deschise; comentariile rămân pe document marcate „trimis”.
+        {openCount === 0 && " Acum nu e niciun comentariu deschis — adaugă cel puțin un comentariu înainte să ceri review."}</p>
+      <div className="dbody">
+        <div className="frow2">
+          <label>Nota pentru autor (opțional)</label>
+          <textarea rows={2} value={nota} autoFocus disabled={openCount === 0}
+            placeholder="ex.: uită-te la secțiunea 2 și spune-mi dacă ordinea e bună"
+            onChange={(e) => setNota(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); (e.currentTarget.form?.querySelector("[data-sendrev]") as HTMLButtonElement)?.click(); }
+            }} />
+        </div>
+      </div>
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        <button className="btn pri" data-sendrev disabled={openCount === 0} title={openCount === 0 ? "Niciun comentariu deschis" : ""} onClick={() => ctx.act(async () => {
+          const r = await ctx.api.requestDocReview(ctx.sid, docName, "owner", nota.trim() || undefined);
+          ctx.closeDialog(); onDone();
+          ctx.toast(`Review trimis: ${r.trimise} comentarii într-un singur mesaj (#${r.n}).`);
+        })}>📨 Trimite review</button>
+      </div>
+    </div>
+  );
 }
 
 // re-export pentru alte view-uri care au nevoie de avatar în liste de documente
