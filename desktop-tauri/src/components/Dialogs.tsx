@@ -877,7 +877,7 @@ export function StopPortalDialog({ ctx, onStopped }: { ctx: ViewProps; onStopped
   return (
     <div>
       <h3>⏻ Oprești portalul?</h3>
-      <p className="ddesc">Se opresc agenții ACP din <b>toate sesiunile</b> și serverul local (nucleul). Aplicația rămâne deschisă, dar fără date vii până la repornire cu <code className="cmd">./canal start</code>.</p>
+      <p className="ddesc">Se opresc agenții ACP din <b>toate sesiunile</b> și serverul local (nucleul). Se închide și aplicația; la următoarea deschidere portalul pornește din nou.</p>
       {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>

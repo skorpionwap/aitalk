@@ -9,7 +9,7 @@
 //!
 //! IPC (review 181f5092, pct. 10): `withGlobalTauri` e oprit; frontendul
 //! folosește `@tauri-apps/api` (invoke/listen), iar capabilities sunt minime
-//! (listen/unlisten + cele două comenzi proprii declarate în build.rs).
+//! (listen/unlisten + comenzile proprii declarate în build.rs).
 //! Riscul rezidual: orice script care ar ajunge să ruleze în webview poate
 //! chema aceleași două comenzi prin internals — CSP-ul (script-src 'self')
 //! și randarea markdown escapată sunt poarta reală, nu absența globalului.
@@ -145,33 +145,26 @@ impl Drop for ServerGuard {
     }
 }
 
-/// La închiderea aplicației: cere nucleului să oprească agenții ACP liberi (au grup
-/// de procese propriu, deci oprirea nucleului nu-i atinge). Cei ocupați rămân porniți.
-/// Întoarce `true` dacă a rămas vreunul. Se cheamă doar pentru un nucleu pornit de noi.
-fn stop_free_agents() -> bool {
+/// La închiderea aplicației se oprește tot portalul: agenții ACP (și cei ocupați),
+/// apoi serverul, chiar dacă l-a pornit altcineva (`./canal start`).
+fn stop_portal() {
     let addr: SocketAddr = ([127, 0, 0, 1], CORE_PORT).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
-        return false;
+        return;
     };
     // nucleul așteaptă până la 20 s ca agenții să moară
     let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    let body = r#"{"de":"owner","doar_libere":true}"#;
+    let body = r#"{"de":"owner","forteaza":true}"#;
     let req = format!(
         "POST /api/v1/opreste HTTP/1.0\r\nHost: 127.0.0.1:{CORE_PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     if stream.write_all(req.as_bytes()).is_err() {
-        return false;
+        return;
     }
     let mut answer = String::new();
     let _ = stream.read_to_string(&mut answer);
-    agents_left(&answer)
-}
-
-/// Răspunsul la oprire spune că au rămas agenți porniți?
-fn agents_left(answer: &str) -> bool {
-    answer.contains("\"agenti_ramasi\": [\"")
 }
 
 /// Nucleul răspunde pe CORE_PORT și e al nostru (server_version CanalAgenti)?
@@ -374,6 +367,12 @@ fn startup_flags() -> StartupFlags {
     }
 }
 
+/// Închide aplicația după «Oprește portalul».
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// Notificare de sistem (permisiuni în așteptare, blocaje) cerută de frontend.
 #[tauri::command]
 fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
@@ -441,7 +440,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(guard)
-        .invoke_handler(tauri::generate_handler![notify, startup_flags])
+        .invoke_handler(tauri::generate_handler![notify, startup_flags, quit])
         .setup(|app| {
             let menu = build_menu(app.handle())?;
             app.set_menu(menu)?;
@@ -513,15 +512,10 @@ fn main() {
             match event {
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
                     let state = app.state::<ServerGuard>();
-                    // o singură dată: după begin_exit nucleul nostru nu mai e viu.
-                    // Stă aici, nu în begin_exit, ca testele să nu atingă nucleul real.
-                    if state.ours_alive() && stop_free_agents() {
-                        let _ = app
-                            .notification()
-                            .builder()
-                            .title("AITalk — au rămas agenți porniți")
-                            .body("Unii agenți încă lucrau și nu au fost opriți. Îi vezi la următoarea deschidere.")
-                            .show();
+                    // o singură dată (ExitRequested e urmat de Exit). Stă aici, nu în
+                    // begin_exit, ca testele să nu atingă nucleul real.
+                    if !state.is_exiting() && is_canal_server() {
+                        stop_portal();
                     }
                     state.begin_exit();
                 }
@@ -564,13 +558,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         panic!("descendentul {descendant} a rămas orfan după stop_child");
-    }
-
-    #[test]
-    fn agents_left_citeste_raspunsul_nucleului() {
-        assert!(agents_left(r#"{"ok": true, "agenti_ramasi": ["s/a"]}"#));
-        assert!(!agents_left(r#"{"ok": true, "agenti_ramasi": []}"#));
-        assert!(!agents_left(""));
     }
 
     #[test]

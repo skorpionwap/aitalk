@@ -138,7 +138,7 @@ presetari_acp: [{nume, comanda, descriere, aliasuri}]}`
 Oprește serverul local (același comportament ca `/api/opreste`; query-ul e ignorat,
 ex. `?x=1` merge). Fără declarația explicită `de: "owner"` → `403`.
 Oprește întâi agenții ACP: dacă unul e ocupat → `409`, dacă nu e `forteaza: true`. Cu
-`doar_libere: true` (închiderea aplicației) se opresc doar cei liberi, fără eroare.
+`doar_libere: true` se opresc doar cei liberi, fără eroare (aplicația, la închidere, trimite `forteaza: true`).
 → `{"ok": true, "agenti_opriti": [...], "agenti_ramasi": [...]}`
 
 ### `GET /api/v1/mobil` · `POST /api/v1/mobil` `{de: "owner", pornit: bool}`

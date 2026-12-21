@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the notify command without any pre-configured scope."
         },
         {
+          "description": "Enables the quit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-quit",
+          "markdownDescription": "Enables the quit command without any pre-configured scope."
+        },
+        {
           "description": "Enables the startup_flags command without any pre-configured scope.",
           "type": "string",
           "const": "allow-startup-flags",
@@ -193,6 +199,12 @@
           "type": "string",
           "const": "deny-notify",
           "markdownDescription": "Denies the notify command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the quit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-quit",
+          "markdownDescription": "Denies the quit command without any pre-configured scope."
         },
         {
           "description": "Denies the startup_flags command without any pre-configured scope.",

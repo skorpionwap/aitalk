@@ -850,7 +850,7 @@ export default function App() {
                 <hr />
                 <button className="danger" onClick={() => {
                   setOverflow(false);
-                  setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => setStopped(true)} /> });
+                  setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => { if (isTauri()) void invoke("quit"); else setStopped(true); }} /> });
                 }}><Icon name="power" className="s15" />Oprește portalul</button>
               </div>
             )}
