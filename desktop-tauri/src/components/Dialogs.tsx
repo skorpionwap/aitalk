@@ -301,17 +301,24 @@ export function AtribuieProiectDialog({ ctx, sid, nume, onDone }: {
 export function DeleteSessionDialog({ ctx, sid, name, onDeleted }: {
   ctx: ViewProps; sid: string; name: string; onDeleted: () => void;
 }) {
+  const [refuz, setRefuz] = React.useState("");
+  const sterge = async (forteaza: boolean) => {
+    try { await ctx.api.deleteSession(sid, forteaza); }
+    catch (e) { setRefuz((e as Error).message); return; }
+    await ctx.act(async () => { ctx.closeDialog(); onDeleted(); }, "Sesiunea a fost ștearsă.");
+  };
   return (
     <div>
       <h3>Șterge definitiv sesiunea</h3>
       <p className="ddesc">Sesiunea <b>{name || sid}</b> (<code className="cmd">{sid}</code>) va fi ștearsă definitiv,
         împreună cu mesajele, tabloul, planurile și rezervările ei.
-        <b style={{ color: "var(--ok)" }}> Rămân în arhivă:</b> documentele, memoriile de proiect și un rezumat al sesiunii.</p>
+        <b style={{ color: "var(--ok)" }}> Rămân în arhivă:</b> documentele, memoriile de proiect și un rezumat al sesiunii.
+        {" "}Agenții ACP ai sesiunii se opresc.</p>
+      {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn danger-solid" onClick={() => ctx.act(async () => {
-          await ctx.api.deleteSession(sid); ctx.closeDialog(); onDeleted();
-        }, "Sesiunea a fost ștearsă.")}>🗑 Șterge definitiv</button>
+        {refuz && <button className="btn bad" onClick={() => void sterge(true)}>Forțează oprirea și șterge</button>}
+        <button className="btn danger-solid" onClick={() => void sterge(false)}>🗑 Șterge definitiv</button>
       </div>
     </div>
   );
@@ -855,17 +862,27 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
 }
 
 export function StopPortalDialog({ ctx, onStopped }: { ctx: ViewProps; onStopped: () => void }) {
+  const [refuz, setRefuz] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const opreste = async (forteaza: boolean) => {
+    setBusy(true);
+    try { await ctx.api.stopPortal(forteaza); }
+    catch (e) {
+      // fetch care cade (TypeError) = serverul a închis deja; un refuz vine ca răspuns cu mesaj
+      if (!(e instanceof TypeError)) { setRefuz((e as Error).message); setBusy(false); return; }
+    }
+    ctx.closeDialog();
+    onStopped();
+  };
   return (
     <div>
       <h3>⏻ Oprești portalul?</h3>
-      <p className="ddesc">Serverul local (nucleul) se oprește; aplicația rămâne deschisă, dar fără date vii până la repornire cu <code className="cmd">./canal start</code>.</p>
+      <p className="ddesc">Se opresc agenții ACP din <b>toate sesiunile</b> și serverul local (nucleul). Aplicația rămâne deschisă, dar fără date vii până la repornire cu <code className="cmd">./canal start</code>.</p>
+      {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn danger-solid" onClick={async () => {
-          ctx.closeDialog();
-          try { await ctx.api.stopPortal(); } catch { /* serverul s-a oprit */ }
-          onStopped();
-        }}>⏻ Oprește portalul</button>
+        {refuz && <button className="btn bad" disabled={busy} onClick={() => void opreste(true)}>Forțează oprirea</button>}
+        <button className="btn danger-solid" disabled={busy} onClick={() => void opreste(false)}>⏻ Oprește portalul</button>
       </div>
     </div>
   );
@@ -959,7 +976,8 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
               preset, model, handle: handle.trim(), role: role.trim(),
               cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire, secretar,
             });
-            ctx.closeDialog(); ctx.goTab("agenti");
+            ctx.closeDialog();
+            if (ctx.openAgent) ctx.openAgent(handle.trim()); else ctx.goTab("agenti");
           }, `Agentul «${handle.trim()}» pornește…`)}>Invită și pornește</button>
       </div>
     </div>

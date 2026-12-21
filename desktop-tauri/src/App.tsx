@@ -3,19 +3,18 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
-import { SESSION_PHASES } from "./api/types";
 import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
-import { Icon, pendingAttention } from "./components/ui";
+import { Icon, SPRITE, pendingAttention } from "./components/ui";
 import {
   AtribuieProiectDialog, DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
   NewSessionDialog, NewTaskDialog, ProiecteManageDialog, StopPortalDialog,
 } from "./components/Dialogs";
+import { PortalMobil } from "./components/PortalMobil";
 import { Chat, type ChatHandle } from "./views/Chat";
-import { AcumView } from "./views/Acum";
-import { AgentsView } from "./views/Agents";
-import { DocsView } from "./views/Docs";
+import { LucruView, type LucruMod } from "./views/Lucru";
 import { BoardView } from "./views/Board";
+import { DocsView } from "./views/Docs";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
 import { setMentionNames } from "./lib/md";
@@ -27,7 +26,6 @@ import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
    strip de context, status bar 28px. Identitate Ubuntu păstrată: ◈, #e95420 raționat.
    Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + noi canal.rail/dock/dockwide/dockw. */
 
-const PHASES = SESSION_PHASES;
 
 /* Owner #345: proiectul e obiect — sesiunile apar doar grupate per proiect.
    Proiectele cu nume înregistrat primele, apoi folderele fără nume, iar
@@ -55,14 +53,18 @@ export function grupeazaSesiuniPerProiect(
 
 /** Rail: fără „Documente" — documentele se deschid din chat sau din butonul Panou. */
 const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string }[] = [
-  { id: "acum", label: "Acum", icon: "bolt", leg: "⚡ Acum", cap: "Spațiu de lucru" },
+  { id: "lucru", label: "Acum & Echipa", icon: "bolt", leg: "⚡ Acum & Echipa", cap: "Principal" },
   { id: "tablou", label: "Sarcini", icon: "kanban", leg: "🗂 Sarcini & Recenzii" },
-  { id: "brainstorm", label: "Idei", icon: "bulb", leg: "🧠 Idei (Brainstorming)" },
-  { id: "agenti", label: "Echipa", icon: "bot", leg: "👥 Echipa (Agenți ACP)" },
-  { id: "activitate", label: "Istoric", icon: "pulse", leg: "📡 Istoric (Activitate)", cap: "Observare" },
-  { id: "consum", label: "Context & bugete", icon: "pie", leg: "📊 Context & bugete" },
+  { id: "documente", label: "Documente", icon: "file", leg: "📄 Documente" },
+  { id: "brainstorm", label: "Idei", icon: "bulb", leg: "🧠 Idei (Brainstorming)", cap: "Decizii & observare" },
+  { id: "activitate", label: "Istoric", icon: "pulse", leg: "📡 Istoric (Activitate)" },
+  { id: "consum", label: "Bugete & context", icon: "pie", leg: "📊 Bugete & context" },
 ];
 const RAIL_TABS: TabId[] = [...RAIL.map((r) => r.id), "control"];
+
+/** «Acum» și «Echipa» sunt un singur ecran; legăturile spre ele rămân valabile. */
+const VECHI: Partial<Record<TabId, LucruMod>> = { acum: "flux", agenti: "config", aplicatii: "apps" };
+const tabNou = (t: TabId): TabId => (VECHI[t] ? "lucru" : t);
 
 const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
 const params = new URLSearchParams(location.search);
@@ -72,11 +74,11 @@ const loadLayout = (): Layout => {
   try {
     const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}");
     return {
-      tab: params.get("tab") as TabId || raw.tab || "acum",
+      tab: tabNou(params.get("tab") as TabId || raw.tab || "lucru"),
       chatHidden: Boolean(raw.chatHidden), workHidden: Boolean(raw.workHidden),
       inspector: Boolean(raw.inspector),
     };
-  } catch { return { tab: "acum", chatHidden: false, workHidden: false, inspector: false }; }
+  } catch { return { tab: "lucru", chatHidden: false, workHidden: false, inspector: false }; }
 };
 
 export default function App() {
@@ -175,8 +177,15 @@ export default function App() {
       return next;
     });
   }, []);
-  const goTab = React.useCallback((t: TabId) => {
-    if (t === "docs") { openDock("docs"); return; }
+  const [lucruMod, setLucruMod] = React.useState<LucruMod>(() => VECHI[params.get("tab") as TabId] || "flux");
+  const [agentAles, setAgentAles] = React.useState<string | null>(() => params.get("agent"));
+  const goTab = React.useCallback((cerut: TabId) => {
+    if (cerut === "docs") { openDock("docs"); return; }
+    const mod = VECHI[cerut];
+    if (mod) setLucruMod(mod);
+    const t = tabNou(cerut);
+    // pe pagina mare de documente panoul lateral ar arăta același lucru de două ori
+    if (t === "documente") { setDockOpen(false); localStorage.setItem("canal.dock", "0"); }
     setWideRead(false);
     setVisited((prev) => new Set(prev).add(t));
     setLayoutPersist((prev) => ({ ...prev, tab: t, workHidden: false }));
@@ -344,7 +353,7 @@ export default function App() {
   React.useEffect(() => {
     const onHash = () => {
       const h = location.hash.replace(/^#\/?/, "") as TabId;
-      if (RAIL_TABS.includes(h) || h === "docs") goTab(h);
+      if (RAIL_TABS.includes(tabNou(h)) || h === "docs") goTab(h);
     };
     window.addEventListener("hashchange", onHash);
     onHash();
@@ -372,7 +381,7 @@ export default function App() {
     const subs: Promise<() => void>[] = [
       listen<string>("navigate", (e) => {
         const h = String(e.payload ?? "") as TabId;
-        if (RAIL_TABS.includes(h) || h === "docs") goTab(h);
+        if (RAIL_TABS.includes(tabNou(h)) || h === "docs") goTab(h);
       }).catch(() => () => {}),
       listen("core-restarted", () => { toast("Nucleul a repornit."); void refresh(); })
         .catch(() => () => {}),
@@ -467,15 +476,19 @@ export default function App() {
   }, [setLayoutPersist, openDock]);
   const refreshCb = React.useCallback(() => { void refresh(); }, [refresh]);
 
+  const openAgent = React.useCallback((handle: string) => {
+    setAgentAles(handle); setLucruMod("config"); goTab("lucru");
+  }, [goTab]);
+
   const ctx: ViewProps | null = React.useMemo(() => snap ? {
-    snap, api: activeApi, sid, act, toast, openDoc, goTab,
+    snap, api: activeApi, sid, act, toast, openDoc, goTab, openAgent,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead,
     inspector, setInspector: setInspectorCb,
     refresh: refreshCb,
   } : null, [
-    snap, activeApi, sid, act, toast, openDoc, goTab,
+    snap, activeApi, sid, act, toast, openDoc, goTab, openAgent,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead, inspector, setInspectorCb, refreshCb,
@@ -556,8 +569,8 @@ export default function App() {
   const agentsWaiting = (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
   // puncte de stare pe rail (zero cifre)
   const dots: Partial<Record<TabId, string>> = {};
-  if (attTotal) dots.acum = "";
-  if (agentsWaiting) dots.agenti = "bad";
+  if (agentsWaiting) dots.lucru = "bad";
+  else if (attTotal) dots.lucru = "";
   if (budgetWarn) dots.consum = "warn";
 
   React.useEffect(() => {
@@ -582,9 +595,9 @@ export default function App() {
       else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, workHidden: !prev.workHidden })); }
       else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault(); openDock("insp");
-      } else if (!typing && e.altKey && /^[1-7]$/.test(e.key)) {
+      } else if (!typing && e.altKey && /^[1-6]$/.test(e.key)) {
         e.preventDefault();
-        const order: TabId[] = ["acum", "agenti", "docs", "tablou", "brainstorm", "activitate", "consum"];
+        const order: TabId[] = ["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"];
         goTab(order[+e.key - 1]);
       }
     };
@@ -674,15 +687,14 @@ export default function App() {
   const projName = sess.projectDir ? sess.projectDir.split("/").filter(Boolean).pop() : "proiect";
   const activeAgents = snap.agents.filter((a) =>
     ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length;
-  const phaseIdx = PHASES.indexOf((sess.phase || "implementare") as typeof PHASES[number]);
 
   const pane = (id: TabId, node: React.ReactNode) => visited.has(id) || tab === id ? (
     <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>{node}</div>
   ) : null;
   const workBody = (
     <>
-      {pane("acum", <AcumView ctx={ctx} />)}
-      {pane("agenti", <AgentsView ctx={ctx} />)}
+      {pane("lucru", <LucruView ctx={ctx} mod={lucruMod} onMod={setLucruMod} agent={agentAles} onAgent={setAgentAles} />)}
+      {pane("documente", <DocsView ctx={ctx} />)}
       {pane("tablou", <BoardView ctx={ctx} />)}
       {pane("brainstorm", <BrainstormView ctx={ctx} />)}
       {pane("activitate", <ActivitateView ctx={ctx} />)}
@@ -699,8 +711,6 @@ export default function App() {
     ? React.cloneElement(node as React.ReactElement<{ ctx?: ViewProps }>, { ctx })
     : node;
 
-  const stepCls = (i: number) =>
-    "step" + (i < phaseIdx ? " done" : i === phaseIdx ? " cur" : " next");
 
   return (
     <div className="app" onClick={() => { setCtxMenuState(null); setOverflow(false); setSesMenu(false); }}>
@@ -780,7 +790,7 @@ export default function App() {
             </div>
           )}
         </span>
-        <button className="tag" title="Faza sesiunii — clic pentru a o schimba"
+        <button className="tag" title={`Scop: ${sess.goal || "(fără scop)"} — clic pentru a schimba scopul sau faza`}
           onClick={() => setDialog({ node: <EditGoalDialog ctx={ctx} /> })}>
           <Icon name="flag" className="s14" />{sess.phase}
         </button>
@@ -791,9 +801,19 @@ export default function App() {
           })}>
           <Icon name="folder" className="s14" />{projName}
         </button>
+        {snap.activeRuns.length > 0 && (
+          <span className="runpill" title={snap.activeRuns.map((x) => `${x.source}: ${x.what} — ${x.cmd}`).join("\n")}>
+            <span className="dotp" />{snap.activeRuns.length} rulări în curs
+          </span>
+        )}
+        {snap.freeze && (
+          <span className="runpill" style={{ background: "var(--bad-soft)", color: "var(--bad)" }}
+            title={snap.freeze}>Build-uri înghețate</span>
+        )}
         <div className="bar-r">
           <button className="ibtn" title="Salt rapid (Ctrl+K)" aria-label="Căutare și navigare rapidă"
             onClick={() => setCmdk(true)}><Icon name="search" /></button>
+          <PortalMobil api={activeApi} />
           <button className="btn pri" title="Invită un agent ACP cu model, rol și acces"
             onClick={() => setDialog({ node: <InviteAgentDialog ctx={ctx} /> })}>
             <Icon name="plus" className="s14" />Invită agent
@@ -818,8 +838,8 @@ export default function App() {
                   if (next) setSid(next.id);
                 }} /> }); }}>
                   <Icon name="trash" className="s15" />Șterge sesiunea</button>
-                <button onClick={() => { setOverflow(false); goTab("control"); }}>
-                  <Icon name="sliders" className="s15" />Setări &amp; doctor</button>
+                <button onClick={() => { setOverflow(false); setDialog({ node: <DesignNotes onClose={() => setDialog(null)} /> }); }}>
+                  <Icon name="info" className="s15" />Note de design</button>
                 <hr />
                 <button className="danger" onClick={() => {
                   setOverflow(false);
@@ -828,10 +848,6 @@ export default function App() {
               </div>
             )}
           </span>
-          <button className="ibtn" title="Oprește portalul" aria-label="Oprește portalul"
-            onClick={() => setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => setStopped(true)} /> })}>
-            <Icon name="power" />
-          </button>
           <span style={{ width: 1, height: 18, background: "var(--line)", margin: "0 2px" }} />
           <button className="ibtn" id="btnPanou" title="Panoul lateral: Documente · Inspector"
             aria-label="Comută panoul lateral" aria-pressed={dockOpen}
@@ -868,16 +884,14 @@ export default function App() {
             <React.Fragment key={r.id}>
               {r.cap && <span className="rail-cap lbl">{r.cap}</span>}
               <button className="ritem" data-v={r.id} aria-current={tab === r.id}
-                title={`${r.label} (Alt+${["acum", "agenti", "docs", "tablou", "brainstorm", "activitate", "consum"].indexOf(r.id) + 1})`}
+                title={`${r.label} (Alt+${["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].indexOf(r.id) + 1})`}
                 onClick={() => goTab(r.id)}>
                 <Icon name={r.icon} />
                 <span className="rtxt">{r.label}</span>
                 <span className="sr-legacy">{r.leg}</span>
                 {dots[r.id] !== undefined && (
                   <span className={"rdot" + (dots[r.id] ? " " + dots[r.id] : "")}
-                    title={r.id === "acum" ? "Elemente care cer atenția ta"
-                      : r.id === "agenti" ? "Permisiuni și elicitații în așteptare"
-                      : "Un agent peste 80% din context"} />
+                    title={r.id === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
                 )}
               </button>
             </React.Fragment>
@@ -885,13 +899,9 @@ export default function App() {
           <div className="grow" />
           <div className="rail-sep" />
           <button className="ritem" aria-current={tab === "control"} onClick={() => goTab("control")}
-            title="Setări (Alt+7)" aria-label="Setări">
+            title="Setări" aria-label="Setări">
             <Icon name="sliders" /><span className="rtxt">Setări</span>
             <span className="sr-legacy">⚙ Setări</span>
-          </button>
-          <button className="ritem" title="Note de design — ce s-a schimbat și de ce"
-            aria-label="Note de design" onClick={() => setDialog({ node: <DesignNotes onClose={() => setDialog(null)} /> })}>
-            <Icon name="info" /><span className="rtxt">Note de design</span>
           </button>
         </nav>
 
@@ -904,49 +914,16 @@ export default function App() {
 
         {/* ── masa de lucru: strip + vederi ── */}
         <section className="work">
-          <div className="strip" style={wideRead && docName ? { display: "none" } : undefined}>
-            <div className="goal">
-              <span className="gl">Scop</span>
-              <p title={sess.goal || ""}>{sess.goal || "(fără scop — clic ca să adaugi)"}</p>
-              <button title="Editează scopul" aria-label="Editează scopul"
-                onClick={() => setDialog({ node: <EditGoalDialog ctx={ctx} /> })}>
-                <Icon name="edit" className="s14" />
-              </button>
-            </div>
-            <div className="steps" aria-label="Fazele sesiunii">
-              {PHASES.map((f, i) => (
-                <React.Fragment key={f}>
-                  {i > 0 && <span className="starr"><Icon name="chr" className="s14" /></span>}
-                  <span className={stepCls(i)}>
-                    {i < phaseIdx ? <Icon name="check" className="s14" />
-                      : i === phaseIdx ? <Icon name="flag" className="s14" /> : null}
-                    {f}
-                  </span>
-                </React.Fragment>
-              ))}
-            </div>
-            <div className="strip-r">
-              {snap.activeRuns.length > 0 && (
-                <span className="runpill" title={snap.activeRuns.map((x) => `${x.source}: ${x.what} — ${x.cmd}`).join("\n")}>
-                  <span className="dotp" />{snap.activeRuns.length} rulări în curs
-                </span>
-              )}
-              {snap.freeze && (
-                <span className="runpill" style={{ background: "var(--bad-soft)", color: "var(--bad)" }}
-                  title={snap.freeze}>Build-uri înghețate</span>
-              )}
-            </div>
-          </div>
           <div className="views" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div className="workbody" style={{ flex: 1, minHeight: 0, overflowY: "auto",
               display: tab === "docs" || wideRead ? "flex" : undefined, flexDirection: "column", position: "relative" }}>
-              {tab !== "acum" && attTotal > 0 && (
+              {tab !== "lucru" && attTotal > 0 && (
                 <button style={{ display: "flex", gap: 8, alignItems: "center", width: "100%", textAlign: "left",
                   background: "var(--a-soft)", color: "var(--a-text)", border: 0, borderRadius: 0,
                   padding: "7px 16px", fontWeight: 500, fontSize: 13.5 }}
                   onClick={() => goTab("acum")}
-                  title="Deschide Acum pentru lista completă">
-                  ✋ {attTotal} lucruri te așteaptă — deschide „Acum”
+                  title="Deschide Acum & Echipa pentru lista completă">
+                  ✋ {attTotal} lucruri te așteaptă — deschide „Acum & Echipa”
                 </button>
               )}
               {wideRead && docName ? (
@@ -958,7 +935,7 @@ export default function App() {
                       padding: "10px 12px", boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
                       {(snap?.elicitations.length || 0) > 0 && (
                         <button className="btn" style={{ marginBottom: 8 }} onClick={() => goTab("acum")}>
-                          {snap!.elicitations.length === 1 ? "Un agent are o întrebare cu formular" : `${snap!.elicitations.length} întrebări cu formular`}: răspunde în „Acum”
+                          {snap!.elicitations.length === 1 ? "Un agent are o întrebare cu formular" : `${snap!.elicitations.length} întrebări cu formular`}: răspunde în „Acum & Echipa”
                         </button>
                       )}
                       {(snap?.permissions || []).map((p) => (
@@ -990,6 +967,9 @@ export default function App() {
                   aria-selected={dockCat === "insp"} onClick={() => setDockCat("insp")}>Inspector</button>
               </div>
               <span style={{ flex: 1 }} />
+              {dockCat === "docs" && docName && (
+                <button className="btn sm" onClick={() => goTab("documente")}>Deschide mare</button>
+              )}
               {dockCat === "docs" && (
                 <button className="ibtn" title={dockWide ? "Restrânge panoul de lectură" : "Extinde panoul pentru lectură"}
                   aria-label="Extinde panoul de lectură" aria-pressed={dockWide}
@@ -1057,7 +1037,7 @@ export default function App() {
                 <span className="lbl" style={{ marginTop: 16 }}>Scurtături</span>
                 <div className="insp-card" style={{ display: "grid", gap: 5 }}>
                   <span><span className="kbd">Ctrl K</span>&nbsp; paletă rapidă</span>
-                  <span><span className="kbd">Alt 1–7</span>&nbsp; vederi</span>
+                  <span><span className="kbd">Alt 1–6</span>&nbsp; vederi</span>
                   <span><span className="kbd">Ctrl 1</span>&nbsp; chat</span>
                   <span><span className="kbd">Ctrl 2</span>&nbsp; lucru</span>
                   <span><span className="kbd">Ctrl I</span>&nbsp; panou → Inspector</span>
@@ -1093,7 +1073,7 @@ export default function App() {
         <span className="sp" />
         <span className="live">{live ? "live · SSE" : "reconectez…"}</span>
         <span style={{ color: "var(--dim2)" }}>
-          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–7</span> vederi ·{" "}
+          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–6</span> vederi ·{" "}
           <span className="kbd">Ctrl 1</span> chat · <span className="kbd">Ctrl 2</span> lucru ·{" "}
           <span className="kbd">Ctrl I</span> inspector
         </span>
@@ -1116,7 +1096,7 @@ export default function App() {
             : (
               <button key={i} className={item.danger ? "danger" : ""}
                 onClick={() => { setCtxMenuState(null); item.fn?.(); }}>
-                {item.icon && <span>{item.icon}</span>}<span style={{ flex: 1 }}>{item.label}</span>
+                {item.icon && <span>{SPRITE[item.icon] ? <Icon name={item.icon} className="s14" /> : item.icon}</span>}<span style={{ flex: 1 }}>{item.label}</span>
                 {item.hint && <span className="kbd">{item.hint}</span>}
               </button>
             ))}
@@ -1201,7 +1181,7 @@ function CmdK({ ctx, onClose }: { ctx: ViewProps; onClose: () => void }) {
   }
   for (const a of ctx.snap.agents) {
     if (!k || a.handle.toLowerCase().includes(k)) {
-      list.push({ lbl: a.handle, sub: `${a.appName} · ${a.status}`, icon: "bot", fn: () => ctx.goTab("agenti") });
+      list.push({ lbl: a.handle, sub: `${a.appName} · ${a.status}`, icon: "bot", fn: () => ctx.openAgent?.(a.handle) });
     }
   }
   for (const m of [...ctx.snap.messages].reverse()) {

@@ -73,6 +73,14 @@ export interface SessionInfo {
   projectDir: string; closed: boolean; participants: number; messages: number; updatedAt?: string;
 }
 
+export interface StarePortalMobil {
+  pornit: boolean;
+  adresa: string | null;
+  port: number;
+  /** false = calculatorul nu pare conectat la o rețea */
+  retea: boolean | null;
+}
+
 export interface Participant {
   handle: string; kind: string; role: string; status: string; color: string;
   lastSeen?: string; lastReadN?: number; lastBoardN?: number;
@@ -325,8 +333,9 @@ export interface CanalApi {
   getSnapshot(sessionId?: string, opts?: { light?: boolean }): Promise<Snapshot>;
   subscribe(sessionId: string, onChange: () => void, onStatus?: (live: boolean) => void): () => void;
   createSession(name: string, goal: string, projectDir: string, playbook?: string): Promise<string>;
-  deleteSession(sessionId: string): Promise<void>;
-  updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void>;
+  /** `forteaza`: oprește și agenții cu muncă în curs (altfel nucleul refuză). */
+  deleteSession(sessionId: string, forteaza?: boolean): Promise<void>;
+  updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
   postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean): Promise<void>;
   ack(sessionId: string, messageN: number, note?: string, from?: string): Promise<void>;
@@ -413,7 +422,10 @@ export interface CanalApi {
   transferAgent(sessionId: string, fromHandle: string, toHandle: string, preset?: string, task?: string): Promise<void>;
   browseFolders(path: string): Promise<FolderListing>;
   saveSkill(sessionId: string, skillId: string, text: string): Promise<void>;
-  stopPortal(): Promise<void>;
+  stopPortal(forteaza?: boolean): Promise<void>;
+  /** Portalul pentru telefon: server separat în rețeaua locală, fără parolă. */
+  getMobil(): Promise<StarePortalMobil>;
+  setMobil(pornit: boolean): Promise<StarePortalMobil>;
 }
 
 /** Fazele sesiunii — aceleași ca în nucleu (core.update_session). */

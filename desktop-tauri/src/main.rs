@@ -145,6 +145,35 @@ impl Drop for ServerGuard {
     }
 }
 
+/// La închiderea aplicației: cere nucleului să oprească agenții ACP liberi (au grup
+/// de procese propriu, deci oprirea nucleului nu-i atinge). Cei ocupați rămân porniți.
+/// Întoarce `true` dacă a rămas vreunul. Se cheamă doar pentru un nucleu pornit de noi.
+fn stop_free_agents() -> bool {
+    let addr: SocketAddr = ([127, 0, 0, 1], CORE_PORT).into();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return false;
+    };
+    // nucleul așteaptă până la 20 s ca agenții să moară
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let body = r#"{"de":"owner","doar_libere":true}"#;
+    let req = format!(
+        "POST /api/v1/opreste HTTP/1.0\r\nHost: 127.0.0.1:{CORE_PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    agents_left(&answer)
+}
+
+/// Răspunsul la oprire spune că au rămas agenți porniți?
+fn agents_left(answer: &str) -> bool {
+    answer.contains("\"agenti_ramasi\": [\"")
+}
+
 /// Nucleul răspunde pe CORE_PORT și e al nostru (server_version CanalAgenti)?
 fn is_canal_server() -> bool {
     let port = CORE_PORT;
@@ -375,14 +404,13 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Ecrane",
         true,
         &[
-            &view("acum", "Acum", "Alt+1")?,
-            &view("agenti", "Agenți ACP", "Alt+2")?,
-            &view("docs", "Documente", "Alt+3")?,
-            &view("tablou", "Tablou & Recenzii", "Alt+4")?,
-            &view("brainstorm", "Brainstorming", "Alt+5")?,
-            &view("activitate", "Activitate", "Alt+6")?,
-            &view("consum", "Context & bugete", "Alt+7")?,
-            &view("control", "Setări", "Alt+8")?,
+            &view("lucru", "Acum & Echipa", "Alt+1")?,
+            &view("tablou", "Sarcini & Recenzii", "Alt+2")?,
+            &view("documente", "Documente", "Alt+3")?,
+            &view("brainstorm", "Brainstorming", "Alt+4")?,
+            &view("activitate", "Activitate", "Alt+5")?,
+            &view("consum", "Bugete & context", "Alt+6")?,
+            &view("control", "Setări", "Alt+7")?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -484,7 +512,18 @@ fn main() {
             // idempotentă, iar begin_exit blochează restart-urile ulterioare
             match event {
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                    app.state::<ServerGuard>().begin_exit();
+                    let state = app.state::<ServerGuard>();
+                    // o singură dată: după begin_exit nucleul nostru nu mai e viu.
+                    // Stă aici, nu în begin_exit, ca testele să nu atingă nucleul real.
+                    if state.ours_alive() && stop_free_agents() {
+                        let _ = app
+                            .notification()
+                            .builder()
+                            .title("Canal Agenți — au rămas agenți porniți")
+                            .body("Unii agenți încă lucrau și nu au fost opriți. Îi vezi la următoarea deschidere.")
+                            .show();
+                    }
+                    state.begin_exit();
                 }
                 _ => {}
             }
@@ -525,6 +564,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         panic!("descendentul {descendant} a rămas orfan după stop_child");
+    }
+
+    #[test]
+    fn agents_left_citeste_raspunsul_nucleului() {
+        assert!(agents_left(r#"{"ok": true, "agenti_ramasi": ["s/a"]}"#));
+        assert!(!agents_left(r#"{"ok": true, "agenti_ramasi": []}"#));
+        assert!(!agents_left(""));
     }
 
     #[test]

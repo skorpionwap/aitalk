@@ -28,6 +28,7 @@ import canal_core as core  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
+import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
@@ -400,7 +401,21 @@ class Handler(BaseHTTPRequestHandler):
                 if d.get("de") != "owner":
                     return self._json(403, {"error": "oprirea nucleului cere declarația "
                                                      "explicită de: \"owner\""})
-                self._json(200, {"ok": True})
+                # oprirea cerută de owner închide și agenții; o repornire sau o cădere
+                # a nucleului (semnal) NU trece pe aici și îi lasă vii
+                c = core.connect()
+                try:
+                    opriti = acp.inchide_agenti(c, forteaza=bool(d.get("forteaza")),
+                                                doar_libere=bool(d.get("doar_libere")))
+                    ramasi = [f"{r['session']}/{r['handle']}" for r in
+                              c.execute("SELECT session,handle,pid FROM acp_agents ORDER BY session,handle")
+                              if acp.proces_viu(r["pid"])]
+                except core.CanalError as e:
+                    return self._json(409, {"error": str(e)})
+                finally:
+                    c.close()
+                mobil.opreste()
+                self._json(200, {"ok": True, "agenti_opriti": opriti, "agenti_ramasi": ramasi})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             c = core.connect()
@@ -432,6 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     del_sid = (d.get("s") or "").strip()
                     if not del_sid:
                         raise core.CanalError("lipsește id-ul sesiunii «s»")
+                    acp.inchide_agenti(c, del_sid, forteaza=bool(d.get("forteaza")))
                     core.delete_session(c, del_sid)
                     ident.unbind_session(del_sid)
                     r = {"ok": True, "deleted": del_sid}
@@ -457,6 +473,8 @@ class Handler(BaseHTTPRequestHandler):
                     if d.get("playbook"):
                         next_mod.apply_playbook(c, sid, d.get("playbook"))
                     if "closed" in d:
+                        if d.get("closed"):
+                            acp.inchide_agenti(c, sid, forteaza=bool(d.get("forteaza")))
                         core.close_session(c, sid, reopen=not bool(d.get("closed")))
                     r = {"ok": True}
                 elif cale == "/api/participant":

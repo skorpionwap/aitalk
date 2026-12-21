@@ -35,9 +35,9 @@ export function PermissionCards({ ctx }: { ctx: ViewProps }) {
           {p.detail && <div className="atxt" style={{ marginTop: 4 }}><code className="cmd">{p.detail}</code></div>}
           <div className="acard-act">
             <button className="btn ok" onClick={() => ctx.act(
-              () => ctx.api.decidePermission(sid, p.id, "allow_once"), "Permis o dată ✓")}>✓ Permite o dată</button>
+              () => ctx.api.decidePermission(sid, p.id, "allow_once"), "Permis o dată ✓")}><Icon name="check" className="s14" /> Permite o dată</button>
             <button className="btn bad" onClick={() => ctx.act(
-              () => ctx.api.decidePermission(sid, p.id, "reject_once"), "Refuzat.")}>✕ Refuză</button>
+              () => ctx.api.decidePermission(sid, p.id, "reject_once"), "Refuzat.")}><Icon name="x" className="s14" /> Refuză</button>
             <span className="note">fără decizie în timeout: refuz implicit</span>
           </div>
         </div>
@@ -90,7 +90,7 @@ export function PermissionCards({ ctx }: { ctx: ViewProps }) {
               }, "Răspuns trimis ✓");
             }}>{el.mode === "url" ? "✓ Deschide URL-ul" : "✓ Trimite răspunsul"}</button>
             <button className="btn bad" onClick={() => ctx.act(
-              () => ctx.api.answerElicitation(sid, el.id, {}, "decline"), "Refuzat.")}>✕ Refuză</button>
+              () => ctx.api.answerElicitation(sid, el.id, {}, "decline"), "Refuzat.")}><Icon name="x" className="s14" /> Refuză</button>
             <button className="btn" onClick={() => ctx.act(
               () => ctx.api.answerElicitation(sid, el.id, {}, "cancel"), "Anulat.")}>Anulează</button>
           </div>
@@ -100,7 +100,9 @@ export function PermissionCards({ ctx }: { ctx: ViewProps }) {
   );
 }
 
-export function AcumView({ ctx }: { ctx: ViewProps }) {
+export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "rest" }) {
+  // fără «parte» = pagina întreagă; în «Lucru»: cererile sus, restul sub echipă
+  const tot = !parte;
   const { snap, sid } = ctx;
   const att = pendingAttention(snap, ctx.dismissed);
   const pr = progress(snap.tasks);
@@ -128,16 +130,16 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
   return (
     <div className="view on" data-v="acum" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       {/* Reorganizare (brainstorming #2): 1. te așteaptă · 2. cine lucrează · 3. cât e gata · 4. documente */}
-      <PermissionCards ctx={ctx} />
+      {tot && <PermissionCards ctx={ctx} />}
 
       {/* ── Cere atenția ta ── */}
-      <details className="panel" open>
+      {parte !== "rest" && <details className="panel" open={tot}>
         <summary>
           <span className="lbl"><span style={{ color: "var(--warn)", display: "grid" }}><Icon name="inbox" className="s14" /></span>Cere atenția ta</span>
           <span className={`vchip ${att.total ? "warn" : "ok"}`}>{att.total ? att.total + " lucruri" : "ești la zi ✓"}</span>
           <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
             {att.total > 0 && <button className="btn" title="Curăță toate elementele afișate acum (acordurile rămân)"
-              onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set([...ctx.dismissed, ...att.allKeys])); }}>🧹 Curăță tot</button>}
+              onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set([...ctx.dismissed, ...att.allKeys])); }}><Icon name="trash" className="s14" /> Curăță tot</button>}
             {att.hiddenCount > 0 && <button className="btn" title="Afișează din nou elementele curățate"
               onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set()); }}>↺ ({att.hiddenCount})</button>}
           </span>
@@ -150,16 +152,16 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                 <Avatar handle={pl.author} color={colorOf(snap, pl.author)} small />
                 <b className="actor" style={{ "--c": colorOf(snap, pl.author) } as React.CSSProperties}>{pl.author}</b>
                 <span className={`vchip ${pl.status === "modificari_cerute" ? "warn" : ""}`}>
-                  📋 PLAN v{pl.version} · {pl.status === "modificari_cerute" ? "modificări cerute" : "așteaptă review"}</span>
+                  <Icon name="file" className="s14" /> PLAN v{pl.version} · {pl.status === "modificari_cerute" ? "modificări cerute" : "așteaptă review"}</span>
                 <code className="cmd">{pl.doc}</code>
                 {pl.openComments > 0 && <span className="vchip warn">{pl.openComments} comentarii</span>}
                 <time>{rel(pl.updatedAt)}</time>
               </div>
               <div className="atxt" style={{ marginTop: 4 }}><b>{pl.title}</b></div>
               <div className="acard-act">
-                <button className="btn" onClick={() => ctx.openDoc(pl.doc)}>📖 Revizuiește în Documente</button>
-                <button className="btn pri" onClick={() => ctx.openDialog(<ProceedByDocDialog ctx={ctx} docName={pl.doc} />)}>🚀 Proceed</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("plan", pl.doc + "@" + pl.version))}>✕</button>
+                <button className="btn" onClick={() => ctx.openDoc(pl.doc)}><Icon name="file" className="s14" /> Revizuiește în Documente</button>
+                <button className="btn pri" onClick={() => ctx.openDialog(<ProceedByDocDialog ctx={ctx} docName={pl.doc} />)}><Icon name="play" className="s14" /> Proceed</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("plan", pl.doc + "@" + pl.version))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
@@ -169,15 +171,15 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
               <div className="acard-h">
                 <Avatar handle={ap.by} color={colorOf(snap, ap.by)} small />
                 <b className="actor" style={{ "--c": colorOf(snap, ap.by) } as React.CSSProperties}>{ap.by}</b>
-                <span className="vchip warn">🔐 ACORD #{ap.id} · {ap.actionKind}</span>
+                <span className="vchip warn"><Icon name="lock" className="s14" /> ACORD #{ap.id} · {ap.actionKind}</span>
                 <code className="cmd">{ap.scope}</code>
                 <time>{rel(ap.at)}</time>
               </div>
               {ap.reason && <div className="atxt" style={{ marginTop: 4 }}>{ap.reason}</div>}
               <div className="acard-act">
-                <button className="btn ok" onClick={() => ctx.act(() => ctx.api.decideApproval(sid, ap.id, true), "Acord aprobat ✓")}>✓ Aprobă acord</button>
-                <button className="btn bad" onClick={() => ctx.act(() => ctx.api.decideApproval(sid, ap.id, false), "Acord refuzat.")}>✕ Refuză</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("ap", ap.id))}>✕</button>
+                <button className="btn ok" onClick={() => ctx.act(() => ctx.api.decideApproval(sid, ap.id, true), "Acord aprobat ✓")}><Icon name="check" className="s14" /> Aprobă acord</button>
+                <button className="btn bad" onClick={() => ctx.act(() => ctx.api.decideApproval(sid, ap.id, false), "Acord refuzat.")}><Icon name="x" className="s14" /> Refuză</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("ap", ap.id))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
@@ -192,9 +194,9 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
               </div>
               <Snippet text={m.text} max={320} />
               <div className="acard-act">
-                <button className="btn pri" onClick={() => ctx.replyTo(m.n)}>💬 Răspunde</button>
+                <button className="btn pri" onClick={() => ctx.replyTo(m.n)}><Icon name="chat" className="s14" /> Răspunde</button>
                 <button className="btn" onClick={() => ctx.jumpMsg(m.n)}>Vezi context</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("msg", m.n))}>✕</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("msg", m.n))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
@@ -209,8 +211,8 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
               </div>
               <Snippet text={m.text} max={320} />
               <div className="acard-act">
-                <button className="btn pri" onClick={() => ctx.replyTo(m.n)}>💬 Deblochează</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("msg", m.n))}>✕</button>
+                <button className="btn pri" onClick={() => ctx.replyTo(m.n)}><Icon name="chat" className="s14" /> Deblochează</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("msg", m.n))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
@@ -227,7 +229,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
               <Snippet text={r.text || ""} max={280} />
               <div className="acard-act">
                 <button className="btn" onClick={() => ctx.goTab("tablou")}>Vezi în Tablou</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("rev", r.id))}>✕</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("rev", r.id))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
@@ -235,22 +237,22 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
           {att.blkTasks.map((t) => (
             <div key={t.id} className="acard">
               <div className="acard-h">
-                <span className="vchip bad">⛔ {t.id}</span>
+                <span className="vchip bad"><Icon name="alert" className="s14" /> {t.id}</span>
                 <span className="atxt" style={{ fontSize: 13 }}><b>{t.title}</b> ({t.lane})</span>
               </div>
               <div className="acard-act">
                 <button className="btn" onClick={() => ctx.goTab("tablou")}>Deschide</button>
-                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("blk", t.id + "@" + (t.at || "")))}>✕</button>
+                <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("blk", t.id + "@" + (t.at || "")))}><Icon name="x" className="s14" /></button>
               </div>
             </div>
           ))}
 
           {!att.total && <div style={{ color: "var(--dim)", fontSize: 14 }}>Nicio întrebare, propunere neaprobată sau blocaj în așteptare.</div>}
         </div>
-      </details>
+      </details>}
 
       {/* ── Cine lucrează ── */}
-      <details className="panel" open>
+      {tot && <details className="panel" open>
         <summary>
           <span className="lbl"><Icon name="users" className="s14" />Echipă live ({team.length})</span>
           <span className="cnt">{team.filter((x) => x.status !== "eliminat").length} activi</span>
@@ -262,16 +264,16 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
           {team.map((x) => (
             <div key={x.p.handle} className="prow"
               onContextMenu={(e) => ctx.ctxMenu(e, x.p.handle, [
-                { label: "🔔 Notifică să verifice canalul", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
+                { label: "Notifică să verifice canalul", icon: "bell", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
                 ...(x.p.kind === "agent" ? [{
-                  label: snap.secretar === x.p.handle ? "⭐ Scoate secretarul" : "⭐ Fă-l secretar",
+                  icon: "star", label: snap.secretar === x.p.handle ? "Scoate secretarul" : "Fă-l secretar",
                   fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
                     snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
                 }] : []),
-                { label: x.status === "eliminat" ? "▶ Reactivează" : "⏸ Dezactivează", fn: () => ctx.act(
+                { icon: x.status === "eliminat" ? "play" : "pause", label: x.status === "eliminat" ? "Reactivează" : "Dezactivează", fn: () => ctx.act(
                   () => ctx.api.setParticipantStatus(sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.") },
                 "---",
-                { label: "🗑 Elimină definitiv", danger: true, fn: () => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />) },
+                { label: "Elimină definitiv", icon: "trash", danger: true, fn: () => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />) },
               ])}>
               <Avatar handle={x.p.handle} color={x.p.color} />
               <div className="pi" style={{ minWidth: 0 }}>
@@ -292,13 +294,13 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                             `Ai ${x.unread} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${x.p.handle} — apoi continuă ce ai de făcut.`
                           ).then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
                             .catch(() => ctx.toast("Nu pot copia automat."));
-                        }}>📋 copiază continuarea</button>
+                        }}><Icon name="copy" className="s14" /> copiază continuarea</button>
                     </>
                   )}
                   <span title={x.p.role || ""}>{rel(x.p.lastSeen)}{x.p.role ? " · " + x.p.role : ""}</span>
                   {x.turDe && (
                     <span className="vb" title={`Tur pornit ${rel(x.turDe)}${x.unealta ? ` · unealtă: ${x.unealta}` : ""}`}>
-                      🔄 tur în curs · {rel(x.turDe)}{x.unealta ? ` · ${x.unealta.slice(0, 40)}` : ""}</span>
+                      <Icon name="refresh" className="s14" /> tur în curs · {rel(x.turDe)}{x.unealta ? ` · ${x.unealta.slice(0, 40)}` : ""}</span>
                   )}
                   {x.ultimContact && !x.turDe && (
                     <span className="vb" title={`Ultimul semn: ${x.ultimContact}`}>ultim semn {rel(x.ultimContact)}</span>
@@ -335,21 +337,22 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                 </span>
                 <b style={{ fontSize: 12.5 }}>{x.pct}%</b>
                 <button className="btn" title="Notifică să verifice canalul"
-                  onClick={() => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.")}>🔔</button>
+                  onClick={() => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.")} aria-label="Notifică"><Icon name="bell" className="s14" /></button>
                 <button className={`btn${x.status === "eliminat" ? " ok" : ""}`}
                   title={x.status === "eliminat" ? "Reactivează" : "Dezactivează"}
                   onClick={() => ctx.act(() => ctx.api.setParticipantStatus(
                     sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.")}>
-                  {x.status === "eliminat" ? "▶" : "⏸"}</button>
+                  <Icon name={x.status === "eliminat" ? "play" : "pause"} className="s14" /></button>
                 <button className="btn bad" title="Elimină definitiv din sesiune (mesajele rămân)"
-                  onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />)}>🗑</button>
+                  onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={x.p.handle} />)} aria-label="Elimină definitiv"><Icon name="trash" className="s14" /></button>
               </span>
             </div>
           ))}
           {!team.length && <div style={{ color: "var(--dim)" }}>Încă niciun agent.</div>}
         </div>
-      </details>
+      </details>}
 
+      {parte !== "atentie" && <>
       {snap.activeRuns.length > 0 && (
         <details className="panel" open>
           <summary>
@@ -447,14 +450,14 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
             {docsSorted.slice(0, 5).map((d) => (
               <div key={d.name} className="doct"
                 onContextMenu={(e) => ctx.ctxMenu(e, d.name, [
-                  { label: "Deschide în Documente", icon: "📖", fn: () => ctx.openDoc(d.name) },
-                  { label: "Copiază numele", icon: "📋", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
+                  { label: "Deschide în Documente", icon: "file", fn: () => ctx.openDoc(d.name) },
+                  { label: "Copiază numele", icon: "copy", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
                 ])}>
                 <code className="cmd">{d.name}</code>
                 {ctx.unreadDocs.has(d.name) && <span className="vchip warn">NOU</span>}
                 <span className="sp" />
                 <span style={{ color: "var(--dim2)", fontSize: 12 }}>{kb(d.size)} · {rel(d.mtime)}</span>
-                <button className="btn pri" onClick={() => ctx.openDoc(d.name)}>📖 Citește</button>
+                <button className="btn pri" onClick={() => ctx.openDoc(d.name)}><Icon name="file" className="s14" /> Citește</button>
               </div>
             ))}
             {!docsSorted.length && <div style={{ color: "var(--dim)", fontSize: 13.5 }}>Niciun document atașat încă.</div>}
@@ -474,13 +477,14 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
           <div className="acard-act">
             {gLong && <button className="btn" onClick={() => setGoalExpanded(!goalExpanded)}>
               {goalExpanded ? "▴ Restrânge" : "⋯ Arată tot"}</button>}
-            <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>✏ Editează scop / fază</button>
+            <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}><Icon name="edit" className="s14" /> Editează scop / fază</button>
             <button className={`btn${snap.freeze ? " bad" : ""}`}
               onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
-              {snap.freeze ? "▶ Deblochează build" : "⏸ Îngheață build"}</button>
+              <Icon name={snap.freeze ? "play" : "pause"} className="s14" /> {snap.freeze ? "Deblochează build" : "Îngheață build"}</button>
           </div>
         </div>
       </details>
+      </>}
     </div>
   );
 }

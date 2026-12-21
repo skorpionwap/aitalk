@@ -118,14 +118,14 @@ describe("Acum", () => {
     render(<AcumView ctx={ctx} />);
     expect(screen.getByText("Scopul sesiunii")).toBeTruthy();
     expect(screen.getByText(/Cere atenția ta/)).toBeTruthy();
-    expect(screen.getByText("🚀 Proceed")).toBeTruthy();
-    expect(screen.getByText("✓ Aprobă acord")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Proceed" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Aprobă acord" })).toBeTruthy();
     expect(screen.getByText(/Echipă live/)).toBeTruthy();
     expect(screen.getByText(/Progres plan/)).toBeTruthy();
     expect(screen.getByText(/Rulează acum/)).toBeTruthy();
     expect(screen.getByText(/Subagenți activi/)).toBeTruthy();
     // permisiune + elicitation inline, nu modal
-    expect(screen.getByText("✓ Permite o dată")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Permite o dată" })).toBeTruthy();
     expect(screen.getAllByText(/elicitation/).length).toBe(2); // form + url
   });
 });
@@ -224,8 +224,8 @@ describe("shell desktop", () => {
     sessionStorage.setItem("canal-mock", "1");
     render(<App />);
     await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
-    expect(screen.getByText("⚡ Acum")).toBeTruthy();
-    expect(screen.getByText("👥 Echipa (Agenți ACP)")).toBeTruthy();
+    expect(screen.getByText("⚡ Acum & Echipa")).toBeTruthy();
+    expect(screen.queryByText("⚡ Acum")).toBeNull();
     expect(screen.getByText("🧠 Idei (Brainstorming)")).toBeTruthy();
     expect(screen.getAllByText(/agenți activi/).length).toBeGreaterThan(0);
     expect(document.documentElement.dataset.theme).toBe("light");

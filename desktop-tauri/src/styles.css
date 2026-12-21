@@ -664,3 +664,62 @@ button:disabled{opacity:.5;cursor:default}
 .goalbox .gtext.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .ic{width:17px;height:17px;flex:none;display:block}
 .ic.s14{width:14px;height:14px}.ic.s15{width:15px;height:15px}.ic.s20{width:20px;height:20px}
+
+/* ── Brainstorming: un singur rând fix (#96) ──
+   Rândul fix are 44px oricât de lungă ar fi problema: titlul se taie cu puncte de suspensie,
+   iar problema, constrângerile și criteriile derulează cu pagina. */
+.bs-bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:8px;height:44px;margin:-16px -20px 10px;padding:0 12px 0 16px;background:var(--bg);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.bs-bar-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.bs-bar .ibtn,.bs-bar .bs-menu{flex:none}
+.bs-faza{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;height:24px;padding:0 8px;border-radius:99px;background:var(--panel);border:1px solid var(--line2);font-size:12px;font-weight:600;color:var(--txt);overflow:hidden}
+.bs-faza.inchis{border-color:var(--line);color:var(--dim)}
+.bs-dots{display:inline-flex;gap:3px;flex:none}
+.bs-dots i{width:6px;height:6px;border-radius:99px;background:var(--line2)}
+.bs-dots i.done{background:var(--ok)}
+.bs-dots i.cur{background:var(--a)}
+.bs-bar .btn{flex:0 1 auto;min-width:0;max-width:52%}
+.bs-bar .btn span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bs-menu>summary{list-style:none;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--dim);cursor:pointer}
+.bs-menu>summary::-webkit-details-marker{display:none}
+.bs-menu>summary:hover{background:var(--sel);color:var(--txt)}
+.bs-menu-body{position:absolute;right:0;top:calc(100% - 4px);z-index:40;min-width:240px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:10px 12px;white-space:normal}
+.bs-meniu-label{display:flex;gap:7px;align-items:center;font-size:12.5px;color:var(--txt);cursor:pointer}
+.bs-decizie{display:flex;gap:6px;align-items:flex-start;margin:0 0 10px;padding:8px 11px;border-radius:9px;background:var(--ok-soft);color:var(--ok-text);font-weight:600}
+.bs-decizie .ic{margin-top:3px}
+.bs-traseu{font-size:12px;line-height:1.7;color:var(--dim2);margin-top:6px}
+.bs-traseu b{font-weight:500;color:var(--dim)}
+.bs-traseu b.gata{color:var(--ok-text)}
+.bs-traseu b.acum{color:var(--a-text);font-weight:600}
+.bs-chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.bs-note{font-size:12px;color:var(--dim2)}
+.bs-chips .bs-note{flex-basis:100%}
+/* titlurile panourilor de aici stau pe un singur rând: textul lung se taie cu puncte de suspensie */
+.bs-trunch{white-space:nowrap}
+.bs-trunch .cnt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bs-lista-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--panel2)}
+.bs-lista-hd select{height:26px;max-width:190px;background:var(--panel);border:1px solid var(--line);border-radius:7px;font-size:12px;padding:0 6px;color:var(--dim)}
+.bs-row{border:1px solid var(--line);border-radius:var(--r-s);background:var(--panel);margin-bottom:6px}
+.bs-row.copil{margin:0 0 6px 18px;border-left:3px solid var(--line2);background:var(--panel2)}
+.bs-row-head{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:5px 10px;border-radius:var(--r-s);text-align:left}
+.bs-row-head:hover{background:var(--sel)}
+.bs-row-head .vb{flex:none;white-space:nowrap}
+.bs-row-head .vchip{flex:none;max-width:44%;overflow:hidden;white-space:nowrap}
+.bs-row-head .mono{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--a-text);flex:none}
+.bs-first{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--txt);overflow:hidden;text-overflow:ellipsis}
+.bs-chev{color:var(--dim2);flex:none;transition:transform var(--m-feedback)}
+.bs-row-head[aria-expanded="true"] .bs-chev{transform:rotate(90deg)}
+.bs-row-body{padding:4px 12px 10px 14px;border-top:1px dashed var(--line)}
+.bs-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dim2);margin:4px 0}
+.bs-formular{margin-bottom:8px;background:var(--panel2)}
+
+/* ── Chat (#67): separator pentru notificările de prezență și confirmarea cu notă ── */
+.prez-grup{display:flex;align-items:center;gap:6px;margin:4px 0 4px 40px;padding:4px 10px;border-radius:99px;color:var(--dim2);font-size:12px;font-weight:500;text-align:left}
+.prez-grup:hover{background:var(--sel);color:var(--txt)}
+.prez-grup .ic{flex:none}
+.prez-grup .ic:last-child{transform:rotate(-90deg)}
+.ack-nota{display:inline-flex;align-items:center;gap:4px}
+.ack-nota input{height:24px;width:160px;padding:0 8px;font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;outline:none}
+.ack-nota input:focus{border-color:var(--a)}
+/* la scriere în numele altui participant apar trei selectoare: au lățimea conținutului,
+   dar se pot strânge, ca «⋯ opțiuni» să rămână în coloană */
+.crow2 select{flex:0 1 auto;min-width:0}

@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -10,6 +11,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 import canal_core as core  # noqa: E402
 import canal_mobil as mobil  # noqa: E402
+import canal_api as api  # noqa: E402
 
 
 class Adrese(unittest.TestCase):
@@ -82,6 +84,50 @@ class Pagina(unittest.TestCase):
         self.assertEqual(self.cere("/mesaj", corp, {"Content-Type": "text/plain"})[0], 400)
         self.assertEqual(self.cere("/mesaj", corp, {"Origin": "http://evil.example.com"})[0], 403)
         self.assertEqual(self.cere("/stare", antete={"Host": "evil.example.com"})[0], 403)
+
+
+class DinAplicatie(unittest.TestCase):
+    """Pornirea și oprirea din aplicație (ruta /api/v1/mobil)."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.c = core.connect(os.path.join(d, "canal.db"))
+        self.addCleanup(self.c.close)
+        for nume, val in (("GAZDA", "127.0.0.1"), ("PORT", 0)):
+            self.addCleanup(setattr, mobil, nume, getattr(mobil, nume))
+            setattr(mobil, nume, val)
+        self.addCleanup(mobil.opreste)
+
+    def cere(self, metoda="POST", **corp):
+        return api.handle(self.c, metoda, "/api/v1/mobil", {}, corp)
+
+    def test_porneste_raspunde_si_se_opreste(self):
+        self.assertFalse(self.cere("GET")[1]["pornit"])
+        _, s = self.cere(de="owner", pornit=True)
+        self.assertTrue(s["pornit"])
+        self.assertTrue(s["adresa"].endswith(":%d" % s["port"]))
+        self.assertEqual(self.cere(de="owner", pornit=True)[1]["port"], s["port"])  # nu pornește al doilea
+        h = http.client.HTTPConnection("127.0.0.1", s["port"], timeout=10)
+        h.request("GET", "/")
+        self.assertEqual(h.getresponse().status, 200)
+        h.close()
+        self.assertFalse(self.cere(de="owner", pornit=False)[1]["pornit"])
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", s["port"]), timeout=2)
+
+    def test_doar_owner(self):
+        with self.assertRaises(core.CanalError):
+            self.cere(de="a1", pornit=True)
+        self.assertFalse(mobil.stare_portal()["pornit"])
+
+    def test_port_ocupat(self):
+        ocupat = socket.socket()
+        self.addCleanup(ocupat.close)
+        ocupat.bind(("127.0.0.1", 0))
+        ocupat.listen()
+        mobil.PORT = ocupat.getsockname()[1]
+        with self.assertRaisesRegex(core.CanalError, "canal mobil"):
+            self.cere(de="owner", pornit=True)
 
 
 if __name__ == "__main__":

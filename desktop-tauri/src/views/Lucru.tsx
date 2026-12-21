@@ -1,0 +1,342 @@
+import React from "react";
+import type { ViewProps } from "../components/context";
+import type { AgentInstance, Participant } from "../api/types";
+import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat, progress } from "../components/ui";
+import { EditGoalDialog, FreezeDialog, InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog } from "../components/Dialogs";
+import { AcumView, PermissionCards } from "./Acum";
+import { AgentManage, AgentsView } from "./Agents";
+import { rel } from "../lib/md";
+import "../lucru.css";
+
+/* «Acum & Echipa» (propunerea aprobată, #146): echipa stă o singură dată, în stânga; în dreapta,
+   fluxul tuturor agenților, configurarea celui ales sau aplicațiile ACP. */
+
+export type LucruMod = "flux" | "config" | "apps";
+
+const FILE: [LucruMod, string][] = [
+  ["flux", "Atenție & flux live"], ["config", "Configurare agent"], ["apps", "Aplicații ACP"],
+];
+
+type Grup = "asteapta" | "lucreaza" | "liber" | "oprit";
+const GRUPURI: [Grup, string][] = [
+  ["asteapta", "Te așteaptă"], ["lucreaza", "Lucrează"], ["liber", "Liberi"], ["oprit", "Opriți"],
+];
+
+interface Membru { handle: string; p?: Participant; a?: AgentInstance; grup: Grup; stare: string }
+
+const eOprit = (a: AgentInstance) => a.status === "oprit" || a.status === "mort" || a.status === "eroare";
+
+function echipa(ctx: ViewProps): Membru[] {
+  const { snap } = ctx;
+  const handles = [...new Set([
+    ...snap.participants.filter((p) => p.kind !== "owner").map((p) => p.handle),
+    ...snap.agents.map((a) => a.handle),
+  ])];
+  const cer = new Set([...snap.permissions, ...snap.elicitations].map((x) => x.handle));
+  return handles.map((handle) => {
+    const p = snap.participants.find((x) => x.handle === handle);
+    const a = snap.agents.find((x) => x.handle === handle);
+    let grup: Grup = "liber";
+    let stare = a ? STATUS_LABEL[a.status] : p?.lastSeen ? `în terminal · văzut ${rel(p.lastSeen)}` : "în terminal";
+    if (p?.status === "eliminat") { grup = "oprit"; stare = "dezactivat"; }
+    else if (a && eOprit(a)) grup = "oprit";
+    else if (cer.has(handle) || a?.status.startsWith("asteapta") || a?.status === "autentificare") grup = "asteapta";
+    else if (a?.turDe || a?.status === "lucreaza") grup = "lucreaza";
+    return { handle, p, a, grup, stare };
+  });
+}
+
+export function LucruView({ ctx, mod, onMod, agent, onAgent }: {
+  ctx: ViewProps; mod: LucruMod; onMod: (m: LucruMod) => void;
+  agent: string | null; onAgent: (handle: string | null) => void;
+}) {
+  const { snap } = ctx;
+  const membri = echipa(ctx);
+  const ales = membri.find((m) => m.handle === agent) || null;
+  const sel = ales || GRUPURI.flatMap(([g]) => membri.filter((m) => m.grup === g))[0] || null;
+  const pr = progress(snap.tasks);
+  const numar = (g: Grup) => membri.filter((m) => m.grup === g).length;
+  // în flux, al doilea clic pe același agent scoate filtrul
+  const alege = (handle: string) => onAgent(mod === "flux" && agent === handle ? null : handle);
+
+  return (
+    <div className="lucru" data-v="lucru">
+      <Cereri ctx={ctx} />
+
+      <div className="vhead">
+        <h1><Icon name="bolt" className="s20" />Acum &amp; Echipa</h1>
+        <span className="sub">
+          {numar("lucreaza")} lucrează · {numar("asteapta")} te așteaptă · {pr.done} din {pr.n} sarcini gata
+        </span>
+      </div>
+      <div className="lucru-bara">
+        <div className="chips" role="tablist" aria-label="Acum și Echipa">
+          {FILE.map(([id, eticheta]) => (
+            <button key={id} role="tab" aria-selected={mod === id} className={`chip${mod === id ? " on" : ""}`}
+              onClick={() => onMod(id)}>{eticheta}</button>
+          ))}
+        </div>
+        <span className="sp" />
+        <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>
+          <Icon name="edit" className="s14" />Scop &amp; fază</button>
+        <button className={"btn" + (snap.freeze ? " bad" : "")} onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
+          <Icon name="lock" className="s14" />{snap.freeze ? "Deblochează build" : "Îngheață build"}</button>
+      </div>
+
+      <div className="lucru-doua">
+        <div className="lucru-lista">
+          {GRUPURI.map(([g, titlu]) => numar(g) > 0 && (
+            <React.Fragment key={g}>
+              <div className="lucru-grup lbl">{titlu} ({numar(g)})</div>
+              {membri.filter((m) => m.grup === g).map((m) => {
+                const sarcina = snap.tasks.find((t) => t.lane === m.handle
+                  && (t.state === "in_lucru" || t.state === "blocaj" || t.state === "reluat"));
+                return (
+                  <button key={m.handle} className={`lucru-rand ${g}`}
+                    aria-current={(mod === "flux" ? ales : sel)?.handle === m.handle}
+                    onClick={() => alege(m.handle)}>
+                    <Avatar handle={m.handle} color={colorOf(snap, m.handle)} small />
+                    <span className="lucru-cine">
+                      <b>{numeAfisat(snap, m.handle)}</b>
+                      <span>{m.stare}</span>
+                      <span>{sarcina ? `${sarcina.id} · ${sarcina.title}` : "fără sarcină în lucru"}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+          {!membri.length && <div className="lucru-gol">Încă niciun agent în sesiune.</div>}
+          <button className="btn pri lucru-invita" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>
+            <Icon name="plus" className="s14" />Invită în echipă</button>
+          <button className="btn lucru-invita" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
+            <Icon name="terminal" className="s14" />Invitație pentru terminal</button>
+        </div>
+
+        <div className="lucru-dreapta">
+          {mod === "flux" && (
+            <>
+              <AcumView ctx={ctx} parte="atentie" />
+              <Activitate ctx={ctx} cine={ales?.handle || ""} onCine={(h) => onAgent(h || null)} />
+              <AcumView ctx={ctx} parte="rest" />
+            </>
+          )}
+          {mod === "config" && (sel
+            ? <Detaliu key={sel.handle} ctx={ctx} m={sel} />
+            : <div className="lucru-gol">Invită un agent ca să-l configurezi.</div>)}
+          {mod === "apps" && <AgentsView ctx={ctx} doarAplicatii />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Cererile agenților pe un singur rând: prima permisiune se decide direct, restul la «Toate». */
+function Cereri({ ctx }: { ctx: ViewProps }) {
+  const { snap, sid } = ctx;
+  const [toate, setToate] = React.useState(false);
+  const total = snap.permissions.length + snap.elicitations.length;
+  if (!total) return null;
+  const p = snap.permissions[0];
+  const el = snap.elicitations[0];
+  return (
+    <>
+      <div className="lucru-cerere" role="region" aria-label="Cereri de la agenți">
+        <Icon name="shield" className="s14" />
+        <b>{(p || el).handle} {p ? "cere voie" : "cere un răspuns"}</b>
+        {p ? <code className="cmd" title={p.detail || p.title}>{p.detail || p.title}</code>
+          : <span className="lucru-text" title={el.message}>{el.message}</span>}
+        {p && (
+          <>
+            <button className="btn ok" title="Fără decizie în timp: refuz implicit" onClick={() => ctx.act(
+              () => ctx.api.decidePermission(sid, p.id, "allow_once"), "Permis o dată ✓")}>Permite o dată</button>
+            <button className="btn bad" onClick={() => ctx.act(
+              () => ctx.api.decidePermission(sid, p.id, "reject_once"), "Refuzat.")}>Refuză</button>
+          </>
+        )}
+        {(total > 1 || !p) && (
+          <button className="btn" aria-expanded={toate} onClick={() => setToate(!toate)}>
+            {toate ? "Strânge" : p ? `Toate (${total})` : total > 1 ? `Răspunde (${total})` : "Răspunde"}</button>
+        )}
+      </div>
+      {toate && <PermissionCards ctx={ctx} />}
+    </>
+  );
+}
+
+type Fel = "gandire" | "actiune" | "plan" | "mesaj";
+interface Linie { cheie: string; at: string; cine: string; fel: Fel; eticheta: string; text: string; diff?: string; viu?: boolean }
+
+const FELURI: [Fel | "", string][] = [["", "Tot"], ["gandire", "Gândire"], ["actiune", "Unelte & diff"], ["plan", "Planuri"], ["mesaj", "Mesaje"]];
+
+/** O singură activitate pentru toți agenții, cea mai nouă sus: gândire, plan, unelte cu
+ *  modificările lor, evenimente ACP și mesajele din canal. */
+function Activitate({ ctx, cine, onCine }: {
+  ctx: ViewProps; cine: string; onCine: (handle: string) => void;
+}) {
+  const { snap, sid } = ctx;
+  const [detalii, setDetalii] = React.useState<Record<string, Partial<AgentInstance>>>({});
+  const [fel, setFel] = React.useState<Fel | "">("");
+  const [cate, setCate] = React.useState(40);
+
+  React.useEffect(() => {
+    let viu = true;
+    Promise.all(snap.agents.map((a) => ctx.api.agentDetail(sid, a.handle)
+      .then((d) => [a.handle, d] as const).catch(() => [a.handle, {}] as const)))
+      .then((perechi) => { if (viu) setDetalii(Object.fromEntries(perechi)); });
+    return () => { viu = false; };
+  }, [ctx.api, sid, snap]);
+
+  const linii: Linie[] = [];
+  for (const a of snap.agents) {
+    const d = detalii[a.handle];
+    const gand = d?.thought || a.thought;
+    if (a.turDe && !eOprit(a)) {
+      linii.push({ cheie: "acum-" + a.handle, at: a.turDe, cine: a.handle, viu: true,
+        fel: gand ? "gandire" : "actiune", eticheta: gand ? "gândește acum" : "în lucru",
+        text: gand || a.unealta || "tur în curs" });
+    }
+    const plan = d?.plan?.length ? d.plan : a.plan;
+    const pas = plan?.find((s) => s.status === "in_progress");
+    if (pas && a.turDe) {
+      linii.push({ cheie: "plan-" + a.handle, at: a.turDe, cine: a.handle, viu: true, fel: "plan",
+        eticheta: `plan ${plan.filter((s) => s.status === "completed").length}/${plan.length}`, text: pas.text });
+    }
+    for (const t of d?.toolCalls?.length ? d.toolCalls : a.toolCalls || []) {
+      linii.push({ cheie: `u-${a.handle}-${t.id}`, at: t.at, cine: a.handle, fel: "actiune",
+        eticheta: t.status === "failed" ? "eșuat" : t.status === "in_progress" ? "rulează" : "unealtă",
+        text: t.location ? `${t.title} — ${t.location}` : t.title,
+        diff: t.diff ? `${t.diff.path}  +${t.diff.added} −${t.diff.removed}\n${t.diff.preview}` : undefined });
+    }
+    for (const e of d?.events?.length ? d.events : a.events || []) {
+      linii.push({ cheie: `e-${a.handle}-${e.id}`, at: e.at, cine: a.handle,
+        fel: e.type === "gandire" ? "gandire" : "actiune",
+        eticheta: e.type === "gandire" ? "gândire" : e.type.replace(/_/g, " "), text: e.text });
+    }
+  }
+  for (const m of snap.messages.filter((x) => snap.participants.some((p) => p.handle === x.from && p.kind !== "owner")).slice(-30)) {
+    linii.push({ cheie: "m" + m.n, at: m.at, cine: m.from, fel: "mesaj", eticheta: `mesaj #${m.n}`,
+      text: m.text.split("\n")[0].slice(0, 200) });
+  }
+
+  const autori = [...new Set(linii.map((l) => l.cine))].sort();
+  const alese = linii.filter((l) => (!cine || l.cine === cine) && (!fel || l.fel === fel))
+    .sort((x, y) => Number(!!y.viu) - Number(!!x.viu) || String(y.at).localeCompare(String(x.at)));
+
+  return (
+    <section className="lucru-activitate" aria-label="Activitatea echipei">
+      <div className="lucru-activitate-cap">
+        <span className="lbl"><Icon name="pulse" className="s14" />Activitate</span>
+        <span className="sp" />
+        <select aria-label="Agentul arătat" value={cine} onChange={(e) => onCine(e.target.value)}>
+          <option value="">toți agenții</option>
+          {[...new Set([...autori, ...(cine ? [cine] : [])])].map((h) => <option key={h} value={h}>{h}</option>)}
+        </select>
+        <div className="chips" role="group" aria-label="Felul activității">
+          {FELURI.map(([id, eticheta]) => (
+            <button key={id} className={`chip${fel === id ? " on" : ""}`} aria-pressed={fel === id}
+              onClick={() => setFel(id)}>{eticheta}</button>
+          ))}
+        </div>
+      </div>
+      {alese.slice(0, cate).map((l) => (
+        <div key={l.cheie} className={"lucru-linie" + (l.viu ? " viu" : "")}>
+          <b className="lucru-autor" style={{ color: colorOf(snap, l.cine) }}>{numeAfisat(snap, l.cine)}</b>
+          <span className="vb">{l.eticheta}</span>
+          <div className={l.fel === "gandire" ? "lucru-corp gand" : "lucru-corp"}>
+            {l.text}
+            {l.diff && <details><summary>modificarea</summary><pre className="diff-preview">{l.diff}</pre></details>}
+          </div>
+          <time className="lucru-cand">{rel(l.at)}</time>
+        </div>
+      ))}
+      {!alese.length && <div className="lucru-gol">Nicio activitate pe ce ai ales.</div>}
+      {alese.length > cate && (
+        <button className="btn lucru-invita" onClick={() => setCate(cate + 40)}>Arată mai multe ({alese.length - cate})</button>
+      )}
+    </section>
+  );
+}
+
+function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
+  const { snap, sid } = ctx;
+  const { handle, p, a } = m;
+  const dezactivat = p?.status === "eliminat";
+  const viu = !!a && !eOprit(a);
+  const necitite = p ? snap.messages.filter((x) => x.n > (p.lastReadN || 0) && x.from !== handle).length : 0;
+  const context = a?.usage.contextUsed != null && a.usage.contextSize
+    ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
+
+  return (
+    <div className="lucru-detaliu" role="region" aria-label={`Detalii ${handle}`}>
+      <div className="lucru-cap">
+        <Avatar handle={handle} color={colorOf(snap, handle)} />
+        <div style={{ minWidth: 0 }}>
+          <b>{numeAfisat(snap, handle)}</b> <span className={"vb " + (m.grup === "asteapta" ? "warn" : m.grup === "lucreaza" ? "ok" : "")}>{m.stare}</span>
+          <div className="lucru-fapte">
+            {[a?.appName, a?.model, p?.role, context != null ? `context ${context}%` : "",
+              necitite ? `${necitite} necitite` : ""].filter(Boolean).join(" · ")}
+          </div>
+          {(a?.cota?.ferestre || []).map((f) => (
+            <span key={f.id} className={"vb " + (f.procent != null && f.procent >= 80 ? "warn" : "")}>
+              {f.eticheta}: {f.procent == null ? "?" : Math.round(f.procent) + "%"}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <div className="lucru-actiuni">
+        <button className="btn" title="Notifică să verifice canalul"
+          onClick={() => ctx.act(() => ctx.api.nudge(sid, handle), "Notificat.")}><Icon name="bell" className="s14" />Notifică</button>
+        {!a && necitite > 0 && !dezactivat && (
+          <button className="btn" title="Text de lipit în terminalul agentului, ca să continue"
+            onClick={() => navigator.clipboard.writeText(
+              `Ai ${necitite} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${handle} — apoi continuă ce ai de făcut.`)
+              .then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
+              .catch(() => ctx.toast("Nu pot copia automat."))}><Icon name="copy" className="s14" />Copiază continuarea</button>
+        )}
+        {p?.kind === "agent" && (
+          <button className="btn" onClick={() => ctx.act(
+            () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
+            snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
+            <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
+        )}
+        {viu && (
+          <>
+            <button className="btn" onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.")}>
+              <Icon name="stop" className="s14" />Anulează turul</button>
+            <button className="btn bad" onClick={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit.`)}>
+              <Icon name="power" className="s14" />Oprește</button>
+          </>
+        )}
+        {a && !viu && (
+          <button className="btn pri" onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, handle),
+            "Agentul se repornește cu contextul canalului.")}><Icon name="refresh" className="s14" />Repornește</button>
+        )}
+        {p && (
+          <>
+            <button className="btn" onClick={() => ctx.act(
+              () => ctx.api.setParticipantStatus(sid, handle, dezactivat ? "activ" : "eliminat"), "Status actualizat.")}>
+              <Icon name={dezactivat ? "play" : "pause"} className="s14" />{dezactivat ? "Reactivează" : "Dezactivează"}</button>
+            <button className="btn bad" onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={handle} />)}>
+              <Icon name="trash" className="s14" />Elimină</button>
+          </>
+        )}
+      </div>
+
+      <div className="lbl lucru-subtitlu">Sarcini</div>
+      {snap.tasks.filter((t) => t.lane === handle).map((t) => (
+        <button key={t.id} className="lucru-linie" onClick={() => ctx.goTab("tablou")}>
+          <span className="vb">{t.id}</span><span className="lucru-corp">{t.title}</span>
+          <span className="lucru-cand">{(ST[t.state] || ST.preluata).label}</span>
+        </button>
+      ))}
+      {!snap.tasks.some((t) => t.lane === handle) && <div className="lucru-gol">Nicio sarcină.</div>}
+
+      <div className="lbl lucru-subtitlu">Configurare</div>
+      {a
+        ? <AgentManage ctx={ctx} agent={a} faraOprire />
+        : <div className="lucru-gol">Agent pornit din terminal: nu are setări care pot fi schimbate de aici.</div>}
+    </div>
+  );
+}

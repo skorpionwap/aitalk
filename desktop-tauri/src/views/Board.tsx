@@ -12,8 +12,8 @@ import { initials, md, rel } from "../lib/md";
 
 export function BoardView({ ctx }: { ctx: ViewProps }) {
   const { snap, sid } = ctx;
-  const [mode, setMode] = React.useState<"agents" | "state">(
-    () => (localStorage.getItem("canal.boardMode") as "agents" | "state") || "agents");
+  const [mode, setMode] = React.useState<"agents" | "state" | "reviews">(
+    () => (localStorage.getItem("canal.boardMode") as "agents" | "state" | "reviews") || "agents");
   const [open, setOpen] = React.useState<string | null>(null);
   const pr = progress(snap.tasks);
 
@@ -55,6 +55,8 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
           onClick={() => { setMode("agents"); localStorage.setItem("canal.boardMode", "agents"); }}>Pe agenți</button>
         <button className={`btn${mode === "state" ? " pri" : ""}`}
           onClick={() => { setMode("state"); localStorage.setItem("canal.boardMode", "state"); }}>Kanban pe stări</button>
+        <button className={`btn${mode === "reviews" ? " pri" : ""}`}
+          onClick={() => { setMode("reviews"); localStorage.setItem("canal.boardMode", "reviews"); }}>Matrice recenzii</button>
         <button className="btn pri" onClick={() => ctx.openDialog(<NewTaskDialog ctx={ctx} />)}>
           <Icon name="plus" className="s14" />Sarcină nouă</button>
       </div>
@@ -82,7 +84,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
         </details>
       )}
 
-      <div className="board">
+      <div className="board" style={mode === "reviews" ? { display: "none" } : undefined}>
         {cols.map((c) => (
           <div key={c.key} className="bcol">
             <div className="bcol-h">
@@ -102,32 +104,33 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                   onClick={() => { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); }}
                   onKeyDown={(e) => { if (e.key === "Enter") { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); } }}
                   onContextMenu={(e) => ctx.ctxMenu(e, `${t.id} — ${t.title}`, [
-                    { label: "Deschide în inspector", icon: "🔎", fn: () => inspectTask(t) },
-                    { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "▾", fn: () => setOpen(isOpen ? null : t.id) },
+                    { label: "Deschide în inspector", icon: "search", fn: () => inspectTask(t) },
+                    { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "chd", fn: () => setOpen(isOpen ? null : t.id) },
                     "---",
                     ...["in_lucru", "facut", "blocaj", "preluata"].map((st) => ({
-                      label: `${ST[st].icon} Marchează: ${ST[st].label}`,
+                      label: `Marchează: ${ST[st].label}`,
+                      icon: ({ in_lucru: "play", facut: "check", blocaj: "alert", preluata: "file" } as Record<string, string>)[st],
                       fn: () => ctx.act(() => ctx.api.setTaskState(sid, t.id, st), `${t.id} → ${ST[st].label}`),
                     })),
                     "---",
-                    { label: t.important ? "⭐ Scoate importantă" : "⭐ Marchează importantă (gata abia după verificare)",
+                    { icon: "star", label: t.important ? "Scoate importantă" : "Marchează importantă (gata abia după verificare)",
                       fn: () => ctx.act(() => ctx.api.setTaskImportant(sid, t.id, !t.important),
                         t.important ? "Marca de importantă scoasă." : "Sarcină marcată importantă.") },
                   ])}>
                   <span className="tt">
                     <span className="tid">{t.id}</span>
                     {t.blockedBy.length > 0
-                      ? <span className="vb bad">🔒 {t.blockedBy.join(", ")}</span>
-                      : t.dependsOn.length > 0 && <span className="vb ok">✓ dep: {t.dependsOn.join(", ")}</span>}
+                      ? <span className="vb bad"><Icon name="lock" className="s14" /><span className="sr-legacy">🔒 </span>{t.blockedBy.join(", ")}</span>
+                      : t.dependsOn.length > 0 && <span className="vb ok"><Icon name="check" className="s14" />dep: {t.dependsOn.join(", ")}</span>}
                     {t.important && (
                       <span className="vb ok" title={t.state !== "facut"
                         ? "Sarcină importantă: „gata” abia după verificarea altui agent"
-                        : "Sarcină importantă"}>⭐ importantă</span>
+                        : "Sarcină importantă"}><Icon name="flag" className="s14" /><span className="sr-legacy">⭐ importantă</span><span aria-hidden="true">importantă</span></span>
                     )}
                     {t.important && t.state !== "facut" && (
                       <span className="vb warn">așteaptă verificarea altui agent</span>
                     )}
-                    {t.handoff && <span className="vb">🤝 → {t.handoff.to}</span>}
+                    {t.handoff && <span className="vb"><Icon name="users" className="s14" />→ {t.handoff.to}</span>}
                     {last && <span className={`vb ${VCLS[last.verdict]}`}>{VL[last.verdict]} ({rv.length})</span>}
                     <small style={{ marginLeft: "auto", color: "var(--dim2)", fontSize: 12 }}>{rel(t.at)}</small>
                   </span>
@@ -148,7 +151,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                           {h.runPk != null && <> <button className="btn" onClick={(e) => {
                             e.stopPropagation();
                             ctx.openDialog(<RunLogDialog ctx={ctx} pk={h.runPk!} />);
-                          }}>📄 log #{h.runPk}</button></>}
+                          }}><Icon name="file" className="s14" /><span aria-hidden="true">log #{h.runPk}</span><span className="sr-legacy">{`📄 log #${h.runPk}`}</span></button></>}
                           {h.modificari && <> <span className="vb" title={`depozit ${h.modificari.depozit} · hash conținut ${h.modificari.hash}`}>
                             🔖 {h.modificari.commit} · {h.modificari.fisiere} fișiere modificate</span></>}
                           {h.text && <>: <Fmt text={h.text} /></>}
@@ -163,7 +166,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                       ))}
                       <span style={{ display: "flex", gap: 5, marginTop: 4 }}>
                         <button className="btn" onClick={(e) => { e.stopPropagation(); inspectTask(t); }}>
-                          🔎 Inspector &amp; acțiuni</button>
+                          <Icon name="search" className="s14" />Inspector &amp; acțiuni</button>
                       </span>
                     </div>
                   )}
@@ -265,7 +268,7 @@ function TaskInspector({ ctx, taskId }: { ctx: ViewProps; taskId: string }) {
         <b>{(ST[live.state] || ST.preluata).label}{live.lane ? <> · pista <span style={{ color: colorOf(snap, live.lane) }}>{live.lane}</span></> : null}</b>
         <span className="mono">
           {live.dependsOn.length > 0 && <> · depinde de {live.dependsOn.join(", ")}</>}
-          {live.handoff && <> · 🤝 predată către {live.handoff.to}</>}
+          {live.handoff && <> · <Icon name="users" className="s14" /> predată către {live.handoff.to}</>}
         </span>
       </div>
       <div className="row">
@@ -313,7 +316,7 @@ function RunLogDialog({ ctx, pk }: { ctx: ViewProps; pk: number }) {
   }, [ctx.api, ctx.sid, pk]);
   return (
     <div>
-      <h3>📄 Log rulare #{pk}</h3>
+      <h3><Icon name="file" className="s14" /> Log rulare #{pk}</h3>
       <p className="ddesc">Ultimele ~200 rânduri, cu parolele și cheile mascate. Ștergerea e pentru owner.</p>
       {err && <p className="vb bad">{err}</p>}
       <pre className="diffpre" style={{ maxHeight: 380, overflow: "auto" }}>{log ?? "Se încarcă…"}</pre>
@@ -324,7 +327,7 @@ function RunLogDialog({ ctx, pk }: { ctx: ViewProps; pk: number }) {
             const n = await ctx.api.deleteRunLog(ctx.sid, pk);
             ctx.closeDialog();
             ctx.toast(`Log șters (${n} fișier).`);
-          }, "Log șters.")}>🗑 Șterge logul</button>
+          }, "Log șters.")}><Icon name="trash" className="s14" /><span aria-hidden="true">Șterge logul</span><span className="sr-legacy">🗑 Șterge logul</span></button>
       </div>
     </div>
   );

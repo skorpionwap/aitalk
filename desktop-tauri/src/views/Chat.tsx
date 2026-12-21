@@ -1,3 +1,4 @@
+import { useMentiuni } from "../components/Mentiuni";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { Message, SearchHit } from "../api/types";
@@ -29,6 +30,11 @@ function injectDoclinks(html: string, docNames: string[]): string {
   }
   return out;
 }
+
+const ora = (iso?: string) => {
+  const d = new Date(iso || "");
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
+};
 
 export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
@@ -82,6 +88,10 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [replyToN, setReplyToN] = React.useState<number | null>(null);
   // Lot 6: mesaj privat — doar destinatarul din „către” îl vede (și owner); necesită destinatar unic
   const [privat, setPrivat] = React.useState(false);
+  // #67: confirmarea cu notă (un mesaj odată) și notificările de prezență strânse în separatoare
+  const [ackPentru, setAckPentru] = React.useState<number | null>(null);
+  const [ackNota, setAckNota] = React.useState("");
+  const [grupuriDeschise, setGrupuriDeschise] = React.useState<Set<number>>(() => new Set());
   React.useEffect(() => {
     if (to === "toți" && privat) setPrivat(false);
   }, [to, privat]);
@@ -169,6 +179,17 @@ export const Chat = React.forwardRef<ChatHandle, {
     (!q || [m.text, m.from, m.to, m.n].some((f) => String(f || "").toLowerCase().includes(q))) &&
     (!onlyNew || m.n > lastSeen));
 
+  // #67: saluturile, intrările și ieșirile consecutive se strâng într-un singur separator
+  // pliabil; cu «fără zgomot» ele nu mai ajung aici deloc
+  const randuri: ({ tip: "mesaj"; m: Message } | { tip: "grup"; ms: Message[] })[] = [];
+  for (const m of shown) {
+    if (isOperationalNoise(m)) {
+      const ultimul = randuri[randuri.length - 1];
+      if (ultimul && ultimul.tip === "grup") ultimul.ms.push(m);
+      else randuri.push({ tip: "grup", ms: [m] });
+    } else randuri.push({ tip: "mesaj", m });
+  }
+
   // autoscroll la fund când nu e plecat în istoric (stick, ca web)
   const shownLen = shown.length;
   React.useEffect(() => {
@@ -200,6 +221,13 @@ export const Chat = React.forwardRef<ChatHandle, {
     const incarcat = await ensureLoaded(n);
     if (!incarcat) { ctx.toast("Mesajul #" + n + " nu există în istoricul sesiunii."); return; }
     setWho(new Set()); setTipf(new Set()); setQRaw(""); setOnlyNew(false);
+    // un mesaj strâns într-un separator se arată întâi deschizând separatorul lui
+    const tinta = msgs.find((x) => x.n === n);
+    if (tinta && isOperationalNoise(tinta)) {
+      let primul = n;
+      for (let k = msgs.indexOf(tinta) - 1; k >= 0 && isOperationalNoise(msgs[k]); k--) primul = msgs[k].n;
+      setGrupuriDeschise((prev) => new Set(prev).add(primul));
+    }
     setHl(n);
     requestAnimationFrame(() => {
       document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -263,9 +291,38 @@ export const Chat = React.forwardRef<ChatHandle, {
     taRef.current?.focus();
   }, []);
 
+  // #67: separatorul de prezență se deschide și duce la primul mesaj strâns
+  const deschideGrup = (n: number) => {
+    setGrupuriDeschise((prev) => new Set(prev).add(n));
+    requestAnimationFrame(() => tickTo(n));
+  };
+  const trimiteAck = (n: number) => {
+    const nota = ackNota.trim();
+    setAckPentru(null); setAckNota("");
+    ctx.act(() => ctx.api.ack(sid, n, nota || undefined, from), nota ? "Confirmat cu notă ✓" : "Confirmat ✓");
+  };
+
   React.useImperativeHandle(ref, () => ({ jump, reply }), [jump, reply]);
 
   const detectedDocs = (text: string) => snap.docs.filter((d) => text && text.includes(d.name)).slice(0, 2);
+
+  // #150: «@» deschide lista agenților
+  const men = useMentiuni({
+    text, ta: taRef, unulSingur: privat,
+    detalii: (h) => {
+      const p = snap.participants.find((x) => x.handle === h);
+      return <><Avatar handle={h} color={p?.color} small /><span className="vb">{p?.status}</span></>;
+    },
+    handles: snap.participants.filter((p) => p.kind !== "owner" && p.status !== "eliminat" && p.handle !== from)
+      .map((p) => p.handle),
+    scrie: (next, cursor, alesi) => {
+      setText(next);
+      localStorage.setItem(keyS(sid, "draft"), next);
+      // un singur menționat = el e destinatarul; mai mulți = un mesaj în chatul comun, adresat tuturor
+      setTo(alesi.length === 1 ? alesi[0] : "toți");
+      requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(cursor, cursor); });
+    },
+  });
 
   // cheia de idempotență a încercării curente: retry-ul după o eroare de
   // rețea retrimite cu aceeași cheie și nu dublează mesajul
@@ -295,10 +352,109 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   const replyMsg = replyToN != null ? msgs.find((m) => m.n === replyToN) : undefined;
 
+  /* randează un mesaj; #67: acțiunile stau la fiecare mesaj care nu e al tău */
+  const randMesaj = (m: Message): React.ReactNode => {
+    const isNew = m.n > lastSeen;
+    const long = (m.text || "").length > 1100;
+    const open = openLong.has(m.n);
+    const clamped = ownClamped.has(m.n);
+    const own = isOwner(snap, m.from);
+    const myAck = m.acks.some((a) => a.by === from);
+    const dcards = detectedDocs(m.text);
+    const color = colorOf(snap, m.from);
+    const html = injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames);
+    return (
+      <article key={m.n} id={"m" + m.n}
+        className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
+        style={{ "--c": color } as React.CSSProperties}
+        onContextMenu={(e) => ctx.ctxMenu(e, `Mesaj #${m.n} · ${m.from}`, [
+          { label: "Răspunde", icon: "chat", fn: () => reply(m.n) },
+          { label: "Copiază textul", icon: "copy", fn: () => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")) },
+          ...(m.type === "decizie" ? [{ label: "📌 Păstrează în Memorie", fn: () =>
+            ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌") }] : []),
+          ...(["propunere", "decizie"].includes(m.type) && !myAck ? [{ label: "✓ De acord", fn: () =>
+            ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓") }] : []),
+          "---",
+          { label: "Filtrează după autor", icon: "users", fn: () => setWho(new Set([m.from])) },
+        ])}>
+        <Avatar handle={m.from} color={color} />
+        <div style={{ minWidth: 0 }}>
+          <div className="m-h">
+            <b style={{ "--c": color } as React.CSSProperties}>{numeAfisat(snap, m.from)}</b>
+            <span className={`tp ${m.type}`}>{m.type}</span>
+            {m.privat && (
+              <span className="tp ok" title="Mesaj privat: îl vedeți doar autorul, destinatarul și owner-ul">
+                🔒 privat</span>
+            )}
+            {isNew && <span className="newdot" title="mesaj nou" />}
+            <span style={{ fontSize: 12, color: "var(--dim2)", whiteSpace: "nowrap" }}>→ {m.to} · #{m.n}</span>
+            <time title={m.at}>{rel(m.at)}</time>
+          </div>
+          <div className={`m-b${own ? (clamped ? " clamp1" : "") : (long && !open ? " mdtext clamp" : " mdtext")}`}
+            style={own && open ? { maxHeight: "none" } : undefined}
+            title={own ? "Clic pentru a plia / extinde" : undefined}
+            onClick={own ? (e) => {
+              if ((e.target as HTMLElement).closest("button,a")) return;
+              setOwnClamped((prev) => { const n = new Set(prev); n.has(m.n) ? n.delete(m.n) : n.add(m.n); return n; });
+            } : undefined}
+            dangerouslySetInnerHTML={{ __html: html }} />
+          {(!own || m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
+            <div className="m-a" style={{ flexWrap: "wrap" }}>
+              {m.replyTo != null && (
+                <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
+                  onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
+              )}
+              <button onClick={() => reply(m.n)}><Icon name="chr" className="s14" />Răspunde</button>
+              {["propunere", "decizie"].includes(m.type) && !myAck && (
+                <button className="ackbtn" onClick={() => ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓")}>✓ de acord</button>
+              )}
+              {!own && !["propunere", "decizie"].includes(m.type) && !myAck && (
+                <button className="ackbtn" aria-expanded={ackPentru === m.n}
+                  title="Confirmă că ai văzut mesajul, fără răspuns în canal; poți adăuga o notă"
+                  onClick={() => { setAckPentru(ackPentru === m.n ? null : m.n); setAckNota(""); }}>✓ ack</button>
+              )}
+              {!own && (
+                <button title="Copiază textul mesajului"
+                  onClick={() => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")).catch(() => ctx.toast("Nu pot copia automat."))}>
+                  <Icon name="copy" className="s14" />Copiază</button>
+              )}
+              {ackPentru === m.n && (
+                <span className="ack-nota">
+                  <input aria-label="Notă la confirmare" placeholder="notă (opțional)" value={ackNota} autoFocus
+                    onChange={(e) => setAckNota(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); trimiteAck(m.n); } }} />
+                  <button className="ackbtn" onClick={() => trimiteAck(m.n)}>Trimite</button>
+                  <button title="Anulează" aria-label="Anulează confirmarea" onClick={() => setAckPentru(null)}><Icon name="x" className="s14" /></button>
+                </span>
+              )}
+              {m.type === "decizie" && (
+                <button className="ackbtn" title="Păstrează în Memoria de proiect pentru toate sesiunile"
+                  onClick={() => ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌")}>📌 Memorie</button>
+              )}
+              {long && !open && (
+                <button onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
+              )}
+              {dcards.map((d) => (
+                <React.Fragment key={d.name}>
+                  <button className="doclink" data-doc={d.name}><Icon name="file" />{d.name}</button>
+                  <span style={{ fontSize: 12, color: "var(--dim2)" }}>{kb(d.size)}</span>
+                  <button onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+          {m.acks.length > 0 && (
+            <div className="acksrow">✓ {m.acks.map((a) => numeAfisat(snap, a.by) + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
+          )}
+        </div>
+      </article>
+    );
+  };
+
   return (
     <section className="chat" aria-label="Canalul sesiunii" style={{ position: "relative" }}>
       <div className="chat-h" style={{ position: "relative", overflow: "visible" }}>
-        <span className="ct"><Icon name="chat" />Canal<em>#{maxN}</em></span>
+        <span className="ct" title="Canalul sesiunii"><Icon name="chat" />Canal<em>{msgs.length} {msgs.length === 1 ? "mesaj" : "mesaje"}</em></span>
         <div className="searchrow" style={{ display: "flex", flex: 1, minWidth: 0 }}>
           <input placeholder="Caută în tot istoricul… (Enter = toate potrivirile, ‹› între ele)" value={qRaw}
             style={{ height: 26, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 9px", outline: "none", fontSize: 12.5, minWidth: 0, flex: 1 }}
@@ -397,91 +553,28 @@ export const Chat = React.forwardRef<ChatHandle, {
           </button>
         )}
         <div className="turnrail" aria-label="Navigare între mesaje">
-          {shown.map((m) => (
-            <button key={m.n} type="button" tabIndex={-1}
-              title={`${m.from} · ${(m.text || "").replace(/\s+/g, " ").slice(0, 64)}`}
-              aria-label={`Sari la mesajul #${m.n} de la ${m.from}`}
-              onClick={() => tickTo(m.n)}><i /></button>
+          {randuri.map((r) => r.tip === "grup" ? (
+            <button key={"grup-" + r.ms[0].n} type="button" tabIndex={-1}
+              title={`${r.ms.length} notific${r.ms.length === 1 ? "are" : "ări"} de prezență`}
+              aria-label={`Arată ${r.ms.length} notificări de prezență`}
+              onClick={() => deschideGrup(r.ms[0].n)}><i /></button>
+          ) : (
+            <button key={r.m.n} type="button" tabIndex={-1}
+              title={`${r.m.from} · ${(r.m.text || "").replace(/\s+/g, " ").slice(0, 64)}`}
+              aria-label={`Sari la mesajul #${r.m.n} de la ${r.m.from}`}
+              onClick={() => tickTo(r.m.n)}><i /></button>
           ))}
         </div>
-        {shown.map((m) => {
-          const isNew = m.n > lastSeen;
-          const long = (m.text || "").length > 1100;
-          const open = openLong.has(m.n);
-          const clamped = ownClamped.has(m.n);
-          const own = isOwner(snap, m.from);
-          const myAck = m.acks.some((a) => a.by === from);
-          const dcards = detectedDocs(m.text);
-          const color = colorOf(snap, m.from);
-          const html = injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames);
-          return (
-            <article key={m.n} id={"m" + m.n}
-              className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
-              style={{ "--c": color } as React.CSSProperties}
-              onContextMenu={(e) => ctx.ctxMenu(e, `Mesaj #${m.n} · ${m.from}`, [
-                { label: "Răspunde", icon: "↪", fn: () => reply(m.n) },
-                { label: "Copiază textul", icon: "📋", fn: () => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")) },
-                ...(m.type === "decizie" ? [{ label: "📌 Păstrează în Memorie", fn: () =>
-                  ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌") }] : []),
-                ...(["propunere", "decizie"].includes(m.type) && !myAck ? [{ label: "✓ De acord", fn: () =>
-                  ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓") }] : []),
-                "---",
-                { label: "Filtrează după autor", icon: "👤", fn: () => setWho(new Set([m.from])) },
-              ])}>
-              <Avatar handle={m.from} color={color} />
-              <div style={{ minWidth: 0 }}>
-                <div className="m-h">
-                  <b style={{ "--c": color } as React.CSSProperties}>{numeAfisat(snap, m.from)}</b>
-                  <span className={`tp ${m.type}`}>{m.type}</span>
-                  {m.privat && (
-                    <span className="tp ok" title="Mesaj privat: îl vedeți doar autorul, destinatarul și owner-ul">
-                      🔒 privat</span>
-                  )}
-                  {isNew && <span className="newdot" title="mesaj nou" />}
-                  <span style={{ fontSize: 12, color: "var(--dim2)", whiteSpace: "nowrap" }}>→ {m.to} · #{m.n}</span>
-                  <time title={m.at}>{rel(m.at)}</time>
-                </div>
-                <div className={`m-b${own ? (clamped ? " clamp1" : "") : (long && !open ? " mdtext clamp" : " mdtext")}`}
-                  style={own && open ? { maxHeight: "none" } : undefined}
-                  title={own ? "Clic pentru a plia / extinde" : undefined}
-                  onClick={own ? (e) => {
-                    if ((e.target as HTMLElement).closest("button,a")) return;
-                    setOwnClamped((prev) => { const n = new Set(prev); n.has(m.n) ? n.delete(m.n) : n.add(m.n); return n; });
-                  } : undefined}
-                  dangerouslySetInnerHTML={{ __html: html }} />
-                {(m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
-                  <div className="m-a" style={{ flexWrap: "wrap" }}>
-                    {m.replyTo != null && (
-                      <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
-                        onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
-                    )}
-                    <button onClick={() => reply(m.n)}><Icon name="chr" className="s14" />Răspunde</button>
-                    {["propunere", "decizie"].includes(m.type) && !myAck && (
-                      <button className="ackbtn" onClick={() => ctx.act(() => ctx.api.ack(sid, m.n, undefined, from), "Confirmat ✓")}>✓ de acord</button>
-                    )}
-                    {m.type === "decizie" && (
-                      <button className="ackbtn" title="Păstrează în Memoria de proiect pentru toate sesiunile"
-                        onClick={() => ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌")}>📌 Memorie</button>
-                    )}
-                    {long && !open && (
-                      <button onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
-                    )}
-                    {dcards.map((d) => (
-                      <React.Fragment key={d.name}>
-                        <button className="doclink" data-doc={d.name}><Icon name="file" />{d.name}</button>
-                        <span style={{ fontSize: 12, color: "var(--dim2)" }}>{kb(d.size)}</span>
-                        <button onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
-                      </React.Fragment>
-                    ))}
-                  </div>
-                )}
-                {m.acks.length > 0 && (
-                  <div className="acksrow">✓ {m.acks.map((a) => numeAfisat(snap, a.by) + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
-                )}
-              </div>
-            </article>
-          );
-        })}
+        {randuri.map((r) => r.tip === "grup"
+          ? (grupuriDeschise.has(r.ms[0].n) ? r.ms.map(randMesaj) : (
+            <button key={"grup-" + r.ms[0].n} type="button" className="prez-grup" aria-expanded={false}
+              title="Saluturi, intrări și ieșiri din sesiune, strânse laolaltă (clic ca să le vezi)"
+              onClick={() => deschideGrup(r.ms[0].n)}>
+              <Icon name="users" className="s14" />
+              <span>{r.ms.length} notific{r.ms.length === 1 ? "are" : "ări"} de prezență · {ora(r.ms[0].at)}{r.ms.length > 1 ? "–" + ora(r.ms[r.ms.length - 1].at) : ""}</span>
+              <Icon name="chd" className="s14" />
+            </button>))
+          : randMesaj(r.m))}
         {!shown.length && (
           <div className="empty">{snap.messages.length ? "Niciun mesaj pe filtrele curente." : "Niciun mesaj încă."}</div>
         )}
@@ -544,7 +637,7 @@ export const Chat = React.forwardRef<ChatHandle, {
           </select>
           <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
             <option value="toți">către: toți</option>
-            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
+            {snap.participants.filter((p) => p.status !== "eliminat").map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
           </select>
           <select style={optiuni || type !== "info" || from !== "owner" ? undefined : { display: "none" }} aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
             {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
@@ -561,32 +654,42 @@ export const Chat = React.forwardRef<ChatHandle, {
               </span>
             </div>
           )}
+          {/* #67: semnul stă în cutia de scriere, nu în rândul de selectoare, care e deja plin */}
+          {from !== "owner" && (
+            <div style={{ display: "flex", padding: "9px 12px 0", alignItems: "center" }}>
+              <span className="rchip" style={{ background: "var(--warn-soft)", color: "var(--warn)" }}
+                title="Mesajul pleacă în numele acestui participant, nu al tău">
+                Scrii ca: {numeAfisat(snap, from)}</span>
+            </div>
+          )}
+          {men.meniu}
           <textarea id="ptext" ref={taRef} rows={2} value={text}
-            placeholder="Scrie ca owner… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)"
+            placeholder={`Scrie ca ${from}… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)`}
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
               e.target.style.height = Math.min(130, e.target.scrollHeight) + "px";
               localStorage.setItem(keyS(sid, "draft"), e.target.value);
+              men.urmareste(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+            onBlur={(e) => { if (!e.relatedTarget) men.inchide(); }}
+            onKeyDown={(e) => {
+              if (men.tasta(e)) return;
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            }} />
           <div className="crow3">
-            <button className="ibtn" title="Menționează un agent" aria-label="Menționează un agent"
+            <button className="ibtn" title="Menționează unul sau mai mulți agenți (sau scrie @)" aria-label="Menționează un agent"
               onClick={() => {
-                const tinta = to !== "toți" ? to
-                  : snap.participants.find((p) => p.handle !== from && p.status !== "eliminat")?.handle;
-                if (!tinta) { ctx.toast("Niciun participant de menționat."); return; }
-                const mention = `@${tinta} `;
                 const ta = taRef.current;
                 const start = ta?.selectionStart ?? text.length;
-                const next = text.slice(0, start) + mention + text.slice(ta?.selectionEnd ?? start);
+                const spatiu = start > 0 && !/\s/.test(text[start - 1]) ? " " : "";
+                // cu destinatar deja ales îl menționează direct; pe «toți» deschide lista
+                const semn = spatiu + (to !== "toți" ? `@${to} ` : "@");
+                const next = text.slice(0, start) + semn + text.slice(ta?.selectionEnd ?? start);
                 setText(next);
                 localStorage.setItem(keyS(sid, "draft"), next);
-                requestAnimationFrame(() => {
-                  ta?.focus();
-                  const pos = start + mention.length;
-                  ta?.setSelectionRange(pos, pos);
-                });
+                men.urmareste(next, start + semn.length);
+                requestAnimationFrame(() => { ta?.focus(); ta?.setSelectionRange(start + semn.length, start + semn.length); });
               }}><Icon name="at" /></button>
             <button className="ibtn" disabled={to === "toți"}
               title={to === "toți"

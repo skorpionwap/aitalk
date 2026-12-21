@@ -575,7 +575,7 @@ export class MockApi implements CanalApi {
     this.snap.sessions = this.snap.sessions.filter((s) => s.id !== sessionId);
     this.emit();
   }
-  async updateSession(_sid: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void> {
+  async updateSession(_sid: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void> {
     if (patch.goal != null) this.snap.session.goal = patch.goal;
     if (patch.phase) this.snap.session.phase = patch.phase;
     if (patch.projectDir != null) this.snap.session.projectDir = patch.projectDir;
@@ -1078,4 +1078,10 @@ export class MockApi implements CanalApi {
     this.emit();
   }
   async stopPortal(): Promise<void> { /* mock: nu oprește nimic real */ }
+  private mobil = false;
+  async getMobil() {
+    return { pornit: this.mobil, adresa: this.mobil ? "http://192.168.1.20:8767" : null, port: 8767,
+      retea: this.mobil ? true : null };
+  }
+  async setMobil(pornit: boolean) { this.mobil = pornit; return this.getMobil(); }
 }

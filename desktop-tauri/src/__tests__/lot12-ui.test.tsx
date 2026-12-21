@@ -65,7 +65,7 @@ describe("Lot 12: interfața pentru #1 și #3", () => {
     const full = await ctx.api.getSnapshot();
     ctx.snap = { ...full, agents: full.agents.map((a, i) => i === 0 ? { ...a, status: "eroare" } : a) };
     render(<AgentsView ctx={ctx} />);
-    const btn = await screen.findByText(/🔄 Repornește și continuă/);
+    const btn = await screen.findByRole("button", { name: /Repornește și continuă/ });
     fireEvent.click(btn);
     await waitFor(() => expect(spy).toHaveBeenCalledWith(ctx.sid, "claude-acp"));
   });

@@ -1,0 +1,14 @@
+/* Lot C (plan-redesenare-ui-v2): Setări cu sub-navigare, separat de styles.css (rezervat de alt agent). */
+.set-shell{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;align-items:start;max-width:1080px}
+@container (max-width:760px){.set-shell{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.set-shell{grid-template-columns:minmax(0,1fr)}}
+.set-nav{position:sticky;top:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);padding:6px;display:flex;flex-direction:column;gap:2px}
+.set-nav button{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;font-size:13px;font-weight:500;color:var(--dim);text-align:left}
+.set-nav button:hover{background:var(--sel);color:var(--txt)}
+.set-nav button.on{background:var(--a-soft);color:var(--a-text);font-weight:600}
+.set-shell .set-grid{display:block;max-width:none}
+.set-pane.off{display:none}
+
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-m);padding:10px 13px;display:flex;flex-direction:column}
+.kpi .kl{font-size:12px;color:var(--dim)}.kpi .kv{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}.kpi .ks{font-size:11.5px;color:var(--dim2)}

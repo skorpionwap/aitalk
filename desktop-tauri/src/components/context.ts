@@ -1,7 +1,7 @@
 import type React from "react";
 import type { CanalApi, Snapshot } from "../api/types";
 
-export type TabId = "acum" | "agenti" | "docs" | "tablou" | "brainstorm" | "activitate" | "consum" | "control";
+export type TabId = "lucru" | "documente" | "aplicatii" | "acum" | "agenti" | "docs" | "tablou" | "brainstorm" | "activitate" | "consum" | "control";
 
 export interface CtxMenuItem { label: string; icon?: string; danger?: boolean; hint?: string; fn?: () => void }
 
@@ -15,6 +15,8 @@ export interface ViewProps {
   toast: (msg: string, actionLabel?: string, actionFn?: () => void) => void;
   openDoc: (name: string) => void;
   goTab: (tab: TabId) => void;
+  /** Deschide agentul în «Acum & Echipa → Configurare agent». */
+  openAgent?: (handle: string) => void;
   jumpMsg: (n: number) => void;
   replyTo: (n: number) => void;
   /** Deschide un dialog (conținut React); închiderea o face shell-ul (Esc/backdrop). */

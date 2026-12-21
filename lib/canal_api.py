@@ -20,6 +20,7 @@ import canal_core as core  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
+import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_proiecte as proiecte  # noqa: E402
@@ -229,6 +230,13 @@ def handle(c, method, path, query, body, port=8766):
         _cere_owner(d, "salvarea unui skill")
         return 200, next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
 
+    # ── portalul pentru telefon (rețeaua locală, fără parolă) ──
+    if seg == ["mobil"] and method == "GET":
+        return 200, mobil.stare_portal()
+    if seg == ["mobil"] and method == "POST":
+        _cere_owner(d, "pornirea sau oprirea portalului pentru telefon")
+        return 200, mobil.porneste() if _bool(d.get("pornit")) else mobil.opreste()
+
     # ── proiecte și arhiva sesiunilor șterse ──
     if seg == ["proiecte"] and method == "GET":
         return 200, proiecte.list_projects(c)
@@ -309,6 +317,9 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"secretar": core.set_secretar(c, sid, d.get("handle"))}
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
+        # întâi agenții: dacă unul e ocupat, nu se schimbă nimic din sesiune
+        if "closed" in d and _bool(d.get("closed")):
+            acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
         if d.get("goal") is not None:
             core.update_session(c, sid, goal=d.get("goal"))
         if d.get("project_dir") is not None:
@@ -322,10 +333,14 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"ok": True, "session": session_view(c, sid)}
     if rest == ["inchide"] and method == "POST":
         _cere_owner(d, "închiderea/redeschiderea sesiunii")
+        opriti = []
+        if not _bool(d.get("redeschide")):
+            opriti = acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
         core.close_session(c, sid, reopen=_bool(d.get("redeschide")))
-        return 200, {"ok": True}
+        return 200, {"ok": True, "agenti_opriti": opriti}
     if rest == ["sterge"] and method == "POST":
         _cere_owner(d, "ștergerea sesiunii")
+        acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
         arhiva = core.delete_session(c, sid)
         try:
             import canal_identitate as ident

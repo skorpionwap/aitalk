@@ -178,8 +178,8 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
       <button key={d.name} className={`docitem${d.name === docName ? " on" : ""}`}
         onClick={() => ctx.setDocName(d.name)}
         onContextMenu={(e) => ctx.ctxMenu(e, d.name, [
-          { label: "Deschide", icon: "📖", fn: () => ctx.setDocName(d.name) },
-          { label: "Copiază numele", icon: "📋", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
+          { label: "Deschide", icon: "file", fn: () => ctx.setDocName(d.name) },
+          { label: "Copiază numele", icon: "copy", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
           ...(pl ? [{ label: "🚀 Proceed", fn: () => ctx.openDialog(
             <ProceedByDocDialog ctx={ctx} docName={d.name} />) }] : []),
         ])}>
@@ -653,7 +653,7 @@ function DocReviewDialog({ ctx, docName, openCount, onDone }: {
             placeholder="ex.: uită-te la secțiunea 2 și spune-mi dacă ordinea e bună"
             onChange={(e) => setNota(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); (e.currentTarget.form?.querySelector("[data-sendrev]") as HTMLButtonElement)?.click(); }
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); (e.currentTarget.closest(".dlg")?.querySelector("[data-sendrev]") as HTMLButtonElement | null)?.click(); }
             }} />
         </div>
       </div>

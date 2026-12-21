@@ -16,7 +16,7 @@ import { rel } from "../lib/md";
 const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
   : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
-export function AgentsView({ ctx }: { ctx: ViewProps }) {
+export function AgentsView({ ctx, doarAplicatii }: { ctx: ViewProps; doarAplicatii?: boolean }) {
   const { snap } = ctx;
   const [selected, setSelected] = React.useState<string | null>(
     () => new URLSearchParams(location.search).get("agent"));
@@ -25,6 +25,7 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
 
   return (
     <div className="view on" data-v="agenti">
+      {!doarAplicatii && <>
       <PermissionCards ctx={ctx} />
 
       <div className="vhead">
@@ -58,11 +59,11 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
               <div key={a.handle} className="prow" style={{ cursor: "pointer" }}
                 onClick={() => setSelected(a.handle)}
                 onContextMenu={(e) => ctx.ctxMenu(e, a.handle, [
-                  { label: "Gestionează", icon: "🔎", fn: () => setSelected(a.handle) },
-                  { label: "Anulează turul curent", icon: "⏹", fn: () => ctx.act(() => ctx.api.cancelAgent(ctx.sid, a.handle), "Anulare cerută.") },
+                  { label: "Gestionează", icon: "search", fn: () => setSelected(a.handle) },
+                  { label: "Anulează turul curent", icon: "stop", fn: () => ctx.act(() => ctx.api.cancelAgent(ctx.sid, a.handle), "Anulare cerută.") },
                   { label: "⇄ Transferă contextul", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />) },
                   "---",
-                  { label: "Oprește agentul", icon: "⏻", danger: true, fn: () => ctx.act(() => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`) },
+                  { label: "Oprește agentul", icon: "power", danger: true, fn: () => ctx.act(() => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`) },
                 ])}>
                 <Avatar handle={a.handle} color={colorOf(snap, a.handle)} />
                 <div className="pi" style={{ minWidth: 0 }}>
@@ -102,9 +103,10 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
       </details>
 
       {sel && <AgentManage ctx={ctx} agent={sel} key={sel.handle} />}
+      </>}
 
       {/* ── Aplicații ACP descoperite ── */}
-      <details className="panel" open>
+      <details className="panel" open={!doarAplicatii}>
         <summary>
           <span className="lbl">Aplicații ACP descoperite ({snap.apps.length})</span>
           <span className="cnt">{installed} instalate · {snap.apps.length - installed} lipsă</span>
@@ -165,7 +167,9 @@ export function AgentsView({ ctx }: { ctx: ViewProps }) {
   );
 }
 
-function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
+export function AgentManage({ ctx, agent, faraOprire }: {
+  ctx: ViewProps; agent: AgentInstance; faraOprire?: boolean;
+}) {
   const { snap, sid } = ctx;
   const [slash, setSlash] = React.useState("");
   const [detail, setDetail] = React.useState<Partial<AgentInstance> | null>(null);
@@ -205,11 +209,11 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
       </summary>
       <div className="pbody">
         <div className="acard-act" style={{ marginTop: 0 }}>
-          <button className="btn" title="session/cancel pe turul curent"
-            onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, a.handle), "Anulare cerută.")}>⏹ Anulează turul</button>
+          {!faraOprire && <button className="btn" title="session/cancel pe turul curent"
+            onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, a.handle), "Anulare cerută.")}><Icon name="stop" className="s14" /> Anulează turul</button>}
           <button className="btn" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />)}>⇄ Transfer</button>
-          <button className="btn bad" title="Închide sesiunea ACP și oprește supervizorul"
-            onClick={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit.`)}>⏻ Oprește</button>
+          {!faraOprire && <button className="btn bad" title="Închide sesiunea ACP și oprește supervizorul"
+            onClick={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit.`)}><Icon name="power" className="s14" /> Oprește</button>}
         </div>
 
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
@@ -223,7 +227,7 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
         {(a.turDe || a.ultimContact) && (
           <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
             {a.turDe && <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
-              🔄 tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 50)}` : ""}</span>}
+              <Icon name="refresh" className="s14" /> tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 50)}` : ""}</span>}
             {!a.turDe && a.ultimContact && <span className="vb" title={`Ultimul semn: ${a.ultimContact}`}>ultim semn {rel(a.ultimContact)}</span>}
           </div>
         )}
@@ -246,7 +250,7 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
             title="Pornește agentul cu aceleași alegeri și îi redă contextul canalului (sarcini, rezervări, ultimele mesaje)"
             onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
               "Agentul se repornește cu contextul canalului.")}>
-            🔄 Repornește și continuă</button>
+            <Icon name="refresh" className="s14" /> Repornește și continuă</button>
         )}
 
         {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
@@ -262,46 +266,6 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
                   {m.name}{m.type === "terminal" ? " (terminal)" : ""}</button>
               ))}
             </div>
-          </div>
-        )}
-
-        {a.plan.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>Planul agentului</div>
-            {a.plan.map((s, i) => (
-              <div key={i} style={{ fontSize: 14, color: s.status === "completed" ? "var(--dim)" : "var(--txt)" }}>
-                {s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐"} {s.text}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {a.thought && (
-          <div style={{ marginBottom: 10, fontSize: 13.5, color: "var(--dim)", fontStyle: "italic" }}>
-            💭 {a.thought}</div>
-        )}
-
-        {a.toolCalls.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>Tool calls recente</div>
-            {a.toolCalls.slice(-8).map((tc) => (
-              <div key={tc.id} className="toolcall">
-                <span className={`vb ${tc.status === "completed" ? "ok" : tc.status === "failed" ? "bad" : "warn"}`}>
-                  {tc.status === "completed" ? "✔" : tc.status === "failed" ? "✖" : "⏳"}</span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <b>{tc.title}</b> <span style={{ color: "var(--dim)" }}>{tc.kind}</span>
-                  {tc.location && <> · <code className="cmd">{tc.location}</code></>}
-                  {tc.diff && (
-                    <div className="diff-preview">
-                      <b>{tc.diff.path}</b> <span style={{ color: "var(--ok)" }}>+{tc.diff.added}</span>{" "}
-                      <span style={{ color: "var(--bad)" }}>-{tc.diff.removed}</span>
-                      {"\n"}{tc.diff.preview}
-                    </div>
-                  )}
-                </div>
-                <time style={{ fontSize: 12, color: "var(--dim2)" }}>{rel(tc.at)}</time>
-              </div>
-            ))}
           </div>
         )}
 
@@ -391,6 +355,46 @@ function AgentManage({ ctx, agent }: { ctx: ViewProps; agent: AgentInstance }) {
             <button className="btn" onClick={() => ctx.act(
               () => ctx.api.agentSessionAction(sid, a.handle, "noua"), "Sesiune ACP nouă cerută.")}>
               + Sesiune ACP nouă</button>
+          </div>
+        )}
+
+        {a.plan.length > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            <div className="lbl" style={{ marginBottom: 4 }}>Planul agentului</div>
+            {a.plan.map((s, i) => (
+              <div key={i} style={{ fontSize: 14, color: s.status === "completed" ? "var(--dim)" : "var(--txt)" }}>
+                {s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐"} {s.text}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {a.thought && (
+          <div style={{ marginBottom: 10, fontSize: 13.5, color: "var(--dim)", fontStyle: "italic" }}>
+            💭 {a.thought}</div>
+        )}
+
+        {a.toolCalls.length > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            <div className="lbl" style={{ marginBottom: 4 }}>Tool calls recente</div>
+            {a.toolCalls.slice(-8).map((tc) => (
+              <div key={tc.id} className="toolcall">
+                <span className={`vb ${tc.status === "completed" ? "ok" : tc.status === "failed" ? "bad" : "warn"}`}>
+                  {tc.status === "completed" ? "✔" : tc.status === "failed" ? "✖" : "⏳"}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <b>{tc.title}</b> <span style={{ color: "var(--dim)" }}>{tc.kind}</span>
+                  {tc.location && <> · <code className="cmd">{tc.location}</code></>}
+                  {tc.diff && (
+                    <div className="diff-preview">
+                      <b>{tc.diff.path}</b> <span style={{ color: "var(--ok)" }}>+{tc.diff.added}</span>{" "}
+                      <span style={{ color: "var(--bad)" }}>-{tc.diff.removed}</span>
+                      {"\n"}{tc.diff.preview}
+                    </div>
+                  )}
+                </div>
+                <time style={{ fontSize: 12, color: "var(--dim2)" }}>{rel(tc.at)}</time>
+              </div>
+            ))}
           </div>
         )}
 

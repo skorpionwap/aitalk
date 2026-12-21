@@ -141,6 +141,12 @@ def cmd_start(a):
 
 
 def cmd_opreste(a):
+    c = core.connect()
+    try:
+        for nume in acp.inchide_agenti(c, forteaza=a.forteaza):
+            print(f"agent oprit: {nume}")
+    finally:
+        c.close()
     try:
         with open(PID, encoding="utf-8") as f:
             pid = int(f.read().strip())
@@ -166,6 +172,8 @@ def cmd_sesiune(a):
         for s in core.list_sessions(c):
             print(f"{'[închisă]' if s['closed_at'] else '[activă] '} {s['id']:<24} {s['mesaje']:>4} mesaje  {s['name']} — {s['goal'] or ''}")
     elif a.act in ("inchide", "redeschide"):
+        if a.act != "redeschide":
+            acp.inchide_agenti(c, a.nume, forteaza=a.forteaza)
         core.close_session(c, a.nume, reopen=a.act == "redeschide")
         print("ok")
     elif a.act == "sterge":
@@ -173,6 +181,7 @@ def cmd_sesiune(a):
             sys.exit("lipsește id-ul sesiunii: canal sesiune sterge ID --da")
         if not getattr(a, "da", False):
             sys.exit(f"confirmare necesară: canal sesiune sterge {a.nume} --da")
+        acp.inchide_agenti(c, a.nume, forteaza=a.forteaza)
         arhiva = core.delete_session(c, a.nume)
         ident.unbind_session(a.nume)
         print(f"ok sesiune ștearsă: {a.nume} (documentele și rezumatul: canal arhiva arata {arhiva})")
@@ -247,6 +256,10 @@ def cmd_mobil(a):
 def cmd_intra(a):
     c = core.connect()
     sid = sess(c, a)
+    r = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                  (sid, core.check_handle(a.de or ""))).fetchone()
+    if r and r["status"] == "eliminat":
+        sys.exit(f"«{a.de}» a fost dezactivat din sesiune — reactivarea o face owner-ul, din interfață")
     h = core.join(c, sid, a.de, role=a.rol or "")
     print(f"ok: {h} în sesiunea {sid}")
     # identitatea: handle-ul se leagă de sesiunea clientului din care se vorbește. O legătură deja făcută nu se
@@ -1653,7 +1666,8 @@ def main():
     q.add_argument("--scop", help="scopul sesiunii create dacă nu există niciuna")
     q.add_argument("--fundal", action="store_true", help="rulează serverul în fundal (oprire: ./canal opreste)")
     q.add_argument("--nu-deschide", action="store_true", help="fără efect, păstrat pentru scripturi vechi (nu se mai deschide browser)")
-    sub("opreste", cmd_opreste, "oprește serverul pornit cu --fundal")
+    q = sub("opreste", cmd_opreste, "oprește agenții ACP și serverul pornit cu --fundal")
+    q.add_argument("--forteaza", action="store_true", help="oprește și agenții cu muncă în curs")
 
     q = sub("mobil", cmd_mobil, "pagina pentru telefon, doar în rețeaua locală")
     q.add_argument("--port", type=int, default=8767)
@@ -1661,6 +1675,8 @@ def main():
     q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli")
     q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli", "secretar"])
     q.add_argument("--pe", help="la «secretar»: agentul numit ('' îl scoate)")
+    q.add_argument("--forteaza", action="store_true",
+                   help="la «inchide»/«sterge»: oprește și agenții cu muncă în curs")
     q.add_argument("nume", nargs="?", help="numele (nou) sau id-ul sesiunii")
     q.add_argument("--scop")
     q.add_argument("--proiect", help="folderul de proiect asociat sesiunii")

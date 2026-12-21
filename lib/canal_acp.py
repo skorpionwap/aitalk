@@ -2022,6 +2022,63 @@ def stop_agent(c, sid, de, handle):
     return r
 
 
+# ───────────────────── închiderea garantată a agenților ─────────────────────
+def proces_viu(pid):
+    """Ca _pid_alive, dar un zombie (copil neculees al serverului) contează ca mort."""
+    if not _pid_alive(pid):
+        return False
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[0] != b"Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _motiv_ocupat(c, agent):
+    cheie = (agent["session"], agent["handle"])
+    if c.execute("SELECT 1 FROM acp_terminals WHERE session=? AND handle=? AND status='ruleaza'",
+                 cheie).fetchone():
+        return "comandă în terminal"
+    for r in c.execute("SELECT pid FROM runs WHERE session=? AND de=? AND ts_end IS NULL", cheie):
+        if proces_viu(r["pid"]):
+            return "rulare în curs"
+    return "tur în curs" if agent["tur_de"] else ""
+
+
+def inchide_agenti(c, sid=None, forteaza=False, asteapta=20, doar_libere=False):
+    """Oprește agenții ACP vii ai unei sesiuni (sid=None: din toate), înaintea unui
+    eveniment cerut explicit de owner: închidere, ștergere, oprirea portalului.
+
+    Un agent ocupat nu e oprit peste munca lui: fără `forteaza` nu se oprește
+    NICIUNUL și se ridică eroarea cu lista. Cu `doar_libere` (închiderea aplicației,
+    unde n-are cine să răspundă la o eroare) se opresc cei liberi, iar cei ocupați
+    rămân porniți. Întoarce «sesiune/handle» oprite."""
+    ensure_schema(c)
+    sql, args = "SELECT session,handle,pid,tur_de FROM acp_agents", ()
+    if sid:
+        sql, args = sql + " WHERE session=?", (sid,)
+    vii = [dict(r) for r in c.execute(sql + " ORDER BY session,handle", args)]
+    vii = [a for a in vii if proces_viu(a["pid"])]
+    if doar_libere:
+        vii = [a for a in vii if not _motiv_ocupat(c, a)]
+    elif not forteaza:
+        ocupati = [(a, _motiv_ocupat(c, a)) for a in vii]
+        lista = ", ".join(f"«{a['handle']}» ({m})" for a, m in ocupati if m)
+        if lista:
+            raise core.CanalError(f"agenți ocupați: {lista}. Așteaptă să termine și reîncearcă, "
+                                  "sau forțează oprirea")
+    for a in vii:
+        stop_agent(c, a["session"], "owner", a["handle"])
+    termen = time.time() + asteapta
+    while any(proces_viu(a["pid"]) for a in vii) and time.time() < termen:
+        time.sleep(0.1)
+    ramasi = [a["handle"] for a in vii if proces_viu(a["pid"])]
+    if ramasi:
+        raise core.CanalError(f"agenții {', '.join(ramasi)} nu s-au oprit în {asteapta} s — "
+                              "operația a fost anulată")
+    return [f"{a['session']}/{a['handle']}" for a in vii]
+
+
 def config_agent(c, sid, de, handle, config_id, valoare, asteapta=0):
     verifica_config_permisiva(de, {config_id: valoare})
     agent = get_agent(c, sid, handle)

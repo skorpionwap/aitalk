@@ -8,6 +8,7 @@ rețeaua locală care deschide adresa vorbește ca owner, cât timp serverul e p
 import ipaddress
 import json
 import socket
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -15,6 +16,7 @@ import canal_acp as acp
 import canal_core as core
 
 PORT = 8767
+GAZDA = "0.0.0.0"
 MAX_CORP = 20_000
 
 
@@ -403,3 +405,42 @@ class Cerere(BaseHTTPRequestHandler):
                 raise ValueError("corp")
             self._raspunde(200, self._cu_baza(lambda c: actiune(c, u.path, d)))
         self._serveste(post)
+
+
+# ───────────────────────── pornit din aplicație ─────────────────────────
+# Un singur portal, în procesul nucleului: moare odată cu el și nu repornește singur.
+_portal = None
+_lacat = threading.Lock()
+
+
+def stare_portal():
+    srv = _portal
+    if srv is None:
+        return {"pornit": False, "adresa": None, "port": PORT, "retea": None}
+    ip, port = ip_in_retea(), srv.server_address[1]
+    return {"pornit": True, "adresa": f"http://{ip}:{port}", "port": port, "retea": ip != "127.0.0.1"}
+
+
+def porneste(db=None, port=None):
+    global _portal
+    with _lacat:
+        if _portal is None:
+            try:
+                srv = Server((GAZDA, PORT if port is None else port), db=db)
+            except OSError as e:
+                raise core.CanalError(f"nu pot porni portalul pentru telefon pe portul "
+                                      f"{PORT if port is None else port}: {e.strerror or e}. "
+                                      "Poate rulează deja «canal mobil» într-un terminal.")
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            _portal = srv
+    return stare_portal()
+
+
+def opreste():
+    global _portal
+    with _lacat:
+        srv, _portal = _portal, None
+    if srv is not None:
+        srv.shutdown()
+        srv.server_close()
+    return stare_portal()

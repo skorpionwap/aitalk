@@ -3,9 +3,10 @@ import type { ViewProps } from "../components/context";
 import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
-  AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, SkillDialog,
+  AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, ProiecteManageDialog, SkillDialog,
 } from "../components/Dialogs";
 import { esc, fmt, kb, rel } from "../lib/md";
+import "../lotc.css";
 
 /* 📡 Activitate, 📊 Context/cost/bugete, ⚙ Setări — anatomia din prototipul aprobat:
    Activitate = .vhead + table.tbl + filtre .chip; Consum = .vhead + table.tbl cu
@@ -41,7 +42,7 @@ export function ActivitateView({ ctx }: { ctx: ViewProps }) {
         <h1><Icon name="pulse" className="s20" />Activitate</h1>
         <span className="sub">rulări, build-uri și evenimente ale portalului</span>
         <span className="sp" />
-        <div className="chips" role="group" aria-label="Filtre activitate">
+        <div className="chips" role="group" aria-label="Filtre activitate" style={{ flexWrap: "wrap", overflow: "visible" }}>
           {[["all", "Tot"], ["tablou", "Tablou"], ["docs", "Documente"], ["runs", "Rulări teste"], ["decizii", "Decizii"]]
             .map(([k, lbl]) => (
               <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{lbl}</button>
@@ -76,6 +77,10 @@ const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
 export function ConsumView({ ctx }: { ctx: ViewProps }) {
   const { snap } = ctx;
   const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
+  const peste80 = snap.agents.filter((a) => (budgetFraction(a) ?? 0) >= 0.8).length;
+  const ctxMax = Math.round(Math.max(0, ...snap.agents.map((a) => a.usage.contextUsed != null && a.usage.contextSize ? (a.usage.contextUsed / a.usage.contextSize) * 100 : 0)));
+  const cotaMax = snap.agents.flatMap((a) => a.cota?.ferestre || []).filter((f) => f.procent != null)
+    .sort((x, y) => (y.procent || 0) - (x.procent || 0))[0];
   return (
     <div className="view on" data-v="consum">
       <div className="vhead">
@@ -84,9 +89,15 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
           {snap.agents.length} agenți ACP · cost total raportat ${totalCost.toFixed(2)} ·
           ocuparea contextului e oglindă — deciziile rămân ale tale</span>
       </div>
+      <div className="kpis">
+        <div className="kpi"><span className="kl">Cost total raportat</span><b className="kv">${totalCost.toFixed(2)}</b><span className="ks">cumulat în sesiune</span></div>
+        <div className="kpi"><span className="kl">Agenți ACP</span><b className="kv">{snap.agents.length}</b><span className="ks">{peste80} peste pragul de 80%</span></div>
+        <div className="kpi"><span className="kl">Context maxim</span><b className="kv" style={ctxMax >= 80 ? { color: "var(--warn)" } : undefined}>{ctxMax}%</b><span className="ks">ocupare curentă</span></div>
+        <div className="kpi"><span className="kl">{cotaMax ? `Cotă ${cotaMax.eticheta}` : "Cotă cont"}</span><b className="kv">{cotaMax && cotaMax.procent != null ? Math.round(cotaMax.procent) + "%" : "—"}</b><span className="ks">{cotaMax ? "cea mai folosită fereastră" : "neraportată de adaptoare"}</span></div>
+      </div>
       <table className="tbl">
         <thead><tr><th>Agent</th><th>Context</th><th style={{ width: "30%" }}>Umplere context</th>
-          <th>Buget sesiune</th><th>Acțiuni</th><th style={{ textAlign: "right" }}>Cost azi*</th></tr></thead>
+          <th>Acțiuni</th><th style={{ textAlign: "right" }}>Cost azi</th></tr></thead>
         <tbody>
           {snap.agents.map((a) => {
             const frac = budgetFraction(a);
@@ -136,7 +147,7 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                 </td>
                 <td>
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                    <button className="btn" onClick={() => ctx.goTab("agenti")}>🎛 Gestionează</button>
+                    <button className="btn" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>🎛 Gestionează</button>
                     <button className="btn bad" onClick={() => ctx.act(
                       () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`)}>⏻ Oprește</button>
                   </div>
@@ -149,10 +160,10 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
         </tbody>
       </table>
       <p style={{ fontSize: 12, color: "var(--dim2)", margin: "10px 2px" }}>
-        * valori demo de ilustrare. Tokenii afișați sunt ocuparea curentă a ferestrei de context
-        (usage_update), nu consum cumulat; costul, unde e raportat, e
-        cumulat. Procentul de buget e calculat de nucleu din ocuparea
-        curentă raportată la bugetul din contract. Avertizare automată la 80% și 100% — oprirea rămâne decizia ta.</p>
+        Tokenii afișați sunt ocuparea curentă a ferestrei de context, așa cum o raportează agentul,
+        nu consum cumulat; costul, unde e raportat, e cumulat. Procentul de buget e calculat de nucleu
+        din ocuparea curentă raportată la bugetul din contract. Avertizare automată la 80% și 100% —
+        oprirea rămâne decizia ta.</p>
       {!snap.agents.length && (
         <div className="empty">Niciun agent ACP în sesiune — contextul și costul apar aici din usage_update-urile agenților.</div>
       )}
@@ -166,10 +177,30 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
   const [goal, setGoal] = React.useState(snap.session.goal || "");
   const [rules, setRules] = React.useState(snap.rules || "");
   const [pb, setPb] = React.useState("");
+  const [tab, setTab] = React.useState("sesiune");
+  // «Eliberează tot» acționează asupra tuturor participanților: cere o a doua apăsare, în pagină
+  const [confirmaEliberare, setConfirmaEliberare] = React.useState(false);
   const dirty = React.useRef({ proj: false, goal: false, rules: false });
   React.useEffect(() => { if (!dirty.current.proj) setProj(snap.session.projectDir || ""); }, [snap.session.projectDir]);
   React.useEffect(() => { if (!dirty.current.goal) setGoal(snap.session.goal || ""); }, [snap.session.goal]);
   React.useEffect(() => { if (!dirty.current.rules) setRules(snap.rules || ""); }, [snap.rules]);
+  // nucleul refuză închiderea cât un agent lucrează: arătăm motivul și oferim forțarea
+  const [refuzInchidere, setRefuzInchidere] = React.useState("");
+  React.useEffect(() => { setRefuzInchidere(""); }, [sid]);
+  const schimbaInchiderea = (closed: boolean, forteaza = false) => ctx.act(async () => {
+    setRefuzInchidere("");
+    try {
+      await ctx.api.updateSession(sid, { closed, ...(forteaza ? { forteaza } : {}) });
+    } catch (e) {
+      if (closed) setRefuzInchidere((e as Error).message);
+      throw e;
+    }
+  }, "Stare sesiune actualizată.");
+  React.useEffect(() => {
+    if (!confirmaEliberare) return;
+    const t = window.setTimeout(() => setConfirmaEliberare(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [confirmaEliberare]);
 
   const projDir = snap.session.projectDir || "";
   const projName = projDir ? projDir.split("/").filter(Boolean).pop() : "implicit";
@@ -183,8 +214,17 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
         <h1><Icon name="sliders" className="s20" />Setări</h1>
         <span className="sub">aplicație, portal, diagnostic — {projName}</span>
       </div>
+      <div className="set-shell">
+      <nav className="set-nav" role="tablist" aria-label="Categorii setări">
+        {([["sesiune","flag","Sesiune & Playbook"],["proiecte","folder","Proiecte & Arhivă"],["rezervari","lock","Rezervări"],
+          ["memorie","flag","Memorie & Reguli"],["skilluri","branch","Skill-uri & Integrări"],["diagnostic","pulse","Diagnostic & ACP"]] as [string,string,string][]).map(([id,ic,lb]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+            <Icon name={ic} className="s14" />{lb}</button>
+        ))}
+      </nav>
       <div className="set-grid">
 
+        <div className={"set-pane" + (tab === "sesiune" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="sliders" className="s14" />Control sesiune &amp; Playbook</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
@@ -198,13 +238,19 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
               <button className={`btn ${snap.freeze ? "bad" : "warn"}`}
                 onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
                 {snap.freeze ? "▶ Deblochează build-urile" : "⏸ Îngheață build-urile"}</button>
-              <button className="btn" onClick={() => ctx.act(
-                () => ctx.api.updateSession(sid, { closed: !snap.session.closed }), "Stare sesiune actualizată.")}>
+              <button className="btn" onClick={() => schimbaInchiderea(!snap.session.closed)}>
                 {snap.session.closed ? "🔓 Redeschide sesiunea" : "🔒 Închide sesiunea"}</button>
               <button className="btn bad" onClick={() => ctx.openDialog(
                 <DeleteSessionDialog ctx={ctx} sid={sid} name={snap.session.name} onDeleted={onSessionDeleted} />)}>
                 🗑 Șterge sesiunea</button>
             </div>
+            {refuzInchidere && !snap.session.closed && (
+              <div className="row" role="alert">
+                <span style={{ color: "var(--warn)", fontSize: 13 }}>{refuzInchidere}</span>
+                <button className="btn bad" onClick={() => schimbaInchiderea(true, true)}>
+                  Forțează oprirea și închide</button>
+              </div>
+            )}
             {Object.keys(pbs).length > 0 && (
               <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Playbook:</label>
                 <select style={{ flex: 1 }} value={pb} onChange={(e) => setPb(e.target.value)}>
@@ -216,7 +262,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
               </div>
             )}
             <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Proiect:</label>
-              <input className="inp" value={proj} placeholder="Cale folder proiect…"
+              <input className="inp" value={proj} placeholder="Cale folder proiect…" title={proj}
                 style={{ flex: 1, minWidth: 160 }}
                 onChange={(e) => { dirty.current.proj = true; setProj(e.target.value); }} />
               <button className="btn" onClick={() => ctx.openDialog(
@@ -242,18 +288,24 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
             </div>
           </div>
         </details>
+        </div>
 
+        <div className={"set-pane" + (tab === "rezervari" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="lock" className="s14" />Fișiere rezervate ({snap.reservations.length})</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
             {snap.reservations.length > 0 && (
               <div className="row" style={{ marginTop: 0 }}>
-                <button className="btn bad" title="Eliberează rezervările TUTUROR participanților"
+                <button className={"btn" + (confirmaEliberare ? " confirming" : " bad")} aria-pressed={confirmaEliberare}
+                  title={confirmaEliberare
+                    ? `A doua apăsare eliberează toate cele ${snap.reservations.length} rezervări`
+                    : "Eliberează rezervările TUTUROR participanților; cere o a doua apăsare"}
                   onClick={() => {
-                    if (!window.confirm(`Eliberezi toate cele ${snap.reservations.length} rezervări, ale tuturor participanților?`)) return;
+                    if (!confirmaEliberare) { setConfirmaEliberare(true); return; }
+                    setConfirmaEliberare(false);
                     ctx.act(() => ctx.api.releaseReservations(sid, "owner"), "Toate rezervările eliberate.");
                   }}>
-                  Eliberează tot (ale tuturor)</button>
+                  {confirmaEliberare ? `Sigur? Eliberează toate (${snap.reservations.length})` : "Eliberează tot (ale tuturor)"}</button>
               </div>
             )}
             {snap.reservations.map((r) => (
@@ -279,7 +331,9 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
             )}
           </div>
         </details>
+        </div>
 
+        <div className={"set-pane" + (tab === "memorie" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="flag" className="s14" />Memorie proiect — {projName} ({snap.memory.length})</span>
             <button className="btn pri" onClick={(e) => { e.preventDefault(); ctx.openDialog(<AddMemoryDialog ctx={ctx} />); }}>+ Adaugă</button>
@@ -305,10 +359,15 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
             )}
           </div>
         </details>
+        </div>
 
 
+        <div className={"set-pane" + (tab === "proiecte" ? "" : " off")}>
+          <div style={{ marginBottom: 10 }}><button className="btn pri" onClick={() => ctx.openDialog(<ProiecteManageDialog ctx={ctx} />)}><Icon name="folder" className="s14" />Gestionează proiectele…</button></div>
         <ArhivaPanel ctx={ctx} />
+        </div>
 
+        <div className={"set-pane" + (tab === "skilluri" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="branch" className="s14" />Setări — Skill-uri (.agents/skills/) &amp; Hook-uri / MCP</span>
             <button className="btn" onClick={(e) => { e.preventDefault(); ctx.refresh(); ctx.toast("Setări reîmprospătate."); }}>↻ Reîmprospătează</button>
@@ -377,7 +436,9 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
             </div>
           </div>
         </details>
+        </div>
 
+        <div className={"set-pane" + (tab === "diagnostic" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="pulse" className="s14" />Doctor &amp; registru ACP</span>
             <span className="cnt">{snap.doctor.filter((d) => d.ok === false).length} erori · {snap.doctor.filter((d) => d.ok === null).length} avertismente</span>
@@ -419,14 +480,16 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
                         <span className="vb">{a.probed ? "sondat" : "nesondat"}</span></div>
                       <div style={{ fontSize: 12.5, color: "var(--dim)" }}><code className="cmd">{a.command}</code></div>
                     </div>
-                    <button className="btn" onClick={() => ctx.goTab("agenti")}>Gestionează →</button>
+                    <button className="btn" onClick={() => ctx.goTab("aplicatii")}>Gestionează →</button>
                   </div>
                 ))}
               </div>
             </div>
           </div>
         </details>
+        </div>
 
+        <div className={"set-pane" + (tab === "memorie" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="info" className="s14" />Regulile sesiunii</span>
             <button className="btn pri" disabled={snap.rulesLoaded === false}
@@ -449,7 +512,9 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
               onChange={(e) => { dirty.current.rules = true; setRules(e.target.value); }} />
           </div>
         </details>
+        </div>
 
+      </div>
       </div>
     </div>
   );

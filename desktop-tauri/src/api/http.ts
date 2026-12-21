@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot,
+  ElicitationField, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -594,14 +594,14 @@ export class HttpApi implements CanalApi {
       { nume: name, scop: goal, project_dir: projectDir, playbook: playbook || undefined })) as Json;
     return str(r.id);
   }
-  async deleteSession(s: string): Promise<void> {
-    await postJson(`/api/v1/sesiuni/${enc(s)}/sterge`, { de: "owner" });
+  async deleteSession(s: string, forteaza = false): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/sterge`, { de: "owner", forteaza });
   }
-  async updateSession(s: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void> {
+  async updateSession(s: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/actualizeaza`, {
       de: "owner",
       goal: patch.goal, phase: patch.phase, project_dir: patch.projectDir,
-      closed: patch.closed, playbook: patch.playbook,
+      closed: patch.closed, playbook: patch.playbook, forteaza: patch.forteaza,
     });
   }
   async saveRules(s: string, text: string): Promise<void> {
@@ -1011,7 +1011,13 @@ export class HttpApi implements CanalApi {
   async saveSkill(s: string, skillId: string, text: string): Promise<void> {
     await postJson("/api/v1/skill", { s, de: "owner", name: skillId, text });
   }
-  async stopPortal(): Promise<void> {
-    await postJson("/api/v1/opreste", { de: "owner" });
+  async stopPortal(forteaza = false): Promise<void> {
+    await postJson("/api/v1/opreste", { de: "owner", forteaza });
+  }
+  async getMobil(): Promise<StarePortalMobil> {
+    return await getJson("/api/v1/mobil") as StarePortalMobil;
+  }
+  async setMobil(pornit: boolean): Promise<StarePortalMobil> {
+    return await postJson("/api/v1/mobil", { de: "owner", pornit }) as StarePortalMobil;
   }
 }
