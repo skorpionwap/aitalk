@@ -227,6 +227,23 @@ def cmd_arhiva(a):
         print("ok arhivă ștearsă definitiv")
 
 
+def cmd_mobil(a):
+    import canal_mobil as mobil
+    try:
+        srv = mobil.Server(("0.0.0.0", a.port))
+    except OSError as e:
+        sys.exit(f"nu pot porni pe portul {a.port}: {e}")
+    print(f"Pe telefon (în aceeași rețea), deschide:  http://{mobil.ip_in_retea()}:{a.port}")
+    print("Fără parolă: cine e în rețeaua ta și deschide adresa poate vorbi ca tine.")
+    print("Oprire: Ctrl+C. Nu deschide portul în router.")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\noprit")
+    finally:
+        srv.server_close()
+
+
 def cmd_intra(a):
     c = core.connect()
     sid = sess(c, a)
@@ -1637,6 +1654,9 @@ def main():
     q.add_argument("--fundal", action="store_true", help="rulează serverul în fundal (oprire: ./canal opreste)")
     q.add_argument("--nu-deschide", action="store_true", help="fără efect, păstrat pentru scripturi vechi (nu se mai deschide browser)")
     sub("opreste", cmd_opreste, "oprește serverul pornit cu --fundal")
+
+    q = sub("mobil", cmd_mobil, "pagina pentru telefon, doar în rețeaua locală")
+    q.add_argument("--port", type=int, default=8767)
 
     q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli")
     q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli", "secretar"])
