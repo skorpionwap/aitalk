@@ -91,10 +91,10 @@ describe("Lot 3: fluxul comentariilor pe documente obișnuite", () => {
     const ctx = await makeCtx({ openDialog: (el: React.ReactNode) => { dialog = el; } });
     const spyReview = vi.spyOn(ctx.api, "requestDocReview").mockResolvedValue({ n: 1, trimise: 1 });
     render(<DocsView ctx={ctx} />);
-    await waitFor(() => expect(screen.getByText(/📨 Cere review \(1\)/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/^Cere review \(1\)/)).toBeTruthy());
     // cardul comentariului deschis din seed
     await waitFor(() => expect(screen.getByText(/Exemplu de comentariu salvat local/)).toBeTruthy());
-    fireEvent.click(screen.getByText(/📨 Cere review \(1\)/));
+    fireEvent.click(screen.getByText(/^Cere review \(1\)/));
     expect(dialog).toBeTruthy();
     render(dialog);
     fireEvent.click(await screen.findByText("📨 Trimite review"));

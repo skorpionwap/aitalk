@@ -75,7 +75,7 @@ describe("Lot 10: pornire în 3 pași și numele owner-ului", () => {
     render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
     const input = await screen.findByPlaceholderText("owner");
     fireEvent.change(input, { target: { value: "Ana" } });
-    fireEvent.click(screen.getByText("💾 Salvează"));
+    fireEvent.click(screen.getAllByText("Salvează")[0]);
     await waitFor(() => expect(spySet).toHaveBeenCalledWith("Ana"));
   });
 

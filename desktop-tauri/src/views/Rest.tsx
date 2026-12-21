@@ -39,11 +39,11 @@ export function ActivitateView({ ctx }: { ctx: ViewProps }) {
   return (
     <div className="view on" data-v="activitate" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="vhead">
-        <h1><Icon name="pulse" className="s20" />Activitate</h1>
-        <span className="sub">rulări, build-uri și evenimente ale portalului</span>
+        <h1><Icon name="pulse" className="s20" />Istoric</h1>
+        <span className="sub">evenimente, decizii, documente și rulări în curs</span>
         <span className="sp" />
         <div className="chips" role="group" aria-label="Filtre activitate" style={{ flexWrap: "wrap", overflow: "visible" }}>
-          {[["all", "Tot"], ["tablou", "Tablou"], ["docs", "Documente"], ["runs", "Rulări teste"], ["decizii", "Decizii"]]
+          {[["all", "Tot"], ["decizii", "Decizii"], ["tablou", "Tablou"], ["docs", "Documente"], ["runs", "Rulări"]]
             .map(([k, lbl]) => (
               <button key={k} className={`chip${filter === k ? " on" : ""}`} onClick={() => setFilter(k)}>{lbl}</button>
             ))}
@@ -78,26 +78,35 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
   const { snap } = ctx;
   const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
   const peste80 = snap.agents.filter((a) => (budgetFraction(a) ?? 0) >= 0.8).length;
-  const ctxMax = Math.round(Math.max(0, ...snap.agents.map((a) => a.usage.contextUsed != null && a.usage.contextSize ? (a.usage.contextUsed / a.usage.contextSize) * 100 : 0)));
-  const cotaMax = snap.agents.flatMap((a) => a.cota?.ferestre || []).filter((f) => f.procent != null)
-    .sort((x, y) => (y.procent || 0) - (x.procent || 0))[0];
+  const activi = snap.agents.filter((x) => !["oprit", "mort", "eroare"].includes(x.status)).length;
+  // ferestrele de cotă raportate de adaptoare: cea de 5 ore și cea săptămânală, cea mai folosită din fiecare
+  const ferestre = snap.agents.flatMap((a) => a.cota?.ferestre || []).filter((f) => f.procent != null)
+    .sort((x, y) => (y.procent || 0) - (x.procent || 0));
+  const saptamanala = (f: { eticheta: string }) => /săpt|week|7 ?zile/i.test(f.eticheta);
+  const cote = [
+    { titlu: "Cotă 5h", f: ferestre.find((f) => !saptamanala(f)) },
+    { titlu: "Cotă săptămânală", f: ferestre.find(saptamanala) },
+  ];
   return (
     <div className="view on" data-v="consum">
       <div className="vhead">
-        <h1><Icon name="pie" className="s20" />Context, cost &amp; bugete</h1>
-        <span className="sub">
-          {snap.agents.length} agenți ACP · cost total raportat ${totalCost.toFixed(2)} ·
-          ocuparea contextului e oglindă — deciziile rămân ale tale</span>
+        <h1><Icon name="pie" className="s20" />Bugete &amp; context</h1>
+        <span className="sub">ocuparea curentă a contextului, cote și cost cumulat</span>
       </div>
       <div className="kpis">
         <div className="kpi"><span className="kl">Cost total raportat</span><b className="kv">${totalCost.toFixed(2)}</b><span className="ks">cumulat în sesiune</span></div>
-        <div className="kpi"><span className="kl">Agenți ACP</span><b className="kv">{snap.agents.length}</b><span className="ks">{peste80} peste pragul de 80%</span></div>
-        <div className="kpi"><span className="kl">Context maxim</span><b className="kv" style={ctxMax >= 80 ? { color: "var(--warn)" } : undefined}>{ctxMax}%</b><span className="ks">ocupare curentă</span></div>
-        <div className="kpi"><span className="kl">{cotaMax ? `Cotă ${cotaMax.eticheta}` : "Cotă cont"}</span><b className="kv">{cotaMax && cotaMax.procent != null ? Math.round(cotaMax.procent) + "%" : "—"}</b><span className="ks">{cotaMax ? "cea mai folosită fereastră" : "neraportată de adaptoare"}</span></div>
+        <div className="kpi"><span className="kl">Agenți ACP activi</span><b className="kv">{activi}</b><span className="ks">{peste80} peste pragul de 80%</span></div>
+        {cote.map(({ titlu, f }) => (
+          <div className="kpi" key={titlu}><span className="kl">{titlu}</span>
+            <b className="kv" style={(f?.procent ?? 0) >= 60 ? { color: "var(--warn)" } : undefined}>
+              {f?.procent != null ? Math.round(f.procent) + "%" : "—"}</b>
+            <span className="ks">{f ? f.eticheta : "neraportată de adaptoare"}</span></div>
+        ))}
       </div>
+      <div className="tbl-wrap">
       <table className="tbl">
-        <thead><tr><th>Agent</th><th>Context</th><th style={{ width: "30%" }}>Umplere context</th>
-          <th>Acțiuni</th><th style={{ textAlign: "right" }}>Cost azi</th></tr></thead>
+        <thead><tr><th>Agent</th><th>Context curent</th><th style={{ width: "26%" }}>Umplere context</th>
+          <th>Buget sesiune</th><th style={{ textAlign: "right" }}>Cost azi</th><th style={{ textAlign: "right" }}>Acțiuni</th></tr></thead>
         <tbody>
           {snap.agents.map((a) => {
             const frac = budgetFraction(a);
@@ -111,54 +120,46 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                 </td>
                 <td className="mono">
                   {used != null
-                    ? <><b>{fmtTok(used)}</b> tokeni în context acum</>
+                    ? <><b>{fmtTok(used)}</b>{a.usage.contextSize ? ` / ${fmtTok(a.usage.contextSize)}` : ""}<div className="rsv">tokeni în context acum</div></>
                     : <>context neraportat încă</>}
                 </td>
                 <td>
-                  {frac !== null ? (
+                  {used != null && a.usage.contextSize ? (
                     <>
-                      <div className="ubarrow">
-                        <div className="bar6" style={{ width: "100%" }}>
-                          <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
-                            style={{ width: `${Math.min(100, frac * 100)}%` }} />
-                        </div>
-                        <b style={{ fontSize: 12 }}>{Math.round(frac * 100)}%</b>
+                      <div className="bar6" style={{ width: "100%" }}>
+                        <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
+                          style={{ width: `${Math.min(100, (used / a.usage.contextSize) * 100)}%` }} />
                       </div>
-                      <div style={{ fontSize: 12.5, marginTop: 3, color: lvl === "ok" ? "var(--dim)" : lvl === "atentie" ? "var(--warn)" : "var(--bad)", fontWeight: 600 }}>
-                        {Math.round(frac * 100)}% din buget
-                        {lvl === "atentie" && " — pragul de 80% depășit"}
-                        {lvl === "depasit" && " — buget depășit (100%+)"}
-                      </div>
+                      <div className="rsv">{Math.round((used / a.usage.contextSize) * 100)}% ocupat</div>
                     </>
-                  ) : (
-                    <div style={{ fontSize: 12.5, color: "var(--dim)" }}>Fără procent — nucleul nu a raportat unul.</div>
-                  )}
-                  {a.usage.contextSize ? (
-                    <div className="rsv" style={{ marginTop: 4 }}>
-                      Context: {fmtTok(a.usage.contextUsed || 0)} / {fmtTok(a.usage.contextSize)} tokeni
-                      <span className="bar6" style={{ width: "100%", display: "block", marginTop: 3 }}>
-                        <i style={{ width: `${Math.min(100, ((a.usage.contextUsed || 0) / a.usage.contextSize) * 100)}%`, background: "var(--a)" }} />
-                      </span>
-                    </div>
-                  ) : null}
-                  {a.budgetWarning && (
-                    <div style={{ marginTop: 4, fontSize: 12.5, color: "var(--warn)", fontWeight: 600 }}>⚠ {a.budgetWarning}</div>
-                  )}
+                  ) : <div className="rsv">—</div>}
                 </td>
                 <td>
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                    <button className="btn" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>🎛 Gestionează</button>
-                    <button className="btn bad" onClick={() => ctx.act(
-                      () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`)}>⏻ Oprește</button>
-                  </div>
+                  {frac !== null ? (
+                    <span className={`vchip ${lvl === "ok" ? "ok" : lvl === "atentie" ? "warn" : "bad"}`}
+                      title={a.budgetWarning || undefined}>
+                      {Math.round(frac * 100)}% din buget
+                      {lvl === "atentie" && " — pragul de 80% depășit"}
+                      {lvl === "depasit" && " — buget depășit (100%+)"}
+                    </span>
+                  ) : (
+                    <span className="rsv">Fără procent — nucleul nu a raportat unul.</span>
+                  )}
+                  {a.budgetWarning && <div className="rsv" style={{ color: "var(--warn)" }}>⚠ {a.budgetWarning}</div>}
                 </td>
                 <td className="mono" style={{ textAlign: "right" }}>
                   {a.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <button className="btn sm" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>Gestionează</button>{" "}
+                  <button className="btn sm bad" onClick={() => ctx.act(
+                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`)}>Oprește</button>
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      </div>
       <p style={{ fontSize: 12, color: "var(--dim2)", margin: "10px 2px" }}>
         Tokenii afișați sunt ocuparea curentă a ferestrei de context, așa cum o raportează agentul,
         nu consum cumulat; costul, unde e raportat, e cumulat. Procentul de buget e calculat de nucleu
@@ -177,7 +178,15 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
   const [goal, setGoal] = React.useState(snap.session.goal || "");
   const [rules, setRules] = React.useState(snap.rules || "");
   const [pb, setPb] = React.useState("");
-  const [tab, setTab] = React.useState("sesiune");
+  const [tab, setTab] = React.useState(() => {
+    const cerut = sessionStorage.getItem("canal.setTab"); sessionStorage.removeItem("canal.setTab");
+    return cerut || "sesiune";
+  });
+  React.useEffect(() => {
+    const mergi = (e: Event) => { sessionStorage.removeItem("canal.setTab"); setTab((e as CustomEvent<string>).detail); };
+    window.addEventListener("canal:setari", mergi);
+    return () => window.removeEventListener("canal:setari", mergi);
+  }, []);
   // «Eliberează tot» acționează asupra tuturor participanților: cere o a doua apăsare, în pagină
   const [confirmaEliberare, setConfirmaEliberare] = React.useState(false);
   const dirty = React.useRef({ proj: false, goal: false, rules: false });
@@ -212,12 +221,12 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
     <div className="view on" data-v="setari" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="vhead">
         <h1><Icon name="sliders" className="s20" />Setări</h1>
-        <span className="sub">aplicație, portal, diagnostic — {projName}</span>
+        <span className="sub">organizate pe categorii · {projName}</span>
       </div>
       <div className="set-shell">
       <nav className="set-nav" role="tablist" aria-label="Categorii setări">
-        {([["sesiune","flag","Sesiune & Playbook"],["proiecte","folder","Proiecte & Arhivă"],["rezervari","lock","Rezervări"],
-          ["memorie","flag","Memorie & Reguli"],["skilluri","branch","Skill-uri & Integrări"],["diagnostic","pulse","Diagnostic & ACP"]] as [string,string,string][]).map(([id,ic,lb]) => (
+        {([["sesiune","flag","Sesiune & Playbook"],["proiecte","folder","Proiecte & Arhivă"],["rezervari","lock","Fișiere rezervate"],
+          ["memorie","bookmark","Memorie & Reguli"],["skilluri","branch","Skill-uri & Integrări"],["diagnostic","pulse","Diagnostic & ACP"]] as [string,string,string][]).map(([id,ic,lb]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
             <Icon name={ic} className="s14" />{lb}</button>
         ))}
@@ -226,33 +235,39 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
 
         <div className={"set-pane" + (tab === "sesiune" ? "" : " off")}>
         <details className="panel" open>
-          <summary><span className="lbl"><Icon name="sliders" className="s14" />Control sesiune &amp; Playbook</span><Icon name="chd" className="s14 chev" /></summary>
+          <summary><span className="lbl"><Icon name="sliders" className="s14" />Sesiune &amp; Playbook</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
             <OwnerNumeField ctx={ctx} />
-            <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Fază:</label>
+            <div className="row"><label>Fază sesiune</label>
               <select value={snap.session.phase} onChange={(e) => ctx.act(
                 () => ctx.api.updateSession(sid, { phase: e.target.value }), "Fază actualizată.")}>
                 {SESSION_PHASES.map((ph) =>
                   <option key={ph} value={ph}>{ph}</option>)}
               </select>
-              <button className={`btn ${snap.freeze ? "bad" : "warn"}`}
-                onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
-                {snap.freeze ? "▶ Deblochează build-urile" : "⏸ Îngheață build-urile"}</button>
-              <button className="btn" onClick={() => schimbaInchiderea(!snap.session.closed)}>
-                {snap.session.closed ? "🔓 Redeschide sesiunea" : "🔒 Închide sesiunea"}</button>
-              <button className="btn bad" onClick={() => ctx.openDialog(
-                <DeleteSessionDialog ctx={ctx} sid={sid} name={snap.session.name} onDeleted={onSessionDeleted} />)}>
-                🗑 Șterge sesiunea</button>
             </div>
-            {refuzInchidere && !snap.session.closed && (
-              <div className="row" role="alert">
-                <span style={{ color: "var(--warn)", fontSize: 13 }}>{refuzInchidere}</span>
-                <button className="btn bad" onClick={() => schimbaInchiderea(true, true)}>
-                  Forțează oprirea și închide</button>
-              </div>
-            )}
+            <div className="row"><label>Folder proiect</label>
+              <input className="inp" value={proj} placeholder="Cale folder proiect…" title={proj}
+                style={{ flex: 1, minWidth: 160, fontFamily: "var(--mono)" }}
+                onChange={(e) => { dirty.current.proj = true; setProj(e.target.value); }} />
+              <button className="btn" onClick={() => ctx.openDialog(
+                <FolderPicker ctx={ctx} start={proj || projDir} onSelect={(p) => {
+                  setProj(p);
+                  ctx.act(() => ctx.api.updateSession(sid, { projectDir: p }), "Folder proiect actualizat: " + p);
+                }} />)}>Răsfoiește</button>
+              <button className="btn pri" onClick={() => ctx.act(async () => {
+                await ctx.api.updateSession(sid, { projectDir: proj }); dirty.current.proj = false;
+              }, "Folder proiect actualizat.")}>Salvează</button>
+            </div>
+            <div className="row"><label>Scop</label>
+              <textarea className="inp" rows={3} style={{ flex: 1, minWidth: 160, height: "auto", padding: 8 }}
+                value={goal}
+                onChange={(e) => { dirty.current.goal = true; setGoal(e.target.value); }} />
+              <button className="btn pri" onClick={() => ctx.act(async () => {
+                await ctx.api.updateSession(sid, { goal }); dirty.current.goal = false;
+              }, "Scop salvat.")}>Salvează scopul</button>
+            </div>
             {Object.keys(pbs).length > 0 && (
-              <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Playbook:</label>
+              <div className="row"><label>Playbook</label>
                 <select style={{ flex: 1 }} value={pb} onChange={(e) => setPb(e.target.value)}>
                   <option value="">— alege —</option>
                   {Object.entries(pbs).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
@@ -261,31 +276,25 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
                   () => ctx.api.updateSession(sid, { playbook: pb }), "Playbook aplicat.")}>Aplică mod</button>
               </div>
             )}
-            <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Proiect:</label>
-              <input className="inp" value={proj} placeholder="Cale folder proiect…" title={proj}
-                style={{ flex: 1, minWidth: 160 }}
-                onChange={(e) => { dirty.current.proj = true; setProj(e.target.value); }} />
-              <button className="btn" onClick={() => ctx.openDialog(
-                <FolderPicker ctx={ctx} start={proj || projDir} onSelect={(p) => {
-                  setProj(p);
-                  ctx.act(() => ctx.api.updateSession(sid, { projectDir: p }), "Folder proiect actualizat: " + p);
-                }} />)}>📁 Răsfoiește</button>
-              <button className="btn pri" onClick={() => ctx.act(async () => {
-                await ctx.api.updateSession(sid, { projectDir: proj }); dirty.current.proj = false;
-              }, "Folder proiect actualizat.")}>Salvează</button>
-            </div>
             <div className="row">
-              <textarea rows={3} style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 7 }}
-                value={goal}
-                onChange={(e) => { dirty.current.goal = true; setGoal(e.target.value); }} />
-            </div>
-            <div className="row">
-              <button className="btn pri" onClick={() => ctx.act(async () => {
-                await ctx.api.updateSession(sid, { goal }); dirty.current.goal = false;
-              }, "Scop salvat.")}>Salvează scopul</button>
+              <button className={`btn ${snap.freeze ? "bad" : "warn"}`}
+                onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
+                {snap.freeze ? "▶ Deblochează build-urile" : "⏸ Îngheață build-urile"}</button>
+              <button className="btn" onClick={() => schimbaInchiderea(!snap.session.closed)}>
+                {snap.session.closed ? "🔓 Redeschide sesiunea" : "🔒 Închide sesiunea"}</button>
+              <button className="btn bad" onClick={() => ctx.openDialog(
+                <DeleteSessionDialog ctx={ctx} sid={sid} name={snap.session.name} onDeleted={onSessionDeleted} />)}>
+                🗑 Șterge sesiunea</button>
               <button className="btn" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
                 ✉ Generator invitație agent</button>
             </div>
+            {refuzInchidere && !snap.session.closed && (
+              <div className="row" role="alert">
+                <span style={{ color: "var(--warn)", fontSize: 13 }}>{refuzInchidere}</span>
+                <button className="btn bad" onClick={() => schimbaInchiderea(true, true)}>
+                  Forțează oprirea și închide</button>
+              </div>
+            )}
           </div>
         </details>
         </div>
@@ -599,7 +608,7 @@ function OwnerNumeField({ ctx }: { ctx: ViewProps }) {
   }, [ctx.snap.ownerNume]);
   return (
     <div className="row" style={{ marginBottom: 8 }}>
-      <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Numele tău (afișat în loc de „owner”):</label>
+      <label title="Numele afișat în loc de „owner”">Numele tău afișat</label>
       <input className="inp" style={{ flex: 1, minWidth: 160, fontSize: 13 }} value={nume}
         placeholder="owner"
         onChange={(e) => { salvat.current = true; setNume(e.target.value); }}
@@ -611,7 +620,7 @@ function OwnerNumeField({ ctx }: { ctx: ViewProps }) {
       <button className="btn sm" disabled={nume.trim() === (ctx.snap.ownerNume || "")}
         onClick={() => ctx.act(async () => {
           await ctx.api.setOwnerNume(nume.trim()); ctx.refresh();
-        }, "Nume afișat salvat.")}>💾 Salvează</button>
+        }, "Nume afișat salvat.")}>Salvează</button>
     </div>
   );
 }

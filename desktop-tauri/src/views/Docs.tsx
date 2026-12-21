@@ -169,13 +169,12 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
 
   const renderDocItem = (d: (typeof docsSorted)[number]) => {
     const pl = planOf(d.name);
-    const badge = pl ? (pl.status === "aprobat"
-      ? <span className="vb ok">✔ v{pl.version}</span>
-      : pl.status === "modificari_cerute"
-        ? <span className="vb warn">🔄 v{pl.version}</span>
-        : <span className="vb new">📋 v{pl.version}</span>) : null;
+    const badge = pl ? (pl.status === "aprobat" ? <small className="ok">ok v{pl.version}</small>
+      : pl.status === "modificari_cerute" ? <small className="warn">modificări v{pl.version}</small>
+        : <small>v{pl.version}</small>) : null;
     return (
       <button key={d.name} className={`docitem${d.name === docName ? " on" : ""}`}
+        title={`${d.name} · ${kb(d.size)} · ${rel(d.mtime)}${pl && pl.openComments ? ` · ${pl.openComments} comentarii` : ""}`}
         onClick={() => ctx.setDocName(d.name)}
         onContextMenu={(e) => ctx.ctxMenu(e, d.name, [
           { label: "Deschide", icon: "file", fn: () => ctx.setDocName(d.name) },
@@ -183,8 +182,11 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
           ...(pl ? [{ label: "🚀 Proceed", fn: () => ctx.openDialog(
             <ProceedByDocDialog ctx={ctx} docName={d.name} />) }] : []),
         ])}>
-        <span className="dn">{d.name}{badge}{ctx.unreadDocs.has(d.name) && <span className="vb new">NOU</span>}</span>
-        <span className="dm">{kb(d.size)} · {rel(d.mtime)}{pl && pl.openComments ? ` · ${pl.openComments} comentarii` : ""}</span>
+        <Icon name="file" className="s14" />
+        <span className="dn">{d.name}</span>
+        {ctx.unreadDocs.has(d.name) && <span className="vb new">NOU</span>}
+        {pl && pl.openComments ? <small className="warn">{pl.openComments} com.</small> : null}
+        {badge}
       </button>
     );
   };
@@ -376,17 +378,20 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     <div className="doclayout" style={{ height: "100%", ...(ctx.wideRead ? { gridTemplateColumns: "1fr", flex: 1, minHeight: 0 } : {}) }}>
       {/* cititul mare: doar documentul; lista revine la «Standard» sau Esc */}
       <div className="doclist" style={ctx.wideRead ? { display: "none" } : undefined}>
-        <div className="dlhead">
-          <input className="inp" placeholder="Filtrează…" value={filter}
-            style={{ flex: 1, padding: "4px 8px", fontSize: 13 }}
-            onChange={(e) => setFilter(e.target.value)} />
+        <div className="dltitle">
+          <b>Documente</b>
           <button className="btn sm pri" onClick={() => ctx.openDialog(<NewDocDialog ctx={ctx} />, true)}>+ Doc</button>
         </div>
-        <div className="docsec"><span>📋 Planuri de implementare</span><span>{planDocs.length}</span></div>
+        <div className="dlhead">
+          <input className="inp" placeholder="Filtrează după nume…" value={filter}
+            style={{ flex: 1 }}
+            onChange={(e) => setFilter(e.target.value)} />
+        </div>
+        <div className="docsec">Planuri ({planDocs.length})</div>
         {planDocs.map(renderDocItem)}
         {!planDocs.length && <div style={{ padding: "9px 11px", fontSize: 12, color: "var(--dim)", borderBottom: "1px solid var(--line)" }}>
           Niciun plan depus încă (sau folosește „📋 Trimite ca Plan”).</div>}
-        <div className="docsec"><span>📄 Documente &amp; Analize</span><span>{otherDocs.length}</span></div>
+        <div className="docsec">Alte documente ({otherDocs.length})</div>
         {otherDocs.map(renderDocItem)}
         {!otherDocs.length && <div className="empty" style={{ margin: 10 }}>Niciun document.</div>}
       </div>
@@ -411,40 +416,11 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
         {docName && !editing && (
           <>
             <div className="docbar">
-              <b style={{ fontFamily: "var(--mono)", fontSize: 14 }}>{docName}</b>
-              <span style={{ fontSize: 12.5, color: "var(--dim)" }}>{meta ? `${kb(meta.size)} · ${rel(meta.mtime)}` : ""}</span>
-              <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {canPlanBtn && <button className="btn sm pri" disabled={!loaded} onClick={() => ctx.act(async () => {
-                  await ctx.api.submitPlan(sid, docName); load(docName);
-                }, "Document marcat ca Plan și pus în faza planificare.")}>📋 Trimite ca Plan</button>}
-                {!isPlanDoc && (
-                  <>
-                    <button className="btn sm" onClick={() => toggleBox(genBoxKey)}>
-                      💬 Comentariu general{orphanAndGen.length ? ` (${orphanAndGen.length})` : ""}</button>
-                    <button className="btn sm warn" title="Trimite toate comentariile salvate într-un singur mesaj către autor"
-                      onClick={() => ctx.openDialog(
-                        <DocReviewDialog ctx={ctx} docName={docName} openCount={openDocCount}
-                          onDone={() => docName && load(docName)} />)}>
-                      📨 Cere review{openDocCount ? ` (${openDocCount})` : ""}</button>
-                  </>
-                )}
-                <button className="btn sm" onClick={() => ctx.setWideRead(!ctx.wideRead)}>
-                  {ctx.wideRead ? "⤡ Standard" : "⤢ Extinde"}</button>
-                <button className="btn sm" disabled={!loaded} onClick={async () => {
-                  try { await navigator.clipboard.writeText(src); ctx.toast("Conținut copiat."); }
-                  catch { ctx.toast("Nu pot copia automat."); }
-                }}>📋 Copiază</button>
-                <button className="btn sm" disabled={!loaded}
-                  title={loaded ? "" : "Documentul se încarcă…"}
-                  onClick={() => { setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>✏ Editează</button>
-              </span>
-            </div>
-
-            {plan && (
-              <div className={`plan-banner${plan.status === "aprobat" ? " approved" : plan.status === "modificari_cerute" ? " mod" : ""}`}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <b className="fn">{docName}</b>
+              {plan && (
+                <>
                   {planStatusPill(plan.status)}
-                  <select value={plan.version} style={{ padding: "3px 8px", fontSize: 12.5 }}
+                  <select aria-label="Versiune" value={plan.version}
                     onChange={(e) => { const v = +e.target.value; setPlanVer(v); load(docName, v); }}>
                     {plan.versions.map((v) => (
                       <option key={v.version} value={v.version}>
@@ -452,51 +428,55 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                       </option>
                     ))}
                   </select>
-                  <span style={{ fontSize: 12.5, color: "var(--dim)" }}>
-                    autor <b>{plan.author}</b> · {plan.openComments} deschise · {plan.resolvedComments} rezolvate</span>
-                  {plan.approvedAt && (
-                    <span style={{ fontSize: 12.5, color: "var(--ok)", fontWeight: 600 }}>
-                      {plan.approvedBy || "owner"} · {rel(plan.approvedAt)}
-                      {plan.approvedNote ? ` — „${plan.approvedNote}”` : ""}</span>
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                   {plan.diff && (
                     <button className={`btn sm${showDiff ? " pri" : ""}`} onClick={() => setShowDiff(!showDiff)}>
-                      🔍 Diff v{plan.diff.from}→v{plan.diff.to} (+{plan.diff.added}/-{plan.diff.removed})</button>
+                      <Icon name="branch" className="s14" />Diff v{plan.diff.from}→v{plan.diff.to} (+{plan.diff.added}/-{plan.diff.removed})</button>
                   )}
-                  {plan.status !== "aprobat" && plan.status !== "inlocuit" && (
-                    <>
-                      <button className="btn sm" onClick={() => setOpenBoxes(new Set(openBoxes).add(genBoxKey))}>💬 Comentariu general</button>
-                      <button className="btn sm warn" title="Trimite toate comentariile salvate către autor"
-                        onClick={() => ctx.openDialog(
-                          <RequestChangesDialog ctx={ctx} docName={docName} plan={plan} onDone={() => load(docName, planVer)} />)}>
-                        🔄 Trimite review{plan.openComments ? ` (${plan.openComments})` : ""}</button>
-                      <button className="btn sm proceed" onClick={() => ctx.openDialog(
-                        <ProceedDialog ctx={ctx} docName={docName} plan={plan} onDone={() => load(docName, planVer)} />)}>🚀 Proceed</button>
-                    </>
-                  )}
-                  {plan.version < latestV && (
-                    <button className="btn sm pri" onClick={() => { setPlanVer(latestV); load(docName, latestV); }}>
-                      Vezi v{latestV} (curentă)</button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {phaseNodes.length > 0 && (
-              <div className="phase-graph" title="Graf de faze al planului">
-                <span style={{ fontSize: 11.5, color: "var(--dim)", fontWeight: 700, textTransform: "uppercase", marginRight: 4 }}>Faze:</span>
-                {phaseNodes.map((h, i) => (
-                  <React.Fragment key={h.idx}>
-                    {i > 0 && <span className="phase-arr">→</span>}
-                    <button className="phase-node" onClick={() =>
-                      document.getElementById("hd-" + h.idx)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-                      <b>{i + 1}.</b> {h.text}</button>
-                  </React.Fragment>
-                ))}
-              </div>
-            )}
+                </>
+              )}
+              {canPlanBtn && <button className="btn sm" disabled={!loaded} onClick={() => ctx.act(async () => {
+                await ctx.api.submitPlan(sid, docName); load(docName);
+              }, "Document marcat ca Plan și pus în faza planificare.")}>Trimite ca Plan</button>}
+              <span className="sp" />
+              {!isPlanDoc && (
+                <>
+                  <button className="btn sm" onClick={() => toggleBox(genBoxKey)}>
+                    Comentariu general{orphanAndGen.length ? ` (${orphanAndGen.length})` : ""}</button>
+                  <button className="btn sm warn" title="Trimite toate comentariile salvate într-un singur mesaj către autor"
+                    onClick={() => ctx.openDialog(
+                      <DocReviewDialog ctx={ctx} docName={docName} openCount={openDocCount}
+                        onDone={() => docName && load(docName)} />)}>
+                    Cere review{openDocCount ? ` (${openDocCount})` : ""}</button>
+                </>
+              )}
+              {plan && plan.status !== "aprobat" && plan.status !== "inlocuit" && (
+                <button className="btn sm" onClick={() => setOpenBoxes(new Set(openBoxes).add(genBoxKey))}>Comentariu general</button>
+              )}
+              <button className="btn sm" disabled={!loaded} onClick={async () => {
+                try { await navigator.clipboard.writeText(src); ctx.toast("Conținut copiat."); }
+                catch { ctx.toast("Nu pot copia automat."); }
+              }}>Copiază</button>
+              <button className="btn sm" disabled={!loaded}
+                title={loaded ? "" : "Documentul se încarcă…"}
+                onClick={() => { setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>Editează</button>
+              <button className="btn sm" onClick={() => ctx.setWideRead(!ctx.wideRead)}>
+                {ctx.wideRead ? "⤡ Standard" : "⤢ Extinde"}</button>
+              {plan && plan.status !== "aprobat" && plan.status !== "inlocuit" && (
+                <>
+                  <button className="btn sm warn" title="Trimite toate comentariile salvate către autor"
+                    onClick={() => ctx.openDialog(
+                      <RequestChangesDialog ctx={ctx} docName={docName} plan={plan} onDone={() => load(docName, planVer)} />)}>
+                    Trimite review{plan.openComments ? ` (${plan.openComments})` : ""}</button>
+                  <button className="btn sm proceed" onClick={() => ctx.openDialog(
+                    <ProceedDialog ctx={ctx} docName={docName} plan={plan} onDone={() => load(docName, planVer)} />)}>
+                    <Icon name="check" className="s14" />Proceed</button>
+                </>
+              )}
+              {plan && plan.version < latestV && (
+                <button className="btn sm pri" onClick={() => { setPlanVer(latestV); load(docName, latestV); }}>
+                  Vezi v{latestV} (curentă)</button>
+              )}
+            </div>
 
             <div className={`docsplit${isMd && headings.length > 1 ? "" : " notoc"}`}>
               <div className="reader mdtext" id="reader" ref={readerRef}
@@ -507,6 +487,25 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                   setSelPop(null);
                   if (docName) readerScroll.current[docName] = e.currentTarget.scrollTop;
                 }}>
+                <p className="doc-meta">
+                  {plan && <>autor <b>{plan.author}</b> · {plan.openComments} deschise · {plan.resolvedComments} rezolvate</>}
+                  {plan && meta ? " · " : ""}{meta ? `${kb(meta.size)} · ${rel(meta.mtime)}` : ""}
+                  {plan?.approvedAt && <span className="ok"> · aprobat de {plan.approvedBy || "owner"} · {rel(plan.approvedAt)}
+                    {plan.approvedNote ? ` — „${plan.approvedNote}”` : ""}</span>}
+                </p>
+                {phaseNodes.length > 0 && (
+                  <div className="phase-graph" title="Graf de faze al planului">
+                    <span className="lbl">Faze:</span>
+                    {phaseNodes.map((h, i) => (
+                      <React.Fragment key={h.idx}>
+                        {i > 0 && <span className="phase-arr">→</span>}
+                        <button className="phase-node" onClick={() =>
+                          document.getElementById("hd-" + h.idx)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                          <b>{i + 1}.</b> {h.text}</button>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
                 {plan && showDiff && plan.diff && <DiffBox diff={plan.diff} />}
                 {(orphanAndGen.length > 0 || openBoxes.has(genBoxKey)) &&
                   thread("sec-general", plan ? "Comentarii generale / secțiuni modificate" : "Comentarii generale", orphanAndGen)}
@@ -534,7 +533,8 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
         )}
       </div>
 
-      {selPop && docName && (
+      {/* în <body>, ca poziția fixă să fie față de fereastră, nu față de panoul cu container queries */}
+      {selPop && docName && createPortal((
         <div className="selpop on" role="toolbar" aria-label="Operațiuni pe selecție"
           style={{ left: selPop.x, top: selPop.y, transform: "translate(-50%,-100%)" }}
           onMouseDown={(e) => e.preventDefault()}>
@@ -561,7 +561,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
             ctx.toast("Citatz în composer");
           }}><Icon name="bot" className="s14" />Întreabă agenții</button>
         </div>
-      )}
+      ), document.body)}
     </div>
   );
 }

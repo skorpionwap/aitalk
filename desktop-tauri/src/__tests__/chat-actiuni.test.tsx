@@ -154,7 +154,7 @@ describe("Chat: antet și composer (#67)", () => {
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
     expect(screen.queryByText(/Scrii ca:/)).toBeNull();
     const selects = document.querySelectorAll("select");
-    fireEvent.change(selects[2], { target: { value: "muse" } });
+    fireEvent.change(selects[0], { target: { value: "muse" } });
     expect(screen.getByText("Scrii ca: muse")).toBeTruthy();
     expect(screen.getByPlaceholderText(/Scrie ca muse/)).toBeTruthy();
   });

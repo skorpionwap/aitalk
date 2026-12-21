@@ -15,6 +15,7 @@ import { Chat, type ChatHandle } from "./views/Chat";
 import { LucruView, type LucruMod } from "./views/Lucru";
 import { BoardView } from "./views/Board";
 import { DocsView } from "./views/Docs";
+import { DocRapid } from "./views/DocRapid";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
 import { setMentionNames } from "./lib/md";
@@ -118,7 +119,7 @@ export default function App() {
   const [theme, setTheme] = React.useState(
     () => params.get("theme") || localStorage.getItem("canal.theme") || "light");
   const [layout, setLayout] = React.useState<Layout>(loadLayout);
-  const [split, setSplit] = React.useState(() => localStorage.getItem("canal.splitW") || "33%");
+  const [split, setSplit] = React.useState(() => localStorage.getItem("canal.splitW") || "340px");
   const [wideRead, setWideRead] = React.useState(false);
   const [dialog, setDialog] = React.useState<{ node: React.ReactNode; wide?: boolean } | null>(null);
   const [toastState, setToastState] = React.useState<{ msg: string; label?: string; fn?: () => void } | null>(null);
@@ -143,11 +144,9 @@ export default function App() {
 
   // ── panouri noi: rail + dock (persistențe proprii, prefixul existent) ──
   const [railOpen, setRailOpen] = React.useState(
-    () => localStorage.getItem("canal.rail") === "1");
+    () => localStorage.getItem("canal.rail") !== "0");
   const [dockOpen, setDockOpen] = React.useState(
     () => localStorage.getItem("canal.dock") === "1");
-  const [dockWide, setDockWide] = React.useState(
-    () => localStorage.getItem("canal.dockwide") === "1");
   const [dockCat, setDockCat] = React.useState<"docs" | "insp">("docs");
   const [dockW, setDockW] = React.useState(() => {
     const w = parseInt(localStorage.getItem("canal.dockw") || "0", 10);
@@ -158,6 +157,9 @@ export default function App() {
   const [proiecteNume, setProiecteNume] = React.useState<Record<string, string>>({});
 
   const tab = layout.tab;
+  // pe pagina Documente panoul lateral n-are voie să arate documentul a doua oară; rămâne doar Inspectorul
+  const peDocumente = tab === "documente";
+  const dockVizibil = dockOpen && !(peDocumente && dockCat === "docs");
   const setLayoutPersist = React.useCallback((next: Layout | ((prev: Layout) => Layout)) => {
     setLayout((prev) => {
       const resolved = typeof next === "function" ? next(prev) : next;
@@ -213,9 +215,8 @@ export default function App() {
   }, [railOpen]);
   React.useEffect(() => {
     // la cititul mare panoul lateral se strânge: documentul e deja în zona de lucru
-    document.body.classList.toggle("dock-open", dockOpen && !(wideRead && docName));
-    document.body.classList.toggle("dock-wide", dockWide && dockOpen && !(wideRead && docName));
-  }, [dockOpen, dockWide, wideRead, docName]);
+    document.body.classList.toggle("dock-open", dockVizibil && !(wideRead && docName));
+  }, [dockVizibil, wideRead, docName]);
   React.useEffect(() => {
     document.body.classList.toggle("dock-free", dockOpen && dockW !== 408);
     document.body.style.setProperty("--dock-user", dockW + "px");
@@ -572,6 +573,12 @@ export default function App() {
   if (agentsWaiting) dots.lucru = "bad";
   else if (attTotal) dots.lucru = "";
   if (budgetWarn) dots.consum = "warn";
+  // contoarele din meniu, ca în prototip (restrâns, rămân doar punctele)
+  const cifre: Partial<Record<TabId, string>> = {};
+  if (agentsWaiting || attTotal) cifre.lucru = String(agentsWaiting || attTotal);
+  if (snap?.tasks.length) cifre.tablou = `${snap.tasks.filter((t) => t.state === "facut").length}/${snap.tasks.length}`;
+  if (unreadDocs.size) cifre.documente = String(unreadDocs.size);
+  if (budgetWarn) cifre.consum = "!";
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -811,8 +818,8 @@ export default function App() {
             title={snap.freeze}>Build-uri înghețate</span>
         )}
         <div className="bar-r">
-          <button className="ibtn" title="Salt rapid (Ctrl+K)" aria-label="Căutare și navigare rapidă"
-            onClick={() => setCmdk(true)}><Icon name="search" /></button>
+          <button className="cauta-pill" title="Salt rapid (Ctrl+K)" aria-label="Căutare și navigare rapidă"
+            onClick={() => setCmdk(true)}><Icon name="search" className="s14" /><span>Caută sau sari la…</span><span className="kbd">Ctrl K</span></button>
           <PortalMobil api={activeApi} />
           <button className="btn pri" title="Invită un agent ACP cu model, rol și acces"
             onClick={() => setDialog({ node: <InviteAgentDialog ctx={ctx} /> })}>
@@ -850,8 +857,8 @@ export default function App() {
           </span>
           <span style={{ width: 1, height: 18, background: "var(--line)", margin: "0 2px" }} />
           <button className="ibtn" id="btnPanou" title="Panoul lateral: Documente · Inspector"
-            aria-label="Comută panoul lateral" aria-pressed={dockOpen}
-            onClick={() => toggleDock()}><Icon name="pr" /></button>
+            aria-label="Comută panoul lateral" aria-pressed={dockVizibil}
+            onClick={() => (peDocumente && !dockVizibil ? openDock("insp") : toggleDock())}><Icon name="pr" /></button>
         </div>
       </header>
 
@@ -878,7 +885,7 @@ export default function App() {
             aria-label="Extinde sau restrânge railul de navigare" aria-pressed={railOpen}
             onClick={() => { setRailOpen(!railOpen); localStorage.setItem("canal.rail", railOpen ? "0" : "1"); }}>
             <Icon name={railOpen ? "chvs-l" : "chvs-r"} />
-            <span className="rtxt">{railOpen ? "Restrânge" : "Extinde panourile"}</span>
+            <span className="rtxt">{railOpen ? "Restrânge meniul" : "Extinde meniul"}</span>
           </button>
           {RAIL.map((r) => (
             <React.Fragment key={r.id}>
@@ -889,6 +896,7 @@ export default function App() {
                 <Icon name={r.icon} />
                 <span className="rtxt">{r.label}</span>
                 <span className="sr-legacy">{r.leg}</span>
+                {cifre[r.id] && <span className={"rbadge" + (dots[r.id] ? " " + dots[r.id] : "")}>{cifre[r.id]}</span>}
                 {dots[r.id] !== undefined && (
                   <span className={"rdot" + (dots[r.id] ? " " + dots[r.id] : "")}
                     title={r.id === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
@@ -910,22 +918,13 @@ export default function App() {
           onHide={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: true }))} />
         <div className="split-h" title="Trage pentru a redimensiona (24–60%)"
           onMouseDown={onSplitterDown}
-          onDoubleClick={() => { setSplit("33%"); localStorage.setItem("canal.splitW", "33%"); }} />
+          onDoubleClick={() => { setSplit("340px"); localStorage.setItem("canal.splitW", "340px"); }} />
 
         {/* ── masa de lucru: strip + vederi ── */}
         <section className="work">
           <div className="views" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div className="workbody" style={{ flex: 1, minHeight: 0, overflowY: "auto",
               display: tab === "docs" || wideRead ? "flex" : undefined, flexDirection: "column", position: "relative" }}>
-              {tab !== "lucru" && attTotal > 0 && (
-                <button style={{ display: "flex", gap: 8, alignItems: "center", width: "100%", textAlign: "left",
-                  background: "var(--a-soft)", color: "var(--a-text)", border: 0, borderRadius: 0,
-                  padding: "7px 16px", fontWeight: 500, fontSize: 13.5 }}
-                  onClick={() => goTab("acum")}
-                  title="Deschide Acum & Echipa pentru lista completă">
-                  ✋ {attTotal} lucruri te așteaptă — deschide „Acum & Echipa”
-                </button>
-              )}
               {wideRead && docName ? (
                 <>
                   <DocsView key={"mare:" + sid + ":" + docName} ctx={ctx} />
@@ -960,61 +959,24 @@ export default function App() {
         <aside className="dock" aria-label="Panou documente">
           <div className="dock-in">
             <div className="dock-h">
-              <div className="dtabs" role="tablist" aria-label="Categorii panou">
-                <button className={"dtab" + (dockCat === "docs" ? " on" : "")} role="tab"
-                  aria-selected={dockCat === "docs"} onClick={() => setDockCat("docs")}>Documente</button>
-                <button className={"dtab" + (dockCat === "insp" ? " on" : "")} role="tab"
+              <div className="seg-tabs" role="tablist" aria-label="Categorii panou">
+                {!peDocumente && (
+                  <button className={dockCat === "docs" ? "on" : ""} role="tab"
+                    aria-selected={dockCat === "docs"} onClick={() => setDockCat("docs")}>Document rapid</button>
+                )}
+                <button className={dockCat === "insp" ? "on" : ""} role="tab"
                   aria-selected={dockCat === "insp"} onClick={() => setDockCat("insp")}>Inspector</button>
               </div>
               <span style={{ flex: 1 }} />
-              {dockCat === "docs" && docName && (
-                <button className="btn sm" onClick={() => goTab("documente")}>Deschide mare</button>
-              )}
-              {dockCat === "docs" && (
-                <button className="ibtn" title={dockWide ? "Restrânge panoul de lectură" : "Extinde panoul pentru lectură"}
-                  aria-label="Extinde panoul de lectură" aria-pressed={dockWide}
-                  onClick={() => { setDockWide(!dockWide); localStorage.setItem("canal.dockwide", dockWide ? "0" : "1"); }}>
-                  <Icon name="pr" className="s15" />
-                </button>
+              {!peDocumente && dockCat === "docs" && (
+                <button className="ibtn" title="Deschide în pagina Documente" aria-label="Deschide în pagina Documente"
+                  onClick={() => goTab("documente")}><Icon name="file" className="s15" /></button>
               )}
               <button className="ibtn" title="Închide panoul" aria-label="Închide panoul lateral"
                 onClick={() => toggleDock()}><Icon name="x" className="s15" /></button>
             </div>
             <div className={"dpane" + (dockCat === "docs" ? " on" : "")} data-p="docs">
-              {wideRead && docName ? (
-                <div style={{ padding: 18, color: "var(--dim2)", fontSize: 13.5 }}>
-                  Documentul e deschis mare în zona de lucru. Închide-l cu ✕ sau Esc.
-                </div>
-              ) : docName ? (
-                <>
-                  <div className="dock-docs" role="tablist" aria-label="Documente">
-                    {snap.docs.map((d) => (
-                      <button key={d.name} className={"dchip" + (d.name === docName ? " on" : "")}
-                        onClick={() => setDocName(d.name)}>
-                        {d.name}{unreadDocs.has(d.name) ? " ●" : ""}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="dock-read">
-                    <DocsView key={sid + ":" + docName} ctx={ctx} />
-                  </div>
-                </>
-              ) : (
-                <div style={{ padding: 18, color: "var(--dim2)", fontSize: 13.5 }}>
-                  Niciun document deschis. Documentele se deschid din link-urile din chat
-                  sau de aici, din lista sesiunii.
-                  {snap.docs.length > 0 && (
-                    <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
-                      {snap.docs.map((d) => (
-                        <button key={d.name} className="dchip" style={{ justifyContent: "flex-start", width: "100%" }}
-                          onClick={() => setDocName(d.name)}>
-                          <Icon name="file" className="s14" />{d.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+              {!peDocumente && !wideRead && <DocRapid ctx={ctx} onDeschide={() => goTab("documente")} />}
             </div>
             <div className={"dpane" + (dockCat === "insp" ? " on" : "")} data-p="insp">
               <div style={{ padding: "14px 16px", overflowY: "auto", flex: 1 }}>

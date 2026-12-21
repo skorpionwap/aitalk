@@ -305,9 +305,9 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       style={{ overflow: "visible" }}>
       {/* ── rândul fix: singurul care nu derulează ── */}
       <div className="bs-bar" role="region" aria-label="Brainstorming">
-        <Icon name="bulb" className="s15" />
+        <h1><Icon name="bulb" className="s20" />Idei</h1>
         <b className="bs-bar-title" title={bs.title}>{bs.title}</b>
-        <span className={"bs-faza" + (inchis ? " inchis" : "")}
+        <span className={"bs-faza bs-faza-nr" + (inchis ? " inchis" : "")}
           title={PHASES_BRAINSTORM.map((ph, i) => `${i + 1}. ${ph}`).join("\n")}>
           <span className="bs-dots" aria-hidden="true">
             {PHASES_BRAINSTORM.map((ph, i) => (
@@ -353,6 +353,13 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           </button>
         ) : null}
       </div>
+
+      <ol className="stepper" aria-label="Fazele brainstormingului">
+        {PHASES_BRAINSTORM.map((ph, i) => (
+          <li key={ph} aria-current={i === phaseIdx ? "step" : undefined}
+            className={"step-p" + (i < phaseIdx ? " done" : i === phaseIdx ? " cur" : "")}>{ph}</li>
+        ))}
+      </ol>
 
       {bs.decision && (
         <div className="atxt bs-decizie" role="status">

@@ -110,7 +110,7 @@ describe("pct. 23: id-uri întregi și semantica usage", () => {
   it("ConsumView etichetează contextul curent, nu «consum» cumulat", async () => {
     const ctx = await makeCtx();
     render(<ConsumView ctx={ctx} />);
-    expect(screen.getByText(/Context, cost & bugete/)).toBeTruthy();
+    expect(screen.getByText(/Bugete & context/)).toBeTruthy();
     expect(screen.getAllByText(/tokeni în context acum/).length).toBeGreaterThan(0);
     expect(screen.getByText(/ocuparea curentă a ferestrei de context/)).toBeTruthy();
     expect(screen.queryByText(/^consum \d/)).toBeNull();

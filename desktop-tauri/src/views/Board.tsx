@@ -13,13 +13,14 @@ import { initials, md, rel } from "../lib/md";
 export function BoardView({ ctx }: { ctx: ViewProps }) {
   const { snap, sid } = ctx;
   const [mode, setMode] = React.useState<"agents" | "state" | "reviews">(
-    () => (localStorage.getItem("canal.boardMode") as "agents" | "state" | "reviews") || "agents");
+    () => (localStorage.getItem("canal.boardMode") as "agents" | "state" | "reviews") || "state");
   const [open, setOpen] = React.useState<string | null>(null);
   const pr = progress(snap.tasks);
 
   const cols = mode === "state"
-    ? ["preluata", "in_lucru", "asteapta_descoperire", "blocaj", "facut"].map((st) => ({
-        key: st, title: `${ST[st].icon} ${ST[st].label}`, bad: st === "blocaj", done: st === "facut",
+    ? ["preluata", "in_lucru", "asteapta_descoperire", "blocaj", "facut"]
+        .filter((st) => st !== "asteapta_descoperire" || snap.tasks.some((t) => t.state === st)).map((st) => ({
+        key: st, title: ST[st].label, bad: st === "blocaj", done: st === "facut",
         av: undefined as string | undefined,
         items: snap.tasks.filter((t) => t.state === st),
       }))
@@ -48,43 +49,42 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
   return (
     <div className="view on" data-v="tablou" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="vhead">
-        <h1><Icon name="kanban" className="s20" />Tablou &amp; recenzii</h1>
-        <span className="sub"><b>{pr.pct}%</b> · {pr.done} făcute · {pr.wip} în lucru · {pr.blk} blocate · {pr.n} total</span>
+        <h1><Icon name="kanban" className="s20" />Sarcini</h1>
+        <span className="sub"><b>{pr.pct}%</b> gata · {pr.done} făcute · {pr.wip} în lucru · {pr.blk} blocate · {pr.n} total</span>
         <span className="sp" />
-        <button className={`btn${mode === "agents" ? " pri" : ""}`}
-          onClick={() => { setMode("agents"); localStorage.setItem("canal.boardMode", "agents"); }}>Pe agenți</button>
-        <button className={`btn${mode === "state" ? " pri" : ""}`}
-          onClick={() => { setMode("state"); localStorage.setItem("canal.boardMode", "state"); }}>Kanban pe stări</button>
-        <button className={`btn${mode === "reviews" ? " pri" : ""}`}
-          onClick={() => { setMode("reviews"); localStorage.setItem("canal.boardMode", "reviews"); }}>Matrice recenzii</button>
+        <div className="seg-tabs" role="group" aria-label="Vederea sarcinilor">
+          {([["state", "Kanban pe stări"], ["agents", "Pe agenți"], ["reviews", "Matrice recenzii"]] as const).map(([id, lb]) => (
+            <button key={id} className={mode === id ? "on" : ""} aria-pressed={mode === id}
+              onClick={() => { setMode(id); localStorage.setItem("canal.boardMode", id); }}>{lb}</button>
+          ))}
+        </div>
         <button className="btn pri" onClick={() => ctx.openDialog(<NewTaskDialog ctx={ctx} />)}>
           <Icon name="plus" className="s14" />Sarcină nouă</button>
       </div>
 
       {snap.dod && (
-        <details className="panel">
-          <summary>
-            <span className="lbl"><Icon name="flag" className="s14" />Definition of Done</span>
-            <span className={`vchip ${snap.dod.ready ? "ok" : "warn"}`}>
-              {snap.dod.ready ? "GATA" : "în lucru"}</span>
-            <Icon name="chd" className="s14 chev" />
-          </summary>
-          <div className="pbody">
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              {snap.dod.checks.map((ch, i) => (
-                <span key={i} className={`vchip ${ch.ok ? "ok" : "bad"}`}>
-                  {ch.ok ? <Icon name="check" className="s14" /> : <Icon name="x" className="s14" />}
-                  {ch.label}{ch.detail ? ` (${ch.detail})` : ch.count ? ` (${ch.count})` : ""}</span>
-              ))}
-              {snap.dod.unreservedDirty.length > 0 && (
-                <span className="vchip bad">⚠ {snap.dod.unreservedDirty.length} fișiere modificate fără rezervare</span>
-              )}
-            </div>
-          </div>
-        </details>
+        <div className="dod-bar" role="region" aria-label="Definition of Done">
+          <span className="lbl">Definition of Done</span>
+          <span className={`vchip ${snap.dod.ready ? "ok" : "warn"}`}>{snap.dod.ready ? "GATA" : "în lucru"}</span>
+          {snap.dod.checks.map((ch, i) => (
+            <span key={i} className={`vchip ${ch.ok ? "ok" : "bad"}`}>
+              {ch.ok ? <Icon name="check" className="s14" /> : <Icon name="x" className="s14" />}
+              {ch.label}{ch.detail ? ` (${ch.detail})` : ch.count ? ` (${ch.count})` : ""}</span>
+          ))}
+          {snap.dod.unreservedDirty.length > 0 && (
+            <span className="vchip bad">⚠ {snap.dod.unreservedDirty.length} fișiere modificate fără rezervare</span>
+          )}
+          {snap.dod.unreservedDirty.length > 0 && (
+            <button className="btn sm ghost dod-fisiere" onClick={() => {
+              sessionStorage.setItem("canal.setTab", "rezervari");
+              window.dispatchEvent(new CustomEvent("canal:setari", { detail: "rezervari" }));
+              ctx.goTab("control");
+            }}>Vezi fișiere</button>
+          )}
+        </div>
       )}
 
-      <div className="board" style={mode === "reviews" ? { display: "none" } : undefined}>
+      <div className={"board" + (mode === "state" ? " pe-stari" : "")} style={mode === "reviews" ? { display: "none" } : undefined}>
         {cols.map((c) => (
           <div key={c.key} className="bcol">
             <div className="bcol-h">
@@ -204,6 +204,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
         </details>
       )}
 
+      {mode === "reviews" && (
       <details className="panel" style={{ marginTop: 14 }} open>
         <summary>
           <span className="lbl"><Icon name="users" className="s14" />Matrice &amp; Recenzii încrucișate ({snap.reviews.length})</span>
@@ -247,6 +248,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
           </div>
         </div>
       </details>
+      )}
     </div>
   );
 }

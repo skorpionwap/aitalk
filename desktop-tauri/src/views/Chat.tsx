@@ -4,7 +4,7 @@ import type { ViewProps } from "../components/context";
 import type { Message, SearchHit } from "../api/types";
 import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick, numeAfisat } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
-import { esc, highlightHtml, kb, md, rel } from "../lib/md";
+import { esc, highlightHtml, md, rel } from "../lib/md";
 
 /* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
    filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
@@ -50,7 +50,6 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [onlyNew, setOnlyNew] = React.useState(false);
   // reorganizare (brainstorming #2): filtrele stau într-un singur meniu, ca antetul să nu mai fie tăiat
   const [filtre, setFiltre] = React.useState(false);
-  const [optiuni, setOptiuni] = React.useState(false);
   const filtreRef = React.useRef<HTMLDivElement>(null);
   const nrFiltre = tipf.size + (who.size ? 1 : 0) + (hideOps ? 1 : 0) + (onlyNew ? 1 : 0);
   React.useEffect(() => {
@@ -437,7 +436,6 @@ export const Chat = React.forwardRef<ChatHandle, {
               {dcards.map((d) => (
                 <React.Fragment key={d.name}>
                   <button className="doclink" data-doc={d.name}><Icon name="file" />{d.name}</button>
-                  <span style={{ fontSize: 12, color: "var(--dim2)" }}>{kb(d.size)}</span>
                   <button onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
                 </React.Fragment>
               ))}
@@ -629,23 +627,32 @@ export const Chat = React.forwardRef<ChatHandle, {
           const f = e.dataTransfer.files[0];
           if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
         }}>
-        <div className="crow2">
-          <select style={optiuni || type !== "info" || from !== "owner" ? undefined : { display: "none" }} aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="info">info</option><option value="decizie">decizie</option>
-            <option value="întrebare">întrebare</option><option value="propunere">propunere</option>
-            <option value="blocaj">blocaj</option>
-          </select>
-          <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
-            <option value="toți">către: toți</option>
-            {snap.participants.filter((p) => p.status !== "eliminat").map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
-          </select>
-          <select style={optiuni || type !== "info" || from !== "owner" ? undefined : { display: "none" }} aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
-            {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
-          </select>
-          <button className="chip" aria-expanded={optiuni} title="Tipul mesajului și cine scrie (@ = mențiuni, ↑↓ = istoric)"
-            onClick={() => setOptiuni((v) => !v)}>⋯ opțiuni</button>
-        </div>
         <div className="cbox">
+          <div className="crow2">
+            <select aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
+              {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
+            </select>
+            <span aria-hidden="true">→</span>
+            <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="toți">toți</option>
+              {snap.participants.filter((p) => p.status !== "eliminat").map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
+            </select>
+            <select aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
+              <option value="info">info</option><option value="decizie">decizie</option>
+              <option value="întrebare">întrebare</option><option value="propunere">propunere</option>
+              <option value="blocaj">blocaj</option>
+            </select>
+            <button className="ibtn priv-toggle" disabled={to === "toți"}
+              title={to === "toți"
+                ? "Mesaj privat — alege întâi un destinatar (nu „toți”)"
+                : privat ? "Mesajul va fi PRIVAT: îl vedeți doar tu și destinatarul. Dezactivează"
+                  : "Trimite mesajul doar destinatarului ales (privat)"}
+              aria-label="Mesaj privat" aria-pressed={privat}
+              onClick={() => setPrivat((p) => !p)}>
+              <Icon name="lock" className={privat ? "s14" : "s14"} />
+              privat<span className="sr-legacy">{privat ? "🔒 Privat: da" : "🔒 Privat: nu"}</span>
+            </button>
+          </div>
           {replyToN != null && (
             <div style={{ display: "flex", padding: "9px 12px 0", alignItems: "center" }}>
               <span className="rchip">răspunzi lui #{replyToN}{replyMsg ? ` · ${replyMsg.from}` : ""}
@@ -691,20 +698,11 @@ export const Chat = React.forwardRef<ChatHandle, {
                 men.urmareste(next, start + semn.length);
                 requestAnimationFrame(() => { ta?.focus(); ta?.setSelectionRange(start + semn.length, start + semn.length); });
               }}><Icon name="at" /></button>
-            <button className="ibtn" disabled={to === "toți"}
-              title={to === "toți"
-                ? "Mesaj privat — alege întâi un destinatar (nu „toți”)"
-                : privat ? "Mesajul va fi PRIVAT: îl vedeți doar tu și destinatarul. Dezactivează"
-                  : "Trimite mesajul doar destinatarului ales (privat)"}
-              aria-label="Mesaj privat" aria-pressed={privat}
-              onClick={() => setPrivat((p) => !p)}>
-              <Icon name="lock" className={privat ? "s14" : "s14"} />
-              <span className="sr-legacy">{privat ? "🔒 Privat: da" : "🔒 Privat: nu"}</span>
-            </button>
             <button className="ibtn" title="Încarcă document .md / .txt" aria-label="Atașează un document"
               onClick={() => fileRef.current?.click()}>
-              <Icon name="plus" /><span className="sr-legacy">📎 Doc</span>
+              <Icon name="clip" /><span className="sr-legacy">📎 Doc</span>
             </button>
+            <span className="crow-hint">Enter trimite · @mențiune</span>
             <input ref={fileRef} type="file" className="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
@@ -713,7 +711,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               }} />
             <button className="sendbtn" disabled={!text.trim() || sending} title="Trimite mesajul"
               aria-label="Trimite mesajul" onClick={send}>
-              <Icon name="up" className="s15" /><span className="sr-legacy">Trimite</span>
+              <Icon name="send" className="s15" /><span className="sr-legacy">Trimite</span>
             </button>
           </div>
         </div>

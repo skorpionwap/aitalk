@@ -155,12 +155,12 @@ describe("Documente", () => {
   it("listă cu secțiuni, reader, plan banner, TOC, comentarii", async () => {
     const ctx = await makeCtx();
     render(<DocsView ctx={ctx} />);
-    expect(screen.getByText("📋 Planuri de implementare")).toBeTruthy();
-    expect(screen.getByText("📄 Documente & Analize")).toBeTruthy();
+    expect(screen.getByText(/^Planuri \(/)).toBeTruthy();
+    expect(screen.getByText(/^Alte documente \(/)).toBeTruthy();
     await waitFor(() => expect(screen.getByText(/În revizie/)).toBeTruthy());
     expect(screen.getByText("Cuprins")).toBeTruthy();
-    expect(screen.getByText("🔄 Trimite review (2)")).toBeTruthy();
-    expect(screen.getByText("🚀 Proceed")).toBeTruthy();
+    expect(screen.getByText("Trimite review (2)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Proceed" })).toBeTruthy();
     expect(screen.getByText(/Faze:/)).toBeTruthy();
   });
 });
@@ -172,9 +172,10 @@ describe("Tablou", () => {
     expect(screen.getByText(/Definition of Done/)).toBeTruthy();
     expect(screen.getByText("Pe agenți")).toBeTruthy();
     expect(screen.getByText("Kanban pe stări")).toBeTruthy();
+    fireEvent.click(screen.getByText("Matrice recenzii"));
     expect(screen.getByText(/Matrice & Recenzii încrucișate/)).toBeTruthy();
     fireEvent.click(screen.getByText("Kanban pe stări"));
-    await waitFor(() => expect(screen.getByText(/◐ în lucru/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("în lucru", { selector: ".bcol-h .lbl" })).toBeTruthy());
   });
 });
 
@@ -194,22 +195,22 @@ describe("Activitate / Consum / Setări", () => {
   it("activitate cu filtre", async () => {
     const ctx = await makeCtx();
     render(<ActivitateView ctx={ctx} />);
-    expect(screen.getByText("Rulări teste")).toBeTruthy();
+    expect(screen.getByText("Rulări")).toBeTruthy();
     fireEvent.click(screen.getByText("Decizii"));
     await waitFor(() => expect(screen.queryByText(/Poarta serială e ocupată/)).toBeNull());
   });
   it("consum cu praguri 80/100%", async () => {
     const ctx = await makeCtx();
     render(<ConsumView ctx={ctx} />);
-    expect(screen.getByText(/Context, cost & bugete/)).toBeTruthy();
+    expect(screen.getByText(/Bugete & context/)).toBeTruthy();
     expect(screen.getAllByText(/87% din buget/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/pragul de 80% depășit/).length).toBeGreaterThan(0);
   });
   it("setări complete + doctor + registru ACP", async () => {
     const ctx = await makeCtx();
     render(<SetariView ctx={ctx} onSessionDeleted={vi.fn()} />);
-    expect(screen.getByText(/Control sesiune & Playbook/)).toBeTruthy();
-    expect(screen.getByText(/Fișiere rezervate/)).toBeTruthy();
+    expect(screen.getByText(/Sesiune & Playbook/, { selector: ".lbl" })).toBeTruthy();
+    expect(screen.getAllByText(/Fișiere rezervate/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Memorie proiect/)).toBeTruthy();
     expect(screen.getByText(/Skill-uri \(\.agents\/skills\/\)/)).toBeTruthy();
     expect(screen.getByText(/Extensie Chrome/)).toBeTruthy();

@@ -61,25 +61,23 @@ export function LucruView({ ctx, mod, onMod, agent, onAgent }: {
 
   return (
     <div className="lucru" data-v="lucru">
-      <Cereri ctx={ctx} />
+      {mod !== "flux" && <Cereri ctx={ctx} />}
 
       <div className="vhead">
         <h1><Icon name="bolt" className="s20" />Acum &amp; Echipa</h1>
         <span className="sub">
-          {numar("lucreaza")} lucrează · {numar("asteapta")} te așteaptă · {pr.done} din {pr.n} sarcini gata
+          {numar("lucreaza")} lucrează · {numar("asteapta")} te așteaptă · {numar("liber")} liberi · {pr.done} din {pr.n} sarcini gata
         </span>
-      </div>
-      <div className="lucru-bara">
-        <div className="chips" role="tablist" aria-label="Acum și Echipa">
+        <span className="sp" />
+        <div className="seg-tabs" role="tablist" aria-label="Acum și Echipa">
           {FILE.map(([id, eticheta]) => (
-            <button key={id} role="tab" aria-selected={mod === id} className={`chip${mod === id ? " on" : ""}`}
+            <button key={id} role="tab" aria-selected={mod === id} className={mod === id ? "on" : ""}
               onClick={() => onMod(id)}>{eticheta}</button>
           ))}
         </div>
-        <span className="sp" />
-        <button className="btn" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>
+        <button className="btn sm" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>
           <Icon name="edit" className="s14" />Scop &amp; fază</button>
-        <button className={"btn" + (snap.freeze ? " bad" : "")} onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
+        <button className={"btn sm " + (snap.freeze ? "bad" : "warn")} onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
           <Icon name="lock" className="s14" />{snap.freeze ? "Deblochează build" : "Îngheață build"}</button>
       </div>
 
@@ -169,6 +167,22 @@ interface Linie { cheie: string; at: string; cine: string; fel: Fel; eticheta: s
 
 const FELURI: [Fel | "", string][] = [["", "Tot"], ["gandire", "Gândire"], ["actiune", "Unelte & diff"], ["plan", "Planuri"], ["mesaj", "Mesaje"]];
 
+/** Textele lungi (comenzi, gândire) stau strânse; se desfac la cerere, în cutia lor cu derulare. */
+function TextActivitate({ fel, text, diff }: { fel: Fel; text: string; diff?: string }) {
+  const [tot, setTot] = React.useState(false);
+  const comanda = fel === "actiune";
+  const lung = text.length > (comanda ? 70 : 220) || text.split("\n").length > (comanda ? 1 : 3);
+  return (
+    <div className={fel === "gandire" ? "lucru-corp gand" : "lucru-corp"}>
+      <div className={(comanda ? "cmd-linie" : "text-scurt") + (tot ? " tot" : "")}>{text}</div>
+      {lung && (
+        <button className="arata" aria-expanded={tot} onClick={() => setTot(!tot)}>{tot ? "Restrânge" : "Arată tot"}</button>
+      )}
+      {diff && <details><summary>modificarea</summary><pre className="diff-preview">{diff}</pre></details>}
+    </div>
+  );
+}
+
 /** O singură activitate pentru toți agenții, cea mai nouă sus: gândire, plan, unelte cu
  *  modificările lor, evenimente ACP și mesajele din canal. */
 function Activitate({ ctx, cine, onCine }: {
@@ -226,12 +240,15 @@ function Activitate({ ctx, cine, onCine }: {
   return (
     <section className="lucru-activitate" aria-label="Activitatea echipei">
       <div className="lucru-activitate-cap">
-        <span className="lbl"><Icon name="pulse" className="s14" />Activitate</span>
+        <h2><span className="puls" />Flux live — toți agenții</h2>
         <span className="sp" />
-        <select aria-label="Agentul arătat" value={cine} onChange={(e) => onCine(e.target.value)}>
-          <option value="">toți agenții</option>
-          {[...new Set([...autori, ...(cine ? [cine] : [])])].map((h) => <option key={h} value={h}>{h}</option>)}
-        </select>
+        <div className="chips" role="group" aria-label="Agentul arătat">
+          <button className={`chip${cine ? "" : " on"}`} aria-pressed={!cine} onClick={() => onCine("")}>Toți</button>
+          {[...new Set([...autori, ...(cine ? [cine] : [])])].map((h) => (
+            <button key={h} className={`chip${cine === h ? " on" : ""}`} aria-pressed={cine === h}
+              onClick={() => onCine(h)}>{numeAfisat(snap, h)}</button>
+          ))}
+        </div>
         <div className="chips" role="group" aria-label="Felul activității">
           {FELURI.map(([id, eticheta]) => (
             <button key={id} className={`chip${fel === id ? " on" : ""}`} aria-pressed={fel === id}
@@ -240,14 +257,15 @@ function Activitate({ ctx, cine, onCine }: {
         </div>
       </div>
       {alese.slice(0, cate).map((l) => (
-        <div key={l.cheie} className={"lucru-linie" + (l.viu ? " viu" : "")}>
-          <b className="lucru-autor" style={{ color: colorOf(snap, l.cine) }}>{numeAfisat(snap, l.cine)}</b>
-          <span className="vb">{l.eticheta}</span>
-          <div className={l.fel === "gandire" ? "lucru-corp gand" : "lucru-corp"}>
-            {l.text}
-            {l.diff && <details><summary>modificarea</summary><pre className="diff-preview">{l.diff}</pre></details>}
+        <div key={l.cheie} className={"lucru-linie lucru-card " + l.fel + (l.viu ? " viu" : "")}
+          style={{ "--c": colorOf(snap, l.cine) } as React.CSSProperties}>
+          <div className="lucru-card-cap">
+            <Avatar handle={l.cine} color={colorOf(snap, l.cine)} small />
+            <b className="lucru-autor">{numeAfisat(snap, l.cine)}</b>
+            <span className="vb">{l.eticheta}</span>
+            <time className="lucru-cand">{rel(l.at)}</time>
           </div>
-          <time className="lucru-cand">{rel(l.at)}</time>
+          <TextActivitate fel={l.fel} text={l.text} diff={l.diff} />
         </div>
       ))}
       {!alese.length && <div className="lucru-gol">Nicio activitate pe ce ai ales.</div>}

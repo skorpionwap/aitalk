@@ -133,7 +133,7 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
       {tot && <PermissionCards ctx={ctx} />}
 
       {/* ── Cere atenția ta ── */}
-      {parte !== "rest" && <details className="panel" open={tot}>
+      {parte !== "rest" && <details className="panel atentie" open>
         <summary>
           <span className="lbl"><span style={{ color: "var(--warn)", display: "grid" }}><Icon name="inbox" className="s14" /></span>Cere atenția ta</span>
           <span className={`vchip ${att.total ? "warn" : "ok"}`}>{att.total ? att.total + " lucruri" : "ești la zi ✓"}</span>
@@ -146,6 +146,7 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
           <Icon name="chd" className="s14 chev" />
         </summary>
         <div className="pbody">
+          {!tot && <PermissionCards ctx={ctx} />}
           {att.plansPending.map((pl) => (
             <div key={pl.doc} className="acard">
               <div className="acard-h">
@@ -159,7 +160,7 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
               </div>
               <div className="atxt" style={{ marginTop: 4 }}><b>{pl.title}</b></div>
               <div className="acard-act">
-                <button className="btn" onClick={() => ctx.openDoc(pl.doc)}><Icon name="file" className="s14" /> Revizuiește în Documente</button>
+                <button className="btn" onClick={() => { ctx.openDoc(pl.doc); ctx.goTab("documente"); }}><Icon name="file" className="s14" /> Revizuiește în Documente</button>
                 <button className="btn pri" onClick={() => ctx.openDialog(<ProceedByDocDialog ctx={ctx} docName={pl.doc} />)}><Icon name="play" className="s14" /> Proceed</button>
                 <button className="btn ghost" title="Ascunde" onClick={() => dismiss(attKey("plan", pl.doc + "@" + pl.version))}><Icon name="x" className="s14" /></button>
               </div>
@@ -450,7 +451,7 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
             {docsSorted.slice(0, 5).map((d) => (
               <div key={d.name} className="doct"
                 onContextMenu={(e) => ctx.ctxMenu(e, d.name, [
-                  { label: "Deschide în Documente", icon: "file", fn: () => ctx.openDoc(d.name) },
+                  { label: "Deschide în Documente", icon: "file", fn: () => { ctx.openDoc(d.name); ctx.goTab("documente"); } },
                   { label: "Copiază numele", icon: "copy", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
                 ])}>
                 <code className="cmd">{d.name}</code>
