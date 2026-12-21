@@ -890,10 +890,15 @@ export default function App() {
               {wideRead && docName ? (
                 <>
                   <DocsView key={"mare:" + sid + ":" + docName} ctx={ctx} />
-                  {(snap?.permissions.length || 0) > 0 && (
+                  {(snap?.permissions.length || 0) + (snap?.elicitations.length || 0) > 0 && (
                     <div style={{ position: "absolute", right: 16, bottom: 16, width: "min(360px, 90%)", zIndex: 40,
                       background: "var(--panel)", border: "2px solid var(--aub)", borderRadius: 12,
                       padding: "10px 12px", boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
+                      {(snap?.elicitations.length || 0) > 0 && (
+                        <button className="btn" style={{ marginBottom: 8 }} onClick={() => goTab("acum")}>
+                          {snap!.elicitations.length === 1 ? "Un agent are o întrebare cu formular" : `${snap!.elicitations.length} întrebări cu formular`}: răspunde în „Acum”
+                        </button>
+                      )}
                       {(snap?.permissions || []).map((p) => (
                         <div key={p.id} style={{ marginBottom: 10 }}>
                           <b style={{ fontSize: 13 }}>{p.handle} cere voie</b>
