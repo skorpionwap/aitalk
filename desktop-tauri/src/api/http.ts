@@ -408,6 +408,7 @@ export class HttpApi implements CanalApi {
         tip: str(a.tip, "info"), text: str(a.text), pentruOwner: Boolean(a.pentru_owner),
       })),
       ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
+      secretar: sess.secretar ? str(sess.secretar) : undefined,
       tasks: arr(st.tasks).map((t) => ({
         id: str(t.task ?? t.id), title: str(t.titlu), owner: t.de ? str(t.de) : undefined,
         lane: t.pista ? str(t.pista) : undefined, state: str(t.stare, "preluata"),
@@ -628,6 +629,7 @@ export class HttpApi implements CanalApi {
       sarcina: req.task, model: req.model || null,
       mod_permisiune: req.permissionMode ?? "deplin",
       trezire: req.trezire ?? "mereu",
+      secretar: req.secretar === true,
     });
   }
   /** „Conectare” = sondare explicită (initialize, fără prompt, fără consum de model). */
@@ -652,6 +654,10 @@ export class HttpApi implements CanalApi {
   /** Lot 6: schimbă când se trezește agentul (supervizorul citește modul din bază la fiecare livrare). */
   async setAgentTrezire(s: string, handle: string, trezire: AgentInstance["trezire"]): Promise<void> {
     await postJson(this.agentPath(s, handle, "trezire"), { de: "owner", trezire });
+  }
+  /** Lot 11: secretarul sesiunii (handle gol scoate). */
+  async setSecretar(s: string, handle: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/secretar`, { de: "owner", handle: handle || "" });
   }
   /** Lot 8: logul unei rulări (mășcat de secrete) și ștergerea lui. */
   async getRunLog(s: string, pk: number): Promise<string> {

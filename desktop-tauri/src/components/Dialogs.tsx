@@ -695,6 +695,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const [task, setTask] = React.useState("");
   const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
   const [trezire, setTrezire] = React.useState<Trezire>("mereu");
+  const [secretar, setSecretar] = React.useState(false);
   React.useEffect(() => {
     setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
     setHandle((h) => h || `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`);
@@ -748,6 +749,13 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           </select>
         </div>
         <div className="frow2">
+          <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <input type="checkbox" checked={secretar} onChange={(e) => setSecretar(e.target.checked)} />
+            secretar</label>
+          <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>
+            răspunde primul la întrebările simple, notează deciziile tale (un singur secretar per sesiune)</span>
+        </div>
+        <div className="frow2">
           <label>Sarcina inițială</label>
           <textarea rows={3} placeholder="Sarcina e primul prompt al agentului…"
             value={task} onChange={(e) => setTask(e.target.value)} />
@@ -761,7 +769,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           onClick={() => ctx.act(async () => {
             await ctx.api.inviteAgent(ctx.sid, {
               preset, model, handle: handle.trim(), role: role.trim(),
-              cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire,
+              cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire, secretar,
             });
             ctx.closeDialog(); ctx.goTab("agenti");
           }, `Agentul «${handle.trim()}» pornește…`)}>Invită și pornește</button>

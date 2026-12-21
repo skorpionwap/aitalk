@@ -367,6 +367,11 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
               <div key={x.p.handle} className="prow"
                 onContextMenu={(e) => ctx.ctxMenu(e, x.p.handle, [
                   { label: "🔔 Notifică să verifice canalul", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
+                  ...(x.p.kind === "agent" ? [{
+                    label: snap.secretar === x.p.handle ? "⭐ Scoate secretarul" : "⭐ Fă-l secretar",
+                    fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
+                      snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
+                  }] : []),
                   { label: x.status === "eliminat" ? "▶ Reactivează" : "⏸ Dezactivează", fn: () => ctx.act(
                     () => ctx.api.setParticipantStatus(sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.") },
                   "---",
@@ -376,6 +381,9 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                 <div className="pi" style={{ minWidth: 0 }}>
                   <div className="pn">
                     <b style={{ "--c": x.p.color } as React.CSSProperties}>{numeAfisat(snap, x.p.handle)}</b>
+                    {snap.secretar === x.p.handle && (
+                      <span className="vb ok" title="Secretarul sesiunii: răspunde primul la întrebările simple, notează decizii">⭐ secretar</span>
+                    )}
                     {x.status === "eliminat" && <span className="vb bad">eliminat</span>}
                     {x.unread > 0 && <span className="vb warn">{x.unread} necitite</span>}
                     {x.status !== "eliminat" && x.unread > 0 && x.ageMin >= 2 && (

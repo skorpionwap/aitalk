@@ -521,6 +521,7 @@ function initialSnapshot(): Snapshot {
     counts: { c: 125, b: 75, r: 4 },
     atentieVechi: [],
     ownerNume: "",
+    secretar: "",
   };
 }
 
@@ -661,6 +662,7 @@ export class MockApi implements CanalApi {
       plan: [], toolCalls: [], usage: {},
     };
     this.snap.agents.push(agent);
+    if (req.secretar === true) this.snap.secretar = req.handle;
     if (!this.snap.participants.some((p) => p.handle === req.handle)) {
       this.snap.participants.push({
         handle: req.handle, kind: "agent", role: req.role, status: "activ",
@@ -706,6 +708,10 @@ export class MockApi implements CanalApi {
   async setAgentTrezire(_sid: string, handle: string, trezire: "mereu" | "chemat"): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.trezire = trezire;
+    this.emit();
+  }
+  async setSecretar(_sid: string, handle: string): Promise<void> {
+    this.snap.secretar = handle || "";
     this.emit();
   }
   async getRunLog(_sid: string, pk: number): Promise<string> {

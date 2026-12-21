@@ -275,6 +275,8 @@ export interface Snapshot {
   atentieVechi?: AtentieVechi[];
   /** Lot 10: numele afișat al owner-ului (gol = „owner”). */
   ownerNume?: string;
+  /** Lot 11: handle-ul secretarului (răspunde primul la întrebări simple, notează decizii). */
+  secretar?: string;
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
   routingRules: RoutingRule[];
   freeze: string | null; runningNow: string | null;
@@ -302,7 +304,10 @@ export interface InviteRequest {
   permissionMode?: PermissionMode;
   /** Lot 6 — când se trezește agentul: „mereu” (implicit, la orice mesaj) sau
    *  „chemat” (doar la @mențiune, mesaj direct, răspuns la mesajul lui, blocaj). */
-  trezire?: Trezire; preset: Preset; model: string; handle: string;
+  trezire?: Trezire;
+  /** Lot 11: marchează agentul invitat ca secretar al sesiunii (unul singur). */
+  secretar?: boolean;
+  preset: Preset; model: string; handle: string;
   role: string; cwd?: string; task: string;
 }
 
@@ -372,6 +377,8 @@ export interface CanalApi {
   /** Lot 10: numele afișat al owner-ului (global, doar de afișare; trimiterea rămâne de:"owner"). */
   getOwnerNume(): Promise<string>;
   setOwnerNume(nume: string): Promise<string>;
+  /** Lot 11: alege/scoate secretarul sesiunii (owner-only; handle gol scoate). */
+  setSecretar(sessionId: string, handle: string): Promise<void>;
   /** Lot 10: invitația scurtă implicit; completa=true pune toate comenzile și regulile. */
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean,
     takeFrom?: string, completa?: boolean): Promise<string>;
