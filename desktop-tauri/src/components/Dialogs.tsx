@@ -949,9 +949,9 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           <input placeholder="/cale/catre/proiect" value={cwd} onChange={(e) => setCwd(e.target.value)} />
         </div>
         {local ? (
-          <p className="ddesc">Modelul rulează pe calculatorul tău și doar răspunde în text: nu are unelte, nu modifică
-            fișiere și nu scrie în memoria proiectului. Se trezește când îl menționezi (@handle), îi scrii direct sau îi
-            răspunzi; ca secretar, și la mesajele tale către toți.</p>
+          <p className="ddesc">Modelul rulează pe calculatorul tău. Răspunde, notează în memorie (cu aprobarea ta), pune
+            sarcini, caută și trimite treburi unui singur agent; nu modifică fișiere și nu rulează comenzi. Se trezește
+            când îl menționezi (@handle), îi scrii direct sau îi răspunzi; ca secretar, și la mesajele tale către toți.</p>
         ) : (<>
         <div className="frow2">
           <label>Acces</label>

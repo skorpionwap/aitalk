@@ -1951,7 +1951,7 @@ def adresare_mesaj(c, sid, mesaj, handle):
 
 
 def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-                  idempotency_key=None, privat=False):
+                  idempotency_key=None, privat=False, doar=None):
     """Drumul unic de postare în chatul comun — UI (API v1), MCP, legacy
     `/api/post` (extensia) și CLI trec toți pe aici: aceleași gărzi
     (decizie doar owner, garda de fază, acordul scump), aceeași idempotență,
@@ -1965,7 +1965,7 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     if gandire.active_brainstorm(c, sid):
         gandire.agreement_guard(text or "")
     r = core.post(c, sid, de, text, catre or core.CATRE_TOȚI, tip, raspuns_la,
-                  idempotency_key=idempotency_key, privat=privat)
+                  idempotency_key=idempotency_key, privat=privat, doar=doar)
     if avertisment:
         r["avertisment"] = avertisment
     # compatibilitate pentru clienții vechi care citeau rulat_catre: acum e
@@ -2701,7 +2701,8 @@ class Supervisor:
             # într-un tur pornit de un mesaj privat, tot ce postează supervizorul rămâne privat
             privat = getattr(self, "_privat_catre", None)
             core.post(self.db(), self.sid, self.handle, redacteaza(text), catre=privat or "toți", tip=tip,
-                      sistem=sistem, privat=bool(privat))
+                      sistem=sistem, privat=bool(privat),
+                      doar=getattr(self, "_destinatari_local", set()) if self._e_local() else None)
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
@@ -3247,8 +3248,11 @@ class Supervisor:
             parinte = c.execute("SELECT de FROM messages WHERE session=? AND n=?",
                                 (self.sid, r["raspuns_la"])).fetchone() if r["raspuns_la"] else None
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
-            al_lui = (adr == "tie" or (parinte and parinte["de"] == self.handle)
-                      or (secretar and adr == "echipa" and r["de"] == "owner"))
+            if r["de"] == "owner":
+                al_lui = (adr == "tie" or (parinte and parinte["de"] == self.handle)
+                          or (secretar and adr == "echipa"))
+            else:  # un răspuns automat de la alt agent nu îl trezește: ar intra în cerc
+                al_lui = self.handle in mentiuni(r["text"], [self.handle])
             (ale_lui if al_lui else restul).append(r)
         for r in restul:
             c.execute("UPDATE message_deliveries SET status='livrat', actualizat=? WHERE session=? "
@@ -3268,14 +3272,31 @@ class Supervisor:
             if loc < 0:
                 break
             istoric.append(linie)
-        linii = [core.antet_stare(c, self.sid, self.handle), "", "Ultimele mesaje din canal:",
-                 *reversed(istoric), "", "Răspunde la:"]
-        linii += [f"#{r['message_n']} {r['de']} → {r['catre']}: {redacteaza(r['text'])}" for r in randuri]
-        if not any(adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle) == "tie"
-                   for r in randuri):
-            linii.append("\nNu ți se adresează pe nume. Răspunde doar dacă e o întrebare simplă la care "
-                         f"poți răspunde din ce vezi; dacă e de lucru pentru echipă, scrie exact {TACERE}.")
+        linii = [core.antet_stare(c, self.sid, self.handle), "", "Ultimele mesaje din canal (doar context):",
+                 *reversed(istoric)]
+        # cererea stă separat, nu ca încă un rând de jurnal: altfel modelul mic imită jurnalul în loc să acționeze
+        for r in randuri:
+            text = redacteaza(r["text"])
+            adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
+            if r["de"] == "owner" and adr == "echipa":
+                linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                          "Alege: dacă e o treabă de făcut de echipă (cod, teste, reparații), scrie exact "
+                          f"{TACERE}; dacă e o regulă sau o decizie de ținut minte, apelează unealta "
+                          "noteaza_in_memorie; dacă e o întrebare simplă, răspunde."]
+            else:
+                cine = "Owner-ul îți cere" if r["de"] == "owner" else f"Agentul {r['de']} îți scrie"
+                linii += ["", f"{cine}:\n«{text}»"]
         return "\n".join(linii), True
+
+    def _drepturi_local(self, r):
+        """Ce unelte primește pentru cererea asta. Scrie ceva doar la cererea owner-ului."""
+        c = self.db()
+        nivel = "citire"
+        if r["de"] == "owner" and core.SARCINILE_SECRETARULUI not in r["text"]:
+            adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
+            nivel = "memorie" if adr == "echipa" else "tot"
+        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "cerere": r["text"],
+                "data": core.DATA, "db": _db_path(c)}
 
     def _livreaza_mesaje(self):
         """Un lot de mesaje noi → un prompt. Rafalele se grupează scurt
@@ -3307,7 +3328,7 @@ class Supervisor:
         randuri = [r for r in randuri
                    if (r["privat"] and r["de"] == privat_de) or (privat_de is None and not r["privat"])]
         if self._e_local():
-            randuri = self._pentru_local(randuri)
+            randuri = self._pentru_local(randuri)[:1]  # o cerere pe tur: o singură acțiune
             if not randuri:
                 return 0
         numere = [r["message_n"] for r in randuri]
@@ -3323,7 +3344,11 @@ class Supervisor:
         prompt, _adresat = (self._prompt_local if self._e_local() else self._prompt_livrari)(randuri)
         try:
             self._privat_catre = privat_de
-            self._ruleaza_prompt([{"type": "text", "text": prompt}], eticheta="mesaje noi")
+            bloc = {"type": "text", "text": prompt}
+            if self._e_local():
+                bloc["_meta"] = {"canal": self._drepturi_local(randuri[0])}
+                self._destinatari_local = {r["de"] for r in randuri if r["de"] != "owner"}
+            self._ruleaza_prompt([bloc], eticheta="mesaje noi")
         except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare
             self.db().execute(
                 f"UPDATE message_deliveries SET status='esuat', detalii=?, actualizat=? "

@@ -16,6 +16,8 @@ atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 import canal_acp as acp  # noqa: E402
+import canal_next  # noqa: E402
+import canal_unelte_local as unelte  # noqa: E402
 
 CERERI = []
 
@@ -68,6 +70,18 @@ class Adaptor(unittest.TestCase):
         self.assertIn(("/api/generate", {"model": "mare:9b", "keep_alive": 0}), CERERI)
 
 
+class FaraUnealtaFaraPretentii(unittest.TestCase):
+    def test_confirmarea_inventata_nu_trece(self):
+        import canal_ollama as o
+        self.assertTrue(o.PRETINDE.search("Decizie notată: ștergem tot."))
+        self.assertTrue(o.PRETINDE.search("Am notat că nu facem push."))
+        self.assertFalse(o.PRETINDE.search("`git stash` pune deoparte modificările."))
+        unelte_ = [{"function": {"name": "noteaza_in_memorie"}}]
+        self.assertEqual(o.apel_scris('noteaza_in_memorie(titlu="a", text="b, c")', unelte_)["arguments"],
+                         {"titlu": "a", "text": "b, c"})
+        self.assertIsNone(o.apel_scris('cauta(cuvinte="x")', unelte_))
+
+
 class Trezire(unittest.TestCase):
     def test_se_trezeste_doar_la_ce_e_al_lui(self):
         c = core.connect()
@@ -92,6 +106,56 @@ class Trezire(unittest.TestCase):
         prompt, _ = sup._prompt_local(sup._livrari_in_asteptare())
         self.assertIn("mă apuc de teste", prompt)  # o vede în istoric
         sup._close_thread_db()
+
+
+class Unelte(unittest.TestCase):
+    def setUp(self):
+        self.c = core.connect()
+        self.addCleanup(self.c.close)
+        self.sid = core.new_session(self.c, "u", "scop", sid=f"u-{self._testMethodName[:40]}")
+        for h in ("local", "claude", "codex"):
+            acp.start_agent(self.c, self.sid, "owner", h, preset="ollama", spawn=False)
+        self.c.execute("UPDATE acp_agents SET status='activ', pid=? WHERE session=?", (os.getpid(), self.sid))
+
+    def fa(self, nume, args, da=True):
+        return unelte.executa(self.c, self.sid, "local", nume, args, lambda *_: da)
+
+    def test_memoria_cere_acord(self):
+        args = {"titlu": "ramuri", "text": "doar pe master"}
+        numar = lambda: len(canal_next.list_memory(self.c, sid=self.sid))
+        inainte = numar()
+        self.assertIn("Nu am notat", self.fa("noteaza_in_memorie", args, da=False))
+        self.assertEqual(numar(), inainte)
+        self.assertIn("Notat", self.fa("noteaza_in_memorie", args))
+        self.assertEqual(numar(), inainte + 1)
+
+    def test_trimiterea_trezeste_un_singur_agent(self):
+        self.fa("trimite_agentului", {"agent": "codex", "mesaj": "verifică testele"})
+        treziti = [r[0] for r in self.c.execute(
+            "SELECT handle FROM message_deliveries WHERE session=?", (self.sid,))]
+        self.assertEqual(treziti, ["codex"])
+
+    def test_sarcina_si_starea_echipei(self):
+        self.assertIn("local-1", self.fa("creeaza_sarcina", {"titlu": "repară panoul", "agent": "claude"}))
+        self.assertIn("local-1", self.fa("cine_ce_face", {}))
+        self.fa("schimba_sarcina", {"id": "local-1", "stare": "in_lucru"})
+        self.assertIn("in_lucru", self.fa("cine_ce_face", {}))
+
+    def test_sarcina_nu_primeste_un_agent_nenumit(self):
+        r = unelte.executa(self.c, self.sid, "local", "creeaza_sarcina", {"titlu": "x", "agent": "codex"},
+                           None, cerere="pune pe tablou: x")
+        self.assertIn("(owner)", r)
+
+    def test_doar_cererea_owner_ului_scrie(self):
+        sup = acp.Supervisor(self.sid, "local")
+        self.addCleanup(sup._close_thread_db)
+        rand = lambda de, text, catre="toți": {"de": de, "text": text, "catre": catre}
+        self.assertEqual(sup._drepturi_local(rand("claude", "@local notează"))["nivel"], "citire")
+        self.assertEqual(sup._drepturi_local(rand("owner", "de acum pe master"))["nivel"], "memorie")
+        self.assertEqual(sup._drepturi_local(rand("owner", "@local pune pe tablou"))["nivel"], "tot")
+        nume = lambda nivel: {u["function"]["name"] for u in unelte.schemele(self.c, self.sid, "local", nivel)}
+        self.assertEqual(nume("citire"), {"cine_ce_face", "cauta"})
+        self.assertNotIn("trimite_agentului", nume("memorie"))
 
 
 if __name__ == "__main__":

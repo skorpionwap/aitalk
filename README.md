@@ -187,9 +187,11 @@ dacă agentul oferă doar `allow_always`, cererea nu se aprobă și canalul spun
 ### Asistentul local (Ollama)
 
 Presetarea `ollama` pune în echipă un model de pe calculatorul tău (din aplicație: „Invită agent” → `ollama` → modelul).
-Doar răspunde în text: nu are unelte, nu modifică fișiere, nu scrie în memoria proiectului. Se trezește când e
-menționat, când îi scrii direct sau îi răspunzi, iar ca secretar și la mesajele tale către toți. Modelul se schimbă
-din „Configurare agent”, unde există și „Eliberează memoria”; la oprire iese din memorie.
+Are cinci unelte, cel mult una pe mesaj: notează în memorie (cu aprobarea ta), pune și schimbă sarcini, spune cine
+ce face, trimite o treabă unui singur agent (care e singurul trezit) și caută în mesaje și documente. Scrie ceva
+doar la cererea ta. Nu modifică fișiere și nu rulează comenzi. Se trezește când îl menționezi, îi scrii direct sau
+îi răspunzi, iar ca secretar și la mesajele tale către toți; răspunsurile lui nu îi trezesc pe ceilalți. Modelul
+se schimbă din „Configurare agent”, unde există și „Eliberează memoria”; la oprire iese din memorie.
 
 ## Aplicația nativă (Tauri, Ubuntu)
 `desktop-tauri/` e aplicația desktop (React/TypeScript + Tauri 2), care a înlocuit panoul web

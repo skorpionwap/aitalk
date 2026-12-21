@@ -548,8 +548,9 @@ def livrari_mesaj(c, sid, n):
 
 
 def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-         idempotency_key=None, sistem=False, privat=False):
-    """Postează în chatul comun. Cu `idempotency_key`, retrimiterea cu aceeași
+         idempotency_key=None, sistem=False, privat=False, doar=None):
+    """Postează în chatul comun.
+    Cu `doar` (mulțime de handle-uri), mesajul se vede de toți, dar îi trezește numai pe aceia. Cu `idempotency_key`, retrimiterea cu aceeași
     cheie (același autor, aceeași sesiune) întoarce mesajul existent, fără
     duplicat. Mesajele non-sistem creează câte o livrare pentru fiecare agent
     ACP din sesiune (mai puțin autorul): trezirea vine din canalul de
@@ -618,6 +619,8 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
                 if a["handle"] == de:
                     continue  # mesajul propriu nu te trezește pe tine
                 if privat and a["handle"] != catre:
+                    continue
+                if doar is not None and a["handle"] not in doar:
                     continue
                 part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
                                  (sid, a["handle"])).fetchone()
