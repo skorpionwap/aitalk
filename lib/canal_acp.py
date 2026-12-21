@@ -1050,7 +1050,7 @@ class AcpClient:
         result = self.request("initialize", {
             "protocolVersion": PROTOCOL_VERSION,
             "clientCapabilities": caps,
-            "clientInfo": {"name": "multi-agent-hub", "title": "Canal agenți (multi-agent-hub)",
+            "clientInfo": {"name": "multi-agent-hub", "title": "AITalk",
                            "version": "1.0"},
         })
         if result.get("protocolVersion") != PROTOCOL_VERSION:

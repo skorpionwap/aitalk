@@ -304,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if u.path in ("/", "/index.html"):
                     # panoul web a fost scos (decizia owner-ului): interfața e aplicația desktop
-                    body = "Canal Agenti rulează. Interfața este aplicația desktop.\n".encode("utf-8")
+                    body = "AITalk rulează. Interfața este aplicația desktop.\n".encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))

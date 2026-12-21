@@ -1,4 +1,4 @@
-//! Canal Agenți — coaja nativă Tauri.
+//! AITalk — coaja nativă Tauri.
 //!
 //! Rust rămâne subțire și corect: pornește/oprește nucleul Python local
 //! (lib/canal_server.py pe 127.0.0.1:8766) dacă nu rulează deja, ține
@@ -455,11 +455,11 @@ fn main() {
                     };
                 }
                 Err(e) => {
-                    eprintln!("Canal Agenți: {e}");
+                    eprintln!("AITalk: {e}");
                     let _ = app
                         .notification()
                         .builder()
-                        .title("Canal Agenți — nucleul nu a pornit")
+                        .title("AITalk — nucleul nu a pornit")
                         .body(&e)
                         .show();
                 }
@@ -496,7 +496,7 @@ fn main() {
                             let _ = app_h
                                 .notification()
                                 .builder()
-                                .title("Canal Agenți — repornirea nucleului a eșuat")
+                                .title("AITalk — repornirea nucleului a eșuat")
                                 .body(&e)
                                 .show();
                         }
@@ -519,7 +519,7 @@ fn main() {
                         let _ = app
                             .notification()
                             .builder()
-                            .title("Canal Agenți — au rămas agenți porniți")
+                            .title("AITalk — au rămas agenți porniți")
                             .body("Unii agenți încă lucrau și nu au fost opriți. Îi vezi la următoarea deschidere.")
                             .show();
                     }

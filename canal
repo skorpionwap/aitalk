@@ -118,7 +118,7 @@ def cmd_start(a):
     path = os.path.join(core.DATA, f"INVITATIE-{sid}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    print(f"\n=== Canal pornit ===\nInterfață: aplicația desktop «Canal Agenti» (nucleul: {url(a.port)})\nSesiune:   {sid}\nInvitație: {path}\n")
+    print(f"\n=== Canal pornit ===\nInterfață: aplicația desktop «AITalk» (nucleul: {url(a.port)})\nSesiune:   {sid}\nInvitație: {path}\n")
     print("Lipește în sesiunea fiecărui agent textul de mai jos (înlocuiește <HANDLE-TAU>), sau copiază din interfață (butonul «Invitație»):\n")
     print(text)
     if st == "canal":

@@ -149,7 +149,7 @@ describe("pct. 20: fără dublu refresh la prima pornire", () => {
     sessionStorage.setItem("canal-mock", "1");
     const spy = vi.spyOn(MockApi.prototype, "getSnapshot");
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("AITalk")).toBeTruthy());
     await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -159,7 +159,7 @@ describe("pct. 20: fără dublu refresh la prima pornire", () => {
     localStorage.setItem("canal.s", "acp-complet");
     const spy = vi.spyOn(MockApi.prototype, "getSnapshot");
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("AITalk")).toBeTruthy());
     await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
     expect(spy).toHaveBeenCalledTimes(1);
   });

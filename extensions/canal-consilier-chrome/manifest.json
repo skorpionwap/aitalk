@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Canal Agenți — Consilier Web",
+  "name": "AITalk — Consilier Web",
   "version": "1.0.0",
   "description": "Conectează tab-ul tău de ChatGPT, Gemini sau Muse.ai direct la portalul local canal-agenti (127.0.0.1:8766) ca consilier fără copy-paste.",
   "permissions": [
@@ -21,7 +21,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Canal Agenți — Consilier Web"
+    "default_title": "AITalk — Consilier Web"
   },
   "content_scripts": [
     {

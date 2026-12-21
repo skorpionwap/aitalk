@@ -506,7 +506,7 @@ export default function App() {
   const att = snap ? pendingAttention(snap, dismissed) : null;
   const attTotal = (att?.total || 0) + (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
   React.useEffect(() => {
-    document.title = (attTotal ? `(${attTotal}) ` : "") + "Canal agenți — " + (snap?.session.name || "");
+    document.title = (attTotal ? `(${attTotal}) ` : "") + "AITalk — " + (snap?.session.name || "");
   }, [attTotal, snap?.session.name]);
 
   // Lot 7: notificări selective — întrebări/blocaje către owner și agenți oprit/prăbușit.
@@ -716,7 +716,7 @@ export default function App() {
     <div className="app" onClick={() => { setCtxMenuState(null); setOverflow(false); setSesMenu(false); }}>
       {/* ── antet slim 46px ── */}
       <header className="bar">
-        <div className="brand"><span className="mark">◈</span><b>Canal agenți<i>portal ACP</i></b></div>
+        <div className="brand"><span className="mark">◈</span><b>AITalk<i>portal ACP</i></b></div>
         <span className="overflow-wrap">
           <button className="sessbtn" title="Sesiunea activă — clic pentru schimbare, clic-dreapta pentru acțiuni"
             onClick={(e) => { e.stopPropagation(); setSesMenu(!sesMenu); }}
@@ -1241,7 +1241,7 @@ function FirstRun({ onCreate }: { onCreate: (name: string, goal: string, proj: s
     <div className="app" style={{ display: "grid", placeItems: "center" }}>
       <div style={{ width: 460, maxWidth: "92vw" }}>
         <div className="logo" style={{ margin: "0 auto 10px", textAlign: "center" }}>◈</div>
-        <h2 style={{ textAlign: "center" }}>Bun venit în Canal Agenți</h2>
+        <h2 style={{ textAlign: "center" }}>Bun venit în AITalk</h2>
         <p style={{ color: "var(--dim)", textAlign: "center", fontSize: 14 }}>
           Nu există încă nicio sesiune. Creează-o pe prima ca să poți invita agenți.
         </p>

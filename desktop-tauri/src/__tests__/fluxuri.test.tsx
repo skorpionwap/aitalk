@@ -223,7 +223,7 @@ describe("shell desktop", () => {
   it("header web, tab-uri, status bar, temă deschisă implicită", async () => {
     sessionStorage.setItem("canal-mock", "1");
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Canal agenți")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("AITalk")).toBeTruthy());
     expect(screen.getByText("⚡ Acum & Echipa")).toBeTruthy();
     expect(screen.queryByText("⚡ Acum")).toBeNull();
     expect(screen.getByText("🧠 Idei (Brainstorming)")).toBeTruthy();

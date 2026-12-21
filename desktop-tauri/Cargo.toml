@@ -1,7 +1,7 @@
 [package]
 name = "canal-agenti-desktop"
 version = "0.3.0"
-description = "Canal Agenți — aplicația nativă (Tauri) peste nucleul Python local"
+description = "AITalk — aplicația nativă (Tauri) peste nucleul Python local"
 edition = "2021"
 
 [build-dependencies]

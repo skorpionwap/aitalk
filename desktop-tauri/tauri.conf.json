@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Canal Agenti",
+  "productName": "AITalk",
   "version": "0.3.0",
   "identifier": "local.canal.agenti",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Canal Agenți",
+        "title": "AITalk",
         "width": 1440,
         "height": 920,
         "minWidth": 1024,
@@ -33,18 +33,28 @@
       "appimage"
     ],
     "icon": [
-      "icons/icon.png"
+      "icons/icon.png",
+      "icons/icon-256.png",
+      "icons/icon-1024.png"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "Canal Agenți — coordonare agenți AI prin ACP",
-    "longDescription": "Aplicația nativă Canal Agenți: aplicații și modele ACP (Claude Code, Antigravity, OpenCode, ZCode, Codex, Gemini), invitare și gestionare agenți, canal viu, tablou, brainstorming, context/cost/bugete. Client al nucleului Python local pe 127.0.0.1:8766.",
+    "shortDescription": "AITalk — coordonare agenți AI prin ACP",
+    "longDescription": "Aplicația nativă AITalk: aplicații și modele ACP (Claude Code, Antigravity, OpenCode, ZCode, Codex, Gemini), invitare și gestionare agenți, canal viu, tablou, brainstorming, context/cost/bugete. Client al nucleului Python local pe 127.0.0.1:8766.",
     "linux": {
       "rpm": {
         "depends": [
           "webkit2gtk4.1",
           "gtk3",
           "python3"
-        ]
+        ],
+        "release": "3",
+        "obsoletes": [
+          "canal-agenti"
+        ],
+        "files": {
+          "/usr/lib/Canal Agenti/canal": "packaging/cale-veche.py",
+          "/usr/lib/Canal Agenti/lib/canal_mcp.py": "packaging/cale-veche.py"
+        }
       },
       "deb": {
         "depends": [
