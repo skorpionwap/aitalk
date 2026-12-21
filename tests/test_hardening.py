@@ -116,8 +116,9 @@ class TestHardeningBatch(unittest.TestCase):
         core.save_doc(self.c, sid2, "note.md", "continut")
         doc_dir = os.path.join(self.td.name, "docs", sid2)
         self.assertTrue(os.path.isdir(doc_dir))
-        core.delete_session(self.c, sid2)
+        aid = core.delete_session(self.c, sid2)
         self.assertFalse(os.path.isdir(doc_dir))
+        self.assertTrue(os.path.isfile(os.path.join(self.td.name, "arhiva", aid, "documente", "note.md")))
         with self.assertRaises(core.CanalError):
             core.get_session(self.c, sid2)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (sid2,)).fetchone()[0], 0)

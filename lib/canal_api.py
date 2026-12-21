@@ -22,6 +22,7 @@ import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
+import canal_proiecte as proiecte  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
 
@@ -172,8 +173,6 @@ def handle(c, method, path, query, body, port=8766):
                      "port": port}
     if seg == ["capabilitati"] and method == "GET":
         return 200, capabilities(c)
-    if seg == ["proiecte"] and method == "GET":
-        return 200, next_mod.list_known_projects(c)
     if seg == ["setari"] and method == "GET":
         ssid = core.resolve_session(c, q.get("s")) if q.get("s") else None
         sroot = next_mod.session_project_dir(c, ssid) if ssid else core.ROOT
@@ -222,6 +221,28 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["skill"] and method == "POST":
         _cere_owner(d, "salvarea unui skill")
         return 200, next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
+
+    # ── proiecte și arhiva sesiunilor șterse ──
+    if seg == ["proiecte"] and method == "GET":
+        return 200, proiecte.list_projects(c)
+    if seg == ["proiecte"] and method == "POST":
+        _cere_owner(d, "înregistrarea unui proiect")
+        return 201, proiecte.register(c, d.get("dir"), d.get("nume") or "")
+    if seg == ["proiecte", "sterge"] and method == "POST":
+        _cere_owner(d, "scoaterea unui proiect")
+        proiecte.unregister(c, d.get("dir"))
+        return 200, {"ok": True}
+    if seg == ["arhiva"] and method == "GET":
+        return 200, proiecte.list_archive(c, q.get("proiect"))
+    if len(seg) == 2 and seg[0] == "arhiva" and method == "GET":
+        return 200, proiecte.get_archive(c, unquote(seg[1]))
+    if len(seg) == 4 and seg[0] == "arhiva" and seg[2] == "documente" and method == "GET":
+        nume = unquote(seg[3])
+        return 200, {"name": nume, "text": proiecte.read_archive_doc(c, unquote(seg[1]), nume)}
+    if len(seg) == 3 and seg[0] == "arhiva" and seg[2] == "sterge" and method == "POST":
+        _cere_owner(d, "ștergerea arhivei")
+        proiecte.delete_archive(c, unquote(seg[1]))
+        return 200, {"ok": True}
 
     # ── sesiuni ──
     if seg == ["sesiuni"] and method == "GET":
@@ -291,13 +312,13 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"ok": True}
     if rest == ["sterge"] and method == "POST":
         _cere_owner(d, "ștergerea sesiunii")
-        core.delete_session(c, sid)
+        arhiva = core.delete_session(c, sid)
         try:
             import canal_identitate as ident
             ident.unbind_session(sid)
         except Exception:  # noqa: BLE001
             pass
-        return 200, {"ok": True, "deleted": sid}
+        return 200, {"ok": True, "deleted": sid, "arhiva": arhiva}
     if rest == ["reguli"] and method == "GET":
         return 200, {"rules": core.get_session(c, sid)["rules"]}
     if rest == ["reguli"] and method == "POST":

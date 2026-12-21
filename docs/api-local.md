@@ -130,9 +130,6 @@ tipuri_item_brainstorm, tipuri_mesaj, stari_sarcina, verdicte,
 tipuri_memorie, tipuri_acord, moduri_permisiune_acp: [intreaba|deplin],
 presetari_acp: [{nume, comanda, descriere, aliasuri}]}`
 
-### `GET /api/v1/proiecte`
-→ listă de căi de proiect cunoscute (din sesiuni și memorie).
-
 ### `GET /api/v1/setari?s={s}`
 → `{playbooks, role_presets, skills, integrations, extension_path}` (ca vechiul
 `/api/settings`).
@@ -176,8 +173,20 @@ Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir
 → `{"ok": true, "session": {…}}`
 
 ### `POST /api/v1/sesiuni/{s}/inchide` `{de: "owner", redeschide?: bool}` → `{"ok": true}`
-### `POST /api/v1/sesiuni/{s}/sterge` `{de: "owner"}` — șterge definitiv sesiunea și datele ei.
-→ `{"ok": true, "deleted": "{s}"}`
+### `POST /api/v1/sesiuni/{s}/sterge` `{de: "owner"}` — șterge sesiunea.
+Rămân memoriile de proiect, documentele și un rezumat făcut fără AI (în arhivă); mesajele,
+tabloul, rezervările, rulările și logurile lor se șterg definitiv.
+→ `{"ok": true, "deleted": "{s}", "arhiva": "{id}"}`
+
+### Proiecte și arhivă
+- `GET /api/v1/proiecte` → `[{dir, nume, inregistrat, sesiuni: [{id, name, goal, closed_at}], arhive, memorii}]`
+  (sesiunile fără folder stau la `dir: ""`, ultimele)
+- `POST /api/v1/proiecte` `{de: "owner", dir, nume?}` → `{dir, nume}`
+- `POST /api/v1/proiecte/sterge` `{de: "owner", dir}` → `{"ok": true}` — doar fără sesiuni; folderul rămâne pe disc.
+- `GET /api/v1/arhiva?proiect={dir}` → `[{id, session, name, goal, project_dir, created_at, deleted_at, documente: [nume]}]`
+- `GET /api/v1/arhiva/{id}` → la fel, plus `rezumat` (markdown)
+- `GET /api/v1/arhiva/{id}/documente/{nume}` → `{name, text}`
+- `POST /api/v1/arhiva/{id}/sterge` `{de: "owner"}` → `{"ok": true}` — șterge definitiv documentele și rezumatul.
 
 ### `GET /api/v1/sesiuni/{s}/reguli` → `{"rules": "…"}`
 ### `POST /api/v1/sesiuni/{s}/reguli` `{de: "owner", text}` → `{"ok": true}`

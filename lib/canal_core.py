@@ -296,13 +296,18 @@ def close_session(c, sid, reopen=False):
 
 
 def delete_session(c, sid):
-    """Șterge definitiv o sesiune și toate datele ei din bază + documentele atașate."""
+    """Șterge o sesiune. Rămân memoriile de proiect, documentele și un rezumat (în arhivă);
+    restul datelor și logurile rulărilor se șterg. Întoarce id-ul arhivei."""
+    import canal_proiecte as proiecte
+    import canal_rulari as rulari
     get_session(c, sid)
-    c.execute("BEGIN IMMEDIATE")
+    arhiva = proiecte.pregateste(c, sid)
     try:
-        for tbl in ("participants", "messages", "board", "reservations", "runs"):
+        c.execute("BEGIN IMMEDIATE")
+        proiecte.inscrie(c, arhiva)
+        for tbl in ("participants", "messages", "board", "reservations", "runs", "message_deliveries"):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
-        for tbl in ("approvals", "plans", "plan_comments", "project_memory",
+        for tbl in ("approvals", "plans", "plan_comments",
                     "brainstorms", "brainstorm_items",
                     "acp_agents", "acp_events", "acp_commands", "acp_permissions",
                     "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
@@ -317,11 +322,10 @@ def delete_session(c, sid):
     except Exception:
         if c.in_transaction:
             c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
+        proiecte.anuleaza(arhiva)
         raise
-    doc_dir = os.path.join(DATA, "docs", sid)
-    if os.path.isdir(doc_dir):
-        shutil.rmtree(doc_dir, ignore_errors=True)
-    return True
+    rulari.sterge_loguri(sid)
+    return arhiva["id"]
 
 
 def set_rules(c, sid, text):

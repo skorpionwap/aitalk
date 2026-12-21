@@ -35,6 +35,7 @@ import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
+import canal_proiecte as proiecte  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
 PID = os.path.join(HERE, ".canal.pid")
@@ -170,9 +171,9 @@ def cmd_sesiune(a):
             sys.exit("lipsește id-ul sesiunii: canal sesiune sterge ID --da")
         if not getattr(a, "da", False):
             sys.exit(f"confirmare necesară: canal sesiune sterge {a.nume} --da")
-        core.delete_session(c, a.nume)
+        arhiva = core.delete_session(c, a.nume)
         ident.unbind_session(a.nume)
-        print(f"ok sesiune ștearsă: {a.nume}")
+        print(f"ok sesiune ștearsă: {a.nume} (documentele și rezumatul: canal arhiva arata {arhiva})")
     elif a.act == "reguli":
         if a.fisier_reguli:
             with open(a.fisier_reguli, encoding="utf-8") as f:
@@ -180,6 +181,43 @@ def cmd_sesiune(a):
             print("ok reguli actualizate")
         else:
             print(core.get_session(c, a.nume)["rules"])
+
+
+def cmd_proiect(a):
+    c = core.connect()
+    if a.act == "lista":
+        for p in proiecte.list_projects(c):
+            print(f"{p['nume']:<24} {len(p['sesiuni'])} sesiuni · {p['arhive']} arhivate · "
+                  f"{p['memorii']} memorii  {p['dir']}")
+        return
+    if not a.folder:
+        sys.exit(f"lipsește folderul: canal proiect {a.act} FOLDER")
+    if a.act == "adauga":
+        p = proiecte.register(c, a.folder, a.nume or "")
+        print(f"ok proiect {p['nume']}: {p['dir']}")
+    else:
+        proiecte.unregister(c, a.folder)
+        print("ok proiect scos din listă (folderul de pe disc a rămas)")
+
+
+def cmd_arhiva(a):
+    c = core.connect()
+    if a.act == "lista":
+        for r in proiecte.list_archive(c):
+            print(f"{r['id']:<44} {r['name']} — {len(r['documente'])} documente, ștearsă la {r['deleted_at']}")
+        return
+    if not a.id:
+        sys.exit(f"lipsește id-ul: canal arhiva {a.act} ID")
+    if a.act == "arata":
+        r = proiecte.get_archive(c, a.id)
+        print(r["rezumat"])
+        for n in r["documente"]:
+            print(f"document: {os.path.join(core.DATA, 'arhiva', r['id'], 'documente', n)}")
+    else:
+        if not a.da:
+            sys.exit(f"confirmare necesară: canal arhiva sterge {a.id} --da")
+        proiecte.delete_archive(c, a.id)
+        print("ok arhivă ștearsă definitiv")
 
 
 def cmd_intra(a):
@@ -1592,6 +1630,16 @@ def main():
     q.add_argument("--proiect", help="folderul de proiect asociat sesiunii")
     q.add_argument("--fisier-reguli", help="fișier cu regulile sesiunii (la «nou» sau «reguli»)")
     q.add_argument("--da", action="store_true", help="confirmă ștergerea definitivă a sesiunii (la «sterge»)")
+
+    q = sub("proiect", cmd_proiect, "proiectele înregistrate: lista | adauga | scoate")
+    q.add_argument("act", choices=["lista", "adauga", "scoate"])
+    q.add_argument("folder", nargs="?")
+    q.add_argument("--nume")
+
+    q = sub("arhiva", cmd_arhiva, "ce a rămas din sesiunile șterse: lista | arata | sterge")
+    q.add_argument("act", choices=["lista", "arata", "sterge"])
+    q.add_argument("id", nargs="?")
+    q.add_argument("--da", action="store_true", help="confirmă ștergerea definitivă (la «sterge»)")
 
     q = with_sess(sub("intra", cmd_intra, "te înregistrezi în sesiune (și leagă handle-ul de sesiunea clientului)"))
     q.add_argument("--de", required=True)
