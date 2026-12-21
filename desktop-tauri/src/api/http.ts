@@ -410,6 +410,13 @@ export class HttpApi implements CanalApi {
           text: h.text ? str(h.text) : undefined,
           step: h.pas ? str(h.pas) : undefined,
           runExit: (h.run as Json)?.exit != null ? num((h.run as Json).exit) : undefined,
+          runPk: (h.run as Json)?.pk != null ? num((h.run as Json).pk) : undefined,
+          modificari: h.modificari ? {
+            commit: str((h.modificari as Json).commit),
+            hash: str((h.modificari as Json).hash),
+            fisiere: num((h.modificari as Json).fisiere),
+            depozit: str((h.modificari as Json).depozit),
+          } : undefined,
           files: h.fisiere ? (Array.isArray(h.fisiere) ? h.fisiere.map((x) => str(x)).join(", ") : str(h.fisiere)) : undefined,
           testState: h.stare_teste ? str(h.stare_teste) : undefined,
           bugs: h.buguri ? str(h.buguri) : undefined,
@@ -633,6 +640,15 @@ export class HttpApi implements CanalApi {
   /** Lot 6: schimbă când se trezește agentul (supervizorul citește modul din bază la fiecare livrare). */
   async setAgentTrezire(s: string, handle: string, trezire: AgentInstance["trezire"]): Promise<void> {
     await postJson(this.agentPath(s, handle, "trezire"), { de: "owner", trezire });
+  }
+  /** Lot 8: logul unei rulări (mășcat de secrete) și ștergerea lui. */
+  async getRunLog(s: string, pk: number): Promise<string> {
+    const r = await getJson(`/api/v1/sesiuni/${enc(s)}/rulari/${pk}/log`) as Json;
+    return str(r.log);
+  }
+  async deleteRunLog(s: string, pk: number): Promise<number> {
+    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/rulari/${pk}/log/sterge`, { de: "owner" }) as Json;
+    return num(r.sterse);
   }
   async cancelAgent(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "anuleaza"), { de: "owner" });

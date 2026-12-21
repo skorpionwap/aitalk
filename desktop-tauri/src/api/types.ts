@@ -103,7 +103,9 @@ export interface BoardEvent {
 
 export interface TaskHistory {
   at: string; by: string; state: string; text?: string; step?: string;
-  runExit?: number; files?: string; testState?: string; bugs?: string;
+  runExit?: number; runPk?: number; files?: string; testState?: string; bugs?: string;
+  /** Lot 8: amprenta modificărilor de la „gata” (commit de plecare + hash pe conținut). */
+  modificari?: { commit: string; hash: string; fisiere: number; depozit: string };
 }
 
 export interface Task {
@@ -337,6 +339,9 @@ export interface CanalApi {
   requestDocReview(sessionId: string, doc: string, from?: string, nota?: string): Promise<{ n: number; trimise: number }>;
   /** Lot 6: schimbă când se trezește agentul (owner-only, efectiv de la următorul mesaj). */
   setAgentTrezire(sessionId: string, handle: string, trezire: Trezire): Promise<void>;
+  /** Lot 8: logul unei rulări (ultimele ~200 rânduri, mascate de secrete) + ștergere. */
+  getRunLog(sessionId: string, pk: number): Promise<string>;
+  deleteRunLog(sessionId: string, pk: number): Promise<number>;
   /** Lot 4: căutare în tot istoricul (fără diacritice), firul unui mesaj, pagina mai veche. */
   searchMessages(sessionId: string, opts: { q?: string; autor?: string; tip?: string;
     limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: SearchHit[] }>;

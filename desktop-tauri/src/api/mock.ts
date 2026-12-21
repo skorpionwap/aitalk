@@ -297,7 +297,9 @@ function initialSnapshot(): Snapshot {
         history: [
           { at: now(50), by: "owner", state: "preluata", text: "Din planul aprobat #115" },
           { at: now(44), by: "claude-acp", state: "in_lucru" },
-          { at: now(20), by: "claude-acp", state: "facut", text: "Teste verzi pe agentul fals extins", runExit: 0, testState: "218/218" },
+          { at: now(20), by: "claude-acp", state: "facut", text: "Teste verzi pe agentul fals extins", runExit: 0, runPk: 7,
+            modificari: { commit: "a1b2c3d", hash: "9f8e7d6c5b4a", fisiere: 6, depozit: "canal-agenti" },
+            testState: "218/218" },
         ], notes: [] },
       { id: "A2", title: "Elicitation + terminal gestionat prin poarta serială", lane: "claude-acp", state: "in_lucru", at: now(14),
         dependsOn: ["A1"], blockedBy: [], reviewNs: [],
@@ -704,6 +706,14 @@ export class MockApi implements CanalApi {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.trezire = trezire;
     this.emit();
+  }
+  async getRunLog(_sid: string, pk: number): Promise<string> {
+    void pk;
+    return "test 1... OK\ntest 2... OK\nOK (3 teste)";
+  }
+  async deleteRunLog(_sid: string, pk: number): Promise<number> {
+    void pk;
+    return 1;
   }
   async cancelAgent(): Promise<void> { this.emit(); }
   async stopAgent(_sid: string, handle: string): Promise<void> {

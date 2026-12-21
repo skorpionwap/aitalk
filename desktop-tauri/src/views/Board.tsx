@@ -133,6 +133,12 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                         <span key={i}>{rel(h.at)} <b>{h.by}</b> → <b>{h.state}</b>
                           {h.step && <> [{h.step}]</>}
                           {h.runExit != null && <> <span className={`vb ${h.runExit === 0 ? "ok" : "bad"}`}>exit {h.runExit}</span></>}
+                          {h.runPk != null && <> <button className="btn" onClick={(e) => {
+                            e.stopPropagation();
+                            ctx.openDialog(<RunLogDialog ctx={ctx} pk={h.runPk!} />);
+                          }}>📄 log #{h.runPk}</button></>}
+                          {h.modificari && <> <span className="vb" title={`depozit ${h.modificari.depozit} · hash conținut ${h.modificari.hash}`}>
+                            🔖 {h.modificari.commit} · {h.modificari.fisiere} fișiere modificate</span></>}
                           {h.text && <>: <Fmt text={h.text} /></>}
                           {h.files && <> · fișiere: {h.files}</>}
                           {h.testState && <> · teste: {h.testState}</>}
@@ -280,6 +286,33 @@ function TaskInspector({ ctx, taskId }: { ctx: ViewProps; taskId: string }) {
             {h.text && <>: <Fmt text={h.text} /></>}</span>
         ))}
         {!live.history.length && <span>Fără istoric.</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Lot 8 — logul unei rulări: ultimele ~200 rânduri, trecute prin mascarea secretelor.
+ *  Ștergerea e pentru owner (contract: POST …/rulari/{pk}/log/sterge cu de:"owner"). */
+function RunLogDialog({ ctx, pk }: { ctx: ViewProps; pk: number }) {
+  const [log, setLog] = React.useState<string | null>(null);
+  const [err, setErr] = React.useState("");
+  React.useEffect(() => {
+    ctx.api.getRunLog(ctx.sid, pk).then(setLog).catch((e) => setErr((e as Error).message));
+  }, [ctx.api, ctx.sid, pk]);
+  return (
+    <div>
+      <h3>📄 Log rulare #{pk}</h3>
+      <p className="ddesc">Ultimele ~200 rânduri, cu parolele și cheile mascate. Ștergerea e pentru owner.</p>
+      {err && <p className="vb bad">{err}</p>}
+      <pre className="diffpre" style={{ maxHeight: 380, overflow: "auto" }}>{log ?? "Se încarcă…"}</pre>
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Închide</button>
+        <button className="btn bad" disabled={!log}
+          onClick={() => ctx.act(async () => {
+            const n = await ctx.api.deleteRunLog(ctx.sid, pk);
+            ctx.closeDialog();
+            ctx.toast(`Log șters (${n} fișier).`);
+          }, "Log șters.")}>🗑 Șterge logul</button>
       </div>
     </div>
   );
