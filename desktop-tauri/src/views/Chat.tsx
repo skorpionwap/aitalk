@@ -151,16 +151,6 @@ export const Chat = React.forwardRef<ChatHandle, {
     if (log && !away) log.scrollTop = log.scrollHeight;
   }, [shownLen, away, sid]);
 
-  const jump = React.useCallback((n: number) => {
-    if (!msgs.some((m) => m.n === n)) { ctx.toast("Mesajul #" + n + " nu e încărcat."); return; }
-    setWho(new Set()); setTipf(new Set()); setQRaw(""); setOnlyNew(false);
-    setHl(n);
-    requestAnimationFrame(() => {
-      document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
-      window.setTimeout(() => setHl(null), 2100);
-    });
-  }, [msgs, ctx.toast]);
-
   // Lot 4: încarcă pagini mai vechi până când mesajul căutat e în fereastră (max 60 pagini)
   const ensureLoaded = React.useCallback(async (n: number): Promise<boolean> => {
     let cur = older;
@@ -178,6 +168,19 @@ export const Chat = React.forwardRef<ChatHandle, {
     }
     return has(cur);
   }, [older, snap.messages, sid, ctx.api]);
+
+  const jump = React.useCallback(async (n: number) => {
+    // Lot 4: la un mesaj mai vechi decât fereastra, încarcă pagini înapoi până îl găsește
+    // (max 60 pagini); doar dacă nu există niciodată în istoric spune „nu există”.
+    const incarcat = await ensureLoaded(n);
+    if (!incarcat) { ctx.toast("Mesajul #" + n + " nu există în istoricul sesiunii."); return; }
+    setWho(new Set()); setTipf(new Set()); setQRaw(""); setOnlyNew(false);
+    setHl(n);
+    requestAnimationFrame(() => {
+      document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      window.setTimeout(() => setHl(null), 2100);
+    });
+  }, [ensureLoaded, msgs, ctx.toast]);
 
   const loadOlder = async () => {
     const oldest = msgs.length ? msgs[0].n : 0;
