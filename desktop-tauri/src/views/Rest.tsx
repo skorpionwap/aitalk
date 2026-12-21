@@ -188,6 +188,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="sliders" className="s14" />Control sesiune &amp; Playbook</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
+            <OwnerNumeField ctx={ctx} />
             <div className="row"><label style={{ fontSize: 13.5, color: "var(--dim)" }}>Fază:</label>
               <select value={snap.session.phase} onChange={(e) => ctx.act(
                 () => ctx.api.updateSession(sid, { phase: e.target.value }), "Fază actualizată.")}>
@@ -589,5 +590,33 @@ function ProiectePanel({ ctx }: { ctx: ViewProps }) {
         </div>
       </div>
     </details>
+  );
+}
+
+/** Lot 10 — numele afișat al owner-ului: global (toate sesiunile), doar de afișare;
+ *  identitatea internă rămâne „owner” la trimitere. Gol = revine la „owner”. */
+function OwnerNumeField({ ctx }: { ctx: ViewProps }) {
+  const [nume, setNume] = React.useState(ctx.snap.ownerNume || "");
+  const salvat = React.useRef(false);
+  React.useEffect(() => {
+    if (!salvat.current) setNume(ctx.snap.ownerNume || "");
+    salvat.current = false;
+  }, [ctx.snap.ownerNume]);
+  return (
+    <div className="row" style={{ marginBottom: 8 }}>
+      <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Numele tău (afișat în loc de „owner”):</label>
+      <input className="inp" style={{ flex: 1, minWidth: 160, fontSize: 13 }} value={nume}
+        placeholder="owner"
+        onChange={(e) => { salvat.current = true; setNume(e.target.value); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") ctx.act(async () => {
+            await ctx.api.setOwnerNume(nume.trim()); ctx.refresh();
+          }, "Nume afișat salvat.");
+        }} />
+      <button className="btn sm" disabled={nume.trim() === (ctx.snap.ownerNume || "")}
+        onClick={() => ctx.act(async () => {
+          await ctx.api.setOwnerNume(nume.trim()); ctx.refresh();
+        }, "Nume afișat salvat.")}>💾 Salvează</button>
+    </div>
   );
 }

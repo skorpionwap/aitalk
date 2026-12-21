@@ -17,52 +17,94 @@ const chkLbl: React.CSSProperties = {
 };
 
 export function NewSessionDialog({ ctx, onCreated, initial }: {
-  ctx: ViewProps; onCreated: (id: string) => void;
+  /** invita=true → apelantul deschide invitația DUPĂ ce sesiunea nouă e activă (sid-ul ei). */
+  ctx: ViewProps; onCreated: (id: string, invita?: boolean) => void;
   initial?: { name: string; pb: string; proj: string; goal: string };
 }) {
   const pbs = ctx.snap.settings?.playbooks || {};
+  const [pas, setPas] = React.useState(1);
   const [name, setName] = React.useState(initial?.name || "");
   const [pb, setPb] = React.useState(initial?.pb || "implementare");
   const [proj, setProj] = React.useState(initial?.proj ?? ctx.snap.session.projectDir ?? "");
   const [goal, setGoal] = React.useState(initial?.goal || "");
+  const [invita, setInvita] = React.useState(true);
+  const scopOk = goal.trim().length > 0;
+  const pasLabels = ["1 · Folderul", "2 · Scopul", "3 · Agenții"];
   return (
     <div>
-      <h3>Sesiune nouă</h3>
-      <p className="ddesc">Creează canalul; inviți agenții imediat după.</p>
-      <div className="dbody">
-        <div className="frow2">
-          <label>Nume</label>
-          <input placeholder="Nume sesiune" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-        </div>
-        <div className="frow2">
-          <label>Playbook</label>
-          <select value={pb} onChange={(e) => setPb(e.target.value)}>
-            {Object.entries(pbs).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-          </select>
-          <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>{pbs[pb]?.desc || ""}</span>
-        </div>
-        <div className="frow2">
-          <label>Folder proiect (opțional)</label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input value={proj} onChange={(e) => setProj(e.target.value)} placeholder="Folder proiect (opțional — implicit canal-agenti)" style={{ flex: 1, minWidth: 0 }} />
-            <button className="btn" onClick={() => ctx.openDialog(
-              <FolderPicker ctx={ctx} start={proj || ctx.snap.session.projectDir}
-                onSelect={(p) => ctx.openDialog(
-                  <NewSessionDialog ctx={ctx} onCreated={onCreated}
-                    initial={{ name, pb, proj: p, goal }} />)} />)}>📁 Răsfoiește</button>
+      <h3>Sesiune nouă — pornire în 3 pași</h3>
+      <p className="ddesc">Folderul unde lucrează echipa, scopul în câteva cuvinte, apoi inviți agenții imediat după crearea canalului.</p>
+      <div className="phase-steps" style={{ marginTop: 4 }}>
+        {pasLabels.map((lbl, i) => (
+          <React.Fragment key={lbl}>
+            {i > 0 && <span className="phase-arr">→</span>}
+            <button className={`phase-node${pas === i + 1 ? " on" : ""}`} onClick={() => setPas(i + 1)}>
+              <b>{lbl}</b>
+            </button>
+          </React.Fragment>
+        ))}
+      </div>
+      <div className="dbody" style={{ marginTop: 8 }}>
+        {pas === 1 && (
+          <>
+            <div className="frow2">
+              <label>Folder proiect (opțional)</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input value={proj} onChange={(e) => setProj(e.target.value)}
+                  placeholder="Folder proiect (opțional — implicit canal-agenti)" style={{ flex: 1, minWidth: 0 }} />
+                <button className="btn" onClick={() => ctx.openDialog(
+                  <FolderPicker ctx={ctx} start={proj || ctx.snap.session.projectDir}
+                    onSelect={(p) => ctx.openDialog(
+                      <NewSessionDialog ctx={ctx} onCreated={onCreated}
+                        initial={{ name, pb, proj: p, goal }} />)} />)}>📁 Răsfoiește</button>
+              </div>
+            </div>
+            <div className="frow2">
+              <label>Playbook</label>
+              <select value={pb} onChange={(e) => setPb(e.target.value)}>
+                {Object.entries(pbs).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+              <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>{pbs[pb]?.desc || ""}</span>
+            </div>
+          </>
+        )}
+        {pas === 2 && (
+          <div className="frow2">
+            <label>Scop — obligatoriu</label>
+            <textarea rows={4} placeholder="Ce trebuie rezolvat? (câteva cuvinte suficiente)"
+              value={goal} onChange={(e) => setGoal(e.target.value)} />
+            {!scopOk && <span style={{ fontSize: 12.5, color: "var(--warn)" }}>
+              Fără scop, sesiunea nu poate fi creată — e busola echipei.</span>}
           </div>
-        </div>
-        <div className="frow2">
-          <label>Scop</label>
-          <textarea rows={3} placeholder="Ce trebuie rezolvat?" value={goal} onChange={(e) => setGoal(e.target.value)} />
-        </div>
+        )}
+        {pas === 3 && (
+          <>
+            <div className="frow2">
+              <label>Nume sesiune</label>
+              <input placeholder="Nume sesiune (opțional — îl deducem din scop)" value={name}
+                onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="frow2">
+              <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <input type="checkbox" checked={invita} onChange={(e) => setInvita(e.target.checked)} />
+                Deschide invitația de agenți imediat după creare</label>
+              <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>
+                Alegi aplicația, modelul, trezirea (principal/verificator) și permisiunile acolo.</span>
+            </div>
+          </>
+        )}
       </div>
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn pri" onClick={async () => {
-          try { const id = await ctx.api.createSession(name, goal, proj, pb); ctx.closeDialog(); onCreated(id); }
-          catch (e) { ctx.toast((e as Error).message); }
-        }}>Creează sesiunea</button>
+        {pas > 1 && <button className="btn" onClick={() => setPas(pas - 1)}>← Înapoi</button>}
+        {pas < 3 && <button className="btn pri" disabled={pas === 2 && !scopOk}
+          onClick={() => setPas(pas + 1)}>Continuă →</button>}
+        {pas === 3 && <button className="btn pri" disabled={!scopOk} onClick={async () => {
+          try {
+            const id = await ctx.api.createSession(name, goal, proj, pb);
+            ctx.closeDialog(); onCreated(id, invita);
+          } catch (e) { ctx.toast((e as Error).message); }
+        }}>Creează sesiunea</button>}
       </div>
     </div>
   );
@@ -155,14 +197,15 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
   const [role, setRole] = React.useState("");
   const [takeFrom, setTakeFrom] = React.useState("");
   const [withState, setWithState] = React.useState(true);
+  const [completa, setCompleta] = React.useState(false);
   const [text, setText] = React.useState("");
   const [copied, setCopied] = React.useState(false);
   React.useEffect(() => {
     let live = true;
-    ctx.api.invitationText(ctx.sid, handle, role, withState, takeFrom)
+    ctx.api.invitationText(ctx.sid, handle, role, withState, takeFrom, completa)
       .then((t) => { if (live) setText(t); }).catch(() => {});
     return () => { live = false; };
-  }, [ctx.api, ctx.sid, handle, role, withState, takeFrom]);
+  }, [ctx.api, ctx.sid, handle, role, withState, takeFrom, completa]);
   return (
     <div>
       <h3>Invitație pentru un agent extern</h3>
@@ -190,6 +233,9 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
           <label style={chkLbl}>
             <input type="checkbox" checked={withState} onChange={(e) => setWithState(e.target.checked)} />
             Include statusul actual &amp; contextul</label>
+          <label style={chkLbl} title="Toate comenzile și regulile sesiunii (lungă)">
+            <input type="checkbox" checked={completa} onChange={(e) => setCompleta(e.target.checked)} />
+            invitație completă</label>
         </div>
         <div className="frow2">
           <label>Textul de invitație</label>

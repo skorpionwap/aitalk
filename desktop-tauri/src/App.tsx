@@ -702,7 +702,12 @@ export default function App() {
               <hr />
               <button className="srow new" onClick={() => {
                 setSesMenu(false);
-                setDialog({ node: <NewSessionDialog ctx={ctx} onCreated={(id) => setSid(id)} /> });
+                setDialog({ node: <NewSessionDialog ctx={ctx} onCreated={(id, invita) => {
+                  setSid(id);
+                  // ctx e încă al sesiunii vechi: golim folderul, ca agentul să pornească în cel al sesiunii noi
+                  if (invita) setDialog({ node: <InviteAgentDialog ctx={{ ...ctx, sid: id,
+                    snap: { ...ctx.snap, session: { ...ctx.snap.session, id, projectDir: "" } } } as ViewProps} /> });
+                }} /> });
               }}>
                 <Icon name="plus" className="s14" />Sesiune nouă…
               </button>

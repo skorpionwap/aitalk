@@ -232,6 +232,12 @@ export interface Brainstorm {
   id: number; title: string; problem: string; constraints: string; criteria: string;
   phase: string; threshold?: number; anonymous?: boolean;
   counter?: Record<string, number>;
+  /** Lot 10: cine a depus și cine lipsește (la anonim, până după atac, doar numerele). */
+  depuneri?: { depus: string[] | null; lipsesc: string[] | null; depuse: number; asteptate: number };
+  /** Lot 10: următorul pas recomandat; actiune „faza” avansează, „decide” deschide decizia. */
+  pasUrmator?: { actiune: "faza" | "decide"; faza: string; eticheta: string } | null;
+  /** Lot 10: dezvăluire automată când au depus toți (implicit oprit). */
+  auto?: boolean;
   items: BrainstormItem[]; predictions: Prediction[];
   calibration: { author: string; brier: number; scored: number; avgProb?: number; realFreq?: number }[];
   decision?: string;
@@ -267,6 +273,8 @@ export interface Snapshot {
   brainstorm: Brainstorm | null; brainstorms: BrainstormSummary[];
   /** întrebări/blocaje fără răspuns mai vechi decât fereastra de mesaje (Lot 4). */
   atentieVechi?: AtentieVechi[];
+  /** Lot 10: numele afișat al owner-ului (gol = „owner”). */
+  ownerNume?: string;
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
   routingRules: RoutingRule[];
   freeze: string | null; runningNow: string | null;
@@ -361,6 +369,12 @@ export interface CanalApi {
   arhivaDetaliu(id: string): Promise<ArhivaDetaliu>;
   arhivaDocument(id: string, nume: string): Promise<{ name: string; text: string }>;
   arhivaSterge(id: string): Promise<void>;
+  /** Lot 10: numele afișat al owner-ului (global, doar de afișare; trimiterea rămâne de:"owner"). */
+  getOwnerNume(): Promise<string>;
+  setOwnerNume(nume: string): Promise<string>;
+  /** Lot 10: invitația scurtă implicit; completa=true pune toate comenzile și regulile. */
+  invitationText(sessionId: string, handle: string, role: string, withState?: boolean,
+    takeFrom?: string, completa?: boolean): Promise<string>;
   proiecte(): Promise<Proiect[]>;
   proiectAdauga(dir: string, nume?: string): Promise<{ dir: string; nume: string }>;
   proiectSterge(dir: string): Promise<void>;
@@ -375,6 +389,8 @@ export interface CanalApi {
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
   brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void>;
   brainstormDecide(sessionId: string, brainstormId: number, decision: string, reason?: string): Promise<void>;
+  /** Lot 10: dezvăluire automată la depunerea tuturor (implicit oprit). */
+  brainstormAuto(sessionId: string, brainstormId: number, auto: boolean): Promise<void>;
   setFreeze(reason: string | null): Promise<void>;
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean, takeFrom?: string): Promise<string>;
   listAgentSessions(sessionId: string, handle: string): Promise<AgentSessionInfo[]>;

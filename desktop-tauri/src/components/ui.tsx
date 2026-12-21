@@ -142,6 +142,11 @@ export function unresolvedReviews(snap: Snapshot) {
 
 export const attKey = (kind: string, id: string | number) => kind + ":" + id;
 
+/** Lot 10: numele afișat — pentru „owner” se arată numele personal (dacă e pus),
+ *  identitatea internă rămâne „owner” la trimitere. */
+export const numeAfisat = (snap: Snapshot, handle: string): string =>
+  handle === "owner" && snap.ownerNume ? snap.ownerNume : handle;
+
 /** „Cere atenția ta” — aceeași logică de selecție ca în web (pendingAttention).
  *  Lot 4: la care vin și întrebările/blocajele mai vechi decât fereastra de istoric
  *  (`snap.atentieVechi`, calculate în nucleu — nucleul garantează lipsa dublurilor). */

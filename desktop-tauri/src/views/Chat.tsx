@@ -1,7 +1,7 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { Message, SearchHit } from "../api/types";
-import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick } from "../components/ui";
+import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick, numeAfisat } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
 import { esc, highlightHtml, kb, md, rel } from "../lib/md";
 
@@ -401,7 +401,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               <Avatar handle={m.from} color={color} />
               <div style={{ minWidth: 0 }}>
                 <div className="m-h">
-                  <b style={{ "--c": color } as React.CSSProperties}>{m.from}</b>
+                  <b style={{ "--c": color } as React.CSSProperties}>{numeAfisat(snap, m.from)}</b>
                   <span className={`tp ${m.type}`}>{m.type}</span>
                   {m.privat && (
                     <span className="tp ok" title="Mesaj privat: îl vedeți doar autorul, destinatarul și owner-ul">
@@ -446,7 +446,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                   </div>
                 )}
                 {m.acks.length > 0 && (
-                  <div className="acksrow">✓ {m.acks.map((a) => a.by + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
+                  <div className="acksrow">✓ {m.acks.map((a) => numeAfisat(snap, a.by) + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
                 )}
               </div>
             </article>

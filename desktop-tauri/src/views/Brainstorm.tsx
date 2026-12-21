@@ -112,12 +112,39 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         <h1><Icon name="bulb" className="s20" />Brainstorming</h1>
         <span className="sub">{bs.title} · faza: {bs.phase}</span>
         <span className="sp" />
+        {bs.depuneri && (
+          <span className="vchip" title="Cine a depus propuneri și cine lipsește (la anonim, doar numerele până după atac)">
+            {bs.depuneri.depus != null
+              ? `au depus: ${bs.depuneri.depus.join(", ") || "—"}${bs.depuneri.lipsesc?.length ? ` · lipsesc: ${bs.depuneri.lipsesc.join(", ")}` : ""}`
+              : `depuneri: ${bs.depuneri.depuse}/${bs.depuneri.asteptate}`}
+          </span>
+        )}
+        {bs.phase === "generare" && (
+          <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12.5, color: "var(--dim2)" }}
+            title="Când au depus toți participanții, propunerile se dezvăluie singure">
+            <input type="checkbox" checked={Boolean(bs.auto)}
+              onChange={(e) => ctx.act(() => ctx.api.brainstormAuto(sid, bs.id, e.target.checked),
+                e.target.checked ? "Dezvăluire automată pornită." : "Dezvăluire automată oprită.")} />
+            automat
+          </label>
+        )}
         {bs.anonymous && <span className="vchip warn">anonim</span>}
         {bs.threshold != null && <span className="vchip">prag sigilare {bs.threshold}</span>}
         {bs.phase === "inchis" && (
           <button className="btn pri" onClick={() => setNou(true)}>🧠 Brainstorming nou</button>
         )}
-        {nextPhase && bs.phase !== "inchis" && (
+        {bs.pasUrmator && bs.phase !== "inchis" && (
+          <button className="btn pri" title={bs.pasUrmator.eticheta}
+            onClick={() => {
+              const pu = bs.pasUrmator!;
+              if (pu.actiune === "decide") {
+                document.getElementById("bs-decizie")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              } else {
+                ctx.act(() => ctx.api.brainstormAdvance(sid, bs.id, pu.faza), pu.eticheta);
+              }
+            }}>▶ {bs.pasUrmator.eticheta}</button>
+        )}
+        {!bs.pasUrmator && nextPhase && bs.phase !== "inchis" && (
           <button className="btn pri"
             title="Fazele se succed strict; trecerea din generare dezvăluie simultan propunerile sigilate"
             onClick={() => ctx.act(() => ctx.api.brainstormAdvance(sid, bs.id, nextPhase),
@@ -303,7 +330,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       )}
 
       {bs.phase !== "inchis" && (
-        <details className="panel" open>
+        <details className="panel" open id="bs-decizie">
           <summary>
             <span className="lbl"><Icon name="check" className="s14" />Decizia owner-ului</span>
             <Icon name="chd" className="s14 chev" />

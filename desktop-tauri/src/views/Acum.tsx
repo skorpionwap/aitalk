@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import { Avatar, Icon, ST, VCLS, VL, attKey, colorOf, mdClick, pendingAttention, progress } from "../components/ui";
+import { Avatar, Icon, ST, VCLS, VL, attKey, colorOf, mdClick, numeAfisat, pendingAttention, progress } from "../components/ui";
 import {
   EditGoalDialog, FreezeDialog, InviteTextDialog, ProceedByDocDialog, RemoveParticipantDialog,
 } from "../components/Dialogs";
@@ -253,7 +253,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
             <div key={m.n} className="acard">
               <div className="acard-h">
                 <Avatar handle={m.from} color={colorOf(snap, m.from)} small />
-                <b className="actor" style={{ "--c": colorOf(snap, m.from) } as React.CSSProperties}>{m.from}</b>
+                <b className="actor" style={{ "--c": colorOf(snap, m.from) } as React.CSSProperties}>{numeAfisat(snap, m.from)}</b>
                 <span className="vchip warn">întrebare · <button className="jump" onClick={() => ctx.jumpMsg(m.n)}>#{m.n}</button></span>
                 <time>{rel(m.at)}</time>
               </div>
@@ -270,7 +270,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
             <div key={m.n} className="acard">
               <div className="acard-h">
                 <Avatar handle={m.from} color={colorOf(snap, m.from)} small />
-                <b className="actor" style={{ "--c": colorOf(snap, m.from) } as React.CSSProperties}>{m.from}</b>
+                <b className="actor" style={{ "--c": colorOf(snap, m.from) } as React.CSSProperties}>{numeAfisat(snap, m.from)}</b>
                 <span className="vchip bad"><Icon name="alert" className="s14" />blocaj · <button className="jump" onClick={() => ctx.jumpMsg(m.n)}>#{m.n}</button></span>
                 <time>{rel(m.at)}</time>
               </div>
@@ -375,7 +375,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
                 <Avatar handle={x.p.handle} color={x.p.color} />
                 <div className="pi" style={{ minWidth: 0 }}>
                   <div className="pn">
-                    <b style={{ "--c": x.p.color } as React.CSSProperties}>{x.p.handle}</b>
+                    <b style={{ "--c": x.p.color } as React.CSSProperties}>{numeAfisat(snap, x.p.handle)}</b>
                     {x.status === "eliminat" && <span className="vb bad">eliminat</span>}
                     {x.unread > 0 && <span className="vb warn">{x.unread} necitite</span>}
                     {x.status !== "eliminat" && x.unread > 0 && x.ageMin >= 2 && (

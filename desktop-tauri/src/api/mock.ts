@@ -520,6 +520,7 @@ function initialSnapshot(): Snapshot {
     trustLevels: ["citire", "comentariu", "scriere-rezervata", "rulari"],
     counts: { c: 125, b: 75, r: 4 },
     atentieVechi: [],
+    ownerNume: "",
   };
 }
 
@@ -755,6 +756,14 @@ export class MockApi implements CanalApi {
     this.proiecteMock = this.proiecteMock.filter((p) => p.dir !== dir);
     this.emit();
   }
+  private ownerNume = "";
+  async getOwnerNume(): Promise<string> { return this.ownerNume; }
+  async setOwnerNume(nume: string): Promise<string> {
+    this.ownerNume = nume;
+    this.snap.ownerNume = nume || undefined;
+    this.emit();
+    return this.ownerNume;
+  }
   async cancelAgent(): Promise<void> { this.emit(); }
   async stopAgent(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
@@ -979,6 +988,10 @@ export class MockApi implements CanalApi {
     });
     this.emit();
   }
+  async brainstormAuto(_sid: string, _id: number, auto: boolean): Promise<void> {
+    if (this.snap.brainstorm) this.snap.brainstorm.auto = auto;
+    this.emit();
+  }
   async brainstormDecide(_sid: string, _id: number, decision: string): Promise<void> {
     if (this.snap.brainstorm) {
       this.snap.brainstorm.decision = decision;
@@ -990,7 +1003,9 @@ export class MockApi implements CanalApi {
 
   async setFreeze(reason: string | null): Promise<void> { this.snap.freeze = reason; this.emit(); }
 
-  async invitationText(_sid: string, handle: string, role: string, withState = true, takeFrom = ""): Promise<string> {
+  async invitationText(_sid: string, handle: string, role: string, withState = true, takeFrom = "",
+    completa = false): Promise<string> {
+    if (completa) return `Invitație COMPLETĂ pentru ${handle || "<handle>"} (${role || "agent"}) în sesiunea „${this.snap.session.name}” — cu toate comenzile și regulile sesiunii.`;
     return [
       `Ești invitat în sesiunea „${this.snap.session.name}” ca ${handle || "<handle>"}${role ? ` (${role})` : ""}.`,
       ``,

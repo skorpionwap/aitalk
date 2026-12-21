@@ -325,6 +325,16 @@ export class HttpApi implements CanalApi {
         constraints: str(b.constrangeri), criteria: str(b.criterii), phase: str(b.faza),
         threshold: typeof b.prag === "number" ? b.prag : undefined,
         anonymous: Boolean(b.anonim),
+        depuneri: b.depuneri ? {
+          depus: Array.isArray((b.depuneri as Json).depus) ? arr((b.depuneri as Json).depus).map((x) => str(x)) : null,
+          lipsesc: Array.isArray((b.depuneri as Json).lipsesc) ? arr((b.depuneri as Json).lipsesc).map((x) => str(x)) : null,
+          depuse: num((b.depuneri as Json).depuse), asteptate: num((b.depuneri as Json).asteptate),
+        } : undefined,
+        pasUrmator: b.pas_urmator ? {
+          actiune: str((b.pas_urmator as Json).actiune) as "faza" | "decide",
+          faza: str((b.pas_urmator as Json).faza), eticheta: str((b.pas_urmator as Json).eticheta),
+        } : null,
+        auto: Boolean(b.auto),
         counter: (b.contor ?? undefined) as Record<string, number> | undefined,
         items: arr(b.itemi).map((i) => ({
           id: num(i.id), author: str(i.autor), type: str(i.tip),
@@ -397,6 +407,7 @@ export class HttpApi implements CanalApi {
         n: num(a.n), ts: str(a.ts), de: str(a.de), catre: str(a.catre, "toți"),
         tip: str(a.tip, "info"), text: str(a.text), pentruOwner: Boolean(a.pentru_owner),
       })),
+      ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
       tasks: arr(st.tasks).map((t) => ({
         id: str(t.task ?? t.id), title: str(t.titlu), owner: t.de ? str(t.de) : undefined,
         lane: t.pista ? str(t.pista) : undefined, state: str(t.stare, "preluata"),
@@ -920,6 +931,10 @@ export class HttpApi implements CanalApi {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/${routes[type] ?? "propuneri"}`,
       { de: "owner", text, tinta: target ?? null, dovada: evidence ?? "" });
   }
+  async brainstormAuto(s: string, brainstormId: number, auto: boolean): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/auto`,
+      { de: "owner", auto });
+  }
   async brainstormDecide(s: string, brainstormId: number, decision: string, reason = ""): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/decide`,
       { de: "owner", decizie: decision, motiv: reason });
@@ -928,9 +943,18 @@ export class HttpApi implements CanalApi {
     await postJson("/api/v1/inghetare", { de: "owner", motiv: reason ?? "" });
   }
 
-  async invitationText(s: string, handle: string, role: string, withState = true, takeFrom = ""): Promise<string> {
+  async getOwnerNume(): Promise<string> {
+    const r = await getJson("/api/v1/owner/nume") as Json;
+    return str(r.nume);
+  }
+  async setOwnerNume(nume: string): Promise<string> {
+    const r = await postJson("/api/v1/owner/nume", { de: "owner", nume }) as Json;
+    return str(r.nume);
+  }
+  async invitationText(s: string, handle: string, role: string, withState = true, takeFrom = "",
+    completa = false): Promise<string> {
     const r = (await getJson(
-      `/api/v1/sesiuni/${enc(s)}/invitatie?handle=${enc(handle)}&role=${enc(role)}&cu_stare=${withState ? 1 : 0}&preia_de=${enc(takeFrom)}`)) as Json;
+      `/api/v1/sesiuni/${enc(s)}/invitatie?handle=${enc(handle)}&role=${enc(role)}&cu_stare=${withState ? 1 : 0}&preia_de=${enc(takeFrom)}${completa ? "&completa=1" : ""}`)) as Json;
     return str(r.text);
   }
   async listAgentSessions(s: string, handle: string) {

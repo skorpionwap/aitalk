@@ -1,7 +1,7 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { Task } from "../api/types";
-import { Avatar, Fmt, Icon, ST, VCLS, VL, colorOf, mdClick, progress } from "../components/ui";
+import { Avatar, Fmt, Icon, ST, VCLS, VL, colorOf, mdClick, progress, numeAfisat } from "../components/ui"
 import { NewTaskDialog } from "../components/Dialogs";
 import { initials, md, rel } from "../lib/md";
 
@@ -130,7 +130,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                   {isOpen && (
                     <div className="hist">
                       {t.history.map((h, i) => (
-                        <span key={i}>{rel(h.at)} <b>{h.by}</b> → <b>{h.state}</b>
+                        <span key={i}>{rel(h.at)} <b>{numeAfisat(snap, h.by)}</b> → <b>{h.state}</b>
                           {h.step && <> [{h.step}]</>}
                           {h.runExit != null && <> <span className={`vb ${h.runExit === 0 ? "ok" : "bad"}`}>exit {h.runExit}</span></>}
                           {h.runPk != null && <> <button className="btn" onClick={(e) => {
@@ -147,7 +147,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                       ))}
                       {rv.map((r) => (
                         <span key={r.id}><span className={`vb ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>{" "}
-                          <b>{r.by}</b>: <Fmt text={r.text} /></span>
+                          <b>{numeAfisat(snap, r.by)}</b>: <Fmt text={r.text} /></span>
                       ))}
                       <span style={{ display: "flex", gap: 5, marginTop: 4 }}>
                         <button className="btn" onClick={(e) => { e.stopPropagation(); inspectTask(t); }}>
