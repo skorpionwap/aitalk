@@ -590,6 +590,18 @@ def search_messages(c, sid, q="", autor="", tip="", limit=50, before=0):
     return {"total": total, "rezultate": gasite[::-1][:limit]}
 
 
+def atentie_veche(c, sid, inainte_de):
+    """Întrebările și blocajele fără răspuns mai vechi de #inainte_de, adică ieșite din fereastra interfeței."""
+    rows = c.execute(
+        "SELECT n,ts,de,catre,tip,text FROM messages m WHERE session=? AND n<? AND tip IN ('întrebare','blocaj') "
+        "AND de!='owner' AND de NOT IN (SELECT handle FROM participants WHERE session=m.session AND kind='owner') "
+        "AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.session=m.session AND r.raspuns_la=m.n) ORDER BY n",
+        (sid, int(inainte_de)))
+    return [{"n": r["n"], "ts": r["ts"], "de": r["de"], "catre": r["catre"], "tip": r["tip"], "text": r["text"][:320],
+             "pentru_owner": r["catre"] == "owner" or bool(re.search(r"@owner\b", r["text"], re.I))}
+            for r in rows]
+
+
 def thread(c, sid, n):
     """Firul mesajului #n: rădăcina și toate răspunsurile, crescător."""
     get_session(c, sid)

@@ -84,6 +84,17 @@ class Cautare(Baza):
         vechi = self.get("/mesaje", inainte_de="3", limita="1")[1]
         self.assertEqual([m["n"] for m in vechi], [2])
 
+    def test_intrebarile_iesite_din_fereastra_raman(self):
+        q = core.post(self.c, self.sid, "a", "cum facem? @owner " + "x" * 400, tip="întrebare")["n"]
+        b = core.post(self.c, self.sid, "a", "stau pe loc", tip="blocaj")["n"]
+        raspuns = core.post(self.c, self.sid, "a", "rezolvată?", tip="întrebare")["n"]
+        core.post(self.c, self.sid, "owner", "da", raspuns_la=raspuns)
+        core.post(self.c, self.sid, "owner", "întrebarea mea", tip="întrebare")
+        self.c.commit()
+        vechi = self.get("/stare", ultimele="1")[1]["atentie_vechi"]
+        self.assertEqual([(m["n"], m["pentru_owner"]) for m in vechi], [(q, True), (b, False)])
+        self.assertEqual(len(vechi[0]["text"]), 320)
+
     def test_unealta_mcp(self):
         r = mcp.tool_cauta(self.c, {"sesiune": self.sid, "handle": "a", "text": "panou"})
         self.assertEqual(r["total"], 1)

@@ -249,6 +249,7 @@ def handle(c, method, path, query, body, port=8766):
         if ultimele > 0:
             r["messages_total"] = core.counts(c, sid)["c"]
             r["messages"] = r["messages"][-ultimele:]
+            r["atentie_vechi"] = core.atentie_veche(c, sid, r["messages"][0]["n"]) if r["messages"] else []
         return 200, r
     # ── căutare, fire, pagini de istoric ──
     if rest == ["cautare"] and method == "GET":
