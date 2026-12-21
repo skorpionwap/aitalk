@@ -2436,6 +2436,41 @@ def build_transfer_context(c, sid, de_la, limita_mesaje=20):
     return "\n".join(linii)
 
 
+RELUARE = "\n\n### Reluare după oprire\n"
+
+
+def restart_agent(c, sid, de, handle, spawn=True):
+    """«Repornește și continuă»: același agent, cu aceleași alegeri (program, model, folder,
+    permisiuni, trezire), plus starea canalului ca să reia de unde a rămas. Numai owner-ul,
+    și numai la cerere — nimic nu repornește singur."""
+    ensure_schema(c)
+    if gandire._actor(c, sid, de) != "owner":
+        raise core.CanalError("repornirea unui agent o face doar owner-ul")
+    a = get_agent(c, sid, handle)
+    if not a:
+        raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
+    if _agent_ruleaza(a):
+        raise core.CanalError(f"agentul «{handle}» rulează deja")
+    comanda = a.get("comanda")
+    if isinstance(comanda, str):
+        comanda = _loads(comanda, None)
+    dorita = _loads(a.get("config_dorita_json"), {})
+    sarcina = (a.get("sarcina") or "").split(RELUARE)[0]
+    mine = [r["path"] for r in core.reservations(c, sid) if r["handle"] == handle]
+    context = (RELUARE + "Ai fost repornit. Fișierele rezervate de tine: " + (", ".join(mine) or "niciunul")
+               + ". Verifică ce ai lăsat neterminat înainte să continui.\n\n"
+               + build_transfer_context(c, sid, handle))
+    p = c.execute("SELECT role FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    return start_agent(c, sid, "owner", handle,
+                       preset="claude" if a.get("preset") == "custom" else a.get("preset"),
+                       comanda=comanda if a.get("preset") == "custom" else None,
+                       rol=(p["role"] if p else "") or None, sarcina=sarcina + context, cwd=a.get("cwd") or None,
+                       timeout_permisiune=a.get("timeout_permisiune") or 120, spawn=spawn,
+                       model=dorita.get("model"), config=dorita.get("config") or None,
+                       mod_acp=dorita.get("mod_acp") or None, mod_permisiune=a.get("mod_permisiune"),
+                       trezire=a.get("trezire"))
+
+
 def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
                    rol=None, mod_permisiune=None, sarcina_extra="", trezire=None):
     """Fork de conversație pe alt agent / quota relay manual: contextul

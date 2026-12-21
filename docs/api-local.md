@@ -193,6 +193,14 @@ Owner-ul numește secretarul sesiunii (cel mult unul, orice agent; `handle` gol 
 Agentul primește sarcinile printr-un mesaj. `session.secretar` apare în snapshot și în `GET sesiuni/{s}`.
 La invitare: `POST …/acp/agenti` acceptă `secretar: true`.
 
+### Repornire și sarcini importante
+- `POST /api/v1/sesiuni/{s}/acp/agenti/{h}/reporneste` `{de: "owner"}` — repornește un agent ACP oprit
+  sau căzut, cu aceleași alegeri și cu starea canalului în sarcină. Nimic nu repornește singur.
+- `POST /api/v1/sesiuni/{s}/tablou/sarcini/{task}/important` `{de, activ?: bool}` — o pune owner-ul sau
+  cine a dat sarcina; o scoate doar owner-ul. Fiecare sarcină are `important` în snapshot. La o sarcină
+  importantă, `stare: facut` de la un agent e refuzată până există o recenzie `ok` pe `task`, de la alt
+  agent, dată după ultima schimbare de stare.
+
 ### `GET /api/v1/sesiuni/{s}/reguli` → `{"rules": "…"}`
 ### `POST /api/v1/sesiuni/{s}/reguli` `{de: "owner", text}` → `{"ok": true}`
 

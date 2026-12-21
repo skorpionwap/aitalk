@@ -422,6 +422,8 @@ def handle(c, method, path, query, body, port=8766):
         if actiune == "stare":
             return 200, core.set_state(c, sid, de, task, d.get("stare"), d.get("text"),
                                        fara_dovada=_bool(d.get("fara_dovada")))
+        if actiune == "important":
+            return 200, core.set_important(c, sid, de, task, _bool(d.get("activ", True)))
         if actiune == "nota":
             return 201, core.add_note(c, sid, de, task, d.get("text"), pas=d.get("pas"))
         if actiune == "predare":
@@ -632,6 +634,9 @@ def _acp(c, sid, rest, method, q, d):
             comanda=d.get("comanda"), model=d.get("model"),
             rol=d.get("rol"), mod_permisiune=d.get("mod_permisiune"),
             sarcina_extra=d.get("sarcina") or "", trezire=d.get("trezire"))
+    if sub == ["reporneste"]:
+        _cere_owner(d, "repornirea unui agent")
+        return 201, acp.restart_agent(c, sid, de, handle_agent)
     if sub == ["trezire"]:
         return 200, acp.set_trezire(c, sid, de, handle_agent, d.get("trezire"))
     if sub == ["comanda-slash"]:

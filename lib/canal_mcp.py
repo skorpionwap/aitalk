@@ -111,7 +111,7 @@ TOOLS = [
                     "Verdicturi: ok, obiecții, de_corectat.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string",
-                                                               "enum": ["sarcina", "stare", "nota", "predare", "recenzie", "subagent", "ack", "lista"]},
+                                                               "enum": ["sarcina", "stare", "nota", "predare", "recenzie", "subagent", "ack", "lista", "important"]},
                                                      "task": _str("id sarcină (litere, cifre, . _ -)"),
                                                      "titlu": _str("titlul sarcinii (la «sarcina»)"),
                                                      "pista": _str("cine lucrează la sarcină (implicit tu)"),
@@ -508,6 +508,8 @@ def tool_board(c, a):
                           depinde_de=a.get("depinde_de"))
     elif act == "stare":
         r = core.set_state(c, sid, me, a.get("task"), a.get("stare"), a.get("text"))
+    elif act == "important":
+        r = core.set_important(c, sid, me, a.get("task"))
     elif act == "nota":
         r = core.add_note(c, sid, me, a.get("task"), a.get("text"), pas=a.get("pas"))
     elif act == "predare":

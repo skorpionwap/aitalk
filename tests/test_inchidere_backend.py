@@ -192,17 +192,17 @@ class TestGardaShell(Baza):
     def test_ocoliri_blocate(self):
         comenzi = [
             "cd lib && sed -i s/1/2/ x.py",
-            "cd lib; cat x.py",
-            "cat lib/*.py",
-            "cat lib/x*",
+            "cd lib; touch x.py",
+            "touch lib/*.py",
+            "touch lib/x*",
             "F=lib/x.py; cat $F",
             "D=lib; cat $D/x.py",
             "export F=lib/x.py && cat ${F}",
             "unealta --file=lib/x.py",
             "unealta -flib/x.py",
             "echo rau > lib/x.py",
-            "cat ./lib/../lib/x.py",
-            f"cat {self.proj}/lib/x.py",
+            "touch ./lib/../lib/x.py",
+            f"touch {self.proj}/lib/x.py",
         ]
         for cmd in comenzi:
             r = self.shell_hook(cmd)
@@ -210,12 +210,13 @@ class TestGardaShell(Baza):
             self.assertIn("BLOCAT", r.stderr, cmd)
 
     def test_cale_inocenta_plus_command(self):
-        r = self.shell_hook("cat lib/x.py",
+        r = self.shell_hook("touch lib/x.py",
                             file_path=os.path.join(self.proj, "docs", "x.py"))
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
     def test_controale_negative(self):
-        for cmd in ("cat lib/y.py", "cd lib && cat y.py", "echo salut",
+        # cititul unui fișier rezervat trece (decizie owner, Lot 12)
+        for cmd in ("cat lib/x.py", "cd lib; grep -n a x.py | head", "cat lib/y.py", "cd lib && cat y.py", "echo salut",
                     "cat docs/x.py", "ls lib", "cd docs && cat x.py"):
             # ls lib atinge directorul rezervării? lib/x.py e în lib: `ls lib`
             # listează, nu editează — dar candidatul lib acoperă rezervarea.
@@ -226,7 +227,7 @@ class TestGardaShell(Baza):
 
     def test_proiect_extern_si_symlink_relativ(self):
         core.reserve(self.c, self.sid, "B", ["src/x.py"], "extern")
-        r = self.shell_hook("cd src && cat x.py")
+        r = self.shell_hook("cd src && touch x.py")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         # symlink relativ în proiect: link -> src
         os.symlink("src", os.path.join(self.proj, "link"))

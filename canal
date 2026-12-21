@@ -484,7 +484,9 @@ def _hook(a, p, fmt, agy, ev):
         raw = a.cale or next((str(ti[k]) for k in CAI_UNELTE if ti.get(k)), "")
         comanda_shell = str(ti.get("command") or ti.get("cmd") or "") \
             if ev == "PreToolUse" else ""
-        if comanda_shell:
+        if comanda_shell and core.doar_citeste(comanda_shell) and not raw:
+            return  # doar citește: rezervările apără scrierea, nu cititul
+        if comanda_shell and not core.doar_citeste(comanda_shell):
             # Bash/shell se verifică ÎNTOTDEAUNA la PreToolUse, chiar dacă
             # payload-ul poartă și o cale inocentă (file_path + command)
             cwd_payload = str(p.get("cwd") or ti.get("cwd") or "")
@@ -586,6 +588,9 @@ def cmd_tablou(a):
     elif a.act == "stare":
         core.set_state(c, sid, a.de, a.task, a.stare, a.text, fara_dovada=a.fara_dovada)
         print(f"ok {a.task} → {a.stare}")
+    elif a.act == "important":
+        core.set_important(c, sid, a.de, a.task, not a.scoate)
+        print(f"ok {a.task}: {'nu mai e' if a.scoate else 'e'} importantă")
     elif a.act == "nota":
         core.add_note(c, sid, a.de, a.task, a.text, pas=a.pas)
         print(f"ok notă pe {a.task}")
@@ -1409,6 +1414,9 @@ def cmd_acp(a):
     elif a.act == "anuleaza":
         acp.cancel_agent(c, sid, de, a.pe)
         print(f"ok cancel trimis lui {a.pe}")
+    elif a.act == "reporneste":
+        acp.restart_agent(c, sid, de, a.pe)
+        print(f"ok {a.pe}: repornit, cu starea canalului în sarcină")
     elif a.act == "trezire":
         r = acp.set_trezire(c, sid, de, a.pe, a.trezire)
         print(f"ok {r['handle']}: trezire = {r['trezire']}")
@@ -1691,7 +1699,8 @@ def main():
                    help="ară ce s-ar livra, fără să avansezi cursorul (proba din canal doctor)")
 
     q = with_sess(sub("tablou", cmd_tablou, "sarcini și recenzii: sarcina | stare | nota | predare | recenzie | lista"))
-    q.add_argument("act", choices=["sarcina", "stare", "nota", "predare", "recenzie", "lista"])
+    q.add_argument("act", choices=["sarcina", "stare", "nota", "predare", "recenzie", "lista", "important"])
+    q.add_argument("--scoate", action="store_true", help="la «important»: scoate marca (doar owner)")
     q.add_argument("--de")
     q.add_argument("--task")
     q.add_argument("--titlu")
@@ -1870,7 +1879,7 @@ def main():
                                    "inchide-sesiune", "sterge-sesiune", "titlu", "optiuni",
                                    "autentifica", "deconecteaza", "auth-stare",
                                    "aproba", "refuza", "elicitare", "consum",
-                                   "mod-permisiune", "transfera", "trezire"])
+                                   "mod-permisiune", "transfera", "trezire", "reporneste"])
     q.add_argument("--de")
     q.add_argument("--pe", help="handle-ul agentului ACP")
     q.add_argument("--id", type=int, help="id permisiune (aproba/refuza) sau elicitation")

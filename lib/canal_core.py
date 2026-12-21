@@ -893,12 +893,14 @@ def derive(events):
             if e["task"] not in tasks:
                 tasks[e["task"]] = {"task": e["task"], "titlu": e.get("titlu") or e["task"], "pista": e.get("pista") or e["de"],
                                     "stare": "preluata", "la": e["ts"], "de": e["de"], "depinde_de": list(e.get("depinde_de") or []),
-                                    "istoric": [], "pasi": [], "recenzii": []}
+                                    "istoric": [], "pasi": [], "recenzii": [], "important": False, "schimbat_n": 0}
                 order.append(e["task"])
+            tasks[e["task"]]["schimbat_n"] = e.get("n", 0)
             tasks[e["task"]]["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": "preluata", "text": e.get("text")})
         elif e["tip"] == "stare" and e["task"] in tasks:
             t = tasks[e["task"]]
             t["stare"], t["la"] = e["stare"], e["ts"]
+            t["schimbat_n"] = e.get("n", 0)
             t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": e["stare"], "text": e.get("text"), "run": e.get("run"),
                                  "modificari": e.get("modificari")})
         elif e["tip"] == "nota" and e.get("task") in tasks:
@@ -922,6 +924,8 @@ def derive(events):
             t["predare"] = handoff
             t["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": f"→ {t['pista']}", "text": e.get("text"),
                                  "fisiere": fisiere, "stare_teste": stare_teste, "buguri": buguri})
+        elif e["tip"] == "important" and e.get("task") in tasks:
+            tasks[e["task"]]["important"] = bool(e.get("activ"))
         elif e["tip"] == "recenzie":
             reviews.append(e)
             if e.get("task") in tasks:
@@ -1038,6 +1042,67 @@ def amprenta_modificari(c, sid):
             "depozit": os.path.basename(radacina)}
 
 
+def _verificata(c, sid, sarcina, de):
+    """Are recenzie «ok» de la altcineva decât cel ce o face, dată după ultima schimbare de stare."""
+    _, reviews = derive(board_events(c, sid))
+    return any(r.get("task") == sarcina["task"] and r.get("verdict") == "ok"
+               and r.get("de") not in (de, sarcina["pista"]) and r.get("n", 0) > sarcina["schimbat_n"]
+               for r in reviews)
+
+
+def set_important(c, sid, de, task, activ=True):
+    """Marchează o sarcină «importantă». O poate marca owner-ul sau cine a dat-o; doar owner-ul scoate marca."""
+    with _tx(c):
+        de = _actor(c, sid, de)
+        t = next((t for t in derive(board_events(c, sid))[0] if t["task"] == task), None)
+        if not t:
+            raise CanalError(f"sarcina {task} nu există")
+        if de != "owner" and not (activ and de == t["de"]):
+            raise CanalError("«importantă» o pune owner-ul sau cine a dat sarcina; o scoate doar owner-ul")
+        return _board_write(c, sid, "important", {"de": de, "task": task, "activ": bool(activ)})
+
+
+# comenzile care doar citesc: paza rezervărilor le lasă să treacă
+_CITIRE = {"cat", "head", "tail", "wc", "ls", "grep", "rg", "stat", "diff", "cmp", "nl", "cd", "pwd", "echo", "printf"}
+_GIT_CITIRE = {"status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse"}
+_OPTIUNI_CARE_SCRIU = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager", "-O", "--pre")
+
+
+def doar_citeste(comanda):
+    """True numai când TOATĂ comanda shell e sigur de citire. La orice îndoială (redirectare,
+    substituție, variabilă, program necunoscut) întoarce False și paza își face treaba."""
+    text = re.sub(r"(?<!\S)(?:2>&1|2>\s?/dev/null)(?=\s|;|\||&|$)", " ", comanda or "")
+    if any(x in text for x in ("$", "`", ">", "<", "(", ")", "{", "}")):
+        return False
+    try:
+        lex = shlex.shlex(text.replace("\\\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        cuvinte = list(lex)
+    except ValueError:
+        return False
+    parti, curenta = [], []
+    for w in cuvinte:
+        if w in (";", "&&", "||", "|", "&"):
+            parti.append(curenta)
+            curenta = []
+        else:
+            curenta.append(w)
+    parti.append(curenta)
+    for p in filter(None, parti):
+        if any(a.startswith(_OPTIUNI_CARE_SCRIU) for a in p[1:]):
+            return False
+        if p[0] == "git":
+            rest = p[1:]
+            while rest[:1] == ["--no-pager"] or rest[:1] == ["-C"]:
+                rest = rest[2:] if rest[0] == "-C" else rest[1:]
+            if not rest or rest[0] not in _GIT_CITIRE:
+                return False
+        elif p[0] not in _CITIRE:
+            return False
+    return bool(cuvinte)
+
+
 def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
     # git rulează în afara tranzacției, ca să nu țină baza blocată
     modificari = amprenta_modificari(c, sid) if stare == "facut" else None
@@ -1046,8 +1111,13 @@ def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
         if stare not in STARI:
             raise CanalError(f"stare invalidă: {stare!r} ({' | '.join(STARI)})")
         tasks, _ = derive(board_events(c, sid))
-        if not any(t["task"] == task for t in tasks):
+        sarcina = next((t for t in tasks if t["task"] == task), None)
+        if not sarcina:
             raise CanalError(f"sarcina {task} nu există — declar-o întâi cu «tablou sarcina»")
+        if stare == "facut" and sarcina["important"] and de != "owner" and not _verificata(c, sid, sarcina, de):
+            raise CanalError(
+                f"sarcina {task} e marcată importantă: e gata abia după ce o verifică alt agent. Cere-i "
+                f"«canal tablou recenzie --task {task} --despre {sarcina['pista']} --verdict ok --text …»")
         if stare == "facut" and not (text or "").strip() and not fara_dovada:
             raise CanalError("«facut» cere dovada: --text \"ce ai verificat și cum\" (sau --fara-dovada explicit)")
         run_info = None
