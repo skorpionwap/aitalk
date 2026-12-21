@@ -81,6 +81,8 @@ export interface Message {
   n: number; from: string; to: string; type: MessageType | string;
   text: string; at: string; replyTo?: number;
   acks: { by: string; note?: string }[];
+  /** Lot 6: mesaj privat — îl vede doar autorul, destinatarul și owner-ul. */
+  privat?: boolean;
   /** doar pe elementele din `atentieVechi`: întrebarea e adresată owner-ului (nu se caută „@owner” în text — e tăiat). */
   pentruOwner?: boolean;
 }
@@ -136,7 +138,7 @@ export interface DocComment {
 /** Un rezultat de căutare în istoric (Lot 4) — forma nucleului, mapată RO→EN. */
 export interface SearchHit {
   n: number; ts: string; from: string; to: string; type: string;
-  replyTo?: number; text: string;
+  replyTo?: number; text: string; privat?: boolean;
 }
 
 export interface PlanInfo {
@@ -291,7 +293,7 @@ export interface CanalApi {
   deleteSession(sessionId: string): Promise<void>;
   updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
-  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string): Promise<void>;
+  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean): Promise<void>;
   ack(sessionId: string, messageN: number, note?: string, from?: string): Promise<void>;
   promoteMemory(sessionId: string, messageN: number): Promise<void>;
   nudge(sessionId: string, handle: string): Promise<void>;

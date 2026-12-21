@@ -180,7 +180,7 @@ function coreMsg(m: Json): Message {
     n: num(m.n), from: str(m.de), to: str(m.catre, "toți"), type: str(m.tip, "info"),
     text: str(m.text), at: str(m.ts),
     replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
-    acks: [],
+    acks: [], privat: Boolean(m.privat),
   };
 }
 
@@ -378,6 +378,7 @@ export class HttpApi implements CanalApi {
         text: str(m.text), at: str(m.ts),
         replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
         acks: acksByMsg.get(num(m.n)) ?? [],
+        privat: Boolean(m.privat),
       })),
       events: arr(st.events).map((e) => ({
         n: num(e.n), at: str(e.ts), by: str(e.de), type: str(e.tip),
@@ -573,10 +574,10 @@ export class HttpApi implements CanalApi {
   async saveRules(s: string, text: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/reguli`, { de: "owner", text });
   }
-  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string): Promise<void> {
+  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string, privat = false): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje`,
       { de: from, text, tip: type, catre: to, raspuns_la: replyTo ?? null,
-        idempotency_key: idempotencyKey || null });
+        idempotency_key: idempotencyKey || null, privat: privat || false });
   }
   async ack(s: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje/${messageN}/ack`, { de: from, nota: note ?? "" });
@@ -809,7 +810,7 @@ export class HttpApi implements CanalApi {
         n: num(h.n), ts: str(h.ts), from: str(h.de), to: str(h.catre, "toți"),
         type: str(h.tip, "info"),
         replyTo: typeof h.raspuns_la === "number" ? h.raspuns_la : undefined,
-        text: str(h.text),
+        text: str(h.text), privat: Boolean(h.privat),
       })),
     };
   }

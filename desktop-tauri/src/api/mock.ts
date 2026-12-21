@@ -533,9 +533,9 @@ export class MockApi implements CanalApi {
   private docCmN = 1;
 
   private emit() { this.listeners.forEach((f) => f()); }
-  private pushMsg(from: string, to: string, type: string, text: string, replyTo?: number) {
+  private pushMsg(from: string, to: string, type: string, text: string, replyTo?: number, privat = false) {
     this.msgN += 1;
-    this.snap.messages.push({ n: this.msgN, from, to, type, text, at: now(0), replyTo, acks: [] });
+    this.snap.messages.push({ n: this.msgN, from, to, type, text, at: now(0), replyTo, acks: [], privat });
     this.snap.counts.c = this.msgN;
     this.emit();
   }
@@ -573,16 +573,16 @@ export class MockApi implements CanalApi {
     this.emit();
   }
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
-  async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner"): Promise<void> {
-    this.pushMsg(from, to, type, text, replyTo);
+  async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner",
+    _idempotencyKey?: string, privat = false): Promise<void> {
+    this.pushMsg(from, to, type, text, replyTo, privat);
   }
   // Lot 4: căutare (fără majuscule/diacritice), fir, pagina mai veche — peste mesajele mock
   private static faraDiacritice(t: string): string {
     return t.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
   }
   async searchMessages(_sid: string, opts: { q?: string; autor?: string; tip?: string;
-    limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: { n: number; ts: string;
-    from: string; to: string; type: string; replyTo?: number; text: string }[] }> {
+    limita?: number; inainte_de?: number }): Promise<{ total: number; rezultate: import("./types").SearchHit[] }> {
     const cuvinte = MockApi.faraDiacritice(opts.q || "").split(" ").filter(Boolean);
     const toate = this.snap.messages.filter((m) =>
       (!opts.autor || m.from === opts.autor) && (!opts.tip || m.type === opts.tip)
@@ -594,6 +594,7 @@ export class MockApi implements CanalApi {
     const lim = Math.max(1, Math.min(opts.limita || 50, 500));
     return { total, rezultate: list.slice(0, lim).map((m) => ({
       n: m.n, ts: m.at, from: m.from, to: m.to, type: m.type, replyTo: m.replyTo, text: m.text,
+      privat: m.privat,
     })) };
   }
   async threadMessages(_sid: string, n: number): Promise<import("./types").Message[]> {

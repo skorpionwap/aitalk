@@ -60,6 +60,11 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [to, setTo] = React.useState("toți");
   const [type, setType] = React.useState("info");
   const [replyToN, setReplyToN] = React.useState<number | null>(null);
+  // Lot 6: mesaj privat — doar destinatarul din „către” îl vede (și owner); necesită destinatar unic
+  const [privat, setPrivat] = React.useState(false);
+  React.useEffect(() => {
+    if (to === "toți" && privat) setPrivat(false);
+  }, [to, privat]);
   const [text, setText] = React.useState(() => localStorage.getItem(keyS(sid, "draft")) || "");
   // „Întreabă agenții” din dock-ul de documente: citează în composer (chat unic)
   React.useEffect(() => {
@@ -258,10 +263,10 @@ export const Chat = React.forwardRef<ChatHandle, {
     }
     setSending(true);
     try {
-      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current);
+      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat);
       sendKeyRef.current = "";
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
-      setReplyToN(null); setAway(false);
+      setReplyToN(null); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
       ctx.refresh();
     } catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
@@ -333,7 +338,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             <button key={h.n} onClick={() => goSresTo(i)}
               style={{ display: "block", width: "100%", textAlign: "left", padding: "5px 7px", borderRadius: 8,
                 background: i === sidx ? "var(--chrome)" : "transparent", border: 0, cursor: "pointer" }}>
-              <b style={{ color: colorOf(snap, h.from), fontSize: 12.5 }}>#{h.n} {h.from}</b>
+              <b style={{ color: colorOf(snap, h.from), fontSize: 12.5 }}>{h.privat ? "🔒 " : ""}#{h.n} {h.from}</b>
               <span style={{ fontSize: 12, color: "var(--dim2)" }}> · {h.type} · {rel(h.ts)}</span>
               <div style={{ fontSize: 12.5, color: "var(--dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {(h.text || "").replace(/\s+/g, " ").slice(0, 140)}</div>
@@ -398,6 +403,10 @@ export const Chat = React.forwardRef<ChatHandle, {
                 <div className="m-h">
                   <b style={{ "--c": color } as React.CSSProperties}>{m.from}</b>
                   <span className={`tp ${m.type}`}>{m.type}</span>
+                  {m.privat && (
+                    <span className="tp ok" title="Mesaj privat: îl vedeți doar autorul, destinatarul și owner-ul">
+                      🔒 privat</span>
+                  )}
                   {isNew && <span className="newdot" title="mesaj nou" />}
                   <span style={{ fontSize: 12, color: "var(--dim2)", whiteSpace: "nowrap" }}>→ {m.to} · #{m.n}</span>
                   <time title={m.at}>{rel(m.at)}</time>
@@ -548,6 +557,16 @@ export const Chat = React.forwardRef<ChatHandle, {
                   ta?.setSelectionRange(pos, pos);
                 });
               }}><Icon name="at" /></button>
+            <button className="ibtn" disabled={to === "toți"}
+              title={to === "toți"
+                ? "Mesaj privat — alege întâi un destinatar (nu „toți”)"
+                : privat ? "Mesajul va fi PRIVAT: îl vedeți doar tu și destinatarul. Dezactivează"
+                  : "Trimite mesajul doar destinatarului ales (privat)"}
+              aria-label="Mesaj privat" aria-pressed={privat}
+              onClick={() => setPrivat((p) => !p)}>
+              <Icon name="lock" className={privat ? "s14" : "s14"} />
+              <span className="sr-legacy">{privat ? "🔒 Privat: da" : "🔒 Privat: nu"}</span>
+            </button>
             <button className="ibtn" title="Încarcă document .md / .txt" aria-label="Atașează un document"
               onClick={() => fileRef.current?.click()}>
               <Icon name="plus" /><span className="sr-legacy">📎 Doc</span>
