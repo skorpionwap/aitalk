@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "canal": {
+      "command": "python3",
+      "args": [
+        "/mnt/date/Proiecte/Proiecte/canal-agenti/lib/canal_mcp.py"
+      ],
+      "env": {
+        "CANAL_SESIUNE": "dezvoltare-canal-agenti"
+      }
+    }
+  }
+}
