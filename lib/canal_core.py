@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS runs(
 
 # migrare ad-hoc: coloane adăugate după prima versiune (nu ștergem bazele existente)
 MIGRATIONS = [
+    ("messages", "privat", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "last_read_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "last_board_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "status", "TEXT NOT NULL DEFAULT 'activ'"),
@@ -488,14 +489,17 @@ def livrari_mesaj(c, sid, n):
 
 
 def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-         idempotency_key=None, sistem=False):
+         idempotency_key=None, sistem=False, privat=False):
     """Postează în chatul comun. Cu `idempotency_key`, retrimiterea cu aceeași
     cheie (același autor, aceeași sesiune) întoarce mesajul existent, fără
     duplicat. Mesajele non-sistem creează câte o livrare pentru fiecare agent
     ACP din sesiune (mai puțin autorul): trezirea vine din canalul de
     așteptare al supervizorului, `@handle` e doar adresare. Mesajele de
     sistem (`sistem=True`: permisiuni, elicitation, anunțuri interne) nu
-    trezesc pe nimeni — altfel fiecare anunț ar produce o furtună de prompturi."""
+    trezesc pe nimeni — altfel fiecare anunț ar produce o furtună de prompturi.
+
+    Cu `privat`, mesajul îl văd doar autorul, destinatarul și owner-ul, și îl
+    trezește doar pe destinatar. Răspunsul la un mesaj privat rămâne privat."""
     get_session(c, sid)
     # fără participanți-fantome (E6) și fără participanți eliminați
     de = _actor(c, sid, de)
@@ -513,7 +517,8 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
                         "status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,"
                         "actualizat TEXT NOT NULL, PRIMARY KEY(session, message_n, handle));")
         cols = {r[1] for r in c.execute("PRAGMA table_info(messages)")}
-        for col, decl in (("idempotency_key", "TEXT"), ("sistem", "INTEGER NOT NULL DEFAULT 0")):
+        for col, decl in (("idempotency_key", "TEXT"), ("sistem", "INTEGER NOT NULL DEFAULT 0"),
+                          ("privat", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:
                 c.execute(f"ALTER TABLE messages ADD COLUMN {col} {decl}")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency "
@@ -528,13 +533,24 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
                 c.execute("COMMIT")
                 return {"n": vechi["n"], "ts": vechi["ts"], "duplicat": True,
                         "livrari": livrari_mesaj(c, sid, vechi["n"])}
-        if raspuns_la is not None and not c.execute("SELECT 1 FROM messages WHERE session=? AND n=?", (sid, raspuns_la)).fetchone():
-            raise CanalError(f"mesajul #{raspuns_la} nu există în această sesiune")
+        if raspuns_la is not None:
+            tata = c.execute("SELECT de,catre,privat FROM messages WHERE session=? AND n=?", (sid, raspuns_la)).fetchone()
+            # un mesaj privat al altora «nu există»: nici existența lui nu se divulgă
+            if not tata or (tata["privat"] and de not in (tata["de"], tata["catre"], "owner")):
+                raise CanalError(f"mesajul #{raspuns_la} nu există în această sesiune")
+            if tata["privat"]:
+                privat = True
+                if de == tata["de"]:
+                    catre = tata["catre"]
+                elif de == tata["catre"] or catre == CATRE_TOȚI:
+                    catre = tata["de"]
+        if privat and catre in (CATRE_TOȚI, de):
+            raise CanalError("un mesaj privat are nevoie de un singur destinatar, altul decât tine")
         n = _next_n(c, "messages", sid)
         ts = now()
-        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem) "
-                  "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                  (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0))
+        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem,privat) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0, 1 if privat else 0))
         c.execute("UPDATE participants SET last_seen=? WHERE session=? AND handle=?", (ts, sid, de))
         livrari = []
         if not sistem and c.execute(
@@ -542,6 +558,8 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
             for a in c.execute("SELECT handle,status,pid FROM acp_agents WHERE session=?", (sid,)):
                 if a["handle"] == de:
                     continue  # mesajul propriu nu te trezește pe tine
+                if privat and a["handle"] != catre:
+                    continue
                 part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
                                  (sid, a["handle"])).fetchone()
                 if part and part["status"] == "eliminat":
@@ -561,26 +579,31 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
         raise
     return {"n": n, "ts": ts, "livrari": livrari}
 
-def messages(c, sid, after=0, last=0):
+def messages(c, sid, after=0, last=0, pentru=None):
+    """Mesajele sesiunii văzute de [pentru]. Implicit doar cele publice, ca un apelant
+    care uită parametrul să ascundă, nu să scurgă; «owner» le vede pe toate."""
+    vad = "(privat=0 OR ?='owner' OR de=? OR catre=?)"
+    cine = (pentru or "",) * 3
     if last:
-        rows = c.execute("SELECT * FROM (SELECT * FROM messages WHERE session=? ORDER BY n DESC LIMIT ?) ORDER BY n", (sid, last))
+        rows = c.execute(f"SELECT * FROM (SELECT * FROM messages WHERE session=? AND {vad} ORDER BY n DESC LIMIT ?) ORDER BY n",
+                         (sid, *cine, last))
     else:
-        rows = c.execute("SELECT * FROM messages WHERE session=? AND n>? ORDER BY n", (sid, after))
-    return [{k: r[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la", "text")} for r in rows]
+        rows = c.execute(f"SELECT * FROM messages WHERE session=? AND n>? AND {vad} ORDER BY n", (sid, after, *cine))
+    return [{k: r[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la", "text", "privat")} for r in rows]
 
 
 def _fara_diacritice(t):
     return "".join(ch for ch in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(ch)).casefold()
 
 
-def search_messages(c, sid, q="", autor="", tip="", limit=50, before=0):
+def search_messages(c, sid, q="", autor="", tip="", limit=50, before=0, pentru=None):
     """Toate potrivirile, cele mai noi primele, fără diferență de majuscule/diacritice."""
     get_session(c, sid)
     cuvinte = _fara_diacritice(q).split()
     tip = norm_tip(tip) if tip else ""
     if not (cuvinte or autor or tip):
         raise CanalError("dă un text, un autor sau un tip de căutat")
-    gasite = [m for m in messages(c, sid)
+    gasite = [m for m in messages(c, sid, pentru=pentru)
               if (not autor or m["de"] == autor) and (not tip or m["tip"] == tip)
               and all(w in _fara_diacritice(m["text"]) for w in cuvinte)]
     total = len(gasite)
@@ -602,10 +625,10 @@ def atentie_veche(c, sid, inainte_de):
             for r in rows]
 
 
-def thread(c, sid, n):
+def thread(c, sid, n, pentru=None):
     """Firul mesajului #n: rădăcina și toate răspunsurile, crescător."""
     get_session(c, sid)
-    toate = {m["n"]: m for m in messages(c, sid)}
+    toate = {m["n"]: m for m in messages(c, sid, pentru=pentru)}
     if n not in toate:
         raise CanalError(f"mesajul #{n} nu există în această sesiune")
     radacina, vazute = n, set()
@@ -619,10 +642,10 @@ def thread(c, sid, n):
     return [toate[k] for k in sorted(fir)]
 
 
-def messages_before(c, sid, before, limit=200):
+def messages_before(c, sid, before, limit=200, pentru=None):
     """Pagina mai veche decât #before (crescător), pentru încărcare la nevoie."""
     limit = max(1, min(int(limit or 200), 500))
-    return [m for m in messages(c, sid) if m["n"] < before][-limit:]
+    return [m for m in messages(c, sid, pentru=pentru) if m["n"] < before][-limit:]
 
 
 def counts(c, sid):
@@ -673,7 +696,7 @@ def wait_new(c, sid, after, me=None, timeout=300.0, poll=1.0, quiet=15.0):
     end = None if timeout == 0 else time.time() + timeout
     settle_at = None  # primul mesaj neprioritar deschide fereastra de liniște
     while True:
-        new = [m for m in messages(c, sid, after) if m["de"] != me]
+        new = [m for m in messages(c, sid, after, pentru=me) if m["de"] != me]
         if new:
             if any(_priority(m, me) for m in new):
                 return new
@@ -691,7 +714,7 @@ def hook_data(c, sid, handle, limit=20, mark=True):
     rapid, read-only pe mesaje, apoi avansează cursorul doar până la ultimul mesaj livrat.
     Cu mark=False doar arată ce s-ar livra, fără să avanseze cursorul (proba din `canal doctor`)."""
     lr, _lb = read_cursor(c, sid, handle)
-    new = [m for m in messages(c, sid, after=lr) if m["de"] != handle]
+    new = [m for m in messages(c, sid, after=lr, pentru=handle) if m["de"] != handle]
     batch = new[:limit]
     if batch and mark:
         max_n = batch[-1]["n"]
@@ -710,9 +733,9 @@ def hook_data(c, sid, handle, limit=20, mark=True):
 
 
 # ───────────────────────── digest pentru agent (`canal prinde` / `verifica` / `raport`) ─────────────────────────
-def open_questions(c, sid, me=None):
+def open_questions(c, sid, me=None, pentru=None):
     """Întrebările fără răspuns; cu [me], doar cele adresate mie (sau tuturor)."""
-    ms = messages(c, sid)
+    ms = messages(c, sid, pentru=pentru or me)
     answered = {m["raspuns_la"] for m in ms if m["raspuns_la"]}
     return [m for m in ms if m["tip"] == "întrebare" and m["n"] not in answered
             and (me is None or m["catre"] in (me, "toți"))]
@@ -722,7 +745,7 @@ def digest(c, sid, me):
     """Tot ce trebuie să știe un agent la început de tur (sau după o pauză / compactare de context)."""
     me = check_handle(me)
     lr, _lb = read_cursor(c, sid, me)
-    nou = [m for m in messages(c, sid, after=lr) if m["de"] != me]
+    nou = [m for m in messages(c, sid, after=lr, pentru=me) if m["de"] != me]
     pri = [m for m in nou if _priority(m, me)]
     rest = [m for m in nou if not _priority(m, me)]
     tasks, reviews = derive(board_events(c, sid))

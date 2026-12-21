@@ -100,7 +100,7 @@ def rezumat_intrare(c, sid, de, tail_msgs=8):
         out.append("── rezervări active ──")
         for r in res[:15]:
             out.append(f"  {r['path']} ({r['handle']}: {r['scope'] or '—'})")
-    all_msgs = core.messages(c, sid)
+    all_msgs = core.messages(c, sid, pentru=de)
     if all_msgs:
         last_n = all_msgs[-1]["n"]
         c.execute("UPDATE participants SET last_read_n=?, last_seen=? WHERE session=? AND handle=?",

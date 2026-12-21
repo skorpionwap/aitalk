@@ -210,7 +210,7 @@ def cmd_post(a):
     # Semnătura subagentului (ident.semneaza, mai sus) se păstrează.
     r = acp.post_in_canal(c, sid, de, text, catre=a.catre, tip=a.tip,
                           raspuns_la=a.raspuns_la,
-                          idempotency_key=getattr(a, "cheie_idempotenta", None))
+                          idempotency_key=getattr(a, "cheie_idempotenta", None), privat=a.privat)
     print(f"ok #{r['n']}" + (" (duplicat — mesaj existent)" if r.get("duplicat") else ""))
     if r.get("avertisment"):
         print(r["avertisment"])
@@ -229,7 +229,7 @@ def fmt(m):
 def cmd_citeste(a):
     c = core.connect()
     sid = sess(c, a)
-    ms = core.messages(c, sid, after=a.dupa, last=a.ultimele)
+    ms = core.messages(c, sid, after=a.dupa, last=a.ultimele, pentru=cine(a, obligatoriu=False, c=c, sid=sid))
     for m in ms:
         print(fmt(m))
     # numai --de explicit avansează cursorul (semnalul «le-am citit pe toate»); fără el rămân «nou» pentru trigger
@@ -1110,12 +1110,13 @@ def cmd_acord(a):
 def cmd_cauta(a):
     c = core.connect()
     sid = sess(c, a)
+    me = cine(a, obligatoriu=False, c=c, sid=sid)
     if a.fir:
-        mesaje = core.thread(c, sid, a.fir)
+        mesaje = core.thread(c, sid, a.fir, pentru=me)
         print(f"── firul lui #{a.fir} ({len(mesaje)} mesaje) ──")
     else:
         r = core.search_messages(c, sid, " ".join(a.cuvinte), autor=a.autor or "", tip=a.tip or "",
-                                 limit=a.limita, before=a.inainte_de or 0)
+                                 limit=a.limita, before=a.inainte_de or 0, pentru=me)
         mesaje = r["rezultate"]
         print(f"── {r['total']} potriviri, afișate {len(mesaje)} (cele mai noi primele) ──")
     for m in mesaje:
@@ -1560,6 +1561,7 @@ def main():
     q = with_sess(sub("post", cmd_post, "scrie un mesaj în canal"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
     q.add_argument("--catre", default="toți")
+    q.add_argument("--privat", action="store_true", help="doar destinatarul din --catre și owner-ul îl văd")
     q.add_argument("--tip", default="info", choices=list(core.TIPURI) + list(core.TIP_ALIASES))
     q.add_argument("--raspuns-la", type=int)
     q.add_argument("--cheie-idempotenta", help="retrimiterea cu aceeași cheie nu dublează mesajul")
@@ -1717,6 +1719,7 @@ def main():
 
     q = with_sess(sub("cauta", cmd_cauta, "caută în mesaje (toate potrivirile) sau arată un fir"))
     q.add_argument("cuvinte", nargs="*")
+    q.add_argument("--de", help="handle-ul tău (ca să vezi și mesajele tale private)")
     q.add_argument("--autor")
     q.add_argument("--tip")
     q.add_argument("--limita", type=int, default=50)

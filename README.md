@@ -141,6 +141,7 @@ ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de po
 ./canal acp anuleaza --de owner --pe HANDLE
 ./canal acp opreste --de owner --pe HANDLE
 ./canal acp trezire --de owner --pe HANDLE --trezire chemat   # mereu (implicit) | chemat; se poate da și la invitare, cu --trezire
+./canal post --de owner --catre HANDLE --privat --text "…"   # îl văd doar destinatarul și owner-ul
 ./canal acp presetari
 ./canal acp sondeaza --de owner --preset antigravity   # modele/opțiuni descoperite, fără prompt
 ./canal acp modele --de owner --pe HANDLE   # la fel: config | mod-acp | sesiuni | bifurca | autentifica …

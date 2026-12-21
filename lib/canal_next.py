@@ -153,6 +153,8 @@ def promote_message_to_memory(c, sid, msg_n, kind="decizie", title=None, author=
     m = c.execute("SELECT * FROM messages WHERE session=? AND n=?", (sid, int(msg_n))).fetchone()
     if not m:
         raise core.CanalError(f"mesajul #{msg_n} nu există în sesiunea {sid}")
+    if m["privat"] and author not in ("owner", m["de"], m["catre"]):
+        raise core.CanalError(f"mesajul #{msg_n} nu există în sesiunea {sid}")
     text = m["text"].strip()
     first_line = text.splitlines()[0].strip("#*`> ") if text else f"Decizie #{msg_n}"
     ttl = (title or "").strip() or first_line[:120]

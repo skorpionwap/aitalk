@@ -102,6 +102,7 @@ TOOLS = [
                                                      "catre": _str("destinatarul (handle) sau «toți»; implicit toți"),
                                                      "tip": {"type": "string", "enum": list(core.TIPURI), "description": "implicit info"},
                                                      "raspuns_la": _num("numărul mesajului la care răspunzi (#n)"),
+                                                     "privat": {"type": "boolean", "description": "doar destinatarul din «catre» și owner-ul îl văd"},
                                                      "idempotency_key": _str("cheie de idempotență: retrimiterea cu aceeași cheie nu dublează mesajul")},
                      "required": ["text"], "additionalProperties": False}},
     {"name": "canal_board",
@@ -466,15 +467,15 @@ def tool_sync(c, a):
 
 def tool_read(c, a):
     sid = resolve_sid(c, a)
-    _handle(c, a, sid)  # citirea cere participant activ (D5)
+    me = _handle(c, a, sid)  # citirea cere participant activ (D5)
     n = 10 ** 9 if a.get("complet") else TEXT_MAX
     if a.get("pana_la") is not None:
-        ms = [m for m in core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9))
+        ms = [m for m in core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9), pentru=me)
               if m["n"] <= _int(a.get("pana_la"), 0, 0, 10 ** 9)]
     elif a.get("dupa") is not None:
-        ms = core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9))[:200]
+        ms = core.messages(c, sid, after=_int(a.get("dupa"), 0, 0, 10 ** 9), pentru=me)[:200]
     else:
-        ms = core.messages(c, sid, last=_int(a.get("ultimele"), 20, 1, 200))
+        ms = core.messages(c, sid, last=_int(a.get("ultimele"), 20, 1, 200), pentru=me)
     return {"sesiune": sid, "mesaje": [_m(m, n) for m in ms]}
 
 
@@ -489,7 +490,8 @@ def tool_post(c, a):
     r = acp.post_in_canal(c, sid, me, text, catre=a.get("catre") or core.CATRE_TOȚI,
                           tip=a.get("tip") or "info",
                           raspuns_la=_numar(rl, "raspuns_la") if rl not in (None, "") else None,
-                          idempotency_key=a.get("idempotency_key") or a.get("cheie_idempotenta"))
+                          idempotency_key=a.get("idempotency_key") or a.get("cheie_idempotenta"),
+                          privat=a.get("privat") is True)
     return {"ok": True, "sesiune": sid, "de": me, **r}
 
 
@@ -734,11 +736,11 @@ def tool_memorie(c, a):
 
 def tool_cauta(c, a):
     sid = resolve_sid(c, a)
-    _handle(c, a, sid)
+    me = _handle(c, a, sid)
     if a.get("fir") not in (None, ""):
-        return {"mesaje": [_m(m) for m in core.thread(c, sid, _numar(a.get("fir"), "fir"))]}
+        return {"mesaje": [_m(m) for m in core.thread(c, sid, _numar(a.get("fir"), "fir"), pentru=me)]}
     r = core.search_messages(c, sid, a.get("text") or "", autor=a.get("autor") or "", tip=a.get("tip") or "",
-                             limit=_int(a.get("limita"), 20, 1, 100), before=_int(a.get("inainte_de"), 0, 0, 10**9))
+                             limit=_int(a.get("limita"), 20, 1, 100), before=_int(a.get("inainte_de"), 0, 0, 10**9), pentru=me)
     return {"total": r["total"], "rezultate": [_m(m) for m in r["rezultate"]]}
 
 

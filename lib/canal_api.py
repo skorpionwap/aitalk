@@ -97,7 +97,7 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
     return {
         "session": session_view(c, sid),
         "participants": participants_view(c, sid),
-        "messages": core.messages(c, sid, after=cm),
+        "messages": core.messages(c, sid, after=cm, pentru="owner"),
         "events": core.board_events(c, sid, after=cb),
         "tasks": tasks,
         "reviews": reviews,
@@ -255,9 +255,9 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["cautare"] and method == "GET":
         return 200, core.search_messages(c, sid, q.get("q") or "", autor=q.get("autor") or "",
                                          tip=q.get("tip") or "", limit=_int(q.get("limita"), 50),
-                                         before=_int(q.get("inainte_de")))
+                                         before=_int(q.get("inainte_de")), pentru="owner")
     if len(rest) == 2 and rest[0] == "fir" and method == "GET":
-        return 200, {"mesaje": core.thread(c, sid, _int(rest[1]))}
+        return 200, {"mesaje": core.thread(c, sid, _int(rest[1]), pentru="owner")}
     # ── comentarii pe documente + review adunat ──
     if len(rest) >= 3 and rest[0] == "documente":
         doc = unquote(rest[1])
@@ -347,9 +347,10 @@ def handle(c, method, path, query, body, port=8766):
     # ── canal (mesaje) ──
     if rest == ["mesaje"] and method == "GET":
         if q.get("inainte_de"):
-            return 200, core.messages_before(c, sid, _int(q.get("inainte_de")), _int(q.get("limita"), 200))
+            return 200, core.messages_before(c, sid, _int(q.get("inainte_de")), _int(q.get("limita"), 200),
+                                             pentru="owner")
         return 200, core.messages(c, sid, after=_int(q.get("dupa")),
-                                  last=_int(q.get("ultimele")))
+                                  last=_int(q.get("ultimele")), pentru="owner")
     if rest == ["mesaje"] and method == "POST":
         de = _cere_de(d, "operația")
         rl = d.get("raspuns_la")
@@ -357,7 +358,8 @@ def handle(c, method, path, query, body, port=8766):
             c, sid, de, d.get("text"), catre=d.get("catre") or "toți",
             tip=d.get("tip") or "info",
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
-            idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"))
+            idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
+            privat=_bool(d.get("privat")))
         return 201, r
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "livrari" and method == "GET":
         return 200, {"n": _int(rest[1]), "livrari": core.livrari_mesaj(c, sid, _int(rest[1]))}
@@ -366,7 +368,7 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["ack"] and method == "GET":
         return 200, core.acks(c, sid, after=_int(q.get("dupa")))
     if rest == ["intrebari-deschise"] and method == "GET":
-        return 200, core.open_questions(c, sid, me=q.get("pentru") or None)
+        return 200, core.open_questions(c, sid, me=q.get("pentru") or None, pentru="owner")
 
     # ── tablou ──
     if rest == ["tablou"] and method == "GET":

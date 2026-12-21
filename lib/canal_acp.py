@@ -1910,7 +1910,7 @@ def adresare_mesaj(c, sid, mesaj, handle):
 
 
 def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-                  idempotency_key=None):
+                  idempotency_key=None, privat=False):
     """Drumul unic de postare în chatul comun — UI (API v1), MCP, legacy
     `/api/post` (extensia) și CLI trec toți pe aici: aceleași gărzi
     (decizie doar owner, garda de fază, acordul scump), aceeași idempotență,
@@ -1924,7 +1924,7 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     if gandire.active_brainstorm(c, sid):
         gandire.agreement_guard(text or "")
     r = core.post(c, sid, de, text, catre or core.CATRE_TOȚI, tip, raspuns_la,
-                  idempotency_key=idempotency_key)
+                  idempotency_key=idempotency_key, privat=privat)
     if avertisment:
         r["avertisment"] = avertisment
     # compatibilitate pentru clienții vechi care citeau rulat_catre: acum e
@@ -2565,8 +2565,10 @@ class Supervisor:
         # sistem: nu trezesc ceilalți agenți ACP. Doar răspunsul final al
         # agentului e mesaj de chat (sistem=False) și trezește echipa.
         try:
-            core.post(self.db(), self.sid, self.handle, redacteaza(text), tip=tip,
-                      sistem=sistem)
+            # într-un tur pornit de un mesaj privat, tot ce postează supervizorul rămâne privat
+            privat = getattr(self, "_privat_catre", None)
+            core.post(self.db(), self.sid, self.handle, redacteaza(text), catre=privat or "toți", tip=tip,
+                      sistem=sistem, privat=bool(privat))
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
@@ -2972,7 +2974,8 @@ class Supervisor:
     def _pentru_chat(self, raspuns):
         """Un răspuns lung nu se taie: textul întreg devine document al sesiunii,
         iar în chat rămâne începutul și numele documentului."""
-        if len(raspuns) <= LIMITA_CHAT:
+        # documentele sesiunii le văd toți: un răspuns privat rămâne întreg în mesaj
+        if len(raspuns) <= LIMITA_CHAT or getattr(self, "_privat_catre", None):
             return raspuns
         nume = f"raspuns-{core.slug(self.handle)}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**6:06d}.md"
         try:
@@ -3018,7 +3021,7 @@ class Supervisor:
     # — canalul de așteptare: livrările de mesaje noi —
     def _livrari_in_asteptare(self, limita=50):
         return self.db().execute(
-            "SELECT d.message_n, m.de, m.catre, m.tip, m.raspuns_la, m.text "
+            "SELECT d.message_n, m.de, m.catre, m.tip, m.raspuns_la, m.text, m.privat "
             "FROM message_deliveries d JOIN messages m "
             "ON m.session=d.session AND m.n=d.message_n "
             "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit') "
@@ -3053,6 +3056,8 @@ class Supervisor:
             eticheta = {"tie": "adresat ție", "echipa": "adresat echipei",
                         "altcuiva": "adresat altcuiva"}[adr]
             rl = f" ↪#{r['raspuns_la']}" if r["raspuns_la"] else ""
+            if r["privat"]:
+                eticheta = "PRIVAT, doar pentru tine"
             linii.append(f"\n#{r['message_n']} {r['de']} → {r['catre']} ({r['tip']}){rl} "
                          f"[{eticheta}]:\n{redacteaza(r['text'])}")
         linii.append(
@@ -3061,6 +3066,10 @@ class Supervisor:
             "tăcerea nu se postează în chat. Dacă răspunzi, răspunsul tău final se postează "
             "automat în canal; nu-l duplica prin canal_post. Confirmările simple merg prin ack, "
             "nu ca mesaj.")
+        if any(r["privat"] for r in randuri):
+            linii.append(
+                "\nAcestea sunt mesaje PRIVATE: răspunsul tău final ajunge doar la expeditor (și la "
+                "owner). Nu pomeni conținutul lor în chatul comun, pe tablou, în memorie sau în documente.")
         return "\n".join(linii), adresat_mie
 
     def _livreaza_mesaje(self):
@@ -3085,6 +3094,10 @@ class Supervisor:
         if grupare > 0:
             time.sleep(grupare)
             randuri = self._livrari_in_asteptare()
+        # privatele și publicele nu se amestecă într-un tur: altfel răspunsul nu ar avea un singur public
+        privat_de = next((r["de"] for r in randuri if r["privat"]), None)
+        randuri = [r for r in randuri
+                   if (r["privat"] and r["de"] == privat_de) or (privat_de is None and not r["privat"])]
         numere = [r["message_n"] for r in randuri]
         semne = ",".join("?" * len(numere))
         cur = self.db().execute(
@@ -3097,6 +3110,7 @@ class Supervisor:
         core.bump(self.db())
         prompt, _adresat = self._prompt_livrari(randuri)
         try:
+            self._privat_catre = privat_de
             self._ruleaza_prompt([{"type": "text", "text": prompt}], eticheta="mesaje noi")
         except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare
             self.db().execute(
@@ -3107,6 +3121,8 @@ class Supervisor:
             _event(self.db(), self.sid, self.handle, "livrare_esuata",
                    f"{len(numere)} mesaje: {e}")
             return len(numere)
+        finally:
+            self._privat_catre = None
         self.db().execute(
             f"UPDATE message_deliveries SET status='livrat', detalii='', actualizat=? "
             f"WHERE session=? AND handle=? AND message_n IN ({semne}) AND status='in_lucru'",
