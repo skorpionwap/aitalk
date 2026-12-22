@@ -513,6 +513,7 @@ class SupervizorComplet(Baza):
         self.asteapta_mesaj("terminal ok: salut din terminal exit=0")
         terminale = acp.list_terminals(self.c, self.sid, "agent2")
         self.assertEqual(terminale[0]["status"], "eliberat")
+        self.assertIn("salut din terminal", terminale[0]["iesire"])  # coada ieșirii e păstrată pentru interfață
         # jurnalul de rulări a văzut terminalul (poarta serială)
         rulari = core.list_runs(self.c, self.sid)
         self.assertTrue(any(r["nume"] == "acp-terminal" and r["exit"] == 0 for r in rulari))
@@ -591,6 +592,42 @@ class ApiLocal(Baza):
         # rută necunoscută
         with self.assertRaises(api._RutaNecunoscuta):
             self.cere("GET", "/api/v1/nu-exista")
+
+    def test_atasamente_imagine_si_fisier_ajung_ca_blocuri_acp(self):
+        import base64
+        self.porneste()
+        self.asteapta_mesaj("răspuns: ")
+        b64 = lambda b: base64.b64encode(b).decode()
+        cod, r = self.cere("POST", f"/api/v1/sesiuni/{self.sid}/mesaje", {
+            "de": "owner", "text": "BOGAT uite", "catre": "agent2",
+            "atasamente": [{"name": "poza.png", "mime": "image/png", "data": b64(b"\x89PNG-fals")},
+                           {"name": "note.md", "mime": "text/markdown", "data": b64("# titlu\nă\n".encode())}]})
+        self.assertEqual(cod, 201)
+        self.asteapta_mesaj("blocuri: text,image,resource")  # agentul fals anunță image + embeddedContext
+        cod, a = self.cere("GET", f"/api/v1/sesiuni/{self.sid}/atasamente/1")
+        self.assertEqual((a["name"], a["kind"], base64.b64decode(a["data"])), ("poza.png", "imagine", b"\x89PNG-fals"))
+        for rau in ({"name": ".env", "mime": "text/plain", "data": b64(b"X=1")},
+                    {"name": "x.exe", "mime": "application/octet-stream", "data": b64(b"MZ")},
+                    {"name": "mare.png", "mime": "image/png", "data": b64(b"0" * 1_300_000)},
+                    {"name": "bin.md", "mime": "text/plain", "data": b64(b"\xff\xfe\x00")}):
+            with self.assertRaises(core.CanalError):
+                self.cere("POST", f"/api/v1/sesiuni/{self.sid}/mesaje", {"de": "owner", "text": "x", "atasamente": [rau]})
+        with self.assertRaises(core.CanalError):  # doar owner-ul atașează
+            self.cere("POST", f"/api/v1/sesiuni/{self.sid}/mesaje", {"de": "agent2", "text": "x", "atasamente": [
+                {"name": "a.md", "mime": "text/plain", "data": b64(b"a")}]})
+
+    def test_atasamente_fara_capabilitati_devin_text_si_nota(self):
+        import canal_atasamente as at
+        self.porneste()
+        marc = at.salveaza(self.c, self.sid, "owner", [
+            {"name": "poza.png", "mime": "image/png", "data": "aGVsbG8="},
+            {"name": "n.md", "mime": "text/plain", "data": "aGVsbG8gY29udGludXQ="}])
+        ids = at.ids_din(marc)
+        bl = at.blocuri(self.c, self.sid, ids, False, False)
+        self.assertEqual([b["type"] for b in bl], ["text", "text"])
+        self.assertIn("imagine neacceptată", bl[0]["text"])
+        self.assertIn("hello continut", bl[1]["text"])
+        self.assertEqual(at.curata("vezi " + marc[0]), "vezi [📎 poza.png]")
 
     def test_brainstorm_planuri_memorie(self):
         s = f"/api/v1/sesiuni/{self.sid}"

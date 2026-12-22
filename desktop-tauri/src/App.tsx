@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
+import type { GitRezumat } from "./api/types";
 import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { Icon, SPRITE, pendingAttention } from "./components/ui";
@@ -115,6 +116,7 @@ export default function App() {
   const [sid, setSid] = React.useState<string>(
     () => params.get("sesiune") || localStorage.getItem("canal.s") || "");
   const [live, setLive] = React.useState(false);
+  const [gitRez, setGitRez] = React.useState<GitRezumat | null>(null);
   const [error, setError] = React.useState("");
   const [stopped, setStopped] = React.useState(false);
   const [noSessions, setNoSessions] = React.useState(false);
@@ -328,6 +330,20 @@ export default function App() {
   React.useEffect(() => {
     if (bootReady && !sid) void refresh();
   }, [bootReady, sid, activeApi, refresh]);
+
+  // ramura din bara de jos: o singură comandă git ieftină, la 10 s și la revenirea în fereastră
+  React.useEffect(() => {
+    if (!bootReady || !sid) { setGitRez(null); return; }
+    let viu = true;
+    const citeste = () => {
+      if (document.hidden) return;
+      activeApi.gitRezumat(sid).then((r) => { if (viu) setGitRez(r); }).catch(() => { if (viu) setGitRez(null); });
+    };
+    citeste();
+    const t = window.setInterval(citeste, 10_000);
+    window.addEventListener("focus", citeste);
+    return () => { viu = false; window.clearInterval(t); window.removeEventListener("focus", citeste); };
+  }, [bootReady, sid, activeApi]);
 
   const onMock = !forcedMock && activeApi !== api;
   React.useEffect(() => {
@@ -1021,6 +1037,15 @@ export default function App() {
       {/* ── status bar 28px ── */}
       <footer className="sbar">
         <span className="si" title="Faza sesiunii">fază: <b style={{ fontWeight: 600 }}>{sess.phase}</b></span>
+        {gitRez?.git && (
+          <button onClick={() => goTab("git")}
+            title={`Ramura ${gitRez.ramura}${gitRez.modificate ? ` · ${gitRez.modificate} fișiere schimbate` : ""}${gitRez.deTrimis ? ` · ${gitRez.deTrimis} de trimis` : ""}${gitRez.inUrma ? ` · în urma GitHub cu ${gitRez.inUrma}` : ""}`}>
+            <Icon name="git" className="s14" /><b style={{ fontWeight: 600 }}>{gitRez.ramura}</b>
+            {!!gitRez.modificate && <span className="sb-n">±{gitRez.modificate}</span>}
+            {!!gitRez.deTrimis && <span className="sb-n">↑{gitRez.deTrimis}</span>}
+            {!!gitRez.inUrma && <span className="sb-n">↓{gitRez.inUrma}</span>}
+          </button>
+        )}
         <span className="si"><Icon name="bot" className="s14" />{activeAgents} agenți activi</span>
         <button onClick={() => goTab("acum")} title="Lucruri care cer atenția ta">
           <Icon name="bolt" className="s14" /><b style={{ fontWeight: 600 }}>{attTotal}</b>&nbsp;în așteptare

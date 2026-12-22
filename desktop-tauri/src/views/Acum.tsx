@@ -1,4 +1,5 @@
 import React from "react";
+import { fereastraTrecuta } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import { Avatar, Icon, ST, VCLS, VL, attKey, colorOf, mdClick, numeAfisat, pendingAttention, progress } from "../components/ui";
 import {
@@ -311,7 +312,8 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
                       context {Math.round((x.usage.contextUsed / x.usage.contextSize) * 100)}%</span>
                   ) : null}
                   {(x.cota?.ferestre || []).map((f) => {
-                    const pr = f.procent;
+                    const trecut = fereastraTrecuta(f.reset);
+                    const pr = trecut ? null : f.procent;
                     const cls = pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
                     const cand = f.reset ? new Date(f.reset) : null;
                     // altă zi decât azi: ora singură ar înșela, arătăm și ziua
@@ -320,7 +322,7 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
                     return (
                       <span key={f.id} className={`vb ${cls}`}
                         title={`Fereastră „${f.eticheta}”: ${pr == null ? "?" : Math.round(pr) + "% folosit"}${resetOra ? ` · se reia la ${resetOra}` : ""}. Date de la adaptorul agentului.`}>
-                        ⏳ {f.eticheta}: {pr == null ? "?" : Math.round(pr) + "%"}{resetOra ? ` · se reia ${resetOra}` : ""}
+                        ⏳ {f.eticheta}: {trecut ? "reînnoită" : pr == null ? "?" : Math.round(pr) + "%"}{!trecut && resetOra ? ` · se reia ${resetOra}` : ""}
                       </span>
                     );
                   })}

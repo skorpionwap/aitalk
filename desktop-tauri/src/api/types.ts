@@ -44,6 +44,12 @@ export interface PlanStep { text: string; status: "pending" | "in_progress" | "c
  * contract; frontendul nu-l recalculează și nu-l etichetează drept consum.
  */
 export interface Usage { contextUsed?: number; contextSize?: number; costUsd?: number }
+/** Un terminal cerut de agent prin ACP (terminal/create): comanda, starea și coada ieșirii (fără secrete). */
+export interface AgentTerminal {
+  id: string; command: string; cwd: string; pid?: number;
+  status: "ruleaza" | "incheiat" | "ucis" | "eliberat" | "eroare" | string;
+  exitCode: number | null; signal?: string | null; at: string; updatedAt: string; output: string;
+}
 export interface AgentEvent { id: number; type: string; text: string; at: string }
 
 export interface AgentInstance {
@@ -66,6 +72,7 @@ export interface AgentInstance {
   acpModes?: { id: string; name: string }[];
   currentAcpMode?: string;
   events?: AgentEvent[];
+  terminals?: AgentTerminal[];
 }
 
 export interface SessionInfo {
@@ -333,14 +340,27 @@ export interface GitFisier {
   cale: string; stare: "modificat" | "nou" | "sters" | "redenumit" | "conflict"; cod: string;
   vechi?: string | null; indexat: boolean; rezervatDe?: string | null; suspect: boolean;
   adaugate?: number | null; sterse?: number | null;
+  /** ultimul agent ACP care a editat fișierul (din jurnalul uneltelor) */
+  scrisDe?: string | null; scrisLa?: string | null;
 }
 export interface GitStare {
-  git: boolean; folder: string; ramura?: string; upstream?: string; deTrimis?: string[];
-  fisiere?: GitFisier[]; ultimele?: string[];
+  git: boolean; folder: string; ramura?: string; upstream?: string; deTrimis?: string[]; inUrma?: number;
+  fisiere?: GitFisier[]; ultimele?: string[]; punct?: string | null;
 }
+/** Mic și ieftin, pentru bara de jos. */
+export interface GitRezumat {
+  git: boolean; ramura?: string; upstream?: boolean; deTrimis?: number; inUrma?: number; modificate?: number;
+}
+export interface GitRamura { nume: string; data: string; subiect: string; curenta: boolean }
+export interface GitCommit { sha: string; subiect: string; autor: string; data: string; agent: string | null; plecat: boolean | null }
+export interface GitPunct { nume: string; data: string; titlu: string }
 export interface GitAvertisment { cale: string; motiv: string }
 export type GitRaspunsMesaj =
   | { stare: "asteapta" | "tacut" } | { stare: "gata"; mesaj: string } | { stare: "eroare"; detalii: string };
+
+/** Imagine sau fișier text trimis odată cu un mesaj; `data` e base64. */
+export interface Atasament { name: string; mime: string; data: string }
+export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" | "fisier"; size: number }
 
 /** Asistentul din dezbatere (harta ideilor după sens, proiect de decizie). */
 export type RaspunsAsistentBs =
@@ -356,7 +376,8 @@ export interface CanalApi {
   deleteSession(sessionId: string, forteaza?: boolean): Promise<void>;
   updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
-  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean): Promise<void>;
+  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[]): Promise<void>;
+  atasament(sessionId: string, id: number): Promise<AtasamentCitit>;
   ack(sessionId: string, messageN: number, note?: string, from?: string): Promise<void>;
   promoteMemory(sessionId: string, messageN: number): Promise<void>;
   nudge(sessionId: string, handle: string): Promise<void>;
@@ -368,9 +389,18 @@ export interface CanalApi {
   authenticateAgent(sessionId: string, handle: string, methodId: string): Promise<void>;
   promptAgent(sessionId: string, handle: string, text: string): Promise<void>;
   slashAgent(sessionId: string, handle: string, name: string, args?: string): Promise<void>;
-  gitStare(sessionId: string): Promise<GitStare>;
-  gitDiff(sessionId: string, cale: string): Promise<{ diff: string; taiat: boolean }>;
-  gitCommit(sessionId: string, fisiere: string[], mesaj: string, ignora?: boolean):
+  gitStare(sessionId: string, punct?: string | null): Promise<GitStare>;
+  gitRezumat(sessionId: string): Promise<GitRezumat>;
+  gitRamuri(sessionId: string): Promise<GitRamura[]>;
+  gitRamura(sessionId: string, nume: string, creeaza?: boolean): Promise<void>;
+  gitIstoric(sessionId: string, n?: number): Promise<GitCommit[]>;
+  gitPuncte(sessionId: string): Promise<GitPunct[]>;
+  gitMarcheaza(sessionId: string, titlu?: string): Promise<GitPunct>;
+  gitStergePunct(sessionId: string, nume: string): Promise<void>;
+  gitRevino(sessionId: string, cale: string, punct: string): Promise<void>;
+  gitAduce(sessionId: string): Promise<GitRezumat>;
+  gitDiff(sessionId: string, cale: string, punct?: string | null): Promise<{ diff: string; taiat: boolean }>;
+  gitCommit(sessionId: string, fisiere: string[], mesaj: string, ignora?: boolean, agent?: string):
     Promise<{ ok: boolean; commit?: string; avertismente?: GitAvertisment[] }>;
   gitTrimite(sessionId: string): Promise<string>;
   gitAnuleaza(sessionId: string, cale: string): Promise<void>;
@@ -381,6 +411,7 @@ export interface CanalApi {
   setAgentConfig(sessionId: string, handle: string, optionId: string, value: string | boolean): Promise<void>;
   setAgentAcpMode(sessionId: string, handle: string, modeId: string): Promise<void>;
   agentDetail(sessionId: string, handle: string): Promise<Partial<AgentInstance>>;
+  agentTerminals(sessionId: string, handle: string): Promise<AgentTerminal[]>;
   decidePermission(sessionId: string, id: number, optionId: string): Promise<void>;
   answerElicitation(sessionId: string, id: number, values: Record<string, unknown>, action: "accept" | "decline" | "cancel"): Promise<void>;
   decideApproval(sessionId: string, id: number, approve: boolean): Promise<void>;

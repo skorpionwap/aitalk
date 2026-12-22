@@ -5,6 +5,7 @@ import type { Message, SearchHit } from "../api/types";
 import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick, numeAfisat } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
 import { esc, highlightHtml, md, rel } from "../lib/md";
+import { MAX_ATAS, esteImagine, pregateste, type AtasLocal } from "../lib/atasamente";
 
 /* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
    filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
@@ -29,6 +30,27 @@ function injectDoclinks(html: string, docNames: string[]): string {
       `<button class="doclink" data-doc="${esc(name)}">${FILE_SVG}${esc(name)}</button>`);
   }
   return out;
+}
+
+/** `[[atasament:ID:nume]]` din text devine un buton care deschide imaginea sau fișierul. */
+function injectAtasamente(html: string): string {
+  return html.replace(/\[\[atasament:(\d+):([^\]]*)\]\]/g,
+    (_m, id: string, nume: string) => `<button class="doclink" data-atas="${id}">📎 ${nume}</button>`);
+}
+
+function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
+  const [a, setA] = React.useState<{ name: string; mime: string; data: string; kind: string } | null>(null);
+  const [eroare, setEroare] = React.useState("");
+  React.useEffect(() => { ctx.api.atasament(ctx.sid, id).then(setA).catch((e) => setEroare((e as Error).message)); }, [ctx.api, ctx.sid, id]);
+  return (
+    <div>
+      <h3>{a?.name ?? "Atașament"}</h3>
+      {eroare && <div className="ddesc">{eroare}</div>}
+      {a?.kind === "imagine" && <img className="atas-img" alt={a.name} src={`data:${a.mime};base64,${a.data}`} />}
+      {a && a.kind !== "imagine" && <pre className="atas-txt">{new TextDecoder().decode(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))}</pre>}
+      <div className="dfoot"><button className="btn pri" onClick={ctx.closeDialog}>Închide</button></div>
+    </div>
+  );
 }
 
 const ora = (iso?: string) => {
@@ -112,6 +134,25 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [sending, setSending] = React.useState(false);
   const taRef = React.useRef<HTMLTextAreaElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const atasRef = React.useRef<HTMLInputElement>(null);
+  const [atas, setAtas] = React.useState<AtasLocal[]>([]);
+  const [slashIdx, setSlashIdx] = React.useState(0);
+  const agentTinta = to !== "toți" ? snap.agents.find((a) => a.handle === to) : undefined;
+  const slashQ = text.startsWith("/") && !/\s/.test(text) ? text.slice(1).toLowerCase() : null;
+  const sugestii = slashQ !== null && agentTinta
+    ? agentTinta.slashCommands.filter((c) => c.name.toLowerCase().startsWith(slashQ)).slice(0, 8) : [];
+  const alegeSlash = (nume: string) => {
+    const next = `/${nume} `;
+    setText(next); localStorage.setItem(keyS(sid, "draft"), next);
+    requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(next.length, next.length); });
+  };
+  const adaugaAtas = async (fisiere: File[]) => {
+    for (const f of fisiere) {
+      if (atasRef.current && atas.length >= MAX_ATAS) { ctx.toast(`Cel mult ${MAX_ATAS} atașamente pe mesaj.`); return; }
+      try { const a = await pregateste(f); setAtas((p) => (p.length >= MAX_ATAS ? p : [...p, a])); }
+      catch (e) { ctx.toast((e as Error).message); }
+    }
+  };
 
   // Lot 4: istoric pe fereastră — snapshotul aduce ultimele 200; paginile mai vechi
   // trăiesc aici (mesajele sunt append-only, deci paginile vechi nu se schimbă niciodată)
@@ -335,7 +376,22 @@ export const Chat = React.forwardRef<ChatHandle, {
   const sendKeyRef = React.useRef<string>("");
   const send = async () => {
     let t = text.trim();
-    if (!t || sending) return;
+    if ((!t && !atas.length) || sending) return;
+    if (atas.length && from !== "owner") { ctx.toast("Atașamentele le trimite doar owner-ul."); return; }
+    // comanda slash a agentului ales: pleacă direct la el, nu ca mesaj în chatul comun
+    const sl = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(t);
+    if (sl && agentTinta && from === "owner" && !atas.length && agentTinta.slashCommands.some((c) => c.name === sl[1])) {
+      setSending(true);
+      try {
+        await ctx.api.slashAgent(sid, agentTinta.handle, sl[1], (sl[2] ?? "").trim());
+        ctx.toast(`/${sl[1]} trimis lui ${agentTinta.handle}.`);
+        setText(""); localStorage.removeItem(keyS(sid, "draft"));
+        if (taRef.current) taRef.current.style.height = "auto";
+        ctx.refresh();
+      } catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
+      setSending(false);
+      return;
+    }
     // destinatarul ales e adresare vizibilă pentru oricine, nu doar consilier:
     // `@handle` e adresare, trezirea vine din canalul de așteptare
     if (to !== "toți" && !new RegExp(`@${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(t)) {
@@ -346,8 +402,10 @@ export const Chat = React.forwardRef<ChatHandle, {
     }
     setSending(true);
     try {
-      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat);
+      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat,
+        ...(atas.length ? [atas.map(({ name, mime, data }) => ({ name, mime, data }))] : []));
       sendKeyRef.current = "";
+      setAtas([]);
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
       setReplyToN(null); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
@@ -368,7 +426,7 @@ export const Chat = React.forwardRef<ChatHandle, {
     const myAck = m.acks.some((a) => a.by === from);
     const dcards = detectedDocs(m.text);
     const color = colorOf(snap, m.from);
-    const html = injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames);
+    const html = injectAtasamente(injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames));
     return (
       <article key={m.n} id={"m" + m.n}
         className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
@@ -537,6 +595,8 @@ export const Chat = React.forwardRef<ChatHandle, {
         onClick={(e) => {
           const dl = (e.target as HTMLElement).closest<HTMLElement>("[data-doc]");
           if (dl && dl.dataset.doc) { ctx.openDoc(dl.dataset.doc); return; }
+          const at = (e.target as HTMLElement).closest<HTMLElement>("[data-atas]");
+          if (at?.dataset.atas) { ctx.openDialog(<AtasDialog ctx={ctx} id={Number(at.dataset.atas)} />, true); return; }
           mdClick(jump, ctx.toast)(e);
         }}
         onScroll={(e) => {
@@ -626,6 +686,7 @@ export const Chat = React.forwardRef<ChatHandle, {
         onDrop={async (e) => {
           e.preventDefault(); setDrag(false);
           const f = e.dataTransfer.files[0];
+          if (f && esteImagine(f)) { void adaugaAtas(Array.from(e.dataTransfer.files).filter(esteImagine)); return; }
           if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
         }}>
         <div className="cbox">
@@ -671,6 +732,32 @@ export const Chat = React.forwardRef<ChatHandle, {
             </div>
           )}
           {men.meniu}
+          {sugestii.length > 0 && (
+            <div className="slash-meniu" role="listbox" aria-label={`Comenzile lui ${to}`}>
+              {sugestii.map((c, i) => (
+                <div key={c.name} role="option" aria-selected={i === slashIdx % sugestii.length}
+                  className={"slash-opt" + (i === slashIdx % sugestii.length ? " sel" : "")}
+                  onMouseDown={(e) => { e.preventDefault(); alegeSlash(c.name); }}>
+                  <b>/{c.name}</b>{c.inputHint ? <i> {c.inputHint}</i> : null}
+                  <span>{c.description}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {slashQ !== null && !agentTinta && (
+            <div className="slash-nota">Alege un agent ca destinatar (nu «toți») ca să folosești comenzile lui.</div>
+          )}
+          {atas.length > 0 && (
+            <div className="atas-tray" aria-label="Atașamente">
+              {atas.map((a, i) => (
+                <span className="atas-chip" key={i} title={a.name}>
+                  {a.previzualizare ? <img alt="" src={a.previzualizare} /> : <Icon name="file" className="s14" />}
+                  <span className="atas-nume">{a.name}</span>
+                  <button aria-label={`Scoate ${a.name}`} onClick={() => setAtas((p) => p.filter((_, j) => j !== i))}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea id="ptext" ref={taRef} rows={2} value={text}
             placeholder={`Scrie ca ${from}… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)`}
             onChange={(e) => {
@@ -680,8 +767,19 @@ export const Chat = React.forwardRef<ChatHandle, {
               localStorage.setItem(keyS(sid, "draft"), e.target.value);
               men.urmareste(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
+            onPaste={(e) => {
+              const poze = Array.from(e.clipboardData?.files ?? []).filter(esteImagine);
+              if (poze.length) { e.preventDefault(); void adaugaAtas(poze); }
+            }}
             onBlur={(e) => { if (!e.relatedTarget) men.inchide(); }}
             onKeyDown={(e) => {
+              if (sugestii.length) {
+                if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % sugestii.length); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i + sugestii.length - 1) % sugestii.length); return; }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text !== `/${sugestii[slashIdx % sugestii.length].name}`)) {
+                  e.preventDefault(); alegeSlash(sugestii[slashIdx % sugestii.length].name); return;
+                }
+              }
               if (men.tasta(e)) return;
               if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
             }} />
@@ -703,6 +801,11 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => fileRef.current?.click()}>
               <Icon name="clip" /><span className="sr-legacy">📎 Doc</span>
             </button>
+            <button className="ibtn" title="Atașează o imagine sau un fișier text la mesaj (merge direct la agent)" aria-label="Atașează imagine sau fișier la mesaj"
+              onClick={() => atasRef.current?.click()}><Icon name="img" /></button>
+            <input ref={atasRef} type="file" multiple className="hidden"
+              accept="image/png,image/jpeg,image/webp,image/gif,.md,.txt,.json,.csv,.log,.diff,.patch,.py,.ts,.tsx,.js,.rs,.toml,.yaml,.yml,.html,.css,.sh,.sql"
+              onChange={(e) => { void adaugaAtas(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             <span className="crow-hint">Enter trimite · @mențiune</span>
             <input ref={fileRef} type="file" className="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch"
               onChange={async (e) => {
@@ -710,7 +813,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                 if (f) ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
                 e.target.value = "";
               }} />
-            <button className="sendbtn" disabled={!text.trim() || sending} title="Trimite mesajul"
+            <button className="sendbtn" disabled={(!text.trim() && !atas.length) || sending} title="Trimite mesajul"
               aria-label="Trimite mesajul" onClick={send}>
               <Icon name="send" className="s15" /><span className="sr-legacy">Trimite</span>
             </button>

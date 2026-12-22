@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
+  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -17,6 +17,11 @@ import { countChangedLines } from "../lib/diffcount";
 
 const BASE = CORE_BASE;
 type Json = Record<string, unknown>;
+const mapTerminal = (t: Json): AgentTerminal => ({
+  id: str(t.terminal_id), command: str(t.comanda), cwd: str(t.cwd), pid: typeof t.pid === "number" ? t.pid : undefined,
+  status: str(t.status), exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
+  signal: t.semnal ? str(t.semnal) : null, at: str(t.ts), updatedAt: str(t.actualizat), output: str(t.iesire),
+});
 const arr = (v: unknown): Json[] => (Array.isArray(v) ? (v as Json[]) : []);
 const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == null ? d : String(v));
 const num = (v: unknown, d = 0): number => (typeof v === "number" ? v : d);
@@ -607,10 +612,16 @@ export class HttpApi implements CanalApi {
   async saveRules(s: string, text: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/reguli`, { de: "owner", text });
   }
-  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string, privat = false): Promise<void> {
+  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string, privat = false, atasamente?: Atasament[]): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje`,
       { de: from, text, tip: type, catre: to, raspuns_la: replyTo ?? null,
-        idempotency_key: idempotencyKey || null, privat: privat || false });
+        idempotency_key: idempotencyKey || null, privat: privat || false,
+        ...(atasamente?.length ? { atasamente } : {}) });
+  }
+  async atasament(s: string, id: number): Promise<AtasamentCitit> {
+    const d = (await getJson(`/api/v1/sesiuni/${enc(s)}/atasamente/${id}`)) as Json;
+    return { id: num(d.id), name: str(d.name), mime: str(d.mime), data: str(d.data), size: num(d.size),
+      kind: str(d.kind) === "imagine" ? "imagine" : "fisier" };
   }
   async ack(s: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje/${messageN}/ack`, { de: from, nota: note ?? "" });
@@ -663,27 +674,64 @@ export class HttpApi implements CanalApi {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
   }
   private gitPath(s: string, rest = "") { return `/api/v1/sesiuni/${enc(s)}/git${rest}`; }
-  async gitStare(s: string): Promise<GitStare> {
-    const d = (await getJson(this.gitPath(s))) as Json;
+  async gitStare(s: string, punct?: string | null): Promise<GitStare> {
+    const d = (await getJson(this.gitPath(s, punct ? `?punct=${enc(punct)}` : ""))) as Json;
     return {
       git: Boolean(d.git), folder: str(d.folder), ramura: str(d.ramura), upstream: str(d.upstream),
       deTrimis: arr(d.de_trimis).map((x) => str(x)), ultimele: arr(d.ultimele).map((x) => str(x)),
+      inUrma: num(d.in_urma), punct: d.punct ? str(d.punct) : null,
       fisiere: arr(d.fisiere).map((f) => ({
         cale: str(f.cale), stare: str(f.stare) as GitFisier["stare"], cod: str(f.cod),
         vechi: f.vechi ? str(f.vechi) : null, indexat: Boolean(f.indexat),
         rezervatDe: f.rezervat_de ? str(f.rezervat_de) : null, suspect: Boolean(f.suspect),
         adaugate: typeof f.adaugate === "number" ? f.adaugate : null,
         sterse: typeof f.sterse === "number" ? f.sterse : null,
+        scrisDe: f.scris_de ? str(f.scris_de) : null, scrisLa: f.scris_la ? str(f.scris_la) : null,
       })),
     };
   }
-  async gitDiff(s: string, cale: string) {
-    const d = (await getJson(this.gitPath(s, `/diff?cale=${enc(cale)}`))) as Json;
+  private rezumatDin(d: Json): GitRezumat {
+    return { git: Boolean(d.git), ramura: str(d.ramura), upstream: Boolean(d.upstream), deTrimis: num(d.de_trimis),
+      inUrma: num(d.in_urma), modificate: num(d.modificate) };
+  }
+  async gitRezumat(s: string): Promise<GitRezumat> { return this.rezumatDin((await getJson(this.gitPath(s, "/rezumat"))) as Json); }
+  async gitRamuri(s: string): Promise<GitRamura[]> {
+    const d = (await getJson(this.gitPath(s, "/ramuri"))) as Json;
+    return arr(d.ramuri).map((r) => ({ nume: str(r.nume), data: str(r.data), subiect: str(r.subiect), curenta: Boolean(r.curenta) }));
+  }
+  async gitRamura(s: string, nume: string, creeaza = false): Promise<void> {
+    await postJson(this.gitPath(s, "/ramura"), { de: "owner", nume, creeaza, confirmat: true });
+  }
+  async gitIstoric(s: string, n = 15): Promise<GitCommit[]> {
+    const d = (await getJson(this.gitPath(s, `/istoric?n=${n}`))) as Json[];
+    return arr(d).map((c) => ({ sha: str(c.sha), subiect: str(c.subiect), autor: str(c.autor), data: str(c.data),
+      agent: c.agent ? str(c.agent) : null, plecat: typeof c.plecat === "boolean" ? c.plecat : null }));
+  }
+  async gitPuncte(s: string): Promise<GitPunct[]> {
+    const d = (await getJson(this.gitPath(s, "/puncte"))) as Json[];
+    return arr(d).map((p) => ({ nume: str(p.nume), data: str(p.data), titlu: str(p.titlu) }));
+  }
+  async gitMarcheaza(s: string, titlu = ""): Promise<GitPunct> {
+    const d = (await postJson(this.gitPath(s, "/puncte"), { de: "owner", titlu })) as Json;
+    return { nume: str(d.nume), data: new Date().toISOString(), titlu: str(d.titlu) };
+  }
+  async gitStergePunct(s: string, nume: string): Promise<void> {
+    await postJson(this.gitPath(s, "/puncte/sterge"), { de: "owner", nume });
+  }
+  async gitRevino(s: string, cale: string, punct: string): Promise<void> {
+    await postJson(this.gitPath(s, "/revino"), { de: "owner", cale, punct, confirmat: true });
+  }
+  async gitAduce(s: string): Promise<GitRezumat> {
+    const d = (await postJson(this.gitPath(s, "/aduce"), { de: "owner" })) as Json;
+    return this.rezumatDin((d.stare ?? {}) as Json);
+  }
+  async gitDiff(s: string, cale: string, punct?: string | null) {
+    const d = (await getJson(this.gitPath(s, `/diff?cale=${enc(cale)}${punct ? `&punct=${enc(punct)}` : ""}`))) as Json;
     return { diff: str(d.diff), taiat: Boolean(d.taiat) };
   }
-  async gitCommit(s: string, fisiere: string[], mesaj: string, ignora = false) {
+  async gitCommit(s: string, fisiere: string[], mesaj: string, ignora = false, agent?: string) {
     const d = (await postJson(this.gitPath(s, "/commit"),
-      { de: "owner", fisiere, mesaj, ignora_avertismente: ignora })) as Json;
+      { de: "owner", fisiere, mesaj, ignora_avertismente: ignora, agent })) as Json;
     return { ok: Boolean(d.ok), commit: d.commit ? str(d.commit) : undefined,
       avertismente: arr(d.avertismente).map((a) => ({ cale: str(a.cale), motiv: str(a.motiv) })) };
   }
@@ -817,7 +865,11 @@ export class HttpApi implements CanalApi {
       events: arr(d.evenimente).map((e) => ({
         id: num(e.id), type: str(e.tip), text: str(e.text), at: str(e.ts),
       })),
+      terminals: arr(d.terminale).map(mapTerminal),
     };
+  }
+  async agentTerminals(s: string, handle: string): Promise<AgentTerminal[]> {
+    return arr(await getJson(this.agentPath(s, handle, "terminale")) as Json[]).map(mapTerminal);
   }
   async decidePermission(s: string, id: number, optionId: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/permisiuni/${enc(id)}/decide`,

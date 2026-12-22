@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
+import canal_atasamente as atasamente  # noqa: E402
 import canal_asist_bs as asist_bs  # noqa: E402
 from urllib.parse import unquote
 
@@ -407,13 +408,20 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["mesaje"] and method == "POST":
         de = _cere_de(d, "operația")
         rl = d.get("raspuns_la")
+        text = d.get("text")
+        if d.get("atasamente"):
+            if de != "owner":
+                raise core.CanalError("atașamentele le trimite doar owner-ul")
+            text = ((text or "").rstrip() + "\n" + " ".join(atasamente.salveaza(c, sid, de, d.get("atasamente")))).strip()
         r = acp.post_in_canal(
-            c, sid, de, d.get("text"), catre=d.get("catre") or "toți",
+            c, sid, de, text, catre=d.get("catre") or "toți",
             tip=d.get("tip") or "info",
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
             privat=_bool(d.get("privat")))
         return 201, r
+    if len(rest) == 2 and rest[0] == "atasamente" and method == "GET":
+        return 200, atasamente.ia(c, sid, _int(rest[1]))
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "livrari" and method == "GET":
         return 200, {"n": _int(rest[1]), "livrari": core.livrari_mesaj(c, sid, _int(rest[1]))}
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "ack" and method == "POST":
@@ -534,16 +542,36 @@ def handle(c, method, path, query, body, port=8766):
     # ── modificări (git) ──
     if rest and rest[0] == "git":
         if rest == ["git"] and method == "GET":
-            return 200, git_mod.stare(c, sid)
+            return 200, git_mod.stare(c, sid, q.get("punct") or None)
+        if rest == ["git", "rezumat"] and method == "GET":
+            return 200, git_mod.rezumat(c, sid)
+        if rest == ["git", "ramuri"] and method == "GET":
+            return 200, git_mod.ramuri(c, sid)
+        if rest == ["git", "istoric"] and method == "GET":
+            return 200, git_mod.istoric(c, sid, _int(q.get("n")) or 15)
+        if rest == ["git", "puncte"] and method == "GET":
+            return 200, git_mod.puncte(c, sid)
         if rest == ["git", "diff"] and method == "GET":
-            return 200, git_mod.diff(c, sid, q.get("cale") or "")
+            return 200, git_mod.diff(c, sid, q.get("cale") or "", q.get("punct") or None)
         if rest == ["git", "mesaj"] and method == "GET":
             return 200, git_mod.raspuns_mesaj(c, sid, q.get("agent") or "", _int(q.get("n")))
         if method == "POST":
             _cere_owner(d, "acțiunile git")
             if rest == ["git", "commit"]:
                 return 200, git_mod.commit(c, sid, d.get("fisiere") or [], d.get("mesaj"),
-                                           ignora_avertismente=_bool(d.get("ignora_avertismente")))
+                                           ignora_avertismente=_bool(d.get("ignora_avertismente")),
+                                           agent=d.get("agent") or None)
+            if rest == ["git", "puncte"]:
+                return 200, git_mod.marcheaza(c, sid, d.get("titlu") or "")
+            if rest == ["git", "puncte", "sterge"]:
+                return 200, git_mod.sterge_punct(c, sid, d.get("nume") or "")
+            if rest == ["git", "revino"]:
+                return 200, git_mod.revino(c, sid, d.get("cale") or "", d.get("punct") or "", _bool(d.get("confirmat")))
+            if rest == ["git", "ramura"]:
+                return 200, git_mod.schimba_ramura(c, sid, d.get("nume") or "", _bool(d.get("confirmat")),
+                                                   _bool(d.get("creeaza")))
+            if rest == ["git", "aduce"]:
+                return 200, git_mod.aduce(c, sid)
             if rest == ["git", "trimite"]:
                 return 200, git_mod.trimite(c, sid, _bool(d.get("confirmat")))
             if rest == ["git", "anuleaza"]:

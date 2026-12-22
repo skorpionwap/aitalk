@@ -1,4 +1,5 @@
 import React from "react";
+import { fereastraTrecuta } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import type { AgentInstance, Participant } from "../api/types";
 import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat, progress } from "../components/ui";
@@ -296,8 +297,8 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
               necitite ? `${necitite} necitite` : ""].filter(Boolean).join(" · ")}
           </div>
           {(a?.cota?.ferestre || []).map((f) => (
-            <span key={f.id} className={"vb " + (f.procent != null && f.procent >= 80 ? "warn" : "")}>
-              {f.eticheta}: {f.procent == null ? "?" : Math.round(f.procent) + "%"}
+            <span key={f.id} className={"vb " + (!fereastraTrecuta(f.reset) && f.procent != null && f.procent >= 80 ? "warn" : "")}>
+              {f.eticheta}: {fereastraTrecuta(f.reset) ? "reînnoită" : f.procent == null ? "?" : Math.round(f.procent) + "%"}
             </span>
           ))}
         </div>

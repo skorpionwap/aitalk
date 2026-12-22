@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot,
+  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot,
 } from "./types";
 import { CORE_PORT } from "./port";
 
@@ -584,8 +584,15 @@ export class MockApi implements CanalApi {
   }
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
   async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner",
-    _idempotencyKey?: string, privat = false): Promise<void> {
-    this.pushMsg(from, to, type, text, replyTo, privat);
+    _idempotencyKey?: string, privat = false, atasamente?: Atasament[]): Promise<void> {
+    const marcaje = (atasamente ?? []).map((a, i) => `[[atasament:${i + 1}:${a.name}]]`).join(" ");
+    this.atasateMock = [...(atasamente ?? [])];
+    this.pushMsg(from, to, type, (text + (marcaje ? "\n" + marcaje : "")).trim(), replyTo, privat);
+  }
+  private atasateMock: Atasament[] = [];
+  async atasament(_s: string, id: number): Promise<AtasamentCitit> {
+    const a = this.atasateMock[id - 1] ?? { name: "poza.png", mime: "image/png", data: "" };
+    return { ...a, id, kind: a.mime.startsWith("image/") ? "imagine" : "fisier", size: a.data.length };
   }
   // Lot 4: căutare (fără majuscule/diacritice), fir, pagina mai veche — peste mesajele mock
   private static faraDiacritice(t: string): string {
@@ -711,14 +718,48 @@ export class MockApi implements CanalApi {
     ] as GitFisier[],
     deTrimis: [] as string[],
   };
-  async gitStare(_s: string): Promise<GitStare> {
-    return { git: true, folder: "/proiect", ramura: "master", upstream: "origin/master",
-      deTrimis: this.git.deTrimis, fisiere: this.git.fisiere, ultimele: ["feat(ui): interfața după prototip"] };
+  private ramuraMock = "master";
+  private puncteMock: GitPunct[] = [];
+  private inUrmaMock = 1;
+  async agentTerminals(_s: string, _h: string): Promise<AgentTerminal[]> {
+    return [
+      { id: "term-1", command: "npm test", cwd: "/proiect", status: "ruleaza", exitCode: null, at: "2026-12-22T10:00:00", updatedAt: "2026-12-22T10:00:05", output: "RUN v2.1\n ✓ chat.test.tsx\n ✓ git.test.tsx\n" },
+      { id: "term-0", command: "git status", cwd: "/proiect", status: "eliberat", exitCode: 0, at: "2026-12-22T09:59:00", updatedAt: "2026-12-22T09:59:01", output: "On branch master\nnothing to commit\n" },
+    ];
   }
-  async gitDiff(_s: string, cale: string) {
+  async gitStare(_s: string, punct?: string | null): Promise<GitStare> {
+    const fisiere = punct ? this.git.fisiere.slice(0, 1) : this.git.fisiere;
+    return { git: true, folder: "/proiect", ramura: this.ramuraMock, upstream: "origin/master", inUrma: this.inUrmaMock,
+      deTrimis: this.git.deTrimis, ultimele: ["feat(ui): interfața după prototip"], punct: punct ?? null,
+      fisiere: fisiere.map((f, i) => ({ ...f, scrisDe: i === 0 ? "claude-acp" : null, scrisLa: i === 0 ? "2026-12-22T10:00:00" : null })) };
+  }
+  async gitRezumat(_s: string): Promise<GitRezumat> {
+    return { git: true, ramura: this.ramuraMock, upstream: true, deTrimis: this.git.deTrimis.length, inUrma: this.inUrmaMock,
+      modificate: this.git.fisiere.length };
+  }
+  async gitRamuri(_s: string): Promise<GitRamura[]> {
+    return [this.ramuraMock, ...["master", "dev"].filter((x) => x !== this.ramuraMock)]
+      .map((nume, i) => ({ nume, data: "2026-12-22T09:00:00", subiect: "feat: ceva", curenta: i === 0 }));
+  }
+  async gitRamura(_s: string, nume: string): Promise<void> { this.ramuraMock = nume; this.emit(); }
+  async gitIstoric(_s: string): Promise<GitCommit[]> {
+    return [
+      { sha: "bff1be2", subiect: "feat: zona «Modificări»", autor: "mircea", data: "2026-12-22T09:00:00", agent: "gemma", plecat: false },
+      { sha: "a2dca43", subiect: "feat: unelte pentru asistentul local", autor: "mircea", data: "2026-12-21T18:00:00", agent: null, plecat: true },
+    ];
+  }
+  async gitPuncte(_s: string): Promise<GitPunct[]> { return this.puncteMock; }
+  async gitMarcheaza(_s: string, titlu = ""): Promise<GitPunct> {
+    const p = { nume: `2026122210000${this.puncteMock.length}-ab12`, data: new Date().toISOString(), titlu: titlu || "Punct de salvare" };
+    this.puncteMock = [p, ...this.puncteMock]; return p;
+  }
+  async gitStergePunct(_s: string, nume: string): Promise<void> { this.puncteMock = this.puncteMock.filter((p) => p.nume !== nume); }
+  async gitRevino(_s: string, _c: string, _p: string): Promise<void> { /* mock */ }
+  async gitAduce(_s: string): Promise<GitRezumat> { return this.gitRezumat(_s); }
+  async gitDiff(_s: string, cale: string, _punct?: string | null) {
     return { diff: `--- a/${cale}\n+++ b/${cale}\n@@ -1,2 +1,3 @@\n context\n-vechi\n+nou\n+altă linie\n`, taiat: false };
   }
-  async gitCommit(_s: string, fisiere: string[], mesaj: string, ignora = false) {
+  async gitCommit(_s: string, fisiere: string[], mesaj: string, ignora = false, _agent?: string) {
     const avert = this.git.fisiere.filter((f) => fisiere.includes(f.cale) && f.suspect)
       .map((f) => ({ cale: f.cale, motiv: "numele fișierului seamănă a secret" }));
     if (avert.length && !ignora) return { ok: false, avertismente: avert };
@@ -836,7 +877,8 @@ export class MockApi implements CanalApi {
     this.emit();
   }
   async agentDetail(_sid: string, handle: string): Promise<Partial<AgentInstance>> {
-    return this.snap.agents.find((x) => x.handle === handle) || {};
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    return a ? { ...a, terminals: await this.agentTerminals(_sid, handle) } : {};
   }
   async decidePermission(_sid: string, id: number, optionId: string): Promise<void> {
     const p = this.snap.permissions.find((x) => x.id === id);

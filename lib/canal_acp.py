@@ -45,6 +45,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import canal_atasamente as atasamente  # noqa: E402
 import canal_core as core  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
@@ -154,6 +155,7 @@ _MIGRARI = [
     ("acp_events", "date_json", "TEXT NOT NULL DEFAULT ''"),
     ("acp_commands", "rezultat_json", "TEXT NOT NULL DEFAULT ''"),
     ("acp_commands", "eroare", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_terminals", "iesire", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -1466,10 +1468,11 @@ def list_terminals(c, sid, handle):
     ensure_schema(c)
     out = []
     for r in c.execute(
-            "SELECT * FROM acp_terminals WHERE session=? AND handle=? ORDER BY ts DESC",
+            "SELECT * FROM acp_terminals WHERE session=? AND handle=? ORDER BY ts DESC LIMIT 30",
             (sid, handle)):
         d = _row(r)
         d["comanda"] = redacteaza(d.get("comanda") or "")
+        d["iesire"] = redacteaza(d.get("iesire") or "")
         out.append(d)
     return out
 
@@ -2440,6 +2443,23 @@ class TerminalManager:
                 except Exception:
                     pass
 
+    IESIRE_MAX = 12000  # caractere din coada ieșirii păstrate pentru interfață
+
+    def _publica(self, t, forta=False):
+        """Coada ieșirii, fără secrete, în baza de date: supervizorul e alt proces decât interfața."""
+        acum = time.time()
+        if not forta and acum - t.get("_pub", 0) < 0.7:
+            return
+        t["_pub"] = acum
+        with t["buffer_lock"]:
+            coada = bytes(t["buffer"][-4 * self.IESIRE_MAX:]).decode("utf-8", errors="replace")
+        try:
+            c = self.sup.db()
+            c.execute("UPDATE acp_terminals SET iesire=?, actualizat=? WHERE session=? AND handle=? AND terminal_id=?",
+                      (redacteaza(coada)[-self.IESIRE_MAX:], core.now(), self.sup.sid, self.sup.handle, t["id"]))
+        except Exception:  # noqa: BLE001 — ieșirea pentru interfață nu oprește terminalul
+            pass
+
     def _citeste(self, t):
         try:
             while True:
@@ -2455,8 +2475,13 @@ class TerminalManager:
                         while t["buffer"] and (t["buffer"][0] & 0xC0) == 0x80:
                             del t["buffer"][0]
                         t["truncated"] = True
+                self._publica(t)
         except (ValueError, OSError):
             pass
+        finally:
+            self._publica(t, forta=True)
+            if hasattr(self.sup, "_close_thread_db"):
+                self.sup._close_thread_db()
 
     def _monitor(self, t):
         try:
@@ -2820,11 +2845,17 @@ class Supervisor:
         elif fel == "usage_update":
             self._usage(upd)
         elif fel in ("compaction_update", "compaction_summary_chunk"):
-            _event(c, self.sid, self.handle, "compactare",
-                   f"{upd.get('compactionId', '')} {upd.get('status', '')}".strip(), date=upd)
+            if fel == "compaction_update":  # bucățile de rezumat sunt zgomot: păstrăm doar începutul și sfârșitul
+                _event(c, self.sid, self.handle, "compactare",
+                       f"{upd.get('compactionId', '')} {upd.get('status', '')}".strip(), date=upd)
         elif fel == "notice":
-            _event(c, self.sid, self.handle, "notificare",
-                   f"[{upd.get('severity', '')}] {upd.get('title', '')}", date=upd)
+            detaliu = upd.get("message") or upd.get("body") or upd.get("description") or ""
+            if isinstance(detaliu, dict):
+                detaliu = detaliu.get("text") or ""
+            text = f"[{upd.get('severity') or 'info'}] {upd.get('title') or ''}".rstrip()
+            if isinstance(detaliu, str) and detaliu.strip():
+                text += " — " + redacteaza(" ".join(detaliu.split()))[:400]
+            _event(c, self.sid, self.handle, "notificare", text, date=upd)
         elif fel:
             _event(c, self.sid, self.handle, fel, json.dumps(upd, ensure_ascii=False)[:500],
                    date=upd)
@@ -2882,6 +2913,18 @@ class Supervisor:
                           (json.dumps({"ferestre": ferestre, "ts": core.now()}, ensure_ascii=False),
                            self.sid, self.handle))
         core.bump(self.db())
+
+    COTA_INTERVAL = 300  # secunde între două întrebări de cotă cât agentul stă degeaba
+    COTA_DUPA_TUR = 20  # după un tur de lucru cota s-a schimbat, dar nu întrebăm mai des de atât
+
+    def _reimprospateaza_cota(self, dupa_tur=False):
+        """Cota abonamentului se schimbă cu fiecare răspuns al modelului: o reluăm la câteva minute
+        și după fiecare tur, nu doar la pornire (atunci adaptorul n-are încă nimic de spus)."""
+        acum = time.time()
+        if acum - getattr(self, "_cota_la", 0) < (self.COTA_DUPA_TUR if dupa_tur else self.COTA_INTERVAL):
+            return
+        self._cota_la = acum
+        self._cere_cota()
 
     def _cere_cota(self):
         if "quota" not in (self.client.agent_capabilities or {}):
@@ -3415,12 +3458,17 @@ class Supervisor:
         prompt, _adresat = (self._prompt_local if self._e_local() else self._prompt_livrari)(randuri)
         try:
             self._privat_catre = privat_de
-            bloc = {"type": "text", "text": prompt}
+            ids_atas = atasamente.ids_din(r["text"] for r in randuri)
+            bloc = {"type": "text", "text": atasamente.curata(prompt)}
             if self._e_local():
                 bloc["_meta"] = {"canal": {**self._drepturi_local(randuri[0]),
-                                           "conversatie": [] if randuri[0]["privat"] else self._conversatie_local(randuri)}}
+                                           "conversatie": [] if randuri[0]["privat"] else atasamente.curata_in(
+                                               self._conversatie_local(randuri))}}
                 self._destinatari_local = {r["de"] for r in randuri if r["de"] != "owner"}
-            self._ruleaza_prompt([bloc], eticheta="mesaje noi")
+            extra = atasamente.blocuri(self.db(), self.sid, ids_atas,
+                                       self.client.supports("promptCapabilities.image"),
+                                       self.client.supports("promptCapabilities.embeddedContext")) if ids_atas else []
+            self._ruleaza_prompt([bloc, *extra], eticheta="mesaje noi")
         except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare
             self.db().execute(
                 f"UPDATE message_deliveries SET status='esuat', detalii=?, actualizat=? "
@@ -3761,11 +3809,14 @@ class Supervisor:
                         _event(self.db(), self.sid, self.handle, "eroare",
                                f"comanda {r['actiune']}: {e}")
                 if not self._stop.is_set():
+                    livrate = 0
                     try:
-                        self._livreaza_mesaje()
+                        livrate = self._livreaza_mesaje()
                     except Exception as e:  # noqa: BLE001 — livrarea nu omoară supervizorul
                         _event(self.db(), self.sid, self.handle, "eroare",
                                f"livrare mesaje: {e}")
+                    if not self._stop.is_set():
+                        self._reimprospateaza_cota(dupa_tur=bool(livrate))
                 time.sleep(0.5)
             # oprire curată: session/close dacă e anunțat, apoi procesul
             if self.client.session_id and self.client.supports("sessionCapabilities.close"):

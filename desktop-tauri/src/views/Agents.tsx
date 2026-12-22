@@ -1,4 +1,5 @@
 import React from "react";
+import { AnunturiAgent, TerminaleAgent } from "./TerminaleAgent";
 import type { ViewProps } from "../components/context";
 import type { AgentInstance, AgentSessionInfo } from "../api/types";
 import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
@@ -382,6 +383,9 @@ export function AgentManage({ ctx, agent, faraOprire }: {
           <div style={{ marginBottom: 10, fontSize: 13.5, color: "var(--dim)", fontStyle: "italic" }}>
             💭 {a.thought}</div>
         )}
+
+        <AnunturiAgent events={a.events ?? []} />
+        <TerminaleAgent ctx={ctx} handle={a.handle} initial={detail?.terminals ?? []} />
 
         {a.toolCalls.length > 0 && (
           <div style={{ marginBottom: 10 }}>

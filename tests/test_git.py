@@ -126,5 +126,102 @@ class Git(unittest.TestCase):
         self.assertEqual(g._curata('Mesaj de commit: "fix: x"'), "fix: x")
 
 
+    # ── rezumat, branch-uri, istoric, fetch ──
+    def test_rezumat_si_in_urma(self):
+        self.scrie("a.py", "x\n")
+        self.scrie("n.py", "n\n")
+        r = g.rezumat(self.c, self.sid)
+        self.assertEqual((r["git"], r["ramura"], r["modificate"], r["upstream"]), (True, "master", 2, True))
+        # un alt clon trimite un commit; după fetch suntem în urmă cu 1
+        alt = tempfile.mkdtemp(prefix="alt-", dir=TMP)
+        git(alt, "clone", "-q", self.remote, "x")
+        d = os.path.join(alt, "x")
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            git(d, "config", k, v)
+        with open(os.path.join(d, "z.py"), "w") as f:
+            f.write("z\n")
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "alt commit")
+        git(d, "push", "-q")
+        self.assertEqual(g.stare(self.c, self.sid)["in_urma"], 0)
+        self.assertEqual(g.aduce(self.c, self.sid)["stare"]["in_urma"], 1)
+        self.assertEqual(g.stare(self.c, self.sid)["in_urma"], 1)
+
+    def test_ramuri_schimbare_si_creare_cu_confirmare(self):
+        with self.assertRaises(core.CanalError):
+            g.schimba_ramura(self.c, self.sid, "dev", False, creeaza=True)
+        g.schimba_ramura(self.c, self.sid, "dev", True, creeaza=True)
+        r = g.ramuri(self.c, self.sid)
+        self.assertEqual((r["curenta"], sorted(x["nume"] for x in r["ramuri"])), ("dev", ["dev", "master"]))
+        with self.assertRaises(core.CanalError):
+            g.schimba_ramura(self.c, self.sid, "dev", True, creeaza=True)  # există deja
+        with self.assertRaises(core.CanalError):
+            g.schimba_ramura(self.c, self.sid, "nu-exista", True)
+        with self.assertRaises(core.CanalError):
+            g.schimba_ramura(self.c, self.sid, "--orphan", True, creeaza=True)  # nume ca opțiune
+        g.schimba_ramura(self.c, self.sid, "master", True)
+        self.assertEqual(g.rezumat(self.c, self.sid)["ramura"], "master")
+
+    def test_istoric_cu_agentul_si_starea_trimiterii(self):
+        core.join(self.c, self.sid, "claude")
+        self.scrie("a.py", "a2\n")
+        g.commit(self.c, self.sid, ["a.py"], "fix: a", agent="claude")
+        h = g.istoric(self.c, self.sid)
+        self.assertEqual([x["subiect"] for x in h], ["fix: a", "feat: început"])
+        self.assertEqual((h[0]["agent"], h[0]["plecat"]), ("claude", False))
+        self.assertEqual((h[1]["agent"], h[1]["plecat"]), (None, True))
+
+    def test_ultimul_scriitor_din_unelte_acp(self):
+        self.scrie("a.py", "a3\n")
+        acp.ensure_schema(self.c)
+        self.c.execute("INSERT INTO acp_tool_calls(session,handle,tool_call_id,titlu,kind,status,locations_json,ts,actualizat)"
+                       " VALUES(?,?,?,?,?,?,?,?,?)",
+                       (self.sid, "codex", "t1", "Edit a.py", "edit", "completed",
+                        '[{"path": "%s"}]' % os.path.join(self.dir, "a.py"), "2026-12-22T10:00:00", "2026-12-22T10:00:01"))
+        f = g.stare(self.c, self.sid)["fisiere"][0]
+        self.assertEqual((f["cale"], f["scris_de"]), ("a.py", "codex"))
+
+    # ── puncte de salvare ──
+    def test_punct_de_salvare_arata_doar_ce_s_a_schimbat_dupa_el(self):
+        self.scrie("a.py", "munca mea\n")  # modificare existentă ÎNAINTE de punct
+        p = g.marcheaza(self.c, self.sid, "înainte de sarcină")
+        self.assertEqual([x["nume"] for x in g.puncte(self.c, self.sid)], [p["nume"]])
+        self.assertEqual(g.stare(self.c, self.sid, p["nume"])["fisiere"], [])  # încă nimic nou
+        self.scrie("b.py", "agentul\n")
+        self.scrie("nou.py", "nou\n")
+        st = g.stare(self.c, self.sid, p["nume"])
+        self.assertEqual({f["cale"]: f["stare"] for f in st["fisiere"]}, {"b.py": "modificat", "nou.py": "nou"})
+        self.assertIn("+agentul", g.diff(self.c, self.sid, "b.py", p["nume"])["diff"])
+        self.assertIn("+nou", g.diff(self.c, self.sid, "nou.py", p["nume"])["diff"])
+        # nu e commit și nu e branch
+        self.assertEqual(g.istoric(self.c, self.sid)[0]["subiect"], "feat: început")
+        self.assertEqual([x["nume"] for x in g.ramuri(self.c, self.sid)["ramuri"]], ["master"])
+        with self.assertRaises(core.CanalError):
+            g.revino(self.c, self.sid, "b.py", p["nume"], False)
+        g.revino(self.c, self.sid, "b.py", p["nume"], True)
+        g.revino(self.c, self.sid, "nou.py", p["nume"], True)
+        with open(os.path.join(self.dir, "b.py")) as fh:
+            self.assertEqual(fh.read(), "b\n")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "nou.py")))
+        with open(os.path.join(self.dir, "a.py")) as fh:
+            self.assertEqual(fh.read(), "munca mea\n")  # munca de dinainte a rămas
+        self.assertEqual(g.stare(self.c, self.sid, p["nume"])["fisiere"], [])
+        g.sterge_punct(self.c, self.sid, p["nume"])
+        self.assertEqual(g.puncte(self.c, self.sid), [])
+
+    def test_punctul_nu_ia_secretele_si_numele_e_validat(self):
+        self.scrie(".env", "TOKEN=abc\n")
+        p = g.marcheaza(self.c, self.sid)
+        self.assertNotIn(".env", git(self.dir, "ls-tree", "-r", "--name-only", "refs/aitalk/puncte/" + p["nume"]))
+        for rau in ("../x", "master", ""):
+            with self.assertRaises(core.CanalError):
+                g.sterge_punct(self.c, self.sid, rau)
+
+    def test_rute_noi(self):
+        self.scrie("a.py", "r\n")
+        for cale in ("git/rezumat", "git/ramuri", "git/istoric", "git/puncte"):
+            self.assertEqual(api.handle(self.c, "GET", f"/api/v1/sesiuni/{self.sid}/{cale}", {}, None)[0], 200, cale)
+
+
 if __name__ == "__main__":
     unittest.main()

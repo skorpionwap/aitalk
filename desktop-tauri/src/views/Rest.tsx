@@ -1,4 +1,5 @@
 import React from "react";
+import { cotePeProvider } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
@@ -79,14 +80,7 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
   const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
   const peste80 = snap.agents.filter((a) => (budgetFraction(a) ?? 0) >= 0.8).length;
   const activi = snap.agents.filter((x) => !["oprit", "mort", "eroare"].includes(x.status)).length;
-  // ferestrele de cotă raportate de adaptoare: cea de 5 ore și cea săptămânală, cea mai folosită din fiecare
-  const ferestre = snap.agents.flatMap((a) => a.cota?.ferestre || []).filter((f) => f.procent != null)
-    .sort((x, y) => (y.procent || 0) - (x.procent || 0));
-  const saptamanala = (f: { eticheta: string }) => /săpt|week|7 ?zile/i.test(f.eticheta);
-  const cote = [
-    { titlu: "Cotă 5h", f: ferestre.find((f) => !saptamanala(f)) },
-    { titlu: "Cotă săptămânală", f: ferestre.find(saptamanala) },
-  ];
+  const cote = cotePeProvider(snap.agents);
   return (
     <div className="view on" data-v="consum">
       <div className="vhead">
@@ -96,13 +90,38 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
       <div className="kpis">
         <div className="kpi"><span className="kl">Cost total raportat</span><b className="kv">${totalCost.toFixed(2)}</b><span className="ks">cumulat în sesiune</span></div>
         <div className="kpi"><span className="kl">Agenți ACP activi</span><b className="kv">{activi}</b><span className="ks">{peste80} peste pragul de 80%</span></div>
-        {cote.map(({ titlu, f }) => (
-          <div className="kpi" key={titlu}><span className="kl">{titlu}</span>
-            <b className="kv" style={(f?.procent ?? 0) >= 60 ? { color: "var(--warn)" } : undefined}>
-              {f?.procent != null ? Math.round(f.procent) + "%" : "—"}</b>
-            <span className="ks">{f ? f.eticheta : "neraportată de adaptoare"}</span></div>
-        ))}
       </div>
+      <section className="cote" aria-label="Cota abonamentelor">
+        <h2 className="cote-h">Cota abonamentelor</h2>
+        <div className="cote-grid">
+          {cote.map((p) => (
+            <div className="cota-card" key={p.preset}>
+              <div className="cota-nume">{p.nume}{p.agenti.length > 0 && <span className="cnt"> · {p.agenti.join(", ")}</span>}</div>
+              {p.ferestre.map((f) => {
+                const trecut = f.stare === "reinnoita";
+                const cand = f.reset ? new Date(f.reset) : null;
+                const cand_txt = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
+                  + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+                const pr = f.procent;
+                const cls = trecut || pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
+                return (
+                  <div className="cota-rand" key={f.id}>
+                    <div className="cota-sus"><span>{f.eticheta}</span>
+                      <b className={cls}>{trecut ? "reînnoită" : pr == null ? "?" : Math.round(pr) + "%"}</b></div>
+                    {!trecut && pr != null && <div className="cota-bara"><i className={cls} style={{ width: Math.min(100, pr) + "%" }} /></div>}
+                    <div className="cota-jos">
+                      {trecut ? "Fereastra s-a reînnoit; valoarea nouă apare după următorul răspuns al agentului."
+                        : cand_txt ? `se reia ${cand_txt}` : ""}
+                      {" · "}văzut {rel(f.vazutLa)}{f.de ? ` de la ${f.de}` : ""}
+                    </div>
+                  </div>
+                );
+              })}
+              {p.mesaj && <div className="cota-msg">{p.mesaj}</div>}
+            </div>
+          ))}
+        </div>
+      </section>
       <div className="tbl-wrap">
       <table className="tbl">
         <thead><tr><th>Agent</th><th>Context curent</th><th style={{ width: "26%" }}>Umplere context</th>
