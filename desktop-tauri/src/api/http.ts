@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
+  ElicitationField, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -1005,6 +1005,19 @@ export class HttpApi implements CanalApi {
   async brainstormDecide(s: string, brainstormId: number, decision: string, reason = ""): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/decide`,
       { de: "owner", decizie: decision, motiv: reason });
+  }
+  async brainstormAsistentCere(s: string, bid: number, agent: string, ce: "harta" | "decizie"): Promise<number> {
+    const d = (await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${bid}/asistent`, { de: "owner", agent, ce })) as Json;
+    return num(d.n);
+  }
+  async brainstormAsistentRaspuns(s: string, bid: number, agent: string, n: number, ce: "harta" | "decizie"): Promise<RaspunsAsistentBs> {
+    const d = (await getJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${bid}/asistent?agent=${enc(agent)}&n=${n}&ce=${ce}`)) as Json;
+    const stare = str(d.stare);
+    if (stare === "eroare") return { stare, detalii: str(d.detalii) };
+    if (stare !== "gata") return { stare: stare === "tacut" ? "tacut" : "asteapta" };
+    return { stare, necunoscute: arr(d.necunoscute).map((x) => Number(x)),
+      text: d.text ? str(d.text) : undefined, decizie: d.decizie ? str(d.decizie) : undefined,
+      motiv: d.motiv ? str(d.motiv) : undefined, minoritate: d.minoritate ? str(d.minoritate) : undefined };
   }
   async setFreeze(reason: string | null): Promise<void> {
     await postJson("/api/v1/inghetare", { de: "owner", motiv: reason ?? "" });

@@ -250,14 +250,8 @@ def cere_mesaj(c, sid, agent, cai):
     """Trimite lista și diff-ul agentului ales, privat. Întoarce numărul mesajului, ca să aștepți răspunsul."""
     if not cai:
         raise core.CanalError("alege fișierele pentru care vrei mesajul")
-    a = acp.get_agent(c, sid, agent)
-    if not a:
-        raise core.CanalError(f"«{agent}» nu e un agent pornit de canal în această sesiune")
-    if a["status"] not in ("activ", "pornire"):
-        raise core.CanalError(f"«{agent}» e oprit: pornește-l sau alege alt agent")
     st, fisiere = _cunoscut(c, sid, list(dict.fromkeys(cai)))
-    r = core.post(c, sid, "owner", _cerere_mesaj(st, fisiere), catre=agent, privat=True)
-    return {"n": r["n"], "agent": agent}
+    return {"n": acp.cere_privat(c, sid, agent, _cerere_mesaj(st, fisiere)), "agent": agent}
 
 
 def _curata(text):
@@ -273,13 +267,7 @@ def _curata(text):
 
 def raspuns_mesaj(c, sid, agent, dupa):
     """Răspunsul agentului la cererea #dupa: «gata», «asteapta», «tacut» sau «eroare»."""
-    for m in core.messages(c, sid, after=dupa, pentru="owner"):
-        if m["de"] == agent and m["privat"] and m["catre"] == "owner":
-            return {"stare": "gata", "mesaj": _curata(m["text"])}
-    d = c.execute("SELECT status, detalii FROM message_deliveries WHERE session=? AND message_n=? AND handle=?",
-                  (sid, dupa, agent)).fetchone()
-    if d and d["status"] == "esuat":
-        return {"stare": "eroare", "detalii": d["detalii"]}
-    if d and d["status"] == "livrat":
-        return {"stare": "tacut"}
-    return {"stare": "asteapta"}
+    stare, text = acp.raspuns_privat(c, sid, agent, dupa)
+    if stare == "gata":
+        return {"stare": "gata", "mesaj": _curata(text)}
+    return {"stare": stare, **({"detalii": text} if stare == "eroare" else {})}

@@ -259,6 +259,12 @@ def depuneri(c, bid):
     activi = [r["handle"] for r in c.execute(
         "SELECT handle FROM participants WHERE session=? AND kind='agent' AND status='activ' ORDER BY handle",
         (bs["session"],))]
+    try:  # asistentul local (Ollama) nu propune idei: nu e așteptat în runda oarbă
+        local = {r["handle"] for r in c.execute(
+            "SELECT handle FROM acp_agents WHERE session=? AND preset='ollama'", (bs["session"],))}
+    except Exception:  # noqa: BLE001 — baza veche, fără tabelul agenților ACP
+        local = set()
+    activi = [h for h in activi if h not in local]
     autori = {i["autor"] for i in _items(c, bid, tip="propunere")}
     return {"depus": [h for h in activi if h in autori], "lipsesc": [h for h in activi if h not in autori]}
 

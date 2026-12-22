@@ -342,6 +342,11 @@ export interface GitAvertisment { cale: string; motiv: string }
 export type GitRaspunsMesaj =
   | { stare: "asteapta" | "tacut" } | { stare: "gata"; mesaj: string } | { stare: "eroare"; detalii: string };
 
+/** Asistentul din dezbatere (harta ideilor după sens, proiect de decizie). */
+export type RaspunsAsistentBs =
+  | { stare: "asteapta" | "tacut" } | { stare: "eroare"; detalii: string }
+  | { stare: "gata"; necunoscute: number[]; text?: string; decizie?: string; motiv?: string; minoritate?: string };
+
 /** Contractul unic folosit de componente. Două implementări: HTTP real și mock. */
 export interface CanalApi {
   getSnapshot(sessionId?: string, opts?: { light?: boolean }): Promise<Snapshot>;
@@ -435,6 +440,8 @@ export interface CanalApi {
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
   brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void>;
   brainstormDecide(sessionId: string, brainstormId: number, decision: string, reason?: string): Promise<void>;
+  brainstormAsistentCere(sessionId: string, brainstormId: number, agent: string, ce: "harta" | "decizie"): Promise<number>;
+  brainstormAsistentRaspuns(sessionId: string, brainstormId: number, agent: string, n: number, ce: "harta" | "decizie"): Promise<RaspunsAsistentBs>;
   /** Lot 10: dezvăluire automată la depunerea tuturor (implicit oprit). */
   brainstormAuto(sessionId: string, brainstormId: number, auto: boolean): Promise<void>;
   setFreeze(reason: string | null): Promise<void>;

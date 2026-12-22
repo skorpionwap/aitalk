@@ -1922,9 +1922,42 @@ _DECIZIE_RE = re.compile(r"\b(de acum|de azi|nu mai|doar|numai|intotdeauna|mereu
                          r"fara sa|am decis|decid|decizia)\b")
 
 
+_INTREBARE_RE = re.compile(r"^(ce|cine|cum|unde|cand|de ce|care|cat|cati|cate|poti|stii|esti|ai|mai|tu)\b")
+
+
+def e_intrebare(text):
+    """Întrebare sau cerere de lucru? La întrebări asistentul răspunde mereu; tăcerea e doar pentru treburi de făcut."""
+    t = core._fara_diacritice(text or "").strip()
+    return "?" in t or bool(_INTREBARE_RE.match(t))
+
+
 def e_decizie(text):
     """Sună a regulă sau decizie a owner-ului? Decide programul, nu modelul mic."""
     return bool(_DECIZIE_RE.search(core._fara_diacritice(text or "")))
+
+
+def cere_privat(c, sid, agent, text):
+    """Trimite owner → agent un mesaj privat: îl trezește doar pe el, răspunsul îi vine tot privat."""
+    a = get_agent(c, sid, agent)
+    if not a:
+        raise core.CanalError(f"«{agent}» nu e un agent pornit de canal în această sesiune")
+    if a["status"] not in ("activ", "pornire"):
+        raise core.CanalError(f"«{agent}» e oprit: pornește-l sau alege alt agent")
+    return core.post(c, sid, "owner", text, catre=agent, privat=True)["n"]
+
+
+def raspuns_privat(c, sid, agent, dupa):
+    """Răspunsul agentului la cererea #dupa: («gata», text) | («asteapta» | «tacut» | «eroare», detalii)."""
+    for m in core.messages(c, sid, after=dupa, pentru="owner"):
+        if m["de"] == agent and m["privat"] and m["catre"] == "owner":
+            return "gata", m["text"]
+    d = c.execute("SELECT status, detalii FROM message_deliveries WHERE session=? AND message_n=? AND handle=?",
+                  (sid, dupa, agent)).fetchone()
+    if d and d["status"] == "esuat":
+        return "eroare", d["detalii"]
+    if d and d["status"] == "livrat":
+        return "tacut", ""
+    return "asteapta", ""
 
 
 def mentiuni(text, handle_uri=None):
@@ -3272,17 +3305,19 @@ class Supervisor:
         """Scurt și complet: starea, ultimele mesaje publice și ce are de răspuns."""
         c = self.db()
         noi = {r["message_n"] for r in randuri}
-        istoric, loc = [], 9000
-        for m in reversed(core.messages(c, self.sid, last=60)):
-            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"]:
+        # ce au scris ceilalți: context, cu buget propriu, ca mesajele lor lungi să nu împingă conversația afară
+        istoric, loc = [], 3500
+        for m in reversed(core.messages(c, self.sid, last=40)):
+            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"] or m["de"] in ("owner", self.handle):
                 continue  # anunțul de secretariat l-ar face să-și repete rolul în fiecare răspuns
-            linie = f"#{m['n']} {m['de']} → {m['catre']}: {redacteaza(m['text'])[:500]}"
+            linie = f"{m['de']}: {redacteaza(m['text'])[:300]}"
             loc -= len(linie)
-            if loc < 0:
+            if loc < 0 or len(istoric) >= 8:
                 break
             istoric.append(linie)
-        linii = [core.antet_stare(c, self.sid, self.handle), "", "Ultimele mesaje din canal (doar context):",
-                 *reversed(istoric)]
+        linii = [core.antet_stare(c, self.sid, self.handle)]
+        if istoric:
+            linii += ["", "Ce au scris recent ceilalți din echipă (doar context):", *reversed(istoric)]
         # cererea stă separat, nu ca încă un rând de jurnal: altfel modelul mic imită jurnalul în loc să acționeze
         for r in randuri:
             text = redacteaza(r["text"])
@@ -3290,16 +3325,38 @@ class Supervisor:
             if r["de"] == "owner" and adr == "echipa" and e_decizie(r["text"]):
                 linii += ["", f"Owner-ul a scris către toată echipa o regulă sau o decizie:\n«{text}»", "",
                           "Apelează unealta noteaza_in_memorie, cu un titlu scurt și decizia."]
+            elif r["de"] == "owner" and adr == "echipa" and e_intrebare(r["text"]):
+                linii += ["", f"Owner-ul a întrebat, în canal:\n«{text}»", "",
+                          "Răspunde-i tu direct, în română, în 1–3 propoziții, folosind și discuția de până acum; "
+                          "nu explica ce fel de mesaj e."]
             elif r["de"] == "owner" and adr == "echipa":
                 # un singur prompt nu poate și clasifica, și conversa: modelul mic ar descrie mesajul
                 linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
                           "Răspunde-i tu direct, în română, ca într-o conversație, în 1–3 propoziții; nu explica "
-                          "ce fel de mesaj e. Dacă cere echipei o treabă de făcut (cod, teste, reparații), "
-                          f"scrie exact {TACERE}."]
+                          "ce fel de mesaj e. Dacă cere sau anunță o treabă de făcut în proiect (de exemplu «vreau să "
+                          "adaug…», «repară…», «refă…»), nu te apuca de ea și nu spune că o faci: tu doar "
+                          f"răspunzi în text. Scrie exact {TACERE}."]
             else:
                 cine = "Owner-ul îți cere" if r["de"] == "owner" else f"Agentul {r['de']} îți scrie"
                 linii += ["", f"{cine}:\n«{text}»"]
         return "\n".join(linii), True
+
+    def _conversatie_local(self, randuri):
+        """Discuția owner-ului cu acest agent, ca ture de chat, de la ultima lui pornire: istoricul
+        nu mai concurează cu mesajele lungi ale altora, iar răspunsurile vechi, stricate, nu-l mai otrăvesc."""
+        c = self.db()
+        noi = {r["message_n"] for r in randuri}
+        ultim = c.execute("SELECT max(n) FROM messages WHERE session=? AND de=? AND text LIKE '🖥 Asistentul local%'",
+                          (self.sid, self.handle)).fetchone()[0] or 0
+        ture = []
+        for m in core.messages(c, self.sid, after=ultim, last=0):
+            if m["n"] in noi or m["privat"] or core.SARCINILE_SECRETARULUI in m["text"]:
+                continue
+            if m["de"] == "owner":
+                ture.append({"rol": "user", "text": redacteaza(m["text"])[:600]})
+            elif m["de"] == self.handle:
+                ture.append({"rol": "assistant", "text": redacteaza(m["text"])[:600]})
+        return ture[-12:]
 
     def _drepturi_local(self, r):
         """Ce unelte primește pentru cererea asta. Scrie ceva doar la cererea owner-ului."""
@@ -3360,7 +3417,8 @@ class Supervisor:
             self._privat_catre = privat_de
             bloc = {"type": "text", "text": prompt}
             if self._e_local():
-                bloc["_meta"] = {"canal": self._drepturi_local(randuri[0])}
+                bloc["_meta"] = {"canal": {**self._drepturi_local(randuri[0]),
+                                           "conversatie": [] if randuri[0]["privat"] else self._conversatie_local(randuri)}}
                 self._destinatari_local = {r["de"] for r in randuri if r["de"] != "owner"}
             self._ruleaza_prompt([bloc], eticheta="mesaje noi")
         except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare

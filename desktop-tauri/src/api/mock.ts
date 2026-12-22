@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, PlanDetail, Snapshot,
+  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot,
 } from "./types";
 import { CORE_PORT } from "./port";
 
@@ -1044,6 +1044,12 @@ export class MockApi implements CanalApi {
   async brainstormAuto(_sid: string, _id: number, auto: boolean): Promise<void> {
     if (this.snap.brainstorm) this.snap.brainstorm.auto = auto;
     this.emit();
+  }
+  async brainstormAsistentCere(_s: string, _b: number, _a: string, _ce: "harta" | "decizie"): Promise<number> { return 1; }
+  async brainstormAsistentRaspuns(_s: string, _b: number, _a: string, _n: number, ce: "harta" | "decizie"): Promise<RaspunsAsistentBs> {
+    return ce === "harta"
+      ? { stare: "gata", necunoscute: [], text: "FAMILIA: Pagină proprie — ideile #1, #2 — aceeași direcție.\nDUPLICATE: #1 = #2\nGOLURI: niciunul" }
+      : { stare: "gata", necunoscute: [], decizie: "Mergem cu pagina nouă.", motiv: "Cere cel mai puțin (#1).", minoritate: "niciun dezacord" };
   }
   async brainstormDecide(_sid: string, _id: number, decision: string): Promise<void> {
     if (this.snap.brainstorm) {

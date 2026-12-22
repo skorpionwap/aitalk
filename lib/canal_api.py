@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
+import canal_asist_bs as asist_bs  # noqa: E402
 from urllib.parse import unquote
 
 import canal_core as core  # noqa: E402
@@ -736,6 +737,8 @@ def _brainstorm(c, sid, rest, method, q, d):
             raise core.CanalError("prin API, brainstormingul se citește fără «pentru» "
                                   "sau cu pentru=owner (runda oarbă rămâne sigilată)")
         return 200, gandire.brainstorm_state(c, bid, pentru=pentru, sid=sid)
+    if sub == ["asistent"] and method == "GET":
+        return 200, asist_bs.raspuns(c, sid, bid, q.get("agent") or "", _int(q.get("n")), q.get("ce") or "")
     if method != "POST" or len(sub) != 1:
         raise _RutaNecunoscuta("/brainstorming/" + "/".join(rest))
     actiune = sub[0]
@@ -765,6 +768,9 @@ def _brainstorm(c, sid, rest, method, q, d):
                                                        dovada_convingere=dovada)}
     if actiune == "experiment":
         return 201, {"id": gandire.add_experiment(c, bid, de, text)}
+    if actiune == "asistent":
+        _cere_owner(d, "cererea către asistent")
+        return 200, asist_bs.cere(c, sid, bid, d.get("agent") or "", d.get("ce") or "")
     if actiune == "premortem":
         return 201, {"id": gandire.add_premortem(c, bid, de, text)}
     if actiune == "pozitie":

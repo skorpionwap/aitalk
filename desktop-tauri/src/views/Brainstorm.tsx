@@ -4,6 +4,7 @@ import type { BrainstormItem } from "../api/types";
 import { PHASES_BRAINSTORM } from "../api/types";
 import { Avatar, Icon, colorOf, mdClick } from "../components/ui";
 import { md, rel } from "../lib/md";
+import { AsistentBs } from "./AsistentBs";
 
 /* 🧠 Brainstorming — un singur rând fix (#96, după brainstorming #3): titlu · fază cu puncte de
    progres · depuneri · buton de avansare. Problema, constrângerile, criteriile și contorul stau în
@@ -426,6 +427,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             ))}
           </div>
         </details>
+      )}
+
+      {!inchis && ["cartografiere", "atac", "polenizare", "sinteza", "decizie"].includes(bs.phase) && (
+        <AsistentBs ctx={ctx} bid={bs.id}
+          onDecizie={(text) => { setDecision(text); setDecizieDeschisa(true); }} />
       )}
 
       {/* ── propuneri & itemi: rânduri compacte, cu filtre ── */}

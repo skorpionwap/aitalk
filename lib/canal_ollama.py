@@ -139,6 +139,8 @@ class Adaptor:
                 "options": {"num_ctx": CONTEXT},
                 "messages": [{"role": "system", "content": SISTEM},
                              {"role": "user", "content": text}]}
+        if canal and canal.get("conversatie"):
+            date["messages"][1:1] = [{"role": t["rol"], "content": t["text"]} for t in canal["conversatie"]]
         if canal:
             import canal_core as core
             import canal_unelte_local as unelte

@@ -109,6 +109,28 @@ class Trezire(unittest.TestCase):
         sup._close_thread_db()
 
 
+class Conversatie(unittest.TestCase):
+    def test_ture_de_chat_de_la_ultima_pornire_si_fara_mesajele_celorlalti(self):
+        c = core.connect()
+        self.addCleanup(c.close)
+        sid = core.new_session(c, "conv", "scop", sid="conv-test")
+        acp.start_agent(c, sid, "owner", "local", preset="ollama", spawn=False)
+        core.join(c, sid, "alt")
+        core.post(c, sid, "owner", "vechi")
+        core.post(c, sid, "local", "răspuns stricat de demult")
+        core.post(c, sid, "local", "🖥 Asistentul local `local` e gata.", sistem=True)
+        core.post(c, sid, "owner", "vreau un buton roșu")
+        core.post(c, sid, "local", "Notat: roșu.")
+        core.post(c, sid, "alt", "x" * 3000)
+        core.post(c, sid, "owner", "ce culoare?")
+        sup = acp.Supervisor(sid, "local")
+        self.addCleanup(sup._close_thread_db)
+        randuri = sup._livrari_in_asteptare()
+        ture = sup._conversatie_local([r for r in randuri if r["text"] == "ce culoare?"])
+        self.assertEqual(ture, [{"rol": "user", "text": "vreau un buton roșu"},
+                                {"rol": "assistant", "text": "Notat: roșu."}])
+
+
 class Unelte(unittest.TestCase):
     def setUp(self):
         self.c = core.connect()
@@ -154,6 +176,9 @@ class Unelte(unittest.TestCase):
         self.assertEqual(sup._drepturi_local(rand("claude", "@local notează"))["nivel"], "citire")
         self.assertEqual(sup._drepturi_local(rand("owner", "de acum pe master"))["nivel"], "memorie")
         self.assertEqual(sup._drepturi_local(rand("owner", "cu ce mă poți ajuta?"))["nivel"], "citire")
+        self.assertTrue(acp.e_intrebare("ce culoare am spus?"))
+        self.assertTrue(acp.e_intrebare("Unde trebuie pus"))
+        self.assertFalse(acp.e_intrebare("vreau să adaug un buton roșu"))
         self.assertTrue(acp.e_decizie("Nu mai facem commit fără mine"))
         self.assertFalse(acp.e_decizie("cine să răspundă?"))
         self.assertEqual(sup._drepturi_local(rand("owner", "@local pune pe tablou"))["nivel"], "tot")
