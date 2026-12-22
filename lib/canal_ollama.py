@@ -28,9 +28,9 @@ SISTEM = (
 
 # un model mic mai «confirmă» fapte pe care nu le-a făcut: fără unealtă apelată, nu trec
 PRETINDE = re.compile(r"\b(am notat|decizie notată|am pus pe tablou|am creat|am adăugat|am trimis|"
-                      r"voi trimite|voi nota)\b|^\s*[📌📋➡]", re.I)
+                      r"voi trimite)\b|^\s*[📌📋➡]", re.I)
 NIMIC = ("N-am făcut nimic: nu am folosit nicio unealtă. Spune-mi mai direct, de exemplu "
-         "«@local notează că …» sau «@local pune pe tablou: …».")
+         "«@{h} notează că …» sau «@{h} pune pe tablou: …».")
 
 def apel_scris(text, unelte):
     """Modelul scrie uneori apelul ca text, «nume(cheie="v")». Se ia în seamă doar dacă
@@ -182,7 +182,8 @@ class Adaptor:
                 self.bucata(sesiune, "\n(Fac o singură acțiune pe mesaj; cere-mi restul separat.)")
         elif canal and spus:
             text = "".join(spus)
-            self.bucata(sesiune, NIMIC if PRETINDE.search(text) else text)
+            self.bucata(sesiune, NIMIC.format(h=canal["handle"])
+                        if PRETINDE.search(text) and not canal.get("text_liber") else text)
         return "end_turn"
 
     def prompt(self, rid, p):

@@ -267,3 +267,42 @@ table.tbl tbody tr:hover{background:var(--panel2)}
 select:not([multiple]){-webkit-appearance:none;appearance:none;line-height:normal;padding-top:0!important;padding-bottom:0!important;padding-right:22px!important;min-height:22px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23999' stroke-width='1.5'/%3E%3C/svg%3E")!important;
   background-repeat:no-repeat!important;background-position:right 7px center!important;border:1px solid var(--line)}
+
+/* bara de acțiuni a mesajului: același gabarit cu sau fără fișier atașat */
+.m-a{flex-wrap:nowrap;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden}
+.m-a button,.m-a .ackbtn{font-size:12px;padding-top:0;padding-bottom:0;line-height:20px}
+
+/* ── Modificări (git) ── */
+.git{display:flex;flex-direction:column;gap:10px;min-width:0;height:100%;padding:12px 14px;container-type:inline-size}
+.git-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.git-ram{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-weight:600;background:var(--a-soft);color:var(--a-text);border-radius:7px;padding:2px 9px;font-size:12.5px}
+.git-up,.git-n{font-size:12.5px;color:var(--dim)}
+.git-corp{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:12px;min-height:0;flex:1}
+@container (max-width:760px){.git-corp{grid-template-columns:1fr}.git-dreapta{min-height:240px}}
+.git-stanga,.git-dreapta{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.git-toate{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim)}
+.git-lista{flex:1;overflow:auto;min-height:120px}
+.git-rand{display:flex;align-items:center;gap:8px;padding:5px 10px;cursor:pointer;font-size:12.5px;border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent)}
+.git-rand:hover,.git-rand.sel{background:var(--a-soft)}
+.git-st{flex:none;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:#fff;background:#8a8f98}
+.git-st.modificat{background:#c8923a}.git-st.nou{background:#3f9d63}.git-st.sters{background:#c9524f}.git-st.redenumit{background:#5b85c9}.git-st.conflict{background:#b8312f}
+.git-cale{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-cale .dir{color:var(--dim2)}
+.git-rez{flex:none;font-size:10.5px;background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:0 7px;color:var(--dim)}
+.git-av{flex:none;color:#c8923a}
+.git-pm{flex:none;font-family:var(--mono);font-size:11px}.git-pm .p{color:#3f9d63;font-style:normal}.git-pm .m{color:#c9524f;font-style:normal}
+.git-x{flex:none;opacity:0;border:0;background:none;color:var(--dim2);cursor:pointer}
+.git-rand:hover .git-x{opacity:1}.git-x:hover{color:#c9524f}
+.git-commit{display:grid;gap:8px;padding:10px;border-top:1px solid var(--line);background:var(--panel2)}
+.git-commit textarea{width:100%;resize:vertical;min-height:70px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;font-family:inherit;outline:none}
+.git-scrie{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+.git-asteapta{color:var(--a-text)}
+.git-ok{justify-self:end}
+.git-dh{padding:8px 12px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--dim)}
+.git-diff{margin:0;flex:1;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.5;padding:6px 0}
+.git-diff .gl{padding:0 12px;white-space:pre;min-width:max-content}
+.git-diff .gl.a{background:color-mix(in srgb,#3f9d63 16%,transparent)}
+.git-diff .gl.s{background:color-mix(in srgb,#c9524f 16%,transparent)}
+.git-diff .gl.z{color:var(--a-text);background:var(--a-soft)}
+.git-diff .gl.h{color:var(--dim);font-weight:600}
+.git-gol{padding:22px;color:var(--dim);font-size:13px;text-align:center}

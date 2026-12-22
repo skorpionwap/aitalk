@@ -18,6 +18,7 @@ import { DocsView } from "./views/Docs";
 import { DocRapid } from "./views/DocRapid";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
+import { GitView } from "./views/Git";
 import { setMentionNames } from "./lib/md";
 import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
 
@@ -56,6 +57,7 @@ export function grupeazaSesiuniPerProiect(
 const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string }[] = [
   { id: "lucru", label: "Acum & Echipa", icon: "bolt", leg: "⚡ Acum & Echipa", cap: "Principal" },
   { id: "tablou", label: "Sarcini", icon: "kanban", leg: "🗂 Sarcini & Recenzii" },
+  { id: "git", label: "Modificări", icon: "git", leg: "🔀 Modificări" },
   { id: "documente", label: "Documente", icon: "file", leg: "📄 Documente" },
   { id: "brainstorm", label: "Idei", icon: "bulb", leg: "🧠 Idei (Brainstorming)", cap: "Decizii & observare" },
   { id: "activitate", label: "Istoric", icon: "pulse", leg: "📡 Istoric (Activitate)" },
@@ -706,6 +708,7 @@ export default function App() {
       {pane("brainstorm", <BrainstormView ctx={ctx} />)}
       {pane("activitate", <ActivitateView ctx={ctx} />)}
       {pane("consum", <ConsumView ctx={ctx} />)}
+      {pane("git", <GitView ctx={ctx} />)}
       {pane("control", <SetariView key={sid} ctx={ctx} onSessionDeleted={() => {
         localStorage.removeItem("canal.s");
         const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
@@ -891,7 +894,8 @@ export default function App() {
             <React.Fragment key={r.id}>
               {r.cap && <span className="rail-cap lbl">{r.cap}</span>}
               <button className="ritem" data-v={r.id} aria-current={tab === r.id}
-                title={`${r.label} (Alt+${["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].indexOf(r.id) + 1})`}
+                title={["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].includes(r.id)
+                  ? `${r.label} (Alt+${["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].indexOf(r.id) + 1})` : r.label}
                 onClick={() => goTab(r.id)}>
                 <Icon name={r.icon} />
                 <span className="rtxt">{r.label}</span>

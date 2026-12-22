@@ -87,7 +87,7 @@ describe("chat la paritate web", () => {
     expect(screen.getByPlaceholderText(/Caută în tot istoricul/)).toBeTruthy();
     expect(screen.getByText("fără zgomot")).toBeTruthy();
     // doccard pentru documentul menționat în mesaj
-    expect(screen.getAllByText("📖 Deschide").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Deschide").length).toBeGreaterThan(0);
     // ack + memorie pe decizie
     expect(screen.getByText("📌 Memorie")).toBeTruthy();
     // composer complet

@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
+  ElicitationField, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -661,6 +661,49 @@ export class HttpApi implements CanalApi {
   }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
+  }
+  private gitPath(s: string, rest = "") { return `/api/v1/sesiuni/${enc(s)}/git${rest}`; }
+  async gitStare(s: string): Promise<GitStare> {
+    const d = (await getJson(this.gitPath(s))) as Json;
+    return {
+      git: Boolean(d.git), folder: str(d.folder), ramura: str(d.ramura), upstream: str(d.upstream),
+      deTrimis: arr(d.de_trimis).map((x) => str(x)), ultimele: arr(d.ultimele).map((x) => str(x)),
+      fisiere: arr(d.fisiere).map((f) => ({
+        cale: str(f.cale), stare: str(f.stare) as GitFisier["stare"], cod: str(f.cod),
+        vechi: f.vechi ? str(f.vechi) : null, indexat: Boolean(f.indexat),
+        rezervatDe: f.rezervat_de ? str(f.rezervat_de) : null, suspect: Boolean(f.suspect),
+        adaugate: typeof f.adaugate === "number" ? f.adaugate : null,
+        sterse: typeof f.sterse === "number" ? f.sterse : null,
+      })),
+    };
+  }
+  async gitDiff(s: string, cale: string) {
+    const d = (await getJson(this.gitPath(s, `/diff?cale=${enc(cale)}`))) as Json;
+    return { diff: str(d.diff), taiat: Boolean(d.taiat) };
+  }
+  async gitCommit(s: string, fisiere: string[], mesaj: string, ignora = false) {
+    const d = (await postJson(this.gitPath(s, "/commit"),
+      { de: "owner", fisiere, mesaj, ignora_avertismente: ignora })) as Json;
+    return { ok: Boolean(d.ok), commit: d.commit ? str(d.commit) : undefined,
+      avertismente: arr(d.avertismente).map((a) => ({ cale: str(a.cale), motiv: str(a.motiv) })) };
+  }
+  async gitTrimite(s: string): Promise<string> {
+    const d = (await postJson(this.gitPath(s, "/trimite"), { de: "owner", confirmat: true })) as Json;
+    return str(d.iesire);
+  }
+  async gitAnuleaza(s: string, cale: string): Promise<void> {
+    await postJson(this.gitPath(s, "/anuleaza"), { de: "owner", cale, confirmat: true });
+  }
+  async gitCereMesaj(s: string, agent: string, fisiere: string[]): Promise<number> {
+    const d = (await postJson(this.gitPath(s, "/mesaj"), { de: "owner", agent, fisiere })) as Json;
+    return num(d.n);
+  }
+  async gitRaspunsMesaj(s: string, agent: string, n: number): Promise<GitRaspunsMesaj> {
+    const d = (await getJson(this.gitPath(s, `/mesaj?agent=${enc(agent)}&n=${n}`))) as Json;
+    const stare = str(d.stare);
+    if (stare === "gata") return { stare, mesaj: str(d.mesaj) };
+    if (stare === "eroare") return { stare, detalii: str(d.detalii) };
+    return { stare: stare === "tacut" ? "tacut" : "asteapta" };
   }
   /** Lot 6: schimbă când se trezește agentul (supervizorul citește modul din bază la fiecare livrare). */
   async setAgentTrezire(s: string, handle: string, trezire: AgentInstance["trezire"]): Promise<void> {

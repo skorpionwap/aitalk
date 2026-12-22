@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, InviteRequest, PlanDetail, Snapshot,
+  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, GitStare, InviteRequest, PlanDetail, Snapshot,
 } from "./types";
 import { CORE_PORT } from "./port";
 
@@ -702,6 +702,38 @@ export class MockApi implements CanalApi {
       if (a) a.status = "liber";
       this.pushMsg(handle, "owner", "info", "Am primit promptul direct prin ACP și am terminat turul. Rezultatul e în canal, promptul nu a fost postat.");
     }, 1500);
+  }
+  private git = {
+    fisiere: [
+      { cale: "lib/canal_acp.py", stare: "modificat", cod: "M", indexat: false, rezervatDe: "claude-acp", suspect: false, adaugate: 42, sterse: 7 },
+      { cale: "desktop-tauri/src/views/Git.tsx", stare: "nou", cod: "??", indexat: false, rezervatDe: null, suspect: false, adaugate: null, sterse: null },
+      { cale: ".env", stare: "nou", cod: "??", indexat: false, rezervatDe: null, suspect: true, adaugate: null, sterse: null },
+    ] as GitFisier[],
+    deTrimis: [] as string[],
+  };
+  async gitStare(_s: string): Promise<GitStare> {
+    return { git: true, folder: "/proiect", ramura: "master", upstream: "origin/master",
+      deTrimis: this.git.deTrimis, fisiere: this.git.fisiere, ultimele: ["feat(ui): interfața după prototip"] };
+  }
+  async gitDiff(_s: string, cale: string) {
+    return { diff: `--- a/${cale}\n+++ b/${cale}\n@@ -1,2 +1,3 @@\n context\n-vechi\n+nou\n+altă linie\n`, taiat: false };
+  }
+  async gitCommit(_s: string, fisiere: string[], mesaj: string, ignora = false) {
+    const avert = this.git.fisiere.filter((f) => fisiere.includes(f.cale) && f.suspect)
+      .map((f) => ({ cale: f.cale, motiv: "numele fișierului seamănă a secret" }));
+    if (avert.length && !ignora) return { ok: false, avertismente: avert };
+    this.git.fisiere = this.git.fisiere.filter((f) => !fisiere.includes(f.cale));
+    this.git.deTrimis = [...this.git.deTrimis, `abc1234 ${mesaj.split("\n")[0]}`];
+    this.emit();
+    return { ok: true, commit: `abc1234 ${mesaj.split("\n")[0]}` };
+  }
+  async gitTrimite(_s: string): Promise<string> { this.git.deTrimis = []; return "Trimis."; }
+  async gitAnuleaza(_s: string, cale: string): Promise<void> {
+    this.git.fisiere = this.git.fisiere.filter((f) => f.cale !== cale);
+  }
+  async gitCereMesaj(_s: string, _agent: string, _f: string[]): Promise<number> { return 1; }
+  async gitRaspunsMesaj(_s: string, _agent: string, _n: number): Promise<GitRaspunsMesaj> {
+    return { stare: "gata", mesaj: "feat: zona Modificări din aplicație\n\nLista fișierelor, diff și commit." };
   }
   async slashAgent(_sid: string, handle: string, name: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);

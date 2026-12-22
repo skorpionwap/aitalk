@@ -398,7 +398,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             } : undefined}
             dangerouslySetInnerHTML={{ __html: html }} />
           {(!own || m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
-            <div className="m-a" style={{ flexWrap: "wrap" }}>
+            <div className="m-a">
               {m.replyTo != null && (
                 <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
                   onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
@@ -434,10 +434,8 @@ export const Chat = React.forwardRef<ChatHandle, {
                 <button onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
               )}
               {dcards.map((d) => (
-                <React.Fragment key={d.name}>
-                  <button className="doclink" data-doc={d.name}><Icon name="file" />{d.name}</button>
-                  <button onClick={() => ctx.openDoc(d.name)}>📖 Deschide</button>
-                </React.Fragment>
+                <button key={d.name} title={`Deschide ${d.name}`} onClick={() => ctx.openDoc(d.name)}>
+                  <Icon name="file" className="s14" />{dcards.length > 1 ? d.name.slice(0, 18) : "Deschide"}</button>
               ))}
             </div>
           )}

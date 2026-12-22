@@ -1918,6 +1918,15 @@ def _maybe_wait(c, sid, r, asteapta):
 _MENTIUNE_RE = re.compile(r"(?<![\w@.\-])@([A-Za-z0-9_.\-]{1,40})")
 
 
+_DECIZIE_RE = re.compile(r"\b(de acum|de azi|nu mai|doar|numai|intotdeauna|mereu|niciodata|regula|sa nu|"
+                         r"fara sa|am decis|decid|decizia)\b")
+
+
+def e_decizie(text):
+    """Sună a regulă sau decizie a owner-ului? Decide programul, nu modelul mic."""
+    return bool(_DECIZIE_RE.search(core._fara_diacritice(text or "")))
+
+
 def mentiuni(text, handle_uri=None):
     """Adresările `@handle` din text, oriunde ar fi și cu punctuație naturală
     (`@handle,` / `@handle:`). Cu `handle_uri`, doar mențiunile care sunt
@@ -3265,8 +3274,8 @@ class Supervisor:
         noi = {r["message_n"] for r in randuri}
         istoric, loc = [], 9000
         for m in reversed(core.messages(c, self.sid, last=60)):
-            if m["n"] in noi:
-                continue
+            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"]:
+                continue  # anunțul de secretariat l-ar face să-și repete rolul în fiecare răspuns
             linie = f"#{m['n']} {m['de']} → {m['catre']}: {redacteaza(m['text'])[:500]}"
             loc -= len(linie)
             if loc < 0:
@@ -3278,11 +3287,15 @@ class Supervisor:
         for r in randuri:
             text = redacteaza(r["text"])
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
-            if r["de"] == "owner" and adr == "echipa":
+            if r["de"] == "owner" and adr == "echipa" and e_decizie(r["text"]):
+                linii += ["", f"Owner-ul a scris către toată echipa o regulă sau o decizie:\n«{text}»", "",
+                          "Apelează unealta noteaza_in_memorie, cu un titlu scurt și decizia."]
+            elif r["de"] == "owner" and adr == "echipa":
+                # un singur prompt nu poate și clasifica, și conversa: modelul mic ar descrie mesajul
                 linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
-                          "Alege: dacă e o treabă de făcut de echipă (cod, teste, reparații), scrie exact "
-                          f"{TACERE}; dacă e o regulă sau o decizie de ținut minte, apelează unealta "
-                          "noteaza_in_memorie; dacă e o întrebare simplă, răspunde."]
+                          "Răspunde-i tu direct, în română, ca într-o conversație, în 1–3 propoziții; nu explica "
+                          "ce fel de mesaj e. Dacă cere echipei o treabă de făcut (cod, teste, reparații), "
+                          f"scrie exact {TACERE}."]
             else:
                 cine = "Owner-ul îți cere" if r["de"] == "owner" else f"Agentul {r['de']} îți scrie"
                 linii += ["", f"{cine}:\n«{text}»"]
@@ -3292,10 +3305,11 @@ class Supervisor:
         """Ce unelte primește pentru cererea asta. Scrie ceva doar la cererea owner-ului."""
         c = self.db()
         nivel = "citire"
-        if r["de"] == "owner" and core.SARCINILE_SECRETARULUI not in r["text"]:
+        privat = "privat" in r.keys() and bool(r["privat"])
+        if r["de"] == "owner" and core.SARCINILE_SECRETARULUI not in r["text"] and not privat:
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
-            nivel = "memorie" if adr == "echipa" else "tot"
-        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "cerere": r["text"],
+            nivel = ("memorie" if e_decizie(r["text"]) else "citire") if adr == "echipa" else "tot"
+        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "cerere": r["text"], "text_liber": privat,
                 "data": core.DATA, "db": _db_path(c)}
 
     def _livreaza_mesaje(self):

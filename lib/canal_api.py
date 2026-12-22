@@ -18,6 +18,7 @@ from urllib.parse import unquote
 
 import canal_core as core  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
+import canal_git as git_mod  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_mobil as mobil  # noqa: E402
@@ -528,6 +529,26 @@ def handle(c, method, path, query, body, port=8766):
                 c, sid, doc, author=de, version=d.get("version") or d.get("v"),
                 note=d.get("nota"), create_tasks=_bool(d.get("create_tasks")),
                 next_phase=d.get("next_phase") or "implementare")
+
+    # ── modificări (git) ──
+    if rest and rest[0] == "git":
+        if rest == ["git"] and method == "GET":
+            return 200, git_mod.stare(c, sid)
+        if rest == ["git", "diff"] and method == "GET":
+            return 200, git_mod.diff(c, sid, q.get("cale") or "")
+        if rest == ["git", "mesaj"] and method == "GET":
+            return 200, git_mod.raspuns_mesaj(c, sid, q.get("agent") or "", _int(q.get("n")))
+        if method == "POST":
+            _cere_owner(d, "acțiunile git")
+            if rest == ["git", "commit"]:
+                return 200, git_mod.commit(c, sid, d.get("fisiere") or [], d.get("mesaj"),
+                                           ignora_avertismente=_bool(d.get("ignora_avertismente")))
+            if rest == ["git", "trimite"]:
+                return 200, git_mod.trimite(c, sid, _bool(d.get("confirmat")))
+            if rest == ["git", "anuleaza"]:
+                return 200, git_mod.anuleaza(c, sid, d.get("cale") or "", _bool(d.get("confirmat")))
+            if rest == ["git", "mesaj"]:
+                return 200, git_mod.cere_mesaj(c, sid, d.get("agent") or "", d.get("fisiere") or [])
 
     # ── memorie ──
     if rest == ["memorie"] and method == "GET":

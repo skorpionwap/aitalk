@@ -76,6 +76,7 @@ class FaraUnealtaFaraPretentii(unittest.TestCase):
         self.assertTrue(o.PRETINDE.search("Decizie notată: ștergem tot."))
         self.assertTrue(o.PRETINDE.search("Am notat că nu facem push."))
         self.assertFalse(o.PRETINDE.search("`git stash` pune deoparte modificările."))
+        self.assertFalse(o.PRETINDE.search("Voi nota deciziile și voi face rezumate."))
         unelte_ = [{"function": {"name": "noteaza_in_memorie"}}]
         self.assertEqual(o.apel_scris('noteaza_in_memorie(titlu="a", text="b, c")', unelte_)["arguments"],
                          {"titlu": "a", "text": "b, c"})
@@ -152,6 +153,9 @@ class Unelte(unittest.TestCase):
         rand = lambda de, text, catre="toți": {"de": de, "text": text, "catre": catre}
         self.assertEqual(sup._drepturi_local(rand("claude", "@local notează"))["nivel"], "citire")
         self.assertEqual(sup._drepturi_local(rand("owner", "de acum pe master"))["nivel"], "memorie")
+        self.assertEqual(sup._drepturi_local(rand("owner", "cu ce mă poți ajuta?"))["nivel"], "citire")
+        self.assertTrue(acp.e_decizie("Nu mai facem commit fără mine"))
+        self.assertFalse(acp.e_decizie("cine să răspundă?"))
         self.assertEqual(sup._drepturi_local(rand("owner", "@local pune pe tablou"))["nivel"], "tot")
         nume = lambda nivel: {u["function"]["name"] for u in unelte.schemele(self.c, self.sid, "local", nivel)}
         self.assertEqual(nume("citire"), {"cine_ce_face", "cauta"})

@@ -328,6 +328,20 @@ export type Trezire = "mereu" | "chemat";
 export interface FolderEntry { name: string; path: string; isGit: boolean }
 export interface FolderListing { path: string; parent: string; dirs: FolderEntry[] }
 
+/** Zona «Modificări»: starea git a proiectului sesiunii. */
+export interface GitFisier {
+  cale: string; stare: "modificat" | "nou" | "sters" | "redenumit" | "conflict"; cod: string;
+  vechi?: string | null; indexat: boolean; rezervatDe?: string | null; suspect: boolean;
+  adaugate?: number | null; sterse?: number | null;
+}
+export interface GitStare {
+  git: boolean; folder: string; ramura?: string; upstream?: string; deTrimis?: string[];
+  fisiere?: GitFisier[]; ultimele?: string[];
+}
+export interface GitAvertisment { cale: string; motiv: string }
+export type GitRaspunsMesaj =
+  | { stare: "asteapta" | "tacut" } | { stare: "gata"; mesaj: string } | { stare: "eroare"; detalii: string };
+
 /** Contractul unic folosit de componente. Două implementări: HTTP real și mock. */
 export interface CanalApi {
   getSnapshot(sessionId?: string, opts?: { light?: boolean }): Promise<Snapshot>;
@@ -349,6 +363,14 @@ export interface CanalApi {
   authenticateAgent(sessionId: string, handle: string, methodId: string): Promise<void>;
   promptAgent(sessionId: string, handle: string, text: string): Promise<void>;
   slashAgent(sessionId: string, handle: string, name: string, args?: string): Promise<void>;
+  gitStare(sessionId: string): Promise<GitStare>;
+  gitDiff(sessionId: string, cale: string): Promise<{ diff: string; taiat: boolean }>;
+  gitCommit(sessionId: string, fisiere: string[], mesaj: string, ignora?: boolean):
+    Promise<{ ok: boolean; commit?: string; avertismente?: GitAvertisment[] }>;
+  gitTrimite(sessionId: string): Promise<string>;
+  gitAnuleaza(sessionId: string, cale: string): Promise<void>;
+  gitCereMesaj(sessionId: string, agent: string, fisiere: string[]): Promise<number>;
+  gitRaspunsMesaj(sessionId: string, agent: string, n: number): Promise<GitRaspunsMesaj>;
   cancelAgent(sessionId: string, handle: string): Promise<void>;
   stopAgent(sessionId: string, handle: string): Promise<void>;
   setAgentConfig(sessionId: string, handle: string, optionId: string, value: string | boolean): Promise<void>;

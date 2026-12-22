@@ -1,7 +1,7 @@
 import type React from "react";
 import type { CanalApi, Snapshot } from "../api/types";
 
-export type TabId = "lucru" | "documente" | "aplicatii" | "acum" | "agenti" | "docs" | "tablou" | "brainstorm" | "activitate" | "consum" | "control";
+export type TabId = "lucru" | "documente" | "aplicatii" | "acum" | "agenti" | "docs" | "tablou" | "brainstorm" | "activitate" | "consum" | "git" | "control";
 
 export interface CtxMenuItem { label: string; icon?: string; danger?: boolean; hint?: string; fn?: () => void }
 
