@@ -190,11 +190,18 @@ export const Chat = React.forwardRef<ChatHandle, {
   }
 
   // autoscroll la fund când nu e plecat în istoric (stick, ca web)
+  // Cheia e numărul ULTIMULUI mesaj, nu lungimea listei: snapshotul ține doar ultimele 200, iar când
+  // vine unul nou cel mai vechi iese, deci lungimea rămâne aceeași și chatul nu mai cobora.
   const shownLen = shown.length;
+  const ultimN = shown.length ? shown[shown.length - 1].n : 0;
   React.useEffect(() => {
     const log = logRef.current;
-    if (log && !away) log.scrollTop = log.scrollHeight;
-  }, [shownLen, away, sid]);
+    if (!log || away) return;
+    log.scrollTop = log.scrollHeight;
+    // conținutul își termină de așezat înălțimea după prima trecere (cod, imagini, carduri de documente)
+    const t = requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; });
+    return () => cancelAnimationFrame(t);
+  }, [shownLen, ultimN, away, sid]);
 
   // Lot 4: încarcă pagini mai vechi până când mesajul căutat e în fereastră (max 60 pagini)
   const ensureLoaded = React.useCallback(async (n: number): Promise<boolean> => {
@@ -397,8 +404,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               setOwnClamped((prev) => { const n = new Set(prev); n.has(m.n) ? n.delete(m.n) : n.add(m.n); return n; });
             } : undefined}
             dangerouslySetInnerHTML={{ __html: html }} />
-          {(!own || m.replyTo != null || dcards.length > 0 || ["propunere", "decizie"].includes(m.type) || long) && (
-            <div className="m-a">
+          <div className="m-a">
               {m.replyTo != null && (
                 <button title="Arată firul de discuție (rădăcina și toate răspunsurile)"
                   onClick={() => openThread(m.replyTo!)}>↪ #{m.replyTo}</button>
@@ -412,11 +418,9 @@ export const Chat = React.forwardRef<ChatHandle, {
                   title="Confirmă că ai văzut mesajul, fără răspuns în canal; poți adăuga o notă"
                   onClick={() => { setAckPentru(ackPentru === m.n ? null : m.n); setAckNota(""); }}>✓ ack</button>
               )}
-              {!own && (
-                <button title="Copiază textul mesajului"
-                  onClick={() => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")).catch(() => ctx.toast("Nu pot copia automat."))}>
-                  <Icon name="copy" className="s14" />Copiază</button>
-              )}
+              <button title="Copiază textul mesajului"
+                onClick={() => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")).catch(() => ctx.toast("Nu pot copia automat."))}>
+                <Icon name="copy" className="s14" />Copiază</button>
               {ackPentru === m.n && (
                 <span className="ack-nota">
                   <input aria-label="Notă la confirmare" placeholder="notă (opțional)" value={ackNota} autoFocus
@@ -438,7 +442,6 @@ export const Chat = React.forwardRef<ChatHandle, {
                   <Icon name="file" className="s14" />{dcards.length > 1 ? d.name.slice(0, 18) : "Deschide"}</button>
               ))}
             </div>
-          )}
           {m.acks.length > 0 && (
             <div className="acksrow">✓ {m.acks.map((a) => numeAfisat(snap, a.by) + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
           )}

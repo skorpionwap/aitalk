@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe("Chat: acțiuni pe fiecare mesaj (#67)", () => {
-  it("un mesaj info obișnuit al altcuiva are Răspunde, ack și Copiază; cel al owner-ului rămâne cum era", async () => {
+  it("un mesaj info obișnuit al altcuiva are Răspunde, ack și Copiază; cel al owner-ului are Răspunde și Copiază, dar nu ack", async () => {
     const ctx = await makeCtx();
     const { container } = render(<Chat ctx={ctx} onUnread={vi.fn()} />);
     // #120: muse, info, fără răspuns, scurt — înainte nu avea niciun buton la hover
@@ -59,11 +59,11 @@ describe("Chat: acțiuni pe fiecare mesaj (#67)", () => {
     const m119 = container.querySelector<HTMLElement>("#m119")!;
     expect(within(m119).queryByRole("button", { name: /ack|de acord/ })).toBeNull();
     expect(within(m119).getByRole("button", { name: /Copiază/ })).toBeTruthy();
-    // #115 e decizia owner-ului: păstrează «Memorie», fără ack și fără copiere
+    // #115 e decizia owner-ului: păstrează «Memorie», fără ack, dar se poate copia ca orice mesaj
     const m115 = container.querySelector<HTMLElement>("#m115")!;
     expect(within(m115).getByRole("button", { name: /Memorie/ })).toBeTruthy();
     expect(within(m115).queryByRole("button", { name: /ack/ })).toBeNull();
-    expect(within(m115).queryByRole("button", { name: /Copiază/ })).toBeNull();
+    expect(within(m115).getByRole("button", { name: /Copiază/ })).toBeTruthy();
   });
 
   it("ack fără notă confirmă mesajul; cu notă, nota pleacă cu confirmarea", async () => {
