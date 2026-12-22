@@ -844,7 +844,8 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
   return (
     <div>
       <h3>Elimini pe «{handle}»?</h3>
-      <p className="ddesc">Rezervările lui vor fi eliberate, iar mesajele vechi rămân în istoric.</p>
+      <p className="ddesc">Îl scoți din sesiune: rezervările lui se eliberează, iar mesajele vechi rămân în istoric.
+        Dacă e un agent ACP, setările și sesiunile lui rămân în baza de date; pentru ștergere completă folosește «Șterge agentul».</p>
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
         <button className="btn bad" onClick={async () => {
@@ -856,6 +857,34 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
             ctx.refresh();
           } catch (e) { ctx.toast((e as Error).message); }
         }}>🗑 Elimină definitiv</button>
+      </div>
+    </div>
+  );
+}
+
+export function DeleteAgentDialog({ ctx, handle }: { ctx: ViewProps; handle: string }) {
+  const [refuz, setRefuz] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const sterge = async (forteaza: boolean) => {
+    setBusy(true);
+    try {
+      const r = await ctx.api.deleteAgent(ctx.sid, handle, forteaza);
+      ctx.closeDialog();
+      const open = r.openTasks.length ? ` · sarcini deschise: ${r.openTasks.join(", ")}` : "";
+      ctx.toast(`«${handle}» șters complet; procesul s-a încheiat (rezervări eliberate: ${r.released}${open}).`);
+      ctx.refresh();
+    } catch (e) { setRefuz((e as Error).message); setBusy(false); }
+  };
+  return (
+    <div>
+      <h3>Ștergi agentul «{handle}» de peste tot?</h3>
+      <p className="ddesc">Se oprește (verific că procesul a murit), i se șterg setările, sesiunile ACP, evenimentele, uneltele și
+        terminalele, apoi iese din sesiune. <b>Rămân</b> mesajele din canal, tabloul, consumul și atribuirea commit-urilor.</p>
+      {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        {refuz.includes("ocupat") && <button className="btn bad" disabled={busy} onClick={() => void sterge(true)}>Forțează ștergerea</button>}
+        <button className="btn danger-solid" disabled={busy} onClick={() => void sterge(false)}>🗑 Șterge agentul</button>
       </div>
     </div>
   );

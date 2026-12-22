@@ -232,4 +232,32 @@ describe("shell desktop", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByText(/Date mock de demonstrație/)).toBeTruthy();
   });
+
+  it("«Modificări» arată în meniu câte fișiere sunt schimbate, ca «Sarcini» și «Echipă»", async () => {
+    sessionStorage.setItem("canal-mock", "1");
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector('.ritem[data-v="git"] .rbadge')).toBeTruthy());
+    const n = (await new MockApi().gitRezumat("x")).modificate;
+    expect(container.querySelector('.ritem[data-v="git"] .rbadge')!.textContent).toBe(String(n));
+  });
+});
+
+describe("oprire și ștergere agent", () => {
+  it("«Șterge agentul» cere confirmare și apelează ștergerea completă", async () => {
+    const ctx = await makeCtx();
+    const dialoguri: React.ReactNode[] = [];
+    ctx.openDialog = (n: React.ReactNode) => { dialoguri.push(n); };
+    const sterge = vi.spyOn(ctx.api, "deleteAgent");
+    const handle = ctx.snap.agents[0].handle;
+    render(<AgentsView ctx={ctx} />);
+    fireEvent.click(screen.getAllByText(handle)[0]);
+    fireEvent.click(await screen.findByRole("button", { name: /Șterge/ }));
+    expect(dialoguri).toHaveLength(1);
+    const { DeleteAgentDialog } = await import("../components/Dialogs");
+    expect(DeleteAgentDialog).toBeTruthy();
+    render(<>{dialoguri[0]}</>);
+    expect(screen.getByText(/Rămân/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Șterge agentul/ }));
+    await waitFor(() => expect(sterge).toHaveBeenCalledWith(ctx.sid, handle, false));
+  });
 });

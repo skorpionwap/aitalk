@@ -721,7 +721,18 @@ def _acp(c, sid, rest, method, q, d):
     if sub == ["anuleaza"]:
         return _command_response(acp.cancel_agent(c, sid, de, handle_agent))
     if sub == ["opreste"]:
+        if d.get("confirmat"):  # interfața: așteaptă și verifică pe PID că procesul a murit
+            return 200, acp.opreste_confirmat(c, sid, de, handle_agent)
         return _command_response(acp.stop_agent(c, sid, de, handle_agent))
+    if sub == ["sterge"]:
+        _cere_owner(d, "ștergerea completă a unui agent")
+        r = acp.sterge_agent(c, sid, de, handle_agent, forteaza=_bool(d.get("forteaza")))
+        try:
+            import canal_identitate as ident
+            ident.unbind(handle_agent, sid)
+        except Exception:  # noqa: BLE001
+            pass
+        return 200, r
     if sub == ["config"]:
         return _command_response(acp.config_agent(
             c, sid, de, handle_agent, d.get("config_id"), d.get("valoare"),

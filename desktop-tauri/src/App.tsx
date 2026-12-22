@@ -597,6 +597,8 @@ export default function App() {
   if (snap?.tasks.length) cifre.tablou = `${snap.tasks.filter((t) => t.state === "facut").length}/${snap.tasks.length}`;
   if (unreadDocs.size) cifre.documente = String(unreadDocs.size);
   if (budgetWarn) cifre.consum = "!";
+  // Modificări: câte fișiere sunt schimbate acum (același număr ca ±N din bara de jos)
+  if (gitRez?.git && gitRez.modificate) cifre.git = String(gitRez.modificate);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

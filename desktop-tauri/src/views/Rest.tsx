@@ -171,7 +171,7 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                   <button className="btn sm" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>Gestionează</button>{" "}
                   <button className="btn sm bad" onClick={() => ctx.act(
-                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit.`)}>Oprește</button>
+                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}>Oprește</button>
                 </td>
               </tr>
             );

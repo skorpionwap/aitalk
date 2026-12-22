@@ -3,7 +3,7 @@ import { fereastraTrecuta } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import type { AgentInstance, Participant } from "../api/types";
 import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat, progress } from "../components/ui";
-import { EditGoalDialog, FreezeDialog, InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog } from "../components/Dialogs";
+import { DeleteAgentDialog, EditGoalDialog, FreezeDialog, InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog } from "../components/Dialogs";
 import { AcumView, PermissionCards } from "./Acum";
 import { AgentManage, AgentsView } from "./Agents";
 import { rel } from "../lib/md";
@@ -324,13 +324,18 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
           <>
             <button className="btn" onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.")}>
               <Icon name="stop" className="s14" />Anulează turul</button>
-            <button className="btn bad" onClick={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit.`)}>
+            <button className="btn bad" onClick={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
               <Icon name="power" className="s14" />Oprește</button>
           </>
         )}
         {a && !viu && (
           <button className="btn pri" onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, handle),
             "Agentul se repornește cu contextul canalului.")}><Icon name="refresh" className="s14" />Repornește</button>
+        )}
+        {a && (
+          <button className="btn bad" title="Oprește agentul, îi șterge setările și datele ACP și îl scoate din sesiune"
+            onClick={() => ctx.openDialog(<DeleteAgentDialog ctx={ctx} handle={handle} />)}>
+            <Icon name="trash" className="s14" />Șterge agentul</button>
         )}
         {p && (
           <>

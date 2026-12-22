@@ -835,7 +835,19 @@ export class HttpApi implements CanalApi {
     await postJson(this.agentPath(s, handle, "anuleaza"), { de: "owner" });
   }
   async stopAgent(s: string, handle: string): Promise<void> {
-    await postJson(this.agentPath(s, handle, "opreste"), { de: "owner" });
+    const r = (await postJson(this.agentPath(s, handle, "opreste"), { de: "owner", confirmat: true })) as Json;
+    if (r.proces_mort === false) {
+      throw new Error(`«${handle}»: oprirea a fost cerută, dar procesul ${num(r.pid)} încă rulează. Încearcă din nou sau verifică cu «ps».`);
+    }
+    this.slowCache = null;
+  }
+  async deleteAgent(s: string, handle: string, force = false) {
+    const r = (await postJson(this.agentPath(s, handle, "sterge"), { de: "owner", forteaza: force })) as Json;
+    this.slowCache = null;
+    return {
+      removed: str(r.sters, handle), released: num(r.rezervari_eliberate),
+      openTasks: Array.isArray(r.sarcini_deschise) ? r.sarcini_deschise.map((x) => str(x)) : [],
+    };
   }
   async setAgentConfig(s: string, handle: string, optionId: string, value: string | boolean): Promise<void> {
     await postJson(this.agentPath(s, handle, "config"), { de: "owner", config_id: optionId, valoare: value });

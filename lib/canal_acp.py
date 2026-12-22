@@ -2069,6 +2069,59 @@ def stop_agent(c, sid, de, handle):
     return r
 
 
+def opreste_confirmat(c, sid, de, handle, asteapta=10):
+    """Cere oprirea și așteaptă să moară procesul supervizorului: «oprit» devine un fapt verificat pe PID,
+    nu doar o comandă pusă în coadă. `proces_mort` fals = încă rulează după `asteapta` secunde."""
+    r = stop_agent(c, sid, de, handle)
+    rand = c.execute("SELECT pid FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    pid = rand["pid"] if rand else None
+    termen = time.time() + asteapta
+    while pid and proces_viu(pid) and time.time() < termen:
+        time.sleep(0.1)
+    return {**r, "pid": pid, "proces_mort": not (pid and proces_viu(pid))}
+
+
+# ce ține un agent: configurare, sesiuni ACP, evenimente, unelte, terminale, permisiuni. NU intră mesajele din
+# canal, tabloul, atribuirea commit-urilor și consumul (acp_usage): sunt istoricul sesiunii, nu al agentului.
+_TABELE_AGENT = ("acp_events", "acp_commands", "acp_permissions", "acp_agent_sessions", "acp_elicitations",
+                 "acp_tool_calls", "acp_terminals", "acp_agents")
+
+
+def sterge_agent(c, sid, de, handle, forteaza=False, asteapta=20):
+    """Șterge agentul de peste tot: îl oprește (și verifică pe PID că a murit), îi șterge rândul tehnic și datele lui ACP,
+    apoi îl scoate din sesiune ca participant. Mesajele, tabloul și consumul rămân (istoric). Numai owner-ul.
+    Un agent ocupat nu se șterge peste munca lui fără `forteaza`; dacă nu s-a oprit în `asteapta` s, nu se șterge nimic."""
+    ensure_schema(c)
+    if de != "owner":
+        raise core.CanalError("numai owner-ul șterge un agent")
+    agent = c.execute("SELECT * FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    if agent is None:
+        raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
+    agent = dict(agent)
+    if proces_viu(agent["pid"]):
+        motiv = _motiv_ocupat(c, agent)
+        if motiv and not forteaza:
+            raise core.CanalError(f"agentul «{handle}» e ocupat ({motiv}): așteaptă să termine sau forțează ștergerea")
+        r = opreste_confirmat(c, sid, "owner", handle, asteapta=asteapta)
+        if not r["proces_mort"]:
+            raise core.CanalError(f"agentul «{handle}» nu s-a oprit în {asteapta} s (PID {r['pid']}): nu am șters nimic")
+    sterse = {}
+    with core._tx(c):
+        for t in _TABELE_AGENT:
+            sterse[t] = c.execute(f"DELETE FROM {t} WHERE session=? AND handle=?", (sid, handle)).rowcount
+        core.bump(c)
+    iesire = None
+    if c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone():
+        iesire = core.leave(c, sid, handle, by="owner")
+    try:
+        os.remove(os.path.join(core.DATA, f"acp-{sid}-{handle}.log"))
+    except OSError:
+        pass
+    return {"sters": handle, "randuri": sterse, "pid_oprit": agent["pid"],
+            "rezervari_eliberate": (iesire or {}).get("rezervari_eliberate", 0),
+            "sarcini_deschise": (iesire or {}).get("sarcini_deschise", [])}
+
+
 # ───────────────────── închiderea garantată a agenților ─────────────────────
 def proces_viu(pid):
     """Ca _pid_alive, dar un zombie (copil neculees al serverului) contează ca mort."""

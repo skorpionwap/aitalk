@@ -6,8 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/canal\" hook --format agy",
-            "timeout": 10
+            "command": "[ ! -f \"/usr/lib/AITalk/canal\" ] || python3 \"/usr/lib/AITalk/canal\" hook --format agy --global"
           }
         ]
       }
@@ -18,8 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/.agents/hooks/check_rezerva.sh\"",
-            "timeout": 10
+            "command": "\"/usr/lib/AITalk/.agents/hooks/check_rezerva.sh\" --global"
           }
         ]
       }
@@ -30,8 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/canal\" hook --format agy",
-            "timeout": 10
+            "command": "[ ! -f \"/usr/lib/AITalk/canal\" ] || python3 \"/usr/lib/AITalk/canal\" hook --format agy --global --continua"
           }
         ]
       }

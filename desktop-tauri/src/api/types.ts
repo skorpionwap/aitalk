@@ -409,7 +409,10 @@ export interface CanalApi {
   gitCereMesaj(sessionId: string, agent: string, fisiere: string[]): Promise<number>;
   gitRaspunsMesaj(sessionId: string, agent: string, n: number): Promise<GitRaspunsMesaj>;
   cancelAgent(sessionId: string, handle: string): Promise<void>;
+  /** Cere oprirea și așteaptă să moară procesul; aruncă eroare dacă încă rulează după câteva secunde. */
   stopAgent(sessionId: string, handle: string): Promise<void>;
+  /** Șterge agentul de peste tot (oprit pe PID, rândul tehnic și datele ACP, scos din sesiune); istoricul sesiunii rămâne. */
+  deleteAgent(sessionId: string, handle: string, force?: boolean): Promise<{ removed: string; released: number; openTasks: string[] }>;
   setAgentConfig(sessionId: string, handle: string, optionId: string, value: string | boolean): Promise<void>;
   setAgentAcpMode(sessionId: string, handle: string, modeId: string): Promise<void>;
   agentDetail(sessionId: string, handle: string): Promise<Partial<AgentInstance>>;

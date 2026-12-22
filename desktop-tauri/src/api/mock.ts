@@ -860,6 +860,12 @@ export class MockApi implements CanalApi {
     return this.ownerNume;
   }
   async cancelAgent(): Promise<void> { this.emit(); }
+  async deleteAgent(_sid: string, handle: string) {
+    this.snap.agents = this.snap.agents.filter((x) => x.handle !== handle);
+    this.snap.participants = this.snap.participants.filter((x) => x.handle !== handle);
+    this.emit();
+    return { removed: handle, released: 0, openTasks: [] as string[] };
+  }
   async stopAgent(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.status = "oprit";

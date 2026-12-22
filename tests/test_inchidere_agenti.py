@@ -158,5 +158,62 @@ class LaIesireaDinAplicatie(Baza):
         self.assertTrue(acp.proces_viu(ocupat))
 
 
+class OprireSiStergere(Baza):
+    """«Oprit» e un fapt verificat pe PID; «Șterge agentul» îl scoate de peste tot, dar păstrează istoricul sesiunii."""
+
+    def ac(self, handle, actiune, **corp):
+        return self.cerere(f"/api/v1/sesiuni/{self.sid}/acp/agenti/{handle}/{actiune}", **corp)
+
+    def test_oprirea_confirmata_asteapta_moartea_procesului(self):
+        pid = self.porneste()
+        cod, r = self.ac("fals", "opreste", confirmat=True)
+        self.assertEqual(cod, 200)
+        self.assertEqual((r["pid"], r["proces_mort"]), (pid, True))
+        self.assertFalse(acp.proces_viu(pid))
+
+    def test_oprirea_confirmata_a_unui_agent_deja_mort(self):
+        pid = self.porneste()
+        self.ac("fals", "opreste", confirmat=True)
+        cod, r = self.ac("fals", "opreste", confirmat=True)
+        self.assertTrue(r["proces_mort"])
+
+    def test_stergerea_opreste_si_curata_agentul_peste_tot(self):
+        pid = self.porneste()
+        mesaje = self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (self.sid,)).fetchone()[0]
+        self.c.execute("INSERT INTO acp_usage(session,handle,used,size,ts) VALUES(?,?,?,?,?)",
+                       (self.sid, "fals", 10, 100, core.now()))
+        cod, r = self.ac("fals", "sterge")
+        self.assertEqual((cod, r["sters"]), (200, "fals"))
+        self.assertFalse(acp.proces_viu(pid))
+        for t in ("acp_agents", "acp_events", "acp_commands", "acp_agent_sessions", "acp_tool_calls", "acp_terminals"):
+            self.assertEqual(self.c.execute(f"SELECT COUNT(*) FROM {t} WHERE session=? AND handle='fals'", (self.sid,)).fetchone()[0], 0, t)
+        self.assertIsNone(self.c.execute("SELECT 1 FROM participants WHERE session=? AND handle='fals'", (self.sid,)).fetchone())
+        self.assertIsNone(acp.get_agent(self.c, self.sid, "fals"))
+        # istoricul sesiunii rămâne: mesajele (plus cel de sistem despre eliminare) și consumul
+        self.assertGreaterEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (self.sid,)).fetchone()[0], mesaje)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM acp_usage WHERE session=? AND handle='fals'", (self.sid,)).fetchone()[0], 1)
+
+    def test_agent_ocupat_cere_fortare_si_nu_se_atinge(self):
+        pid = self.porneste()
+        self.rulare_in_curs()
+        with self.assertRaisesRegex(core.CanalError, "ocupat"):
+            self.ac("fals", "sterge")
+        self.assertTrue(acp.proces_viu(pid))
+        self.assertIsNotNone(acp.get_agent(self.c, self.sid, "fals"))
+        cod, r = self.ac("fals", "sterge", forteaza=True)
+        self.assertEqual(cod, 200)
+        self.assertFalse(acp.proces_viu(pid))
+
+    def test_numai_owner_sterge(self):
+        self.porneste()
+        with self.assertRaisesRegex(core.CanalError, "owner"):
+            api.handle(self.c, "POST", f"/api/v1/sesiuni/{self.sid}/acp/agenti/fals/sterge", {}, {"de": "fals"})
+        self.assertIsNotNone(acp.get_agent(self.c, self.sid, "fals"))
+
+    def test_agent_inexistent(self):
+        with self.assertRaisesRegex(core.CanalError, "nu există"):
+            self.ac("nimeni", "sterge")
+
+
 if __name__ == "__main__":
     unittest.main()
