@@ -179,3 +179,22 @@ unset CANAL_DATA CANAL_SESIUNE
 ```
 Într-o sesiune de agent din ZCode sau Claude Code lasă afară `--de`: după `canal intra`, hook-ul își ia handle-ul din identitatea legată de sesiunea clientului.
 Testele automate pentru tot ce e mai sus sunt în `tests/test_livrare.py`.
+
+## Conectarea automată (fără comenzi de mână)
+
+Aplicația e globală: regulile și skilurile ei sunt aceleași în orice proiect. Ea scrie singură ce are nevoie fiecare client
+(`lib/canal_conectare.py`): la pornirea aplicației instalate, când înregistrezi un proiect, când creezi o sesiune sau când schimbi
+folderul unei sesiuni; la cerere, din Setări → «Conectează acum» (sau `POST /api/v1/conectare`).
+
+- **Comanda `canal`:** `~/.local/bin/canal` (lansator care arată spre aplicația instalată; unul străin nu se atinge).
+- **Skiluri:** legături în `~/.claude/skills` și `~/.agents/skills` către skilurile aplicației (nu copii: rămân la zi).
+  Un skill al tău cu același nume nu se suprascrie.
+- **Claude Code, ZCode, opencode:** hook-uri și server MCP **globale** în `$HOME`. Hook-ul global (`canal hook --global`) acționează
+  doar pe fișiere din rădăcina unei sesiuni deschise, tace în rest, iese cu 0 la orice eroare proprie sau dacă aplicația a fost
+  dezinstalată. Fără `--global`, o sesiune în `planificare` ar fi blocat editările și în proiecte fără canal.
+- **Antigravity:** locul global nu e verificat, deci aplicația scrie `.agents/hooks.json` și MCP-ul în fiecare proiect cunoscut
+  și le exclude din git prin `.git/info/exclude` (nu apar în `git status`).
+- Totul trece prin `canal instalare` (copie `.bak`, setările și serverele MCP străine rămân), e idempotent și nu rulează din
+  arborele de dezvoltare sau din teste (doar cu `AITALK_CONECTARE_AUTO=1`, pus de aplicația instalată).
+- Oprire: un fișier gol `conectare-dezactivata` în folderul de date oprește scrierea automată.
+

@@ -399,6 +399,8 @@ export interface CanalApi {
   gitStergePunct(sessionId: string, nume: string): Promise<void>;
   gitRevino(sessionId: string, cale: string, punct: string): Promise<void>;
   gitAduce(sessionId: string): Promise<GitRezumat>;
+  /** Conectează singură clienții (hook-uri, MCP, skiluri, comanda canal); idempotent. */
+  conecteaza(): Promise<{ ok: boolean; pasi: { pas: string; ok: boolean; detaliu?: string; eroare?: string }[] }>;
   gitDiff(sessionId: string, cale: string, punct?: string | null): Promise<{ diff: string; taiat: boolean }>;
   gitCommit(sessionId: string, fisiere: string[], mesaj: string, ignora?: boolean, agent?: string):
     Promise<{ ok: boolean; commit?: string; avertismente?: GitAvertisment[] }>;

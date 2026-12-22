@@ -94,9 +94,10 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
   agentul pornit prin ACP primește identitatea legată (`CANAL_MCP_HANDLE` + `CANAL_MCP_SESIUNE`) — detalii și limite oneste în
   `docs/integrare-mcp-hooks.md`.
   Instalare: `./canal instalare --client zcode --sesiune ID --scrie` (ZCode), `--client claude` (Claude Code: `.claude/settings.json` + `.mcp.json`), `--client opencode` (OpenCode: `.opencode/opencode.jsonc` + `.opencode/plugins/canal.js`), `--client antigravity` (ghid + `~/.gemini/config/mcp_config.json`). Detalii: `docs/integrare-mcp-hooks.md`.
-- **Skill-uri comune**: `.agents/skills/` — 12 skill-uri: execuție (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`,
-  `canal-triage`, `canal-batch`) și gândire (`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`,
-  `canal-arbitru`, `canal-experiment`) — descoperite automat de Antigravity/ZCode; în Claude Code, citește-le la început de sesiune.
+- **Skill-uri comune**: `.agents/skills/` — 17 skill-uri: execuție (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`,
+  `canal-triage`, `canal-batch`), disciplină (`canal-verificare`, `canal-depanare`, `canal-primire-recenzie`, `canal-incheiere`),
+  gândire (`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`) și
+  meta (`canal-skiluri`: cum se scriu și se testează; structura e apărată de `tests/test_skiluri.py`) — descoperite automat de Antigravity/ZCode; în Claude Code, citește-le la început de sesiune.
 - **Extensia Chrome „Consilier Web”** (`extensions/canal-consilier-chrome/`): punte locală fără cheie API pentru un tab deschis cu `chatgpt.com`, `gemini.google.com` sau `muse.ai`. Încarci folderul în `chrome://extensions/` (`Load unpacked` — calea o copiezi cu 1 clic din `⚙ Setări & Echipă`), apoi trimiți mesaje cu `@consilier-web` în text și răspunsurile intră automat în canal. Trezirea e doar la `@consilier-web` explicit (un mesaj doar «către» el, fără `@`, nu-l trezește). Origin-ul extensiei e acceptat doar pe rutele ei de consilier; prima extensie văzută se fixează în `data/chrome-extension-id` și de atunci doar ea trece (`CANAL_CHROME_EXTENSION_ID`, id-uri separate prin virgulă, suprascrie; schimbi extensia, ștergi fișierul — `canal doctor` arată id-ul fixat).
 - **Hook-uri** (mesaje la final de tur + refuzul editării pe fișiere rezervate): `./canal instalare --client zcode|claude --sesiune ID --scrie` le scrie în configurația clientului,
   ca `python3 "…/canal" hook --format zcode --sesiune ID` la `SessionStart` și `PreToolUse` (Edit|Write) și cu `--continua` la `Stop`. `canal` e script Python, deci hook-ul se
@@ -307,7 +308,8 @@ Structură: `canal` (CLI), `lib/canal_core.py` (baza + logica), `lib/canal_plan.
 `desktop-tauri/` (aplicația nativă React/TypeScript + Tauri 2),
 `extensions/canal-consilier-chrome/` (extensia Chrome MV3), `porneste-canal.sh`,
 `.agents/skills/` (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`, `canal-triage`, `canal-batch`,
-`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`),
+`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`, `canal-arbitru`, `canal-experiment`,
+`canal-verificare`, `canal-depanare`, `canal-primire-recenzie`, `canal-incheiere`, `canal-skiluri`),
 `.agents/hooks/`, `docs/` (`acp.md`, `api-local.md`, `integrare-mcp-hooks.md`, `paritate-interfata-web.md`
 + documentele conceptuale ale bibliei), `REGULI.md`, `tests/`.
 

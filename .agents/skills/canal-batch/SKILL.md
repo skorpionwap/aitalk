@@ -1,14 +1,26 @@
 ---
 name: canal-batch
-description: Pattern de bucle mărginite cu feedback transportat (stderr/erori) și dry-check pentru migrări sau loturi mari în canal-agenti.
+description: Folosește când ai un lot mare de modificări repetitive (migrare de apeluri, reparații pe multe fișiere, triaj repetitiv) și există riscul unei bucle care nu converge.
 ---
 
-# Bucle mărginite cu feedback transportat (`W8`)
+# Bucle mărginite cu feedback transportat (`canal-batch`)
 
-Folosește acest pattern când ai un lot mare (ex. migrare de call-site-uri, reparații pe multe fișiere, triaj repetitiv):
+Un lot mare se face în runde mici, cu limită, cu progres salvat și cu o poartă rapidă care spune dacă ai înaintat.
 
-1. **Limită explicită de runde (`round cap`):** fixează din start un maxim (ex. `3–5` runde). Nu lăsa o buclă să meargă la infinit dacă nu converge.
-2. **Feedback transportat între runde:** fiecare rundă rulează poarta rapidă (ex. `python3 -m unittest tests.test_x` sau `tsc --noEmit`) și transmite `stderr` / erorile exacte în runda următoare.
-3. **Salvare progres din mers (`W2`):** după fiecare pas/rundă reușită, salvează `canal tablou nota --task ID --pas "runda-N" --text "..."` (ce e deja rezolvat nu se reface).
-4. **Criteriu de oprire (`dry-check`):** înainte de fiecare rundă nouă, verifică dacă lista de elemente rămase / erori noi s-a golit; când `dry-check` nu mai găsește nimic nou, oprește bucla și rulează o dată poarta completă prin `canal serial`.
-5. **Escaladare ne-blocantă (`W6`):** dacă o rundă cere o decizie de business sau atingerea altui fișier de către un subagent, pune întrebarea cu opțiuni (`canal acord cere --optiuni "(Recomandat) ..." "..."`) și continuă cu restul itemilor neblocați.
+1. **Limită de runde:** fixează-o din start (3–5). O buclă fără limită nu e plan, e speranță. La ultima rundă fără convergență te oprești
+   și raportezi ce a rămas.
+2. **Feedback transportat între runde:** fiecare rundă rulează poarta rapidă (`python3 -m unittest tests.test_x`, `tsc --noEmit`) și trece
+   `stderr`-ul exact în runda următoare, nu o parafrază.
+3. **Progres salvat din mers:** după fiecare rundă reușită, `canal tablou nota --task ID --pas "runda-N" --text "..."`. Ce e rezolvat nu se reface;
+   după o întrerupere reiei de la ultima notă.
+4. **Verificare «uscată» (dry-check):** înainte de fiecare rundă nouă, calculezi ce a rămas (lista de elemente, erori noi). Când nu mai găsește
+   nimic nou, oprești bucla și rulezi **o dată** poarta completă prin `canal serial`.
+5. **Escaladare fără blocare:** dacă o rundă cere o decizie de business sau atingerea unui fișier rezervat de altcineva, pui întrebarea cu opțiuni
+   (`canal acord cere --optiuni "(Recomandat) ..." "..."`) și continui cu restul itemilor neblocați.
+6. **Verifici la final** conform `canal-verificare`: «lista e goală» se dovedește cu comanda care o calculează, nu cu impresia.
+
+| Semn de alarmă | Ce faci |
+|---|---|
+| aceeași eroare în două runde la rând | oprește bucla; cauza nu e în lot, vezi `canal-depanare` |
+| fiecare rundă strică altceva | oprește: probabil modificarea nu e independentă pe fișiere |
+| «încă o rundă și gata» peste limită | limita există ca să nu mai spui asta |

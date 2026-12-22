@@ -721,6 +721,17 @@ export class HttpApi implements CanalApi {
   async gitRevino(s: string, cale: string, punct: string): Promise<void> {
     await postJson(this.gitPath(s, "/revino"), { de: "owner", cale, punct, confirmat: true });
   }
+  async conecteaza() {
+    const d = (await postJson("/api/v1/conectare", { de: "owner" })) as Json;
+    this.slowCache = null; // altfel «Integrări» arată încă starea veche 20 s
+    return {
+      ok: Boolean(d.ok),
+      pasi: arr(d.pasi).map((p) => ({
+        pas: str(p.pas), ok: Boolean(p.ok),
+        detaliu: p.detaliu ? str(p.detaliu) : undefined, eroare: p.eroare ? str(p.eroare) : undefined,
+      })),
+    };
+  }
   async gitAduce(s: string): Promise<GitRezumat> {
     const d = (await postJson(this.gitPath(s, "/aduce"), { de: "owner" })) as Json;
     return this.rezumatDin((d.stare ?? {}) as Json);

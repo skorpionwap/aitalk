@@ -318,8 +318,10 @@ class Pastrate(Baza):
 
     def test_skillurile_exista(self):
         skills = sorted(os.listdir(os.path.join(ROOT, ".agents", "skills")))
-        self.assertEqual(len(skills), 12)
-        for nume in ("canal-agenti", "canal-brainstorm", "canal-review"):
+        originale = ("canal-agenti", "canal-arbitru", "canal-batch", "canal-brainstorm", "canal-dizident",
+                     "canal-experiment", "canal-handoff", "canal-plan", "canal-premortem", "canal-review",
+                     "canal-sinteza", "canal-triage")
+        for nume in originale:  # cele 12 originale rămân; pot exista și altele (tests/test_skiluri.py)
             self.assertIn(nume, skills)
 
     def test_hook_pretooluse_si_garda_rezervari(self):

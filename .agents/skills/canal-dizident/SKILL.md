@@ -1,6 +1,6 @@
 ---
 name: canal-dizident
-description: Cum contrazici bine în canal — steelman înainte de atac, contraargumentul cel mai puternic, dovada care te-ar convinge, acordul scump. Folosește-l când joci avocatul diavolului sau când consensul se formează prea repede.
+description: Folosește când urmează să contrazici sau să recenzezi o propunere, când joci avocatul diavolului, sau când ai de gând să scrii «de acord» fără nimic în plus.
 ---
 
 # Skill: Dizidență bună (`canal-dizident`)
@@ -13,10 +13,10 @@ adăugare.**
 
 1. **Steelman întâi.** Reconstruiește poziția celuilalt în forma ei cea mai puternică, apoi atacă
    forma aceea — nu caricatura. Multe idei bune mor din formulare proastă:
-   `./canal brainstorm steelman --de HANDLE --tinta ID --text -`
+   `canal brainstorm steelman --de HANDLE --tinta ID --text -`
 2. **Contraargumentul cel mai puternic, nu cel mai ușor.** Dacă ai trei obiecții, o spui pe cea
    care, dacă e adevărată, schimbă decizia. Restul e zgomot:
-   `./canal brainstorm contraargument --de HANDLE --tinta ID --text - --dovada "…"`
+   `canal brainstorm contraargument --de HANDLE --tinta ID --text - --dovada "…"`
 3. **Numește tipul obiecției:** «e greșit» (factual), «e riscant» (probabilitate × impact),
    «e scump» (timp/întreținere), «e prematur» (momentul), «e ireversibil» (cost de ieșire).
    Fiecare cere alt răspuns.
@@ -28,13 +28,13 @@ adăugare.**
 ## Cum ești de acord
 
 - «De acord» gol nu se postează în dezbatere (garda îl respinge). Confirmarea simplă e
-  `./canal ack --de HANDLE --mesaj N`.
+  `canal ack --de HANDLE --mesaj N`.
 - Acordul plătit sună așa: «de acord, și adaug cazul-limită…», «de acord pentru că dovada X…»,
   «de acord, cu consecința neobservată că…».
 
 ## Semne că trebuie să intervii
 
-- Consens în primele mesaje, zero contraargumente (`./canal gandire` îl detectează).
+- Consens în primele mesaje, zero contraargumente (`canal gandire` îl detectează).
 - Aceeași idee de la trei agenți, prezentată ca validare triplă (detectorul de ecou).
 - O decizie se închide fără contraargument înregistrat.
 - Sinteza sună ca și cum toți au fost mereu de acord — cere raportul minoritar.

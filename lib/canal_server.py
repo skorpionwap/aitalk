@@ -24,6 +24,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
 import canal_api as api  # noqa: E402
+import canal_conectare as conectare  # noqa: E402
 import canal_core as core  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
@@ -635,6 +636,7 @@ def main():
     except OSError:
         pass
     print(f"Canal: http://127.0.0.1:{a.port}/   (Ctrl+C oprește)", flush=True)
+    conectare.porneste_in_fundal("pornirea portalului")  # doar în aplicația instalată (AITALK_CONECTARE_AUTO=1)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

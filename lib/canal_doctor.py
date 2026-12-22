@@ -33,14 +33,27 @@ HOOK_LOG = "hook.log"
 AGY_SEMN = {"SessionStart": "hook --format agy", "Stop": "hook --format agy", "PreToolUse": "check_rezerva.sh"}
 
 
-def hook_comenzi(root, sid="", fmt="zcode"):
+def hook_comenzi(root, sid="", fmt="zcode", global_=False):
     """Comenzile de hook pentru ZCode, Claude Code și Antigravity. `canal` e script Python, deci se rulează cu
     python3: prin `bash` ar fi citit ca shell și ar ieși cu 2 la fiecare final de tur. Handle-ul nu stă în comandă:
     `canal hook` îl ia din identitatea legată sesiunii clientului (vezi `canal intra`). Când `sid` e gol (instalare
     globală fără sesiune fixată), `--sesiune` se omite și `canal hook` îl rezolvă la rulare."""
     ses = f" --sesiune {sid}" if sid else ""
-    baza = f'python3 "{os.path.join(root, "canal")}" hook --format {fmt}{ses}'
+    # --global: instalat în $HOME pentru orice proiect; hook-ul tace în afara proiectelor cu canal și nu blochează
+    # niciodată din cauza unei erori proprii (vezi `canal hook`)
+    glob = " --global" if global_ else ""
+    cale = os.path.join(root, "canal")
+    # global: dacă aplicația a fost dezinstalată, scriptul lipsește, iar python3 ar ieși cu 2 (= «blochează» pentru
+    # client). Fără script, hook-ul trebuie să tacă, nu să oprească orice editare din orice proiect.
+    pre = f'[ ! -f "{cale}" ] || ' if global_ else ""
+    baza = f'{pre}python3 "{cale}" hook --format {fmt}{ses}{glob}'
     return {"SessionStart": baza, "PreToolUse": baza, "Stop": baza + " --continua"}
+
+
+def hook_comenzi_acceptate(root, sid="", fmt="zcode"):
+    """Comenzile pe care doctorul le consideră ale noastre și la zi: cele de proiect și cele globale."""
+    p, g = hook_comenzi(root, sid, fmt), hook_comenzi(root, "", fmt, global_=True)
+    return {ev: (p[ev], g[ev]) for ev in p}
 
 
 def plugin_opencode(root):
@@ -115,7 +128,7 @@ def _al_nostru(cmd):
 
 
 # ───────────────────────── configurația, acordul ─────────────────────────
-def _calea_configuratiei(client):
+def _calea_proiect(client):
     if client == "zcode":
         return os.path.join(core.ROOT, ".zcode", "config.json")
     if client == "claude":
@@ -125,6 +138,24 @@ def _calea_configuratiei(client):
     if client == "opencode":
         return os.path.join(core.ROOT, ".opencode", "opencode.jsonc")
     return ""
+
+
+def _calea_globala(client):
+    h = os.path.expanduser("~")
+    return {"zcode": os.path.join(h, ".zcode", "config.json"),
+            "claude": os.path.join(h, ".claude", "settings.json"),
+            "opencode": os.path.join(h, ".config", "opencode", "opencode.jsonc")}.get(client, "")
+
+
+def _calea_configuratiei(client):
+    """Configurația proiectului dacă există, altfel cea globală (scrisă de aplicație), altfel cea de proiect (pentru mesaje)."""
+    pr = _calea_proiect(client)
+    gl = _calea_globala(client)
+    if pr and os.path.isfile(pr):
+        return pr
+    if gl and os.path.isfile(gl):
+        return gl
+    return pr
 
 
 def _pluginul_opencode():
@@ -251,13 +282,15 @@ def configuratia_hookurilor(client, sid):
         lipsa = [ev for ev, semn in AGY_SEMN.items() if not any(semn in c for c in gasite.get(ev, []))]
     else:
         asteptate = hook_comenzi(core.ROOT, sid)
-        lipsa = [ev for ev, cmd in asteptate.items() if cmd not in gasite.get(ev, [])]
+        acceptate = hook_comenzi_acceptate(core.ROOT, sid)
+        lipsa = [ev for ev, cmds in acceptate.items() if not any(c in gasite.get(ev, []) for c in cmds)]
     if lipsa:
         return EROARE, f"lipsesc din {scurta}: {', '.join(lipsa)}", reparatie
     if client == "zcode" and not hooks.get("enabled"):
         return EROARE, "hook-urile sunt dezactivate în ZCode (lipsește hooks.enabled: true)", reparatie
     if client != "antigravity":
-        vechi = [c for ev, cmd in gasite.items() for c in cmd if c != asteptate.get(ev) and _al_nostru(c)]
+        vechi = [c for ev, cmd in gasite.items() for c in cmd
+                 if c not in acceptate.get(ev, ()) and _al_nostru(c)]
         if vechi:
             return AVERTISMENT, f"în {scurta} mai sunt {len(vechi)} comenzi vechi ale portalului", f"{reparatie} (le înlocuiește)"
     else:
@@ -338,7 +371,9 @@ def ce_ruleaza(cid, asteptate, client=""):
             return None  # părintele nu arată comanda (clientul a pornit hook-ul direct): nu se poate ști
         if agy:
             return AGY_SEMN.get(ev, "") in nod
-        return ev in asteptate and asteptate[ev].replace('"', "") in nod
+        ok = asteptate.get(ev)
+        variante = ok if isinstance(ok, (tuple, list)) else (ok,)
+        return any(v and v.replace('"', "") in nod for v in variante)
 
     semne = {ev: e_curenta(ev, c) for ev, c in vazute.items()}
     if all(v is None for v in semne.values()):
@@ -529,12 +564,16 @@ def _venv_python_ok(exe):
 
 def proba_mcp(client):
     """Serverul MCP «canal» e în configurația clientului și răspunde la handshake, prin pipe."""
+    h = os.path.expanduser("~")
     if client == "opencode":
-        cale = os.path.join(core.ROOT, ".opencode", "opencode.jsonc")
+        candidate = [os.path.join(core.ROOT, ".opencode", "opencode.jsonc"), os.path.join(h, ".config", "opencode", "opencode.jsonc")]
     elif client == "zcode":
-        cale = os.path.join(core.ROOT, ".zcode", "config.json")
+        candidate = [os.path.join(core.ROOT, ".zcode", "config.json"), os.path.join(h, ".zcode", "config.json")]
     else:
-        cale = os.path.join(core.ROOT, ".mcp.json")
+        candidate = [os.path.join(core.ROOT, ".mcp.json"), os.path.join(h, ".claude.json"),
+                     os.path.join(core.ROOT, ".agents", "plugins", "canal", "mcp_config.json")]
+    cale = next((x for x in candidate if os.path.isfile(x) and "canal_mcp.py" in (open(x, encoding="utf-8", errors="replace").read())),
+                candidate[0])
     cfg = _citeste_json(cale) or {}
     mcp = cfg.get("mcp")
     if client == "opencode":
@@ -760,7 +799,7 @@ def raport(c, sid, de, client, port=8766):
                  "opencode nu are hook-uri native cu jurnal propriu: garda rezervărilor stă în pluginul de proiect (.opencode/plugins/canal.js)",
                  "verifică pluginul din configurația de mai sus; dacă lucrezi dintr-un alt client, opțiunile lui doctor --client se aplică acolo")
         else:
-            stare, detaliu, reparatie = ce_ruleaza(cid, hook_comenzi(core.ROOT, sid), client)
+            stare, detaliu, reparatie = ce_ruleaza(cid, hook_comenzi_acceptate(core.ROOT, sid), client)
             pune(stare, "ce rulează de fapt (jurnalul propriu)", detaliu, reparatie)
 
     stare, detaliu, reparatie, livrate = proba_hookului(sid, cid, fmt="agy" if client == "antigravity" else "zcode")

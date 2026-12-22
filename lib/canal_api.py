@@ -15,6 +15,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
 import canal_atasamente as atasamente  # noqa: E402
+import canal_conectare as conectare  # noqa: E402
 import canal_asist_bs as asist_bs  # noqa: E402
 from urllib.parse import unquote
 
@@ -190,7 +191,7 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"playbooks": next_mod.TEAM_PLAYBOOKS,
                      "role_presets": next_mod.ROLE_PRESETS,
                      "skills": next_mod.list_skills(core.ROOT),
-                     "integrations": next_mod.client_integrations_status(sroot),
+                     "integrations": conectare.integrari(c),
                      "extension_path": os.path.join(core.ROOT, "extensions", "canal-consilier-chrome")}
     if seg == ["inghetare"] and method == "GET":
         return 200, {"freeze": core.get_freeze(c)}
@@ -243,9 +244,16 @@ def handle(c, method, path, query, body, port=8766):
     # ── proiecte și arhiva sesiunilor șterse ──
     if seg == ["proiecte"] and method == "GET":
         return 200, proiecte.list_projects(c)
+    if seg == ["conectare"] and method == "GET":
+        return 200, conectare.stare(c)
+    if seg == ["conectare"] and method == "POST":
+        _cere_owner(d, "conectarea clienților (hook-uri, MCP, skiluri)")
+        return 200, conectare.conecteaza(c)
     if seg == ["proiecte"] and method == "POST":
         _cere_owner(d, "înregistrarea unui proiect")
-        return 201, proiecte.register(c, d.get("dir"), d.get("nume") or "")
+        r = proiecte.register(c, d.get("dir"), d.get("nume") or "")
+        conectare.porneste_in_fundal("proiect nou")  # aplicația scrie ea ce trebuie în proiect, nu utilizatorul
+        return 201, r
     if seg == ["proiecte", "sterge"] and method == "POST":
         _cere_owner(d, "scoaterea unui proiect")
         proiecte.unregister(c, d.get("dir"))
@@ -273,6 +281,7 @@ def handle(c, method, path, query, body, port=8766):
         nume = str(d.get("nume") or "").strip() or " ".join(str(d["scop"]).split()[:6])[:48]
         sid = core.new_session(c, nume, d.get("scop"),
                                project_dir=d.get("project_dir") or "")
+        conectare.porneste_in_fundal("sesiune nouă")
         if d.get("playbook"):
             next_mod.apply_playbook(c, sid, d.get("playbook"))
         return 201, {"id": sid}
@@ -327,6 +336,7 @@ def handle(c, method, path, query, body, port=8766):
             core.update_session(c, sid, goal=d.get("goal"))
         if d.get("project_dir") is not None:
             core.update_session(c, sid, project_dir=d.get("project_dir"))
+            conectare.porneste_in_fundal("proiect schimbat")
         if d.get("phase") is not None:
             plan_mod.set_phase(c, sid, d.get("phase"))
         if d.get("playbook"):

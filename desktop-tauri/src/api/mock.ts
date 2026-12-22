@@ -756,6 +756,7 @@ export class MockApi implements CanalApi {
   async gitStergePunct(_s: string, nume: string): Promise<void> { this.puncteMock = this.puncteMock.filter((p) => p.nume !== nume); }
   async gitRevino(_s: string, _c: string, _p: string): Promise<void> { /* mock */ }
   async gitAduce(_s: string): Promise<GitRezumat> { return this.gitRezumat(_s); }
+  async conecteaza() { return { ok: true, pasi: [{ pas: "comanda canal", ok: true, detaliu: "arată spre aplicația instalată" }] }; }
   async gitDiff(_s: string, cale: string, _punct?: string | null) {
     return { diff: `--- a/${cale}\n+++ b/${cale}\n@@ -1,2 +1,3 @@\n context\n-vechi\n+nou\n+altă linie\n`, taiat: false };
   }

@@ -479,7 +479,7 @@ def cmd_hook(a):
               file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         eroare = f"{e.__class__.__name__}: {e}"
-        if ev == "PreToolUse":
+        if ev == "PreToolUse" and not getattr(a, "global_hook", False):
             # garda de editare e fail-closed (D7): o eroare internă nu deschide
             # editarea unui fișier rezervat; evenimentele de mesaje rămân fail-open
             print(f"[canal hook] eroare internă la verificarea editării ({eroare}) — "
@@ -498,6 +498,23 @@ def cmd_hook(a):
         _hook_log(rezultat, ev=ev or "-", fmt=fmt, cerut=a.format, chei=_cheile(p),
                   de=a.de, client=(ident.client_id(p) or "")[-8:], continua=a.continua or None, eroare=eroare,
                   ms=int((time.time() - t0) * 1000), parinte=_parintele())
+
+
+def _sesiuni_proiectului(c, sid, tinta):
+    """Pentru hook-ul global: sesiunile deschise ale căror proiect conține calea [tinta] (sau, dacă hook-ul a primit
+    sesiunea, doar aceea și doar dacă o conține). Fără țintă sau în afara oricărui proiect: listă goală (tăcere)."""
+    if not tinta:
+        return []
+    real = os.path.realpath(tinta)
+    deschise = [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
+    if sid:
+        deschise = [x for x in deschise if x == sid]
+    out = []
+    for x in deschise:
+        r = core.session_root(c, x)
+        if real == r or real.startswith(r.rstrip(os.sep) + os.sep):
+            out.append(x)
+    return out
 
 
 def _sesiunea_hook(c, fixata, cid):
@@ -524,13 +541,25 @@ def _hook(a, p, fmt, agy, ev):
         raw = a.cale or next((str(ti[k]) for k in CAI_UNELTE if ti.get(k)), "")
         comanda_shell = str(ti.get("command") or ti.get("cmd") or "") \
             if ev == "PreToolUse" else ""
+        relevante = None  # doar în modul --global: sesiunile al căror proiect conține ținta
+        if getattr(a, "global_hook", False) and ev == "PreToolUse":
+            cwd_h = str(p.get("cwd") or ti.get("cwd") or "")
+            if raw and not os.path.isabs(raw) and cwd_h:
+                raw = os.path.join(cwd_h, raw)  # absolut: rezervările se compară pe căi reale, nu relative la altceva
+            relevante = _sesiuni_proiectului(c, sid, raw or cwd_h)
+            if not relevante:
+                return  # în afara proiectelor cu canal: tăcere
         if comanda_shell and core.doar_citeste(comanda_shell) and not raw:
             return  # doar citește: rezervările apără scrierea, nu cititul
         if comanda_shell and not core.doar_citeste(comanda_shell):
             # Bash/shell se verifică ÎNTOTDEAUNA la PreToolUse, chiar dacă
             # payload-ul poartă și o cale inocentă (file_path + command)
             cwd_payload = str(p.get("cwd") or ti.get("cwd") or "")
-            cale_r, proprietar = _shell_rezervat(c, sid, de, comanda_shell, cwd_payload)
+            cale_r, proprietar = "", ""
+            for s_h in (relevante if relevante is not None else [sid]):
+                cale_r, proprietar = _shell_rezervat(c, s_h, de, comanda_shell, cwd_payload)
+                if proprietar:
+                    break
             if proprietar:
                 msg = (f"BLOCAT: comanda atinge «{cale_r}», rezervat în canal de "
                        f"«{proprietar}». Cere eliberarea în canal (REGULI §4).")
@@ -544,7 +573,11 @@ def _hook(a, p, fmt, agy, ev):
         elif ev == "PreToolUse" and not raw:
             return
         if raw:  # eveniment de editare; fără sesiune dată, rezervările se caută în toate sesiunile deschise
-            owner = rezervat_de(c, sid, raw)
+            owner = ""
+            for s_h in (relevante if relevante is not None else [sid]):
+                owner = rezervat_de(c, s_h, raw)
+                if owner and owner != de:
+                    break
             if owner and owner != de:
                 cine_eu = "" if de else f" Dacă tu ești {owner}, rulează în sesiunea asta `canal intra --de {owner}`, ca hook-ul să te recunoască."
                 shown = os.path.relpath(raw, core.ROOT) if os.path.isabs(raw) else raw
@@ -556,7 +589,8 @@ def _hook(a, p, fmt, agy, ev):
                 print(msg, file=sys.stderr)  # ZCode și Claude Code: exit 2 = refuz deliberat, cu motivul din stderr
                 sys.exit(2)
             shown = os.path.relpath(raw, core.ROOT) if os.path.isabs(raw) else raw
-            check_sids = [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]]
+            check_sids = relevante if relevante is not None else (
+                [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]])
             for csid in check_sids:
                 radacina = os.path.abspath((core.get_session(c, csid)["project_dir"]
                                             if "project_dir" in core.get_session(c, csid).keys()
@@ -946,8 +980,10 @@ def cmd_instalare(a):
     is_global = bool(getattr(a, "global_cfg", False))
     if is_global and getattr(a, "proiect", ""):
         sys.exit("eroare: --global și --proiect nu se pot folosi împreună")
+    # fără sesiune fixată: hook-urile își află sesiunea din identitatea legată și acționează doar în proiectele cu canal
+    fara_ses = bool(getattr(a, "fara_sesiune", False))
     c = core.connect()
-    sid = "" if (is_global and not a.sesiune) else core.resolve_session(c, a.sesiune)
+    sid = "" if ((is_global or fara_ses) and not a.sesiune) else core.resolve_session(c, a.sesiune)
     de = a.de or os.environ.get("CANAL_DE") or ""
     root = core.ROOT
     target_dir = os.path.expanduser("~") if is_global else os.path.abspath(getattr(a, "proiect", "") or root)
@@ -964,7 +1000,8 @@ def cmd_instalare(a):
     # handle fixat aici ar face ca toate uneltele MCP să semneze cu el (vezi _handle din lib/canal_mcp.py).
     mcp_srv = {"command": "python3", "args": [os.path.join(root, "lib", "canal_mcp.py")],
                **({"env": mcp_env} if mcp_env else {})}
-    comenzi = doctor.hook_comenzi(root, sid)
+    domeniu = is_global or (fara_ses and not sid)
+    comenzi = doctor.hook_comenzi(root, sid, global_=domeniu)
 
     if a.client in ("zcode", "claude"):
         cfg_path = os.path.join(target_dir, ".zcode", "config.json") if a.client == "zcode" else os.path.join(target_dir, ".claude", "settings.json")
@@ -1005,10 +1042,10 @@ def cmd_instalare(a):
                       if is_global else os.path.join(target_dir, ".agents", "hooks.json"))
         mcp_path = (os.path.join(target_dir, ".gemini", "antigravity", "mcp_config.json")
                     if is_global else os.path.join(target_dir, ".agents", "plugins", "canal", "mcp_config.json"))
-        agy_base = doctor.hook_comenzi(root, sid, fmt="agy")
+        agy_base = doctor.hook_comenzi(root, sid, fmt="agy", global_=domeniu)
         agy_cmds = {
             "SessionStart": agy_base["SessionStart"],
-            "PreToolUse": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"',
+            "PreToolUse": f'"{os.path.join(root, ".agents", "hooks", "check_rezerva.sh")}"' + (" --global" if domeniu else ""),
             "Stop": agy_base["Stop"],
         }
         agy_matchers = {"SessionStart": ".*", "PreToolUse": "Edit|Write|Bash|edit_file|write_file|replace_file_content|multi_replace_file_content|run_command|apply_patch|create_file", "Stop": ".*"}
@@ -1743,6 +1780,9 @@ def main():
     q.add_argument("--cale", help="verifică doar această cale (pentru check_rezerva.sh), în loc de câmpul din JSON")
     q.add_argument("--nu-avansa", action="store_true",
                    help="ară ce s-ar livra, fără să avansezi cursorul (proba din canal doctor)")
+    q.add_argument("--global", dest="global_hook", action="store_true",
+                   help="hook instalat în $HOME pentru orice proiect: acționează doar pe fișiere din rădăcina unei sesiuni "
+                        "deschise, tace în rest și nu blochează niciodată din cauza unei erori proprii")
 
     q = with_sess(sub("tablou", cmd_tablou, "sarcini și recenzii: sarcina | stare | nota | predare | recenzie | lista"))
     q.add_argument("act", choices=["sarcina", "stare", "nota", "predare", "recenzie", "lista", "important"])
@@ -1836,6 +1876,8 @@ def main():
     q.add_argument("--scrie", action="store_true", help="scrie configurația, nu doar o tipărește")
     q.add_argument("--global", dest="global_cfg", action="store_true", help="instalează global în $HOME (pentru orice proiect)")
     q.add_argument("--proiect", help="instalează într-un alt folder de proiect (implicit canal-agenti)")
+    q.add_argument("--fara-sesiune", dest="fara_sesiune", action="store_true",
+                   help="nu fixa nicio sesiune în hook-uri (o sesiune închisă ar bloca editările): sesiunea vine din identitate")
 
     q = with_sess(sub("doctor", cmd_doctor, "verifică conectarea ta la portal, cap-coadă, și spune cum repari fiecare problemă"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")

@@ -274,6 +274,9 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
         cmd.current_dir(root);
     }
     if is_packaged(app, &script) {
+        // aplicația instalată conectează singură clienții (hook-uri, MCP, skiluri, comanda `canal`);
+        // din arborele de dezvoltare sau din teste nu scrie nimic în $HOME
+        cmd.env("AITALK_CONECTARE_AUTO", "1");
         if let Some(data_dir) = app.and_then(|a| a.path().app_data_dir().ok()) {
             let canal_data = data_dir.join("data");
             std::fs::create_dir_all(&canal_data).map_err(|e| {

@@ -432,7 +432,14 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
               </div>
               <div>
                 <div className="lbl" style={{ marginBottom: 6 }}>
-                  INTEGRĂRI HOOK-URI &amp; MCP</div>
+                  INTEGRĂRI HOOK-URI &amp; MCP
+                  <button className="btn sm" style={{ marginLeft: 8 }} title="Scrie singură hook-urile, serverul MCP, skilurile și comanda canal; nu cere nimic de la tine"
+                    onClick={() => ctx.act(async () => {
+                      const r = await ctx.api.conecteaza();
+                      if (!r.ok) throw new Error(r.pasi.filter((p) => !p.ok).map((p) => `${p.pas}: ${p.eroare ?? p.detaliu ?? "eșuat"}`).join(" · "));
+                    }, "Conectat: hook-uri, MCP, skiluri și comanda canal sunt la zi.")}>Conectează acum</button></div>
+                <div style={{ fontSize: 12.5, color: "var(--dim)", marginBottom: 6 }}>
+                  Aplicația le scrie singură la pornire și când adaugi un proiect sau o sesiune; butonul le reface la cerere.</div>
                 {integs.map((ig) => (
                   <div key={ig.label} className="item"><div className="itmain">
                     <div className="ithead"><b>{ig.label}</b>
