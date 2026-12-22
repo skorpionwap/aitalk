@@ -841,50 +841,32 @@ export function ProceedByDocDialog({ ctx, docName }: { ctx: ViewProps; docName: 
 }
 
 export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handle: string }) {
-  return (
-    <div>
-      <h3>Elimini pe «{handle}»?</h3>
-      <p className="ddesc">Îl scoți din sesiune: rezervările lui se eliberează, iar mesajele vechi rămân în istoric.
-        Dacă e un agent ACP, setările și sesiunile lui rămân în baza de date; pentru ștergere completă folosește «Șterge agentul».</p>
-      <div className="dfoot">
-        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn bad" onClick={async () => {
-          ctx.closeDialog();
-          try {
-            const res = await ctx.api.removeParticipant(ctx.sid, handle);
-            const open = res.openTasks.length ? ` · sarcini deschise: ${res.openTasks.join(", ")}` : "";
-            ctx.toast(`«${handle}» eliminat (rezervări eliberate: ${res.released}${open}).`);
-            ctx.refresh();
-          } catch (e) { ctx.toast((e as Error).message); }
-        }}>🗑 Elimină definitiv</button>
-      </div>
-    </div>
-  );
-}
-
-export function DeleteAgentDialog({ ctx, handle }: { ctx: ViewProps; handle: string }) {
+  // un agent ACP se șterge complet (oprit pe PID, setări și date ACP șterse, scos din sesiune); un participant fără
+  // proces (CLI) doar iese din sesiune. Mesajele, tabloul, consumul rămân în ambele cazuri.
+  const acp = ctx.snap.agents.some((a) => a.handle === handle);
   const [refuz, setRefuz] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const sterge = async (forteaza: boolean) => {
+  const elimina = async (forteaza: boolean) => {
     setBusy(true);
     try {
-      const r = await ctx.api.deleteAgent(ctx.sid, handle, forteaza);
+      const res = acp ? await ctx.api.deleteAgent(ctx.sid, handle, forteaza) : await ctx.api.removeParticipant(ctx.sid, handle);
+      const open = res.openTasks.length ? ` · sarcini deschise: ${res.openTasks.join(", ")}` : "";
       ctx.closeDialog();
-      const open = r.openTasks.length ? ` · sarcini deschise: ${r.openTasks.join(", ")}` : "";
-      ctx.toast(`«${handle}» șters complet; procesul s-a încheiat (rezervări eliberate: ${r.released}${open}).`);
+      ctx.toast(`«${handle}» eliminat${acp ? " complet; procesul s-a încheiat" : ""} (rezervări eliberate: ${res.released}${open}).`);
       ctx.refresh();
     } catch (e) { setRefuz((e as Error).message); setBusy(false); }
   };
   return (
     <div>
-      <h3>Ștergi agentul «{handle}» de peste tot?</h3>
-      <p className="ddesc">Se oprește (verific că procesul a murit), i se șterg setările, sesiunile ACP, evenimentele, uneltele și
-        terminalele, apoi iese din sesiune. <b>Rămân</b> mesajele din canal, tabloul, consumul și atribuirea commit-urilor.</p>
+      <h3>Elimini pe «{handle}»?</h3>
+      <p className="ddesc">{acp
+        ? "Agentul se oprește (verific că procesul a murit), i se șterg setările, sesiunile ACP și datele lui, apoi iese din sesiune. Nu-l mai poți reinvita cu același nume. Mesajele, tabloul și consumul rămân în istoric."
+        : "Iese din sesiune: rezervările lui se eliberează, iar mesajele vechi rămân în istoric."}</p>
       {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        {refuz.includes("ocupat") && <button className="btn bad" disabled={busy} onClick={() => void sterge(true)}>Forțează ștergerea</button>}
-        <button className="btn danger-solid" disabled={busy} onClick={() => void sterge(false)}>🗑 Șterge agentul</button>
+        {refuz.includes("ocupat") && <button className="btn bad" disabled={busy} onClick={() => void elimina(true)}>Forțează</button>}
+        <button className="btn bad" disabled={busy} onClick={() => void elimina(false)}>🗑 Elimină definitiv</button>
       </div>
     </div>
   );

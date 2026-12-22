@@ -243,21 +243,27 @@ describe("shell desktop", () => {
 });
 
 describe("oprire și ștergere agent", () => {
-  it("«Șterge agentul» cere confirmare și apelează ștergerea completă", async () => {
+  it("«Elimină» pe un agent ACP îl șterge complet, cu un singur buton", async () => {
     const ctx = await makeCtx();
-    const dialoguri: React.ReactNode[] = [];
-    ctx.openDialog = (n: React.ReactNode) => { dialoguri.push(n); };
     const sterge = vi.spyOn(ctx.api, "deleteAgent");
+    const iesire = vi.spyOn(ctx.api, "removeParticipant");
     const handle = ctx.snap.agents[0].handle;
-    render(<AgentsView ctx={ctx} />);
-    fireEvent.click(screen.getAllByText(handle)[0]);
-    fireEvent.click(await screen.findByRole("button", { name: /Șterge/ }));
-    expect(dialoguri).toHaveLength(1);
-    const { DeleteAgentDialog } = await import("../components/Dialogs");
-    expect(DeleteAgentDialog).toBeTruthy();
-    render(<>{dialoguri[0]}</>);
-    expect(screen.getByText(/Rămân/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Șterge agentul/ }));
+    const { RemoveParticipantDialog } = await import("../components/Dialogs");
+    render(<RemoveParticipantDialog ctx={ctx} handle={handle} />);
+    expect(screen.getByText(/Nu-l mai poți reinvita/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Elimină definitiv/ }));
     await waitFor(() => expect(sterge).toHaveBeenCalledWith(ctx.sid, handle, false));
+    expect(iesire).not.toHaveBeenCalled();
+  });
+
+  it("un participant fără proces doar iese din sesiune", async () => {
+    const ctx = await makeCtx();
+    const sterge = vi.spyOn(ctx.api, "deleteAgent");
+    const iesire = vi.spyOn(ctx.api, "removeParticipant");
+    const { RemoveParticipantDialog } = await import("../components/Dialogs");
+    render(<RemoveParticipantDialog ctx={ctx} handle="owner" />);
+    fireEvent.click(screen.getByRole("button", { name: /Elimină definitiv/ }));
+    await waitFor(() => expect(iesire).toHaveBeenCalled());
+    expect(sterge).not.toHaveBeenCalled();
   });
 });

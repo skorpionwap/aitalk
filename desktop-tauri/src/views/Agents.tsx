@@ -4,7 +4,7 @@ import type { ViewProps } from "../components/context";
 import type { AgentInstance, AgentSessionInfo } from "../api/types";
 import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
 import { Avatar, Icon, STATUS_LABEL, colorOf } from "../components/ui";
-import { DeleteAgentDialog, InviteAgentDialog, TransferDialog } from "../components/Dialogs";
+import { InviteAgentDialog, TransferDialog } from "../components/Dialogs";
 import { PermissionCards } from "./Acum";
 import { rel } from "../lib/md";
 
@@ -65,7 +65,6 @@ export function AgentsView({ ctx, doarAplicatii }: { ctx: ViewProps; doarAplicat
                   { label: "⇄ Transferă contextul", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />) },
                   "---",
                   { label: "Oprește agentul", icon: "power", danger: true, fn: () => ctx.act(() => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`) },
-                  { label: "Șterge agentul complet", icon: "trash", danger: true, fn: () => ctx.openDialog(<DeleteAgentDialog ctx={ctx} handle={a.handle} />) },
                 ])}>
                 <Avatar handle={a.handle} color={colorOf(snap, a.handle)} />
                 <div className="pi" style={{ minWidth: 0 }}>
@@ -216,8 +215,6 @@ export function AgentManage({ ctx, agent, faraOprire }: {
           <button className="btn" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />)}>⇄ Transfer</button>
           {!faraOprire && <button className="btn bad" title="Închide sesiunea ACP și oprește supervizorul"
             onClick={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}><Icon name="power" className="s14" /> Oprește</button>}
-          <button className="btn bad" title="Oprește agentul, îi șterge setările și datele ACP și îl scoate din sesiune"
-            onClick={() => ctx.openDialog(<DeleteAgentDialog ctx={ctx} handle={a.handle} />)}><Icon name="trash" className="s14" /> Șterge</button>
         </div>
 
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
