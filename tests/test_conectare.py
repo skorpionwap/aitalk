@@ -161,6 +161,21 @@ class ConectareaClientilor(unittest.TestCase):
         st = k.stare(object())
         self.assertTrue(st["ok"], st)
 
+    def test_fisierele_versionate_ale_proiectului_nu_se_ating(self):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        subprocess.run(["git", "init", "-q", self.proiect], check=True, env=env)
+        os.makedirs(os.path.join(self.proiect, ".agents"))
+        hooks = os.path.join(self.proiect, ".agents", "hooks.json")
+        with open(hooks, "w") as f:
+            f.write('{"hooks": {"al": "proiectului"}}\n')
+        subprocess.run(["git", "-C", self.proiect, "add", ".agents/hooks.json"], check=True, env=env)
+        subprocess.run(["git", "-C", self.proiect, "commit", "-q", "-m", "x"], check=True, env=env)
+        r = k.conecteaza(object())
+        self.assertEqual(_l(hooks), '{"hooks": {"al": "proiectului"}}\n')  # neatins
+        self.assertFalse(os.path.exists(hooks + ".bak"))
+        self.assertTrue(any("își versionează singur" in p.get("detaliu", "") for p in r["pasi"]), r["pasi"])
+        subprocess.run(["git", "-C", self.proiect, "status", "--porcelain"], check=True, env=env)
+
     def test_a_doua_rulare_nu_schimba_nimic(self):
         k.conecteaza(object())
         cai = [os.path.join(self.h, ".claude", "settings.json"), os.path.join(self.h, ".claude.json"),

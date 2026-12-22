@@ -221,7 +221,19 @@ def repara_skiluri(clienti=None):
 
 
 # ───────────────────────── .git/info/exclude ─────────────────────────
-_EXCLUDE = (".agents/hooks.json", ".agents/plugins/canal/")
+_EXCLUDE = (".agents/hooks.json", ".agents/hooks.json.bak", ".agents/plugins/canal/")
+
+
+def _urmarit_de_git(proiect, rel):
+    """Fișierul e versionat în proiect (al proiectului, nu al aplicației): nu-l rescriem niciodată."""
+    if not os.path.isdir(os.path.join(proiect, ".git")):
+        return False
+    try:
+        r = subprocess.run(["git", "-C", proiect, "ls-files", "--error-unmatch", "--", rel],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
 
 
 def _exclude_din_git(proiect):
@@ -266,6 +278,8 @@ def stare(c=None):
         det = detectat(cl)
         rand = {"client": cl, "nume": ETICHETE[cl], "detectat": det}
         if cl == "antigravity":
+            proj = [p for p in proj if not any(_urmarit_de_git(p, rel) for rel in
+                                               (".agents/hooks.json", ".agents/plugins/canal/mcp_config.json"))]
             parti = [_conectat_proiect(cl, p) for p in proj]
             rand["hooks"] = bool(parti) and all(h for h, _ in parti) if proj else None
             rand["mcp"] = bool(parti) and all(m for _, m in parti) if proj else None
@@ -300,6 +314,10 @@ def conecteaza(c=None):
             if cl == "antigravity":
                 for p in proj:
                     if all(_conectat_proiect(cl, p)):
+                        continue
+                    if any(_urmarit_de_git(p, rel) for rel in (".agents/hooks.json", ".agents/plugins/canal/mcp_config.json")):
+                        pasi.append({"pas": f"{ETICHETE[cl]} în {p}", "ok": True,
+                                     "detaliu": "proiectul își versionează singur configurația: nu o ating"})
                         continue
                     r = _instaleaza(cl, p)
                     if r["ok"]:
