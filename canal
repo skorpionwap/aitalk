@@ -1053,12 +1053,26 @@ def cmd_instalare(a):
         avea_legacy = "canal-hook" in agy_cfg
         agy_cfg.pop("canal-hook", None)
         _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
+        # un fișier pe care proiectul îl versionează e al proiectului: îl scriem doar la cerere explicită
+        def _versionat(cale):
+            return (not is_global and not a.chiar_versionat
+                    and core.urmarit_de_git(target_dir, os.path.relpath(cale, target_dir)))
         if a.scrie:
-            _scrie_json(hooks_path, agy_cfg)
-            mcp = _citeste_config(mcp_path)
-            _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
-            _scrie_json(mcp_path, mcp)
-            print(f"ok: {hooks_path} (hook-uri Antigravity) și {mcp_path} (server MCP «canal»)")
+            scrise = []
+            if _versionat(hooks_path):
+                print(f"fișier versionat în proiect, lăsat neatins: {hooks_path} (adaugă --chiar-versionat ca să-l rescriu)")
+            else:
+                _scrie_json(hooks_path, agy_cfg)
+                scrise.append(f"{hooks_path} (hook-uri Antigravity)")
+            if _versionat(mcp_path):
+                print(f"fișier versionat în proiect, lăsat neatins: {mcp_path} (adaugă --chiar-versionat ca să-l rescriu)")
+            else:
+                mcp = _citeste_config(mcp_path)
+                _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
+                _scrie_json(mcp_path, mcp)
+                scrise.append(f"{mcp_path} (server MCP «canal»)")
+            if scrise:
+                print("ok: " + " și ".join(scrise))
         else:
             nota_legacy = ("\n# notă: cheia legacy «canal-hook» din fișier se ȘTERGE la --scrie "
                            "(schema nouă e «hooks»); preview-ul de mai jos e starea de după." if avea_legacy else "")
@@ -1648,6 +1662,14 @@ def cmd_brainstorm(a):
         r = gandire.decide_brainstorm(c, a.id, de, read_text(a), motiv=a.motiv or "",
                                       fara_contraargument=a.fara_contraargument)
         print(f"ok decizie înregistrată (memorie #{r['memorie']}, rapoarte minoritare: {r['rapoarte_minoritare']})")
+    elif a.act == "abandoneaza":
+        gandire.abandon_brainstorm(c, a.id, de, a.motiv or "")
+        print(f"ok brainstorming #{a.id} închis fără decizie")
+    elif a.act == "unifica":
+        if a.in_ is None:
+            sys.exit("«unifica» cere --id (cel care se închide) și --in (cel care rămâne)")
+        r = gandire.merge_brainstorm(c, sid, de, a.id, a.in_)
+        print(f"ok #{r['sursa']} unificat în #{r['tinta']} ({r['mutate']} contribuții mutate)")
     elif a.act == "ruleta":
         print(gandire.roulette_constraint(seed=a.seed))
 
@@ -1876,6 +1898,8 @@ def main():
     q.add_argument("--scrie", action="store_true", help="scrie configurația, nu doar o tipărește")
     q.add_argument("--global", dest="global_cfg", action="store_true", help="instalează global în $HOME (pentru orice proiect)")
     q.add_argument("--proiect", help="instalează într-un alt folder de proiect (implicit canal-agenti)")
+    q.add_argument("--chiar-versionat", dest="chiar_versionat", action="store_true",
+                   help="Antigravity pe proiect: rescrie și fișierele pe care proiectul le versionează (implicit rămân neatinse)")
     q.add_argument("--fara-sesiune", dest="fara_sesiune", action="store_true",
                    help="nu fixa nicio sesiune în hook-uri (o sesiune închisă ar bloca editările): sesiunea vine din identitate")
 
@@ -2006,12 +2030,14 @@ def main():
 
     q = with_sess(sub("brainstorm", cmd_brainstorm,
                       "brainstorming cu dezacord productiv: deschide | faza | propune | cartografie | contraargument | "
-                      "steelman | hibrid | sinteza | minoritate | experiment | premortem | pozitie | decide | stare | lista | ruleta"))
+                      "steelman | hibrid | sinteza | minoritate | experiment | premortem | pozitie | decide | abandoneaza | unifica | "
+                      "stare | lista | ruleta"))
     q.add_argument("act", choices=["deschide", "faza", "propune", "cartografie", "contraargument", "steelman",
                                    "hibrid", "sinteza", "minoritate", "experiment", "premortem", "pozitie",
-                                   "decide", "stare", "lista", "ruleta"])
+                                   "decide", "abandoneaza", "unifica", "stare", "lista", "ruleta"])
     q.add_argument("--de")
     q.add_argument("--id", type=int, help="id brainstorming (implicit: cel activ)")
+    q.add_argument("--in", dest="in_", type=int, help="la «unifica»: brainstormingul care rămâne (--id e cel care se închide)")
     q.add_argument("--titlu")
     q.add_argument("--problema")
     q.add_argument("--constrangeri")

@@ -376,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError) as e:
-            return self._json(400, {"error": str(e)})
+            return self._json(400, {"error": str(e), **({"cod": e.cod} if getattr(e, "cod", None) else {})})
         except Exception as e:
             return self._json(500, {"error": str(e)})
 
@@ -608,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            return self._json(400, {"error": str(e)})
+            return self._json(400, {"error": str(e), **({"cod": e.cod} if getattr(e, "cod", None) else {})})
         except Exception as e:
             return self._json(500, {"error": str(e)})
         _notify()

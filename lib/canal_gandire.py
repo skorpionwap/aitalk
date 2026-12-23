@@ -145,13 +145,23 @@ def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii=""
     nivel = (nivel or "complet").strip().lower()
     if nivel not in NIVELURI_BRAINSTORM:
         raise core.CanalError(f"nivel invalid ({' | '.join(NIVELURI_BRAINSTORM)})")
-    cur = c.execute("""INSERT INTO brainstorms(session,titlu,problema,constrangeri,criterii,buget,prag,
-                       faza,anonim,nivel,creat_de,ts) VALUES(?,?,?,?,?,?,?,'incadrare',?,?,?,?)""",
-                    (sid, titlu, (problema or "").strip(), (constrangeri or "").strip(),
-                     (criterii or "").strip(), (buget or "").strip(), prag,
-                     1 if anonim else 0, nivel, de, core.now()))
-    bid = int(cur.lastrowid)
-    core.bump(c)
+    # verificarea și inserarea într-o singură tranzacție: doi agenți care deschid în același moment nu pot trece amândoi
+    with core._tx(c):
+        deschise = [dict(r) for r in c.execute(
+            "SELECT id, titlu, faza, creat_de FROM brainstorms WHERE session=? AND faza!='inchis' ORDER BY id", (sid,))]
+        if deschise and de != "owner":
+            d0 = deschise[0]
+            raise core.CanalError(
+                f"există deja brainstormingul #{d0['id']} «{d0['titlu']}» (faza `{d0['faza']}`, deschis de {d0['creat_de']}): "
+                f"continuă în el (`canal brainstorm stare`, `propune`…). Un al doilea nu se deschide; dacă pe cel vechi "
+                f"trebuie închis sau înlocuit, cere owner-ului.")
+        cur = c.execute("""INSERT INTO brainstorms(session,titlu,problema,constrangeri,criterii,buget,prag,
+                           faza,anonim,nivel,creat_de,ts) VALUES(?,?,?,?,?,?,?,'incadrare',?,?,?,?)""",
+                        (sid, titlu, (problema or "").strip(), (constrangeri or "").strip(),
+                         (criterii or "").strip(), (buget or "").strip(), prag,
+                         1 if anonim else 0, nivel, de, core.now()))
+        bid = int(cur.lastrowid)
+        core.bump(c)
     memento = memory_memento(c, sid, f"{titlu} {problema}")
     linii = [f"🧠 Brainstorming #{bid} deschis: **{titlu}** (nivel: {nivel}, prag: {prag}"
              + (f", buget: {buget}" if buget else "") + (", anonim temporar" if anonim else "") + ")"]
@@ -171,6 +181,9 @@ def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii=""
         linii.append("📚 Memento de memorie (precedent relevant):")
         for m in memento:
             linii.append(f"- [{m['kind']}] **{m['title']}**: {m['text'][:200]}")
+    if deschise:
+        linii.append("⚠ Mai sunt deschise: " + ", ".join(f"#{x['id']} «{x['titlu']}»" for x in deschise)
+                     + f". Agenții lucrează în cel mai nou (#{bid}) până închizi sau unifici celelalte.")
     linii.append("Faza: `incadrare`. Urmează generarea oarbă sigilată (`canal brainstorm faza --la generare`).")
     core.post(c, sid, de, "\n".join(linii), tip="info")
     return {"id": bid, "memento": memento, **_bs(c, bid)}
@@ -554,6 +567,53 @@ def list_brainstorms(c, sid):
     ensure_schema(c)
     return [_row(r) for r in c.execute(
         "SELECT * FROM brainstorms WHERE session=? ORDER BY id DESC", (sid,))]
+
+
+def abandon_brainstorm(c, bid, de, motiv=""):
+    """Închide un brainstorming fără decizie (duplicat, început greșit). Owner-ul sau creatorul. Contribuțiile
+    rămân consultabile; nu intră nimic în memoria proiectului, pentru că nu s-a decis nimic."""
+    ensure_schema(c)
+    with core._tx(c):
+        bs = _bs(c, bid)
+        de = _actor(c, bs["session"], de)
+        if de != "owner" and de != bs["creat_de"]:
+            raise core.CanalError(f"abandonează owner-ul sau creatorul (creat de «{bs['creat_de']}»)")
+        if bs["faza"] == "inchis":
+            raise core.CanalError(f"brainstormingul #{bid} e deja închis")
+        motiv = (motiv or "").strip() or "abandonat"
+        c.execute("UPDATE brainstorms SET faza='inchis', decizie_motiv=?, decis_de=?, decis_la=? WHERE id=?",
+                  (f"abandonat: {motiv}", de, core.now(), bid))
+        core.bump(c)
+    core.post(c, bs["session"], de, f"🧠 Brainstorming #{bid} «{bs['titlu']}» închis fără decizie: {motiv}.", tip="info")
+    return {"id": bid, "faza": "inchis"}
+
+
+def merge_brainstorm(c, sid, de, sursa, tinta):
+    """Mută tot ce s-a depus în `sursa` (propuneri, contraargumente, sinteze…) în `tinta` și închide sursa. Numai owner-ul:
+    el alege care rămâne. Dacă ținta a trecut de runda oarbă, propunerile încă sigilate ale sursei se dezvăluie."""
+    ensure_schema(c)
+    if de != "owner":
+        raise core.CanalError("unifică numai owner-ul: el alege brainstormingul care rămâne")
+    if sursa == tinta:
+        raise core.CanalError("sursa și ținta sunt același brainstorming")
+    with core._tx(c):
+        s_, t_ = _bs(c, sursa), _bs(c, tinta)
+        if s_["session"] != sid or t_["session"] != sid:
+            raise core.CanalError("brainstormingurile trebuie să fie din aceeași sesiune")
+        if s_["faza"] == "inchis" or t_["faza"] == "inchis":
+            raise core.CanalError("se unifică doar brainstorminguri deschise")
+        dezvaluire = FAZE_BRAINSTORM.index(t_["faza"]) > FAZE_BRAINSTORM.index("generare")
+        if dezvaluire:
+            c.execute("UPDATE brainstorm_items SET sigilat=0 WHERE brainstorm=?", (sursa,))
+        mutate = c.execute("UPDATE brainstorm_items SET brainstorm=? WHERE brainstorm=?", (tinta, sursa)).rowcount
+        c.execute("UPDATE brainstorms SET faza='inchis', decizie_motiv=?, decis_de='owner', decis_la=? WHERE id=?",
+                  (f"unificat în #{tinta}", core.now(), sursa))
+        core.bump(c)
+    core.post(c, sid, "owner",
+              f"🧠 Brainstorming #{sursa} «{s_['titlu']}» a fost unificat în #{tinta} «{t_['titlu']}»: {mutate} contribuții mutate. "
+              f"Continuați în #{tinta}." + (" Propunerile sigilate ale lui au fost dezvăluite." if dezvaluire and mutate else ""),
+              tip="info")
+    return {"sursa": sursa, "tinta": tinta, "mutate": mutate}
 
 
 def active_brainstorm(c, sid):

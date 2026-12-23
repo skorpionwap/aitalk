@@ -245,12 +245,13 @@ TOOLS = [
     {"name": "canal_brainstorm",
      "description": "Brainstorming cu dezacord productiv: deschide | faza | propune (sigilat în runda oarbă) | "
                     "cartografie | contraargument (de la ne-autor) | steelman | hibrid (genealogie) | sinteza "
-                    "(de ne-autor) | minoritate | experiment | premortem | pozitie | decide (doar owner) | stare | lista.",
+                    "(de ne-autor) | minoritate | experiment | premortem | pozitie | decide (doar owner) | abandoneaza (creatorul: "
+                    "închide fără decizie) | stare | lista. Nu deschide un al doilea brainstorming: continuă în cel deschis.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["deschide", "faza", "propune", "cartografie",
                                                                                             "contraargument", "steelman", "hibrid", "sinteza",
                                                                                             "minoritate", "experiment", "premortem", "pozitie",
-                                                                                            "decide", "stare", "lista"]},
+                                                                                            "decide", "abandoneaza", "stare", "lista"]},
                                                      "id": _num("id brainstorming (implicit cel activ)"),
                                                      "titlu": _str("titlul (la deschide)"),
                                                      "nivel": {"type": "string",
@@ -797,6 +798,8 @@ def tool_brainstorm(c, a):
         return {"item": gandire.add_premortem(c, bid, me, a.get("text"))}
     if act == "pozitie":
         return {"item": gandire.change_position(c, bid, me, a.get("text"))}
+    if act == "abandoneaza":
+        return gandire.abandon_brainstorm(c, bid, me, a.get("motiv") or a.get("text") or "")
     if act == "decide":
         return gandire.decide_brainstorm(c, bid, me, a.get("text"), motiv=a.get("motiv") or "",
                                          fara_contraargument=bool(a.get("fara_contraargument")))

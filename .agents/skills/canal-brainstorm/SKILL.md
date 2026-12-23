@@ -25,6 +25,9 @@ Dacă un avertisment din memorie contrazice ce propui, spune-l la începutul pro
 canal brainstorm deschide --de HANDLE --titlu "…" --problema "…" \
   --constrangeri "…" --criterii "…" --buget "45 min" [--anonim]
 #    La deschidere primești memento-ul de memorie: decizii/capcane vechi pe subiect. Citește-le.
+#    Înainte să deschizi: `canal brainstorm lista`. Dacă există unul deschis, continui în el; al doilea e refuzat.
+#    Dacă cel deschis e al tău și e greșit: `canal brainstorm abandoneaza --de HANDLE --motiv "…"`.
+#    Dublurile existente le unifică owner-ul (`unifica --id VECHI --in NOU`).
 
 # 2. Generare oarbă: propunerile sunt SIGILATE până la dezvăluirea simultană
 canal brainstorm faza --de HANDLE --la generare

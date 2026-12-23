@@ -204,6 +204,55 @@ class OprireSiStergere(Baza):
         self.assertEqual(cod, 200)
         self.assertFalse(acp.proces_viu(pid))
 
+    # ── supervizor mort, dar copii rămași vii (terminalele au sesiune proprie: nu mor cu supervizorul) ──
+    def _agent_mort_cu_terminal_viu(self, handle="orfan", comanda=None):
+        acp.start_agent(self.c, self.sid, "owner", handle, comanda=f"{sys.executable} {self.fake}", spawn=False)
+        self.c.execute("UPDATE acp_agents SET pid=?, status='activ' WHERE session=? AND handle=?", (2 ** 22 + 11, self.sid, handle))
+        proc = subprocess.Popen(["sleep", "300"], start_new_session=True)
+        self.addCleanup(lambda: (proc.poll() is None) and (os.killpg(proc.pid, 9), proc.wait()))
+        self.c.execute("INSERT INTO acp_terminals(session,handle,terminal_id,comanda,pid,status,ts,actualizat) VALUES(?,?,?,?,?,?,?,?)",
+                       (self.sid, handle, "t1", comanda or "sleep", proc.pid, "ruleaza", core.now(), core.now()))
+        return proc
+
+    def test_supervizor_mort_cu_terminal_viu_nu_se_sterge_fara_fortare(self):
+        proc = self._agent_mort_cu_terminal_viu()
+        with self.assertRaisesRegex(core.CanalError, "ocupat.*terminal"):
+            self.ac("orfan", "sterge")
+        self.assertIsNone(proc.poll(), "terminalul nu trebuie atins")
+        self.assertIsNotNone(acp.get_agent(self.c, self.sid, "orfan"))
+
+    def test_cu_fortare_opreste_terminalul_orfan_si_raporteaza(self):
+        proc = self._agent_mort_cu_terminal_viu()
+        cod, r = self.ac("orfan", "sterge", forteaza=True)
+        self.assertEqual(cod, 200)
+        self.assertEqual([x["pid"] for x in r["procese_oprite"]], [proc.pid])
+        proc.wait(timeout=10)
+        self.assertIsNone(acp.get_agent(self.c, self.sid, "orfan"))
+
+    def test_terminal_cu_pid_reutilizat_de_alt_program_nu_se_omoara(self):
+        # rândul spune «cat», procesul viu e «sleep»: pid-ul a fost refolosit de altceva
+        proc = self._agent_mort_cu_terminal_viu(comanda="cat")
+        cod, r = self.ac("orfan", "sterge")  # nu e ocupat: nimic nu mai e al agentului
+        self.assertEqual((cod, r["procese_oprite"]), (200, []))
+        self.assertIsNone(proc.poll(), "un proces străin nu se omoară")
+
+    def test_terminal_mort_pe_rand_nu_blocheaza_stergerea(self):
+        proc = self._agent_mort_cu_terminal_viu()
+        os.killpg(proc.pid, 9)
+        proc.wait()
+        cod, r = self.ac("orfan", "sterge")
+        self.assertEqual(cod, 200)
+
+    def test_refuzul_ocupat_poarta_cod_pentru_interfata(self):
+        self.porneste()
+        self.rulare_in_curs()
+        try:
+            self.ac("fals", "sterge")
+        except core.CanalError as e:
+            self.assertEqual(e.cod, "ocupat")
+        else:
+            self.fail("trebuia refuzat")
+
     def test_numai_owner_sterge(self):
         self.porneste()
         with self.assertRaisesRegex(core.CanalError, "owner"):

@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil,
+  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil, SessionSignals,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -30,7 +30,11 @@ const enc = encodeURIComponent;
 async function getJson(path: string): Promise<unknown> {
   const r = await fetch(BASE + path, { cache: "no-store" });
   const data = (await r.json().catch(() => ({}))) as Json;
-  if (!r.ok) throw new Error(str(data.error, `${path} → ${r.status}`));
+  if (!r.ok) {
+    const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
+    if (typeof data.cod === "string") err.cod = data.cod;
+    throw err;
+  }
   return data;
 }
 async function getJsonOrNull(path: string): Promise<unknown | null> {
@@ -41,7 +45,11 @@ async function postJson(path: string, body: Json): Promise<unknown> {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const data = (await r.json().catch(() => ({}))) as Json;
-  if (!r.ok) throw new Error(str(data.error, `${path} → ${r.status}`));
+  if (!r.ok) {
+    const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
+    if (typeof data.cod === "string") err.cod = data.cod;
+    throw err;
+  }
   return data;
 }
 
@@ -385,7 +393,7 @@ export class HttpApi implements CanalApi {
       sessions: sessionsRaw.map((s) => ({
         id: str(s.id), name: str(s.name), goal: str(s.goal), phase: str(s.phase, "implementare"),
         mode: str(s.mode ?? s.phase), projectDir: str(s.project_dir),
-        closed: Boolean(s.closed_at), participants: 0, messages: num(s.mesaje),
+        closed: Boolean(s.closed_at), archived: Boolean(s.archived_at), participants: 0, messages: num(s.mesaje),
         updatedAt: s.ultimul ? str(s.ultimul) : undefined,
       })),
       session,
@@ -598,6 +606,18 @@ export class HttpApi implements CanalApi {
     const r = (await postJson("/api/v1/sesiuni",
       { nume: name, scop: goal, project_dir: projectDir, playbook: playbook || undefined })) as Json;
     return str(r.id);
+  }
+  async sessionSignals(): Promise<Record<string, SessionSignals>> {
+    const raw = (await getJson("/api/v1/sesiuni/semnale")) as Record<string, Json>;
+    const out: Record<string, SessionSignals> = {};
+    for (const [id, v] of Object.entries(raw ?? {})) {
+      out[id] = { waiting: num(v.asteapta), working: num(v.lucreaza), agents: num(v.agenti), messages: num(v.mesaje) };
+    }
+    return out;
+  }
+  async archiveSession(s: string, undo = false): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/arhiveaza`, { de: "owner", scoate: undo });
+    this.slowCache = null;
   }
   async deleteSession(s: string, forteaza = false): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/sterge`, { de: "owner", forteaza });
@@ -1076,6 +1096,12 @@ export class HttpApi implements CanalApi {
   async brainstormAuto(s: string, brainstormId: number, auto: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/auto`,
       { de: "owner", auto });
+  }
+  async brainstormAbandon(s: string, brainstormId: number, reason = ""): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/abandoneaza`, { de: "owner", motiv: reason });
+  }
+  async brainstormMerge(s: string, from: number, into: number): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${from}/unifica`, { de: "owner", in: into });
   }
   async brainstormDecide(s: string, brainstormId: number, decision: string, reason = ""): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/decide`,

@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot,
+  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
 
@@ -571,6 +571,18 @@ export class MockApi implements CanalApi {
     this.emit();
     return id;
   }
+  async sessionSignals(): Promise<Record<string, SessionSignals>> {
+    return {
+      [this.snap.session.id]: { waiting: this.snap.permissions.length, working: 1, agents: 2, messages: this.snap.session.messages },
+      biblie: { waiting: 1, working: 2, agents: 3, messages: 350 },
+      "cardash-adas": { waiting: 0, working: 0, agents: 1, messages: 96 },
+    };
+  }
+  async archiveSession(sessionId: string, undo = false): Promise<void> {
+    const s = this.snap.sessions.find((x) => x.id === sessionId);
+    if (s) s.archived = !undo;
+    this.emit();
+  }
   async deleteSession(sessionId: string): Promise<void> {
     this.snap.sessions = this.snap.sessions.filter((s) => s.id !== sessionId);
     this.emit();
@@ -1100,6 +1112,12 @@ export class MockApi implements CanalApi {
       ? { stare: "gata", necunoscute: [], text: "FAMILIA: Pagină proprie — ideile #1, #2 — aceeași direcție.\nDUPLICATE: #1 = #2\nGOLURI: niciunul" }
       : { stare: "gata", necunoscute: [], decizie: "Mergem cu pagina nouă.", motiv: "Cere cel mai puțin (#1).", minoritate: "niciun dezacord" };
   }
+  async brainstormAbandon(_sid: string, id: number): Promise<void> {
+    const b = this.snap.brainstorms.find((x) => x.id === id);
+    if (b) b.phase = "inchis";
+    this.emit();
+  }
+  async brainstormMerge(sid: string, from: number, _into: number): Promise<void> { await this.brainstormAbandon(sid, from); }
   async brainstormDecide(_sid: string, _id: number, decision: string): Promise<void> {
     if (this.snap.brainstorm) {
       this.snap.brainstorm.decision = decision;

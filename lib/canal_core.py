@@ -80,6 +80,7 @@ MIGRATIONS = [
     ("sessions", "phase", "TEXT NOT NULL DEFAULT 'implementare'"),
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
     ("sessions", "secretar", "TEXT NOT NULL DEFAULT ''"),
+    ("sessions", "archived_at", "TEXT"),  # arhivată = ascunsă din lista principală; numai o sesiune închisă se arhivează
     ("runs", "pid", "INTEGER"),
     ("runs", "ppid", "INTEGER"),  # pid-ul învelișului (canal serial): rularea nu e «întreruptă» cât încă trăiește el
     # rafinări 19 dec 2026: idempotență la postare + mesaje de sistem (nu trezesc agenții ACP)
@@ -93,7 +94,12 @@ EXIT_INTRERUPT = -1
 
 
 class CanalError(ValueError):
-    """Eroare de validare/utilizare — mesajul e pentru om."""
+    """Eroare de validare/utilizare — mesajul e pentru om. `cod` (opțional) e pentru mașini: interfața reacționează
+    la cod, nu la textul mesajului."""
+
+    def __init__(self, *args, cod=None):
+        super().__init__(*args)
+        self.cod = cod
 
 
 def now():
@@ -292,8 +298,43 @@ def resolve_session(c, sid=None):
 
 def close_session(c, sid, reopen=False):
     get_session(c, sid)
-    c.execute("UPDATE sessions SET closed_at=? WHERE id=?", (None if reopen else now(), sid))
+    # redeschisă = iese și din arhivă; închisă din nou rămâne în lista principală până o arhivezi
+    c.execute("UPDATE sessions SET closed_at=?, archived_at=NULL WHERE id=?", (None if reopen else now(), sid))
     bump(c)
+
+
+def archive_session(c, sid, undo=False):
+    """Arhivarea ascunde o sesiune închisă din lista principală; nu șterge nimic și nu atinge agenții."""
+    s = get_session(c, sid)
+    if not undo and not s["closed_at"]:
+        raise CanalError("arhivezi doar o sesiune închisă: închide-o mai întâi")
+    c.execute("UPDATE sessions SET archived_at=? WHERE id=?", (None if undo else now(), sid))
+    bump(c)
+
+
+def session_signals(c):
+    """Pentru panoul de proiecte: per sesiune, ce cere atenția fără s-o deschizi. `asteapta` = permisiuni și întrebări
+    ale agenților rămase fără răspuns; `lucreaza` = agenți cu tur în curs (supervizor viu); `agenti` = supervizori vii;
+    `mesaje` = numărul ultimului mesaj (interfața îl compară cu ce a văzut)."""
+    import canal_acp as acp
+    acp.ensure_schema(c)
+    out = {r["id"]: {"asteapta": 0, "lucreaza": 0, "agenti": 0, "mesaje": 0}
+           for r in c.execute("SELECT id FROM sessions")}
+    for r in c.execute("SELECT session, COUNT(*) n FROM acp_permissions WHERE status='asteapta' GROUP BY session"):
+        if r["session"] in out:
+            out[r["session"]]["asteapta"] += r["n"]
+    for r in c.execute("SELECT session, COUNT(*) n FROM acp_elicitations WHERE status='asteapta' GROUP BY session"):
+        if r["session"] in out:
+            out[r["session"]]["asteapta"] += r["n"]
+    for r in c.execute("SELECT session, pid, tur_de FROM acp_agents WHERE status IN ('activ','pornire','autentificare_necesara')"):
+        if r["session"] in out and acp._pid_alive(r["pid"]):
+            out[r["session"]]["agenti"] += 1
+            if r["tur_de"]:
+                out[r["session"]]["lucreaza"] += 1
+    for r in c.execute("SELECT session, COALESCE(MAX(n),0) m FROM messages GROUP BY session"):
+        if r["session"] in out:
+            out[r["session"]]["mesaje"] = r["m"]
+    return out
 
 
 def delete_session(c, sid):
@@ -1753,6 +1794,35 @@ def export_markdown(c, sid):
     out += ["# Tablou", ""] + [f"- [{t['stare']}] **{t['task']}** ({t['pista']}) — {t['titlu']}" for t in tasks]
     return "\n".join(out) + "\n"
 
+
+
+def _in_depozit_git(dir_):
+    """Folderul e într-un depozit git? `.git` poate fi director (depozit) sau fișier (worktree, submodul)."""
+    d = os.path.abspath(dir_)
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return True
+        sus = os.path.dirname(d)
+        if sus == d:
+            return False
+        d = sus
+
+
+def urmarit_de_git(dir_, rel):
+    """Fișierul `rel` din `dir_` e versionat (al proiectului, nu al nostru)? Inchis la eroare: dacă nu putem afla
+    (git lipsă, timeout, «dubious ownership»), un fișier dintr-un depozit se socotește versionat și nu-l scriem."""
+    if not _in_depozit_git(dir_):
+        return False
+    try:
+        r = subprocess.run(["git", "-C", dir_, "ls-files", "--error-unmatch", "--", rel],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if r.returncode == 0:
+        return True
+    if r.returncode == 1:  # «pathspec did not match»: nu e urmărit
+        return False
+    return "not a git repository" not in (r.stderr or "").lower()
 
 
 def scrie_atomic(tinta, raw, backup=False, pastreaza_mod=False):

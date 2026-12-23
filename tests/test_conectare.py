@@ -173,8 +173,71 @@ class ConectareaClientilor(unittest.TestCase):
         r = k.conecteaza(object())
         self.assertEqual(_l(hooks), '{"hooks": {"al": "proiectului"}}\n')  # neatins
         self.assertFalse(os.path.exists(hooks + ".bak"))
-        self.assertTrue(any("își versionează singur" in p.get("detaliu", "") for p in r["pasi"]), r["pasi"])
+        self.assertTrue(any("lăsat neatins" in p.get("detaliu", "") for p in r["pasi"]), r["pasi"])
         subprocess.run(["git", "-C", self.proiect, "status", "--porcelain"], check=True, env=env)
+
+    # ── fișiere versionate: protecția stă în instalator, pe fiecare fișier, și nu se bazează pe «.git» director ──
+    ENV_GIT = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+
+    def _repo(self, dir_, *versionate):
+        """Un depozit real; `versionate` = {cale: text} comise în el."""
+        shutil_rm = __import__("shutil").rmtree
+        shutil_rm(dir_, ignore_errors=True)
+        os.makedirs(dir_)
+        subprocess.run(["git", "init", "-q", dir_], check=True, env=self.ENV_GIT)
+        for rel, text in versionate:
+            cale = os.path.join(dir_, rel)
+            os.makedirs(os.path.dirname(cale), exist_ok=True)
+            with open(cale, "w") as f:
+                f.write(text)
+            subprocess.run(["git", "-C", dir_, "add", rel], check=True, env=self.ENV_GIT)
+        subprocess.run(["git", "-C", dir_, "commit", "-q", "-m", "x", "--allow-empty"], check=True, env=self.ENV_GIT)
+
+    def test_worktree_cu_git_fisier_nu_se_rescrie(self):
+        principal = os.path.join(self.tmp, "principal")
+        self._repo(principal, (".agents/hooks.json", '{"hooks": {"al": "proiectului"}}\n'))
+        wt = os.path.join(self.tmp, "wt")
+        subprocess.run(["git", "-C", principal, "worktree", "add", "-q", wt], check=True, env=self.ENV_GIT)
+        self.assertTrue(os.path.isfile(os.path.join(wt, ".git")))  # în worktree, «.git» e fișier
+        with mock.patch.object(k, "proiecte", lambda c: [wt]):
+            k.conecteaza(object())
+        self.assertEqual(_l(os.path.join(wt, ".agents", "hooks.json")), '{"hooks": {"al": "proiectului"}}\n')
+
+    def test_git_care_nu_raspunde_nu_inseamna_nu_e_versionat(self):
+        proiect = os.path.join(self.tmp, "p2")
+        self._repo(proiect, (".agents/hooks.json", '{"hooks": {}}\n'))
+        with mock.patch.object(k.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 10)):
+            self.assertTrue(k.core.urmarit_de_git(proiect, ".agents/hooks.json"))
+        with mock.patch.object(k.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertTrue(k.core.urmarit_de_git(proiect, ".agents/hooks.json"))
+        # un folder care nu e depozit nu e blocat de asta
+        gol = os.path.join(self.tmp, "fara-git")
+        os.makedirs(gol)
+        with mock.patch.object(k.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertFalse(k.core.urmarit_de_git(gol, ".agents/hooks.json"))
+
+    def test_doar_un_fisier_versionat_celalalt_se_instaleaza(self):
+        proiect = os.path.join(self.tmp, "p3")
+        self._repo(proiect, (".agents/hooks.json", '{"hooks": {"al": "proiectului"}}\n'))
+        with mock.patch.object(k, "proiecte", lambda c: [proiect]):
+            r = k.conecteaza(object())
+        self.assertEqual(_l(os.path.join(proiect, ".agents", "hooks.json")), '{"hooks": {"al": "proiectului"}}\n')
+        mcp = os.path.join(proiect, ".agents", "plugins", "canal", "mcp_config.json")
+        self.assertTrue(os.path.isfile(mcp), "jumătatea nevăzută de git trebuie instalată")
+        self.assertIn("canal_mcp.py", _l(mcp))
+
+    def test_instalatorul_direct_nu_rescrie_fisierul_versionat_decat_la_cerere(self):
+        proiect = os.path.join(self.tmp, "p4")
+        self._repo(proiect, (".agents/hooks.json", '{"hooks": {"al": "proiectului"}}\n'))
+        cmd = [sys.executable, os.path.join(ROOT, "canal"), "instalare", "--client", "antigravity", "--proiect", proiect,
+               "--fara-sesiune", "--scrie"]
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=os.environ.copy())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("versionat", r.stdout)
+        self.assertEqual(_l(os.path.join(proiect, ".agents", "hooks.json")), '{"hooks": {"al": "proiectului"}}\n')
+        r = subprocess.run(cmd + ["--chiar-versionat"], cwd=ROOT, capture_output=True, text=True, env=os.environ.copy())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("check_rezerva.sh", _l(os.path.join(proiect, ".agents", "hooks.json")))
 
     def test_a_doua_rulare_nu_schimba_nimic(self):
         k.conecteaza(object())

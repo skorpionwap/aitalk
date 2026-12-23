@@ -78,6 +78,20 @@ export interface AgentInstance {
 export interface SessionInfo {
   id: string; name: string; goal: string; phase: string; mode: string;
   projectDir: string; closed: boolean; participants: number; messages: number; updatedAt?: string;
+  /** arhivată = ascunsă din lista principală (numai o sesiune închisă se arhivează) */
+  archived?: boolean;
+}
+
+/** Ce cere atenția într-o sesiune, fără s-o deschizi (panoul de proiecte). */
+export interface SessionSignals {
+  /** permisiuni și întrebări ale agenților rămase fără răspuns */
+  waiting: number;
+  /** agenți cu tur în curs */
+  working: number;
+  /** agenți cu supervizorul viu */
+  agents: number;
+  /** numărul ultimului mesaj (se compară cu ce ai văzut) */
+  messages: number;
 }
 
 export interface StarePortalMobil {
@@ -374,6 +388,9 @@ export interface CanalApi {
   createSession(name: string, goal: string, projectDir: string, playbook?: string): Promise<string>;
   /** `forteaza`: oprește și agenții cu muncă în curs (altfel nucleul refuză). */
   deleteSession(sessionId: string, forteaza?: boolean): Promise<void>;
+  sessionSignals(): Promise<Record<string, SessionSignals>>;
+  /** arhivează o sesiune închisă (undo = o scoate din arhivă, fără s-o redeschidă) */
+  archiveSession(sessionId: string, undo?: boolean): Promise<void>;
   updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
   postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[]): Promise<void>;
@@ -480,6 +497,10 @@ export interface CanalApi {
   brainstormAsistentRaspuns(sessionId: string, brainstormId: number, agent: string, n: number, ce: "harta" | "decizie"): Promise<RaspunsAsistentBs>;
   /** Lot 10: dezvăluire automată la depunerea tuturor (implicit oprit). */
   brainstormAuto(sessionId: string, brainstormId: number, auto: boolean): Promise<void>;
+  /** închide un brainstorming fără decizie (duplicat, început greșit) */
+  brainstormAbandon(sessionId: string, brainstormId: number, reason?: string): Promise<void>;
+  /** mută contribuțiile lui `from` în `into` și închide `from` */
+  brainstormMerge(sessionId: string, from: number, into: number): Promise<void>;
   setFreeze(reason: string | null): Promise<void>;
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean, takeFrom?: string): Promise<string>;
   listAgentSessions(sessionId: string, handle: string): Promise<AgentSessionInfo[]>;

@@ -845,6 +845,7 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
   // proces (CLI) doar iese din sesiune. Mesajele, tabloul, consumul rămân în ambele cazuri.
   const acp = ctx.snap.agents.some((a) => a.handle === handle);
   const [refuz, setRefuz] = React.useState("");
+  const [ocupat, setOcupat] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const elimina = async (forteaza: boolean) => {
     setBusy(true);
@@ -854,7 +855,7 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
       ctx.closeDialog();
       ctx.toast(`«${handle}» eliminat${acp ? " complet; procesul s-a încheiat" : ""} (rezervări eliberate: ${res.released}${open}).`);
       ctx.refresh();
-    } catch (e) { setRefuz((e as Error).message); setBusy(false); }
+    } catch (e) { setRefuz((e as Error).message); setOcupat((e as { cod?: string }).cod === "ocupat"); setBusy(false); }
   };
   return (
     <div>
@@ -865,7 +866,7 @@ export function RemoveParticipantDialog({ ctx, handle }: { ctx: ViewProps; handl
       {refuz && <p className="ddesc" style={{ color: "var(--bad)" }}>{refuz}</p>}
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        {refuz.includes("ocupat") && <button className="btn bad" disabled={busy} onClick={() => void elimina(true)}>Forțează</button>}
+        {ocupat && <button className="btn bad" disabled={busy} onClick={() => void elimina(true)}>Forțează</button>}
         <button className="btn bad" disabled={busy} onClick={() => void elimina(false)}>🗑 Elimină definitiv</button>
       </div>
     </div>

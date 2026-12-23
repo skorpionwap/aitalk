@@ -256,6 +256,31 @@ describe("oprire și ștergere agent", () => {
     expect(iesire).not.toHaveBeenCalled();
   });
 
+  it("refuzul «ocupat» (după cod, nu după text) oferă «Forțează»; alt refuz nu", async () => {
+    const ctx = await makeCtx();
+    const handle = ctx.snap.agents[0].handle;
+    const sterge = vi.spyOn(ctx.api, "deleteAgent");
+    sterge.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("agentul lucrează"), { cod: "ocupat" });  // textul nu conține «ocupat»
+    });
+    const { RemoveParticipantDialog } = await import("../components/Dialogs");
+    render(<RemoveParticipantDialog ctx={ctx} handle={handle} />);
+    fireEvent.click(screen.getByRole("button", { name: /Elimină definitiv/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Forțează" }));
+    await waitFor(() => expect(sterge).toHaveBeenLastCalledWith(ctx.sid, handle, true));
+  });
+
+  it("un refuz fără cod, chiar dacă textul zice «ocupat», nu oferă forțarea", async () => {
+    const ctx = await makeCtx();
+    const handle = ctx.snap.agents[0].handle;
+    vi.spyOn(ctx.api, "deleteAgent").mockRejectedValueOnce(new Error("portul e ocupat"));
+    const { RemoveParticipantDialog } = await import("../components/Dialogs");
+    render(<RemoveParticipantDialog ctx={ctx} handle={handle} />);
+    fireEvent.click(screen.getByRole("button", { name: /Elimină definitiv/ }));
+    await screen.findByText(/portul e ocupat/);
+    expect(screen.queryByRole("button", { name: "Forțează" })).toBeNull();
+  });
+
   it("un participant fără proces doar iese din sesiune", async () => {
     const ctx = await makeCtx();
     const sterge = vi.spyOn(ctx.api, "deleteAgent");

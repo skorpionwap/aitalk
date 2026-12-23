@@ -3,7 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
-import type { GitRezumat } from "./api/types";
+import type { GitRezumat, SessionSignals } from "./api/types";
+import { PanouProiecte } from "./components/PanouProiecte";
 import { NoSessionsError } from "./api/http";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
 import { Icon, SPRITE, pendingAttention } from "./components/ui";
@@ -117,6 +118,11 @@ export default function App() {
     () => params.get("sesiune") || localStorage.getItem("canal.s") || "");
   const [live, setLive] = React.useState(false);
   const [gitRez, setGitRez] = React.useState<GitRezumat | null>(null);
+  /* panoul de proiecte: semnale per sesiune (agenți, în așteptare) și ultimul mesaj văzut pe fiecare */
+  const [semnale, setSemnale] = React.useState<Record<string, SessionSignals>>({});
+  const [vazute, setVazute] = React.useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem("canal.vazut") || "{}"); } catch { return {}; }
+  });
   const [error, setError] = React.useState("");
   const [stopped, setStopped] = React.useState(false);
   const [noSessions, setNoSessions] = React.useState(false);
@@ -512,15 +518,56 @@ export default function App() {
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead, inspector, setInspectorCb, refreshCb,
   ]);
-  /* numele proiectelor pentru gruparea sesiunilor în meniu — la deschiderea meniului */
+  /* numele proiectelor pentru panoul din rail și pentru meniul de sesiuni: la pornire, la schimbarea listei de
+     sesiuni și la deschiderea meniului */
+  const nrSesiuni = snap?.sessions.length ?? 0;
   React.useEffect(() => {
-    if (!sesMenu || !ctx) return;
+    if (!bootReady) return;
     let viu = true;
-    ctx.api.proiecte().then((ps) => {
+    activeApi.proiecte().then((ps) => {
       if (viu) setProiecteNume(Object.fromEntries(ps.map((p) => [p.dir, p.nume])));
     }).catch(() => {});
     return () => { viu = false; };
-  }, [sesMenu, ctx]);
+  }, [bootReady, activeApi, nrSesiuni, sesMenu]);
+
+  /* semnalele celorlalte sesiuni: o dată la 10 s, ca bara de Git */
+  React.useEffect(() => {
+    if (!bootReady) return;
+    let viu = true;
+    const citeste = () => {
+      if (document.hidden) return;
+      activeApi.sessionSignals().then((r) => { if (viu) setSemnale(r); }).catch(() => {});
+    };
+    citeste();
+    const t = window.setInterval(citeste, 10_000);
+    window.addEventListener("focus", citeste);
+    return () => { viu = false; window.clearInterval(t); window.removeEventListener("focus", citeste); };
+  }, [bootReady, activeApi, nrSesiuni]);
+
+  /* ce ai văzut: sesiunea activă își avansează singură cursorul; la prima întâlnire o sesiune nu se numără necitită */
+  React.useEffect(() => {
+    setVazute((v) => {
+      let n = v;
+      const pune = (id: string, m: number) => { if (n[id] !== m) n = { ...n, [id]: m }; };
+      if (sid && snap?.session.id === sid) pune(sid, Math.max(v[sid] ?? 0, snap.session.messages));
+      for (const [id, s] of Object.entries(semnale)) if (n[id] === undefined) pune(id, s.messages);
+      if (n !== v) localStorage.setItem("canal.vazut", JSON.stringify(n));
+      return n;
+    });
+  }, [sid, snap?.session.id, snap?.session.messages, semnale]);
+
+  /* sesiune nouă, opțional direct într-un proiect (din «+» de pe rândul proiectului) */
+  const sesiuneNoua = (dir = "") => {
+    if (!ctx) return;
+    setDialog({ node: <NewSessionDialog ctx={ctx}
+      initial={dir ? { name: "", pb: "implementare", proj: dir, goal: "" } : undefined}
+      onCreated={(id, invita) => {
+        setSid(id);
+        // ctx e încă al sesiunii vechi: golim folderul, ca agentul să pornească în cel al sesiunii noi
+        if (invita) setDialog({ node: <InviteAgentDialog ctx={{ ...ctx, sid: id,
+          snap: { ...ctx.snap, session: { ...ctx.snap.session, id, projectDir: "" } } } as ViewProps} /> });
+      }} /> });
+  };
 
   const att = snap ? pendingAttention(snap, dismissed) : null;
   const attTotal = (att?.total || 0) + (snap?.permissions.length || 0) + (snap?.elicitations.length || 0);
@@ -768,7 +815,7 @@ export default function App() {
             <div className="sesmenu on" style={{ position: "absolute", left: 0, top: "calc(100% + 6px)", minWidth: 320, maxHeight: "70vh", overflowY: "auto" }}
               onClick={(e) => e.stopPropagation()}>
               <div className="shd">Sesiuni per proiect</div>
-              {grupeazaSesiuniPerProiect(snap.sessions, (dir) => proiecteNume[dir] || "").map((g) => (
+              {grupeazaSesiuniPerProiect(snap.sessions.filter((x) => !x.archived || x.id === sid), (dir) => proiecteNume[dir] || "").map((g) => (
                 <React.Fragment key={g.dir || "fara-proiect"}>
                   <div className="shd" style={{ fontSize: 11, padding: "7px 10px 3px", color: "var(--dim2)", display: "flex", gap: 5, alignItems: "center" }}>
                     <Icon name="folder" className="s14" />
@@ -804,15 +851,7 @@ export default function App() {
               }}>
                 <Icon name="folder" className="s14" />Gestionează proiectele…
               </button>
-              <button className="srow new" onClick={() => {
-                setSesMenu(false);
-                setDialog({ node: <NewSessionDialog ctx={ctx} onCreated={(id, invita) => {
-                  setSid(id);
-                  // ctx e încă al sesiunii vechi: golim folderul, ca agentul să pornească în cel al sesiunii noi
-                  if (invita) setDialog({ node: <InviteAgentDialog ctx={{ ...ctx, sid: id,
-                    snap: { ...ctx.snap, session: { ...ctx.snap.session, id, projectDir: "" } } } as ViewProps} /> });
-                }} /> });
-              }}>
+              <button className="srow new" onClick={() => { setSesMenu(false); sesiuneNoua(); }}>
                 <Icon name="plus" className="s14" />Sesiune nouă…
               </button>
             </div>
@@ -926,7 +965,32 @@ export default function App() {
               </button>
             </React.Fragment>
           ))}
-          <div className="grow" />
+          {snap && ctx ? (
+            <PanouProiecte sessions={snap.sessions} activeSid={sid} signals={semnale} seen={vazute}
+              projectName={(dir) => proiecteNume[dir] || ""} railOpen={railOpen}
+              onSelect={(id) => { if (id !== sid) { setSid(id); toast("Sesiune activă: " + (snap.sessions.find((s) => s.id === id)?.name ?? id)); } }}
+              onExpandRail={() => { setRailOpen(true); localStorage.setItem("canal.rail", "1"); }}
+              onNew={(dir) => sesiuneNoua(dir)}
+              onProjects={() => setDialog({ node: <ProiecteManageDialog ctx={ctx} /> })}
+              onMenu={(e, s) => ctx.ctxMenu(e, s.name, [
+                { label: "Deschide", fn: () => setSid(s.id) },
+                "---",
+                ...(s.archived
+                  ? [{ label: "Scoate din arhivă", fn: () => act(() => activeApi.archiveSession(s.id, true), "Sesiunea a revenit în listă.") }]
+                  : s.closed
+                    ? [{ label: "Arhivează", fn: () => act(() => activeApi.archiveSession(s.id), "Sesiune arhivată.") },
+                       { label: "Redeschide", fn: () => act(() => activeApi.updateSession(s.id, { closed: false }), "Sesiune redeschisă.") }]
+                    : [{ label: "Închide sesiunea", fn: () => act(() => activeApi.updateSession(s.id, { closed: true }), "Sesiune închisă; agenții ei au fost opriți.") }]),
+                "---",
+                { label: "Șterge sesiunea", danger: true, fn: () => setDialog({
+                  node: <DeleteSessionDialog ctx={ctx} sid={s.id} name={s.name} onDeleted={() => {
+                    if (s.id !== sid) { void refreshCb(); return; }
+                    const next = snap.sessions.find((x) => x.id !== s.id && !x.closed) || snap.sessions.find((x) => x.id !== s.id);
+                    if (next) setSid(next.id);
+                    else { setSnap(null); setSid(""); setNoSessions(true); }
+                  }} /> }) },
+              ])} />
+          ) : <div className="grow" />}
           <div className="rail-sep" />
           <button className="ritem" aria-current={tab === "control"} onClick={() => goTab("control")}
             title="Setări (Alt+7)" aria-label="Setări">

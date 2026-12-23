@@ -135,6 +135,27 @@ class LivrareIdempotenta(Baza):
                               (self.sid,)).fetchone()[0]
         self.assertEqual(inainte, dupa)
 
+    def test_tacerea_repetata_sau_cu_spatii_tot_tacere(self):
+        for text in ("[[tac]]", "[[tac]][[tac]]", " [[tac]]\n[[tac]] \n", "[[tac]]  [[tac]][[tac]]"):
+            self.assertTrue(acp.e_tacere(text), repr(text))
+        # jetonul alături de text real nu înghite răspunsul
+        for text in ("", "salut", "[[tac]] dar uite ceva", "Am văzut. [[tac]]", "[[tac]]x[[tac]]", "[[ tac ]]"):
+            self.assertFalse(acp.e_tacere(text), repr(text))
+
+    def test_tacerea_dubla_nu_se_posteaza(self):
+        self.agent_acp("A"); self.agent_acp("B")
+        sup = acp.Supervisor(self.sid, "A")
+
+        class ClientFals:
+            def prompt_blocks(self, blocuri, timeout=None):
+                sup._text_curent = [acp.TACERE, acp.TACERE]
+                return {"stopReason": "end_turn"}
+        sup.client = ClientFals()
+        sup.acp_session_id = "fake"
+        inainte = self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (self.sid,)).fetchone()[0]
+        sup._ruleaza_prompt_locked([{"type": "text", "text": "două mesaje neadresate"}])
+        self.assertEqual(inainte, self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (self.sid,)).fetchone()[0])
+
     def test_promptul_de_trezire_arata_adresarea_si_regula(self):
         self.agent_acp("A"); self.agent_acp("B")
         r = acp.post_in_canal(self.c, self.sid, "owner", "@B, verifică tu")

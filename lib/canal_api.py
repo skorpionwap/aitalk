@@ -274,6 +274,8 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["sesiuni"] and method == "GET":
         out = [dict(s) for s in core.list_sessions(c)]
         return 200, out
+    if seg == ["sesiuni", "semnale"] and method == "GET":
+        return 200, core.session_signals(c)
     if seg == ["sesiuni"] and method == "POST":
         if not str(d.get("scop") or "").strip():
             raise core.CanalError("scopul sesiunii e obligatoriu: scrie în câteva cuvinte ce vrei să iasă")
@@ -344,6 +346,10 @@ def handle(c, method, path, query, body, port=8766):
         if "closed" in d:
             core.close_session(c, sid, reopen=not _bool(d.get("closed")))
         return 200, {"ok": True, "session": session_view(c, sid)}
+    if rest == ["arhiveaza"] and method == "POST":
+        _cere_owner(d, "arhivarea sesiunii")
+        core.archive_session(c, sid, undo=_bool(d.get("scoate")))
+        return 200, {"ok": True, "arhivata": not _bool(d.get("scoate"))}
     if rest == ["inchide"] and method == "POST":
         _cere_owner(d, "închiderea/redeschiderea sesiunii")
         opriti = []
@@ -729,9 +735,10 @@ def _acp(c, sid, rest, method, q, d):
         r = acp.sterge_agent(c, sid, de, handle_agent, forteaza=_bool(d.get("forteaza")))
         try:
             import canal_identitate as ident
-            ident.unbind(handle_agent, sid)
-        except Exception:  # noqa: BLE001
-            pass
+            r["identitate_dezlegata"] = ident.unbind(handle_agent, sid)
+        except Exception as e:  # noqa: BLE001 — agentul e deja șters; spunem ce a rămas, nu înghițim
+            r["identitate_dezlegata"] = 0
+            r["avertisment"] = f"legătura de identitate a lui «{handle_agent}» n-a putut fi scoasă ({e.__class__.__name__}: {e})"
         return 200, r
     if sub == ["config"]:
         return _command_response(acp.config_agent(
@@ -824,6 +831,11 @@ def _brainstorm(c, sid, rest, method, q, d):
         return 201, {"id": gandire.add_premortem(c, bid, de, text)}
     if actiune == "pozitie":
         return 201, {"id": gandire.change_position(c, bid, de, text)}
+    if actiune == "abandoneaza":
+        return 200, gandire.abandon_brainstorm(c, bid, de, d.get("motiv") or "")
+    if actiune == "unifica":
+        _cere_owner(d, "unificarea brainstormingurilor")
+        return 200, gandire.merge_brainstorm(c, sid, de, bid, _int(d.get("in")))
     if actiune == "decide":
         return 200, gandire.decide_brainstorm(
             c, bid, de, d.get("decizie"), motiv=d.get("motiv") or "",

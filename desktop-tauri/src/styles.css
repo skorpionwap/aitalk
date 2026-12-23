@@ -723,3 +723,37 @@ button:disabled{opacity:.5;cursor:default}
 /* la scriere în numele altui participant apar trei selectoare: au lățimea conținutului,
    dar se pot strânge, ca «⋯ opțiuni» să rămână în coloană */
 .crow2 select{flex:0 1 auto;min-width:0}
+
+/* ── panou proiecte și sesiuni (în rail, în spațiul liber dintre vederi și Setări) ── */
+.pp{display:flex;flex-direction:column;min-height:0;flex:1;border-top:1px solid var(--line);margin-top:6px;padding-top:4px}
+.pp-mic{flex:none;overflow-y:auto;padding-top:6px;align-items:stretch}
+.pp-hd{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 4px 14px;flex:none}
+.pp-hd .lbl{font-size:11px;white-space:nowrap}
+.pp-acts{display:flex;gap:1px}
+.pp-ic{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--dim2)}
+.pp-ic:hover{background:var(--sel);color:var(--txt)}
+.pp-ic.on{background:var(--sel);color:var(--a)}
+.pp-q{margin:2px 8px 4px;width:calc(100% - 16px);height:28px;font-size:12px}
+.pp-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 0 6px}
+.pp-proj{display:flex;align-items:center;gap:6px;width:calc(100% - 16px);margin:1px 8px;height:28px;padding:0 4px 0 6px;border-radius:7px;color:var(--dim);text-align:left}
+.pp-proj:hover{background:var(--sel);color:var(--txt)}
+.pp-proj .pp-plus{opacity:0;display:grid;place-items:center;width:20px;height:20px;border-radius:5px;margin-left:auto}
+.pp-proj:hover .pp-plus,.pp-proj:focus-within .pp-plus{opacity:1}
+.pp-plus:hover{background:var(--line)}
+.pp-nume{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500}
+.pp-n,.pp-v{font-size:11px;color:var(--dim2);flex:none}
+.pp-ses{display:flex;align-items:center;gap:7px;width:calc(100% - 16px);margin:1px 8px 1px 8px;height:28px;padding:0 8px 0 24px;border-radius:7px;color:var(--dim);text-align:left;position:relative}
+.pp-ses:hover{background:var(--sel);color:var(--txt)}
+.pp-ses[aria-current="true"]{background:var(--panel);color:var(--txt);box-shadow:var(--sh1)}
+.pp-ses[aria-current="true"] .pp-nume{font-weight:600}
+.pp-ses.inchisa .pp-nume{opacity:.6}
+.pp-dot{width:8px;height:8px;border-radius:50%;flex:none;border:1.5px solid var(--dim2);box-sizing:border-box}
+.pp-dot.lucreaza{background:var(--ok);border-color:var(--ok)}
+.pp-dot.liber{border-color:var(--ok)}
+.pp-dot.asteapta{background:var(--warn);border-color:var(--warn)}
+.pp-dot.inchisa{background:var(--dim2);border-color:var(--dim2);opacity:.5}
+.pp-gol{padding:3px 8px 6px 38px;font-size:12px;color:var(--dim2)}
+.pp-arhiva{max-height:160px;overflow-y:auto}
+.pp-ses .rbadge{flex:none}
+.pp-mic .ritem{justify-content:center;padding:0}
+.rdot.ok{background:var(--ok)}

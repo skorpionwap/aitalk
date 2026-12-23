@@ -301,9 +301,30 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     );
   };
 
+  // doi agenți au putut deschide fiecare câte un brainstorming: agenții lucrează în cel mai nou, tu îl vezi pe el
+  const altele = snap.brainstorms.filter((b) => b.phase !== "inchis" && b.id !== bs.id);
+
   return (
     <div className="view on" data-v="brainstorm" onClick={mdClick(ctx.jumpMsg, ctx.toast)}
       style={{ overflow: "visible" }}>
+      {altele.length > 0 && !inchis && (
+        <div className="bs-dubla" role="alert" style={{ margin: "8px 12px", padding: "8px 12px", borderRadius: 10,
+          border: "1px solid var(--warn)", background: "var(--warn-soft)", fontSize: 13 }}>
+          <b>Mai sunt deschise {altele.length === 1 ? "încă un brainstorming" : `încă ${altele.length} brainstorminguri`}.</b>{" "}
+          Agenții lucrează în cel mai nou (#{bs.id}); ce au depus în celelalte nu apare aici. Unifică-le sau închide-le.
+          {altele.map((b) => (
+            <div key={b.id} className="row" style={{ marginTop: 6, alignItems: "center" }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>#{b.id} «{b.title}» ({b.phase})</span>
+              <button className="btn" title={`Mută contribuțiile lui #${b.id} în #${bs.id} și închide #${b.id}`}
+                onClick={() => ctx.act(() => ctx.api.brainstormMerge(sid, b.id, bs.id), `#${b.id} unificat în #${bs.id}.`)}>
+                Unifică în #{bs.id}</button>
+              <button className="btn" title="Îl închide fără decizie; contribuțiile rămân consultabile"
+                onClick={() => ctx.act(() => ctx.api.brainstormAbandon(sid, b.id, "duplicat"), `#${b.id} închis fără decizie.`)}>
+                Închide #{b.id}</button>
+            </div>
+          ))}
+        </div>
+      )}
       {/* ── rândul fix: singurul care nu derulează ── */}
       <div className="bs-bar" role="region" aria-label="Brainstorming">
         <h1><Icon name="bulb" className="s20" />Idei</h1>

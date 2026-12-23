@@ -583,6 +583,13 @@ MODURI_PERMISIUNE = ("intreaba", "deplin")
 # Răspunsul exact prin care un agent trezit de un mesaj neadresat alege
 # tăcerea: supervizorul îl suprimă, nu ajunge mesaj în chat.
 TACERE = "[[tac]]"
+_DOAR_TACERE = re.compile(r"\s*(?:\[\[tac\]\]\s*)+")
+
+
+def e_tacere(raspuns):
+    """Tăcere = răspunsul e doar jetonul, o dată sau repetat (un tur care a adunat mai multe mesaje poate răspunde
+    «[[tac]]» pentru fiecare, iar textele se lipesc). Jetonul alături de text real NU e tăcere: se postează."""
+    return bool(_DOAR_TACERE.fullmatch(raspuns or ""))
 LIMITA_CHAT = 3500
 
 
@@ -2098,18 +2105,24 @@ def sterge_agent(c, sid, de, handle, forteaza=False, asteapta=20):
     if agent is None:
         raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
     agent = dict(agent)
-    if proces_viu(agent["pid"]):
-        motiv = _motiv_ocupat(c, agent)
-        if motiv and not forteaza:
-            raise core.CanalError(f"agentul «{handle}» e ocupat ({motiv}): așteaptă să termine sau forțează ștergerea")
+    viu = proces_viu(agent["pid"])
+    # cu supervizorul mort, ocuparea nu dispare: terminalele (sesiune proprie) și rulările pot rămâne vii, orfane
+    motiv = _motiv_ocupat(c, agent) if viu else _motiv_orfan(c, agent)
+    if motiv and not forteaza:
+        raise core.CanalError(f"agentul «{handle}» e ocupat ({motiv}): așteaptă să termine sau forțează ștergerea",
+                              cod="ocupat")
+    if viu:
         r = opreste_confirmat(c, sid, "owner", handle, asteapta=asteapta)
         if not r["proces_mort"]:
             raise core.CanalError(f"agentul «{handle}» nu s-a oprit în {asteapta} s (PID {r['pid']}): nu am șters nimic")
+    # ajunși aici: fie nu era ocupat, fie owner-ul a forțat — ce a rămas pornit din terminalele lui se oprește, nu se pierde din vedere
+    oprite = _opreste_terminale(c, agent)
     sterse = {}
     with core._tx(c):
         for t in _TABELE_AGENT:
             sterse[t] = c.execute(f"DELETE FROM {t} WHERE session=? AND handle=?", (sid, handle)).rowcount
         core.bump(c)
+    # `leave` își are tranzacția proprie. Dacă ar eșua aici, reîncercarea funcționează: ștergerea sare peste ce nu mai e
     iesire = None
     if c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone():
         iesire = core.leave(c, sid, handle, by="owner")
@@ -2117,7 +2130,7 @@ def sterge_agent(c, sid, de, handle, forteaza=False, asteapta=20):
         os.remove(os.path.join(core.DATA, f"acp-{sid}-{handle}.log"))
     except OSError:
         pass
-    return {"sters": handle, "randuri": sterse, "pid_oprit": agent["pid"],
+    return {"sters": handle, "randuri": sterse, "pid_oprit": agent["pid"], "procese_oprite": oprite,
             "rezervari_eliberate": (iesire or {}).get("rezervari_eliberate", 0),
             "sarcini_deschise": (iesire or {}).get("sarcini_deschise", [])}
 
@@ -2143,6 +2156,57 @@ def _motiv_ocupat(c, agent):
         if proces_viu(r["pid"]):
             return "rulare în curs"
     return "tur în curs" if agent["tur_de"] else ""
+
+
+def _e_comanda(pid, comanda):
+    """Procesul `pid` rulează comanda din rând? Un pid refolosit de alt program nu e al agentului și nu-l atingem."""
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            argv0 = f.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return False
+    prim = (comanda or "").split(None, 1)[0] if (comanda or "").strip() else ""
+    return bool(prim) and os.path.basename(argv0) == os.path.basename(prim)
+
+
+def _terminale_vii(c, agent):
+    """Terminalele agentului rămase pornite: ele au sesiune proprie, deci nu mor odată cu supervizorul."""
+    out = []
+    for r in c.execute("SELECT terminal_id, comanda, pid FROM acp_terminals WHERE session=? AND handle=? AND status='ruleaza'",
+                       (agent["session"], agent["handle"])):
+        if r["pid"] and proces_viu(r["pid"]) and _e_comanda(r["pid"], r["comanda"]):
+            out.append({"terminal": r["terminal_id"], "pid": r["pid"], "comanda": r["comanda"][:120]})
+    return out
+
+
+def _motiv_orfan(c, agent):
+    """Agent cu supervizorul mort: ce mai lucrează totuși în numele lui."""
+    if _terminale_vii(c, agent):
+        return "terminal rămas pornit după oprirea agentului"
+    for r in c.execute("SELECT pid FROM runs WHERE session=? AND de=? AND ts_end IS NULL", (agent["session"], agent["handle"])):
+        if proces_viu(r["pid"]):
+            return "rulare în curs"
+    return ""
+
+
+def _opreste_terminale(c, agent, asteapta=3.0):
+    """Oprește terminalele rămase vii (grupul lor de procese): SIGTERM, apoi SIGKILL. Întoarce ce a oprit."""
+    vii = _terminale_vii(c, agent)
+    for t in vii:
+        try:
+            os.killpg(t["pid"], signal.SIGTERM)
+        except OSError:
+            pass
+    termen = time.time() + asteapta
+    while any(proces_viu(t["pid"]) for t in vii) and time.time() < termen:
+        time.sleep(0.1)
+    for t in vii:
+        if proces_viu(t["pid"]):
+            try:
+                os.killpg(t["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    return vii
 
 
 def inchide_agenti(c, sid=None, forteaza=False, asteapta=20, doar_libere=False):
@@ -3256,7 +3320,7 @@ class Supervisor:
             _event(self.db(), self.sid, self.handle, "text_intermediar", intermediar,
                    date={"text": intermediar[:7000], "lungime": len(intermediar)})
         _event(self.db(), self.sid, self.handle, "prompt_gata", f"{eticheta}: stopReason={stop}")
-        if raspuns == TACERE:
+        if e_tacere(raspuns):
             # tăcere reală: agentul neadresat fără nimic material nu postează
             # «tac» în chat — rămâne doar evenimentul intern
             _event(self.db(), self.sid, self.handle, "tacere",

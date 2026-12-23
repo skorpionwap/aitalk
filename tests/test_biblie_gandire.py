@@ -231,6 +231,10 @@ class McpSiCli(Baza):
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "propune", "text": "idee mcp"})
         stare = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "B", "actiune": "stare"})
         self.assertNotIn("idee mcp", json.dumps(stare["itemi"]))  # sigilat pentru B
+        # un al doilea brainstorming deschis de un agent e refuzat (cu trimitere spre primul)
+        with self.assertRaisesRegex(core.CanalError, rf"există deja brainstormingul #{bid}"):
+            mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "B", "actiune": "deschide", "titlu": "Dublură"})
+        g.abandon_brainstorm(self.c, bid, "A", "ca să încerc nivelul minimal")
         # nivelele: minimal sare fazele opționale, dar nu runda oarbă/cartografierea
         r2 = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A",
                                           "actiune": "deschide", "titlu": "MCP minimal", "nivel": "minimal"})

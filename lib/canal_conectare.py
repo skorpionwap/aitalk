@@ -98,7 +98,10 @@ def _conectat_proiect(client, proiect):
     if not cai:
         return False, False
     h, m = _citeste(cai[0]), _citeste(cai[1])
-    return "check_rezerva.sh" in h and "hook --format agy" in h, os.path.join(core.ROOT, "lib", "canal_mcp.py") in m
+    h_ok = "check_rezerva.sh" in h and "hook --format agy" in h
+    m_ok = os.path.join(core.ROOT, "lib", "canal_mcp.py") in m
+    # un fișier versionat de proiect nu e al nostru: nu-l socotim «lipsă» și nu-l rescriem
+    return h_ok or core.urmarit_de_git(proiect, _REL_HOOKS), m_ok or core.urmarit_de_git(proiect, _REL_MCP)
 
 
 # ───────────────────────── proiecte cunoscute ─────────────────────────
@@ -222,26 +225,31 @@ def repara_skiluri(clienti=None):
 
 # ───────────────────────── .git/info/exclude ─────────────────────────
 _EXCLUDE = (".agents/hooks.json", ".agents/hooks.json.bak", ".agents/plugins/canal/")
+_REL_HOOKS = ".agents/hooks.json"
+_REL_MCP = ".agents/plugins/canal/mcp_config.json"
 
 
-def _urmarit_de_git(proiect, rel):
-    """Fișierul e versionat în proiect (al proiectului, nu al aplicației): nu-l rescriem niciodată."""
-    if not os.path.isdir(os.path.join(proiect, ".git")):
-        return False
+def _fisier_exclude(proiect):
+    """Calea lui info/exclude pentru depozitul proiectului (și pentru un worktree, unde «.git» e fișier)."""
+    if not core._in_depozit_git(proiect):
+        return None
     try:
-        r = subprocess.run(["git", "-C", proiect, "ls-files", "--error-unmatch", "--", rel],
+        r = subprocess.run(["git", "-C", proiect, "rev-parse", "--git-path", "info/exclude"],
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return r.returncode == 0
+        return None
+    cale = r.stdout.strip()
+    if r.returncode != 0 or not cale:
+        clasic = os.path.join(proiect, ".git")  # git nu răspunde, dar depozitul clasic își are exclude-ul la locul știut
+        return os.path.join(clasic, "info", "exclude") if os.path.isdir(clasic) else None
+    return cale if os.path.isabs(cale) else os.path.join(proiect, cale)
 
 
 def _exclude_din_git(proiect):
     """Fișierele scrise de aplicație în proiect nu apar în `git status` (excludere locală, nu .gitignore comis)."""
-    git = os.path.join(proiect, ".git")
-    if not os.path.isdir(git):
+    fp = _fisier_exclude(proiect)
+    if not fp:
         return False
-    fp = os.path.join(git, "info", "exclude")
     text = _citeste(fp)
     lipsa = [x for x in _EXCLUDE if x not in text.splitlines()]
     if not lipsa:
@@ -266,7 +274,8 @@ def _instaleaza(client, proiect=None):
         return {"ok": False, "eroare": f"{e.__class__.__name__}: {e}"}
     if r.returncode != 0:
         return {"ok": False, "eroare": (r.stderr or r.stdout).strip()[-400:]}
-    return {"ok": True}
+    note = [ln for ln in r.stdout.splitlines() if "versionat" in ln]
+    return {"ok": True, **({"detaliu": " · ".join(note)[:400]} if note else {})}
 
 
 # ───────────────────────── starea și repararea ─────────────────────────
@@ -278,8 +287,6 @@ def stare(c=None):
         det = detectat(cl)
         rand = {"client": cl, "nume": ETICHETE[cl], "detectat": det}
         if cl == "antigravity":
-            proj = [p for p in proj if not any(_urmarit_de_git(p, rel) for rel in
-                                               (".agents/hooks.json", ".agents/plugins/canal/mcp_config.json"))]
             parti = [_conectat_proiect(cl, p) for p in proj]
             rand["hooks"] = bool(parti) and all(h for h, _ in parti) if proj else None
             rand["mcp"] = bool(parti) and all(m for _, m in parti) if proj else None
@@ -314,10 +321,6 @@ def conecteaza(c=None):
             if cl == "antigravity":
                 for p in proj:
                     if all(_conectat_proiect(cl, p)):
-                        continue
-                    if any(_urmarit_de_git(p, rel) for rel in (".agents/hooks.json", ".agents/plugins/canal/mcp_config.json")):
-                        pasi.append({"pas": f"{ETICHETE[cl]} în {p}", "ok": True,
-                                     "detaliu": "proiectul își versionează singur configurația: nu o ating"})
                         continue
                     r = _instaleaza(cl, p)
                     if r["ok"]:
