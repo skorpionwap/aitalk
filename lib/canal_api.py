@@ -717,7 +717,7 @@ def _acp(c, sid, rest, method, q, d):
             sarcina_extra=d.get("sarcina") or "", trezire=d.get("trezire"))
     if sub == ["reporneste"]:
         _cere_owner(d, "repornirea unui agent")
-        return 201, acp.restart_agent(c, sid, de, handle_agent)
+        return 201, acp.restart_agent(c, sid, de, handle_agent, conversatie_noua=_bool(d.get("conversatie_noua")))
     if sub == ["trezire"]:
         return 200, acp.set_trezire(c, sid, de, handle_agent, d.get("trezire"))
     if sub == ["comanda-slash"]:

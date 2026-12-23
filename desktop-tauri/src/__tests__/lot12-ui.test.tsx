@@ -58,14 +58,14 @@ describe("Lot 12: interfața pentru #1 și #3", () => {
     expect(screen.getAllByText(/așteaptă verificarea altui agent/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("Agents: agentul căzut primește „🔄 Repornește și continuă”", async () => {
+  it("Agents: agentul căzut primește butonul «Repornește»", async () => {
     const ctx = await makeCtx();
     const spy = vi.spyOn(ctx.api, "restartAgentContinue").mockResolvedValue(undefined);
     // primul agent mock (claude-acp) îl pun în eroare
     const full = await ctx.api.getSnapshot();
     ctx.snap = { ...full, agents: full.agents.map((a, i) => i === 0 ? { ...a, status: "eroare" } : a) };
     render(<AgentsView ctx={ctx} />);
-    const btn = await screen.findByRole("button", { name: /Repornește și continuă/ });
+    const btn = await screen.findByRole("button", { name: /Repornește/ });
     fireEvent.click(btn);
     await waitFor(() => expect(spy).toHaveBeenCalledWith(ctx.sid, "claude-acp"));
   });

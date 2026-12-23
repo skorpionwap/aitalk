@@ -203,7 +203,7 @@ Agentul primește sarcinile printr-un mesaj. `session.secretar` apare în snapsh
 La invitare: `POST …/acp/agenti` acceptă `secretar: true`.
 
 ### Repornire și sarcini importante
-- `POST /api/v1/sesiuni/{s}/acp/agenti/{h}/reporneste` `{de: "owner"}` — repornește un agent ACP oprit
+- `POST /api/v1/sesiuni/{s}/acp/agenti/{h}/reporneste` `{de: "owner", conversatie_noua?: bool}` — repornește un agent ACP oprit: reia aceeași conversație ACP (`session/resume` sau `session/load`, dacă agentul le anunță); altfel, sau cu `conversatie_noua`, deschide una nouă și anunță în canal
   sau căzut, cu aceleași alegeri și cu starea canalului în sarcină. Nimic nu repornește singur.
 - `POST /api/v1/sesiuni/{s}/tablou/sarcini/{task}/important` `{de, activ?: bool}` — o pune owner-ul sau
   cine a dat sarcina; o scoate doar owner-ul. Fiecare sarcină are `important` în snapshot. La o sarcină

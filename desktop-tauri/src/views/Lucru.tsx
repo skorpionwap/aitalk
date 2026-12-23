@@ -330,7 +330,7 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
         )}
         {a && !viu && (
           <button className="btn pri" onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, handle),
-            "Agentul se repornește cu contextul canalului.")}><Icon name="refresh" className="s14" />Repornește</button>
+            "Agentul se repornește și își reia conversația; dacă nu poate, pornește una nouă și te anunță în chat.")}><Icon name="refresh" className="s14" />Repornește</button>
         )}
         {p && (
           <>

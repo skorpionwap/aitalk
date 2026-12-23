@@ -75,8 +75,10 @@ for line in sys.stdin:
             "loadSession": True,
             "promptCapabilities": {"image": True, "audio": True, "embeddedContext": True},
             "mcpCapabilities": {"http": False, "sse": False},
-            "sessionCapabilities": {"list": {}, "resume": {}, "close": {}, "delete": {},
-                                    "fork": {}, "title": {}, "options": {}},
+            "sessionCapabilities": ({"list": {}, "close": {}, "delete": {}, "fork": {}, "title": {}, "options": {}}
+                                    if os.environ.get("FAKE2_RESUME_OFF") == "1" else
+                                    {"list": {}, "resume": {}, "close": {}, "delete": {},
+                                     "fork": {}, "title": {}, "options": {}}),
             "auth": {"logout": {}, "status": {}}}
         result(mid, {"protocolVersion": 1, "agentCapabilities": caps,
                      "agentInfo": {"name": "fake-complet", "version": "2.0"},
@@ -893,6 +895,82 @@ if __name__ == "__main__":
         self.assertIn("skill_uri_locale", r)
         cod, cap = api.handle(self.c, "GET", "/api/v1/capabilitati", {}, {})
         self.assertEqual(cap["moduri_permisiune_acp"], ["intreaba", "deplin"])
+
+
+class RepornireaReia(Baza):
+    """«Repornește» reia aceeași conversație ACP (session/resume sau /load); dacă nu se poate, spune și deschide una nouă."""
+
+    def _evenimente(self, handle="agent2"):
+        return [e["tip"] for e in self.c.execute("SELECT tip FROM acp_events WHERE session=? AND handle=?", (self.sid, handle))]
+
+    def _asteapta_eveniment(self, tip, handle="agent2", n=1):
+        self.asteapta(lambda: self._evenimente(handle).count(tip) >= n, f"evenimentul «{tip}» (x{n}): {self._evenimente(handle)}")
+
+    def _oprit_cu_sesiune(self, handle="agent2", acp_sid="fake-77"):
+        self.porneste(handle)
+        self._asteapta_eveniment("prompt_gata", handle)  # invitația procesată
+        self.assertTrue(acp.opreste_confirmat(self.c, self.sid, "owner", handle)["proces_mort"])
+        # sesiunea ACP pe care agentul o avea la oprire (alta decât «fake-1» pe care o dă un session/new al fake-ului)
+        self.c.execute("UPDATE acp_agents SET acp_session_id=? WHERE session=? AND handle=?", (acp_sid, self.sid, handle))
+
+    def _rand(self, handle="agent2"):
+        return acp.get_agent(self.c, self.sid, handle)
+
+    def test_reia_aceeasi_conversatie_cu_resume(self):
+        self._oprit_cu_sesiune()
+        acp.restart_agent(self.c, self.sid, "owner", "agent2")
+        self._asteapta_eveniment("reluare")
+        self.assertNotIn("reluare_esuata", self._evenimente())
+        self.asteapta(lambda: self._rand()["status"] == "activ", "agent activ")
+        self.assertEqual(self._rand()["acp_session_id"], "fake-77")
+        self._asteapta_eveniment("prompt_gata", n=2)  # al doilea tur = promptul scurt de după reluare
+
+    def test_fara_resume_foloseste_load_si_nu_posteaza_istoricul_vechi(self):
+        os.environ["FAKE2_RESUME_OFF"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE2_RESUME_OFF", None)
+        self._oprit_cu_sesiune()
+        acp.restart_agent(self.c, self.sid, "owner", "agent2")
+        self._asteapta_eveniment("reluare")
+        self._asteapta_eveniment("istoric")
+        self.assertEqual(self._rand()["acp_session_id"], "fake-77")
+        self.assertFalse(any("răspuns vechi" in m["text"] for m in core.messages(self.c, self.sid)),
+                         "istoricul reluat nu se postează în chat")
+
+    def test_agent_care_nu_stie_sa_reia_primeste_sesiune_noua_si_anunt(self):
+        self._oprit_cu_sesiune()
+        os.environ["FAKE2_MINIMAL"] = "1"  # fără loadSession, fără resume
+        acp.restart_agent(self.c, self.sid, "owner", "agent2")
+        self._asteapta_eveniment("reluare_esuata")
+        self.asteapta_mesaj("conversația lui anterioară nu s-a putut relua")
+        self.asteapta(lambda: self._rand()["acp_session_id"] == "fake-1", "sesiune nouă")
+
+    def test_conversatie_noua_la_cerere(self):
+        self._oprit_cu_sesiune()
+        acp.restart_agent(self.c, self.sid, "owner", "agent2", conversatie_noua=True)
+        self.asteapta(lambda: self._rand()["acp_session_id"] == "fake-1", "sesiune nouă")
+        self.assertEqual(self._rand()["reia_acp"], "")
+        self.assertNotIn("reluare", self._evenimente())
+        self.assertNotIn("reluare_esuata", self._evenimente())
+
+    def test_repornirea_pastreaza_comanda_personalizata(self):
+        """Înainte, comanda custom se pierdea la repornire și pornea presetul «claude» (bug din `_loads(comanda, None)`)."""
+        self._oprit_cu_sesiune()
+        inainte = self.c.execute("SELECT preset, comanda FROM acp_agents WHERE handle='agent2'").fetchone()
+        acp.restart_agent(self.c, self.sid, "owner", "agent2", spawn=False)
+        dupa = self.c.execute("SELECT preset, comanda FROM acp_agents WHERE handle='agent2'").fetchone()
+        self.assertEqual((dupa["preset"], dupa["comanda"]), (inainte["preset"], inainte["comanda"]))
+        self.assertEqual(dupa["preset"], "custom")
+
+    def test_pornirea_obisnuita_nu_reia_nimic(self):
+        self.porneste("proaspat")
+        self.asteapta(lambda: self._rand("proaspat")["acp_session_id"] == "fake-1", "sesiune")
+        self.assertEqual(self._rand("proaspat")["reia_acp"], "")
+
+    def test_ultima_sesiune_vine_din_tabel_daca_randul_nu_o_are(self):
+        self._oprit_cu_sesiune()
+        self.c.execute("UPDATE acp_agents SET acp_session_id='' WHERE session=? AND handle='agent2'", (self.sid,))
+        acp._map_acp_session(self.c, self.sid, "agent2", "fake-55", sursa="new")
+        self.assertEqual(acp._sesiune_de_reluat(self.c, self.sid, "agent2", self._rand()), "fake-55")
 
 
 if __name__ == "__main__":

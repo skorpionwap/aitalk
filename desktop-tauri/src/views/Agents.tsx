@@ -259,8 +259,8 @@ export function AgentManage({ ctx, agent, faraOprire }: {
           <button className="btn pri" style={{ marginTop: 8 }}
             title="Pornește agentul cu aceleași alegeri și îi redă contextul canalului (sarcini, rezervări, ultimele mesaje)"
             onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
-              "Agentul se repornește cu contextul canalului.")}>
-            <Icon name="refresh" className="s14" /> Repornește și continuă</button>
+              "Agentul se repornește și își reia conversația; dacă nu poate, pornește una nouă și te anunță în chat.")}>
+            <Icon name="refresh" className="s14" /> Repornește</button>
         )}
 
         {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
