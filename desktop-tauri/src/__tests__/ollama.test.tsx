@@ -15,7 +15,7 @@ describe("invitarea unui model local", () => {
     render(<InviteAgentDialog ctx={ctx} />);
     await waitFor(() => expect(connectApp).toHaveBeenCalledWith("ollama"));
     expect(screen.getByText("gemma4:e4b (6.6 GB) (curent)")).toBeTruthy();
-    expect(screen.getByDisplayValue("local")).toBeTruthy();
+    expect(screen.getByDisplayValue("ollama-gemma4-e4b")).toBeTruthy();
     expect(screen.queryByText("Acces")).toBeNull();
     expect(screen.queryByText("Trezire")).toBeNull();
   });

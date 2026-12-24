@@ -72,7 +72,7 @@ describe("Lot 11: secretarul sesiunii", () => {
     fireEvent.click(screen.getByLabelText(/secretar/));
     fireEvent.click(screen.getByText("Invită și pornește"));
     await waitFor(() => expect(spy).toHaveBeenCalledWith(ctx.sid,
-      expect.objectContaining({ secretar: true, handle: "claude-agent" })));
+      expect.objectContaining({ secretar: true, handle: expect.stringMatching(/^claude(-|$)/) })));
   });
 
   it("Acum: echipa arată ⭐ secretar pe rândul desemnat", async () => {

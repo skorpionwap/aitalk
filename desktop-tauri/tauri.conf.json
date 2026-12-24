@@ -47,7 +47,7 @@
           "gtk3",
           "python3"
         ],
-        "release": "17",
+        "release": "18",
         "obsoletes": [
           "canal-agenti"
         ],

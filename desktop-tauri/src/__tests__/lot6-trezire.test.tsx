@@ -82,7 +82,7 @@ describe("Lot 6: trezire per agent în interfață", () => {
     fireEvent.change(sel!, { target: { value: "chemat" } });
     fireEvent.click(screen.getByText("Invită și pornește"));
     await waitFor(() => expect(spy).toHaveBeenCalledWith(ctx.sid,
-      expect.objectContaining({ trezire: "chemat", handle: "claude-agent" })));
+      expect.objectContaining({ trezire: "chemat", handle: expect.stringMatching(/^claude(-|$)/) })));
   });
 
   it("cardul agentului: schimbarea selectului apelează setAgentTrezire", async () => {

@@ -901,12 +901,28 @@ export function StopPortalDialog({ ctx, onStopped }: { ctx: ViewProps; onStopped
 }
 
 /* ── ACP: invitare agent (aplicație, model, handle, rol, folder, acces, sarcină) ── */
+/** Handle propus din aplicație + model (ex. «opencode-glm-4-6»): doar litere, cifre și «-», max 40, fără coliziuni. */
+export function handleAuto(preset: string, model: string, ocupate: string[]): string {
+  const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const p = slug(preset) || "agent";
+  // «anthropic/claude-sonnet-4-20250929» -> «claude-sonnet-4»: ultimul segment, fără data de la coadă
+  let m = slug((model.split("/").pop() || "").replace(/-?\d{8}$/, ""));
+  if (m.startsWith(p + "-")) m = m.slice(p.length + 1);
+  if (m === p) m = "";
+  const baza = (m ? `${p}-${m}` : p).slice(0, 36).replace(/-+$/, "");
+  const luate = new Set(ocupate.map((h) => h.toLowerCase()));
+  if (!luate.has(baza)) return baza;
+  for (let i = 2; i < 100; i++) if (!luate.has(`${baza}-${i}`)) return `${baza}-${i}`;
+  return baza;
+}
+
 export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: Preset }) {
   const apps = ctx.snap.apps;
   const [preset, setPreset] = React.useState<Preset>(preset0 || apps.find((a) => a.installed)?.preset || "claude");
   const app = apps.find((a) => a.preset === preset);
   const [model, setModel] = React.useState("");
   const [handle, setHandle] = React.useState("");
+  const [handleManual, setHandleManual] = React.useState(false); // odată scris de mână, nu-l mai schimb noi
   const [role, setRole] = React.useState("");
   const [cwd, setCwd] = React.useState(ctx.snap.session.projectDir || "");
   const [task, setTask] = React.useState("");
@@ -916,7 +932,6 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   // modelul local: fără unelte, deci fără «Acces»; trezirea are regula lui
   const local = preset === "ollama";
   React.useEffect(() => {
-    setHandle((h) => h || (local ? "local" : `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`));
     // lista modelelor instalate se citește de fiecare dată: se pot adăuga oricând
     if (local && app?.installed) void ctx.api.connectApp("ollama").then(ctx.refresh).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -926,6 +941,11 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
     setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset, modele]);
+  // handle = aplicație + model, care se rescrie la fiecare schimbare cât timp nu l-ai editat tu
+  React.useEffect(() => {
+    if (!handleManual) setHandle(handleAuto(preset, model, ctx.snap.participants.map((p) => p.handle)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, model, handleManual]);
   return (
     <div>
       <h3>🤖 Invită agent ACP</h3>
@@ -949,7 +969,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
         </div>
         <div className="frow2">
           <label>Handle</label>
-          <input value={handle} onChange={(e) => setHandle(e.target.value)} />
+          <input value={handle} onChange={(e) => { setHandle(e.target.value); setHandleManual(e.target.value.trim() !== ""); }} />
         </div>
         <div className="frow2">
           <label>Rol (text liber)</label>
