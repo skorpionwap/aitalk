@@ -242,7 +242,7 @@ const ses = (id: string, name: string, projectDir: string, extra: object = {}) =
 const props = (over: Partial<PanouProps> = {}): PanouProps => ({
   sessions: [ses("1", "unu", "/p/a"), ses("2", "doi", ""), ses("3", "arh", "/p/a", { archived: true })],
   activeSid: "1", signals: {}, seen: {}, projectName: () => "", railOpen: true,
-  onSelect: vi.fn(), onExpandRail: vi.fn(), onNew: vi.fn(), onMenu: vi.fn(), onProjects: vi.fn(), ...over,
+  onSelect: vi.fn(), onExpandRail: vi.fn(), onNew: vi.fn(), onMenu: vi.fn(), onProjects: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(), ...over,
 });
 
 describe("#24/#18 PanouProiecte", () => {

@@ -24,7 +24,7 @@ function monteaza(over: Partial<PanouProps> = {}) {
     seen: { a1: 10, b1: 25, f1: 5 },
     projectName: (d) => ({ "/p/canal": "canal-agenti", "/p/cardash": "cardash" }[d] ?? ""),
     railOpen: true,
-    onSelect: vi.fn(), onExpandRail: vi.fn(), onNew: vi.fn(), onMenu: vi.fn(), onProjects: vi.fn(),
+    onSelect: vi.fn(), onExpandRail: vi.fn(), onNew: vi.fn(), onMenu: vi.fn(), onProjects: vi.fn(), onArchive: vi.fn(), onDelete: vi.fn(),
     ...over,
   };
   render(<PanouProiecte {...props} />);
@@ -130,5 +130,34 @@ describe("ajutoare", () => {
   it("în proiect, sesiunile deschise preced pe cele închise, iar cele care așteaptă urcă", () => {
     const g = grupeaza([ses("1", "a", "/p"), ses("2", "b", "/p", { closed: true }), ses("3", "c", "/p")], () => "x", { "3": sem({ waiting: 1 }) });
     expect(g[0].sesiuni.map((s) => s.id)).toEqual(["3", "1", "2"]);
+  });
+});
+
+describe("butoane directe pe rândul sesiunii: arhivează / șterge", () => {
+  const rand = (nume: string) => screen.getByText(nume).closest(".pp-srow") as HTMLElement;
+
+  it("sesiunea închisă se arhivează dintr-o apăsare; ștergerea deschide dialogul", () => {
+    const onArchive = vi.fn(), onDelete = vi.fn();
+    monteaza({ onArchive, onDelete });
+    const r = rand("Skiluri"); // închisă
+    fireEvent.click(within(r).getByLabelText(/Arhivează: Skiluri/));
+    expect(onArchive).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }));
+    fireEvent.click(within(r).getByLabelText("Șterge sesiunea Skiluri"));
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }));
+  });
+
+  it("sesiunea deschisă cere o a doua apăsare, pentru că arhivarea o închide și îi oprește agenții", () => {
+    const onArchive = vi.fn();
+    monteaza({ onArchive });
+    const r = rand("AITalk optimizări");
+    fireEvent.click(within(r).getByLabelText(/Închide și arhivează: AITalk optimizări/));
+    expect(onArchive).not.toHaveBeenCalled();
+    fireEvent.click(within(r).getByLabelText(/Închide și arhivează: AITalk optimizări/));
+    expect(onArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("butoanele nu sunt imbricate în butonul rândului", () => {
+    monteaza();
+    expect(document.querySelectorAll("button button")).toHaveLength(0);
   });
 });

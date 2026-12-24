@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
-import type { GitRezumat, SessionSignals } from "./api/types";
+import type { GitRezumat, SessionInfo, SessionSignals } from "./api/types";
 import { PanouProiecte, grupeaza } from "./components/PanouProiecte";
 import { NoSessionsError, NucleuIndisponibil } from "./api/http";
 import { blocheazaScrieri } from "./lib/mockGuard";
@@ -549,6 +549,14 @@ export default function App() {
 
   /* ctx există doar când snapshot-ul e al sesiunii curente: altfel Chat s-ar monta cu mesajele sesiunii vechi */
   const snapCurent = snap && snap.session.id === sid ? snap : null;
+  // ștergerea unei sesiuni (dialogul își cere singur confirmarea); folosită de meniul rândului și de butonul lui
+  const dialogStergeSesiune = (s: SessionInfo) => setDialog({
+    node: <DeleteSessionDialog ctx={ctx!} sid={s.id} name={s.name} onDeleted={() => {
+      if (s.id !== sid) { void refreshCb(); return; }
+      const next = snap!.sessions.find((x) => x.id !== s.id && !x.closed) || snap!.sessions.find((x) => x.id !== s.id);
+      if (next) setSid(next.id);
+      else { setSnap(null); setSid(""); setNoSessions(true); }
+    }} /> });
   const ctx: ViewProps | null = React.useMemo(() => snapCurent ? {
     snap: snapCurent, api: activeApi, sid, act, toast, openDoc, goTab, openAgent,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
@@ -1065,14 +1073,13 @@ export default function App() {
                          { label: "Redeschide", fn: () => act(() => activeApi.updateSession(s.id, { closed: false }), "Sesiune redeschisă.") }]
                       : [{ label: "Închide sesiunea", fn: () => act(() => activeApi.updateSession(s.id, { closed: true }), "Sesiune închisă; agenții ei au fost opriți.") }]),
                   "---",
-                  { label: "Șterge sesiunea", danger: true, fn: () => setDialog({
-                    node: <DeleteSessionDialog ctx={ctx} sid={s.id} name={s.name} onDeleted={() => {
-                      if (s.id !== sid) { void refreshCb(); return; }
-                      const next = snap.sessions.find((x) => x.id !== s.id && !x.closed) || snap.sessions.find((x) => x.id !== s.id);
-                      if (next) setSid(next.id);
-                      else { setSnap(null); setSid(""); setNoSessions(true); }
-                    }} /> }) },
-                ])} />
+                  { label: "Șterge sesiunea", danger: true, fn: () => dialogStergeSesiune(s) },
+                ])}
+                onArchive={(s, undo) => act(async () => {
+                  if (!undo && !s.closed) await activeApi.updateSession(s.id, { closed: true });
+                  await activeApi.archiveSession(s.id, undo);
+                }, undo ? "Sesiunea a revenit în listă." : "Sesiune arhivată.")}
+                onDelete={dialogStergeSesiune} />
             ) : <div className="grow" />}
           </div>
           <div className="rail-sep" />

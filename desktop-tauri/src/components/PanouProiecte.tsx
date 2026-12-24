@@ -28,6 +28,10 @@ export interface PanouProps {
   onExpandRail: () => void;
   onNew: (dir: string) => void;
   onMenu: (e: React.MouseEvent, s: SessionInfo) => void;
+  /** arhivează (sau, cu `undo`, scoate din arhivă); o sesiune deschisă se închide întâi, de aceea cere confirmare */
+  onArchive: (s: SessionInfo, undo?: boolean) => void;
+  /** deschide dialogul de ștergere (care are propria confirmare) */
+  onDelete: (s: SessionInfo) => void;
   onProjects: () => void;
 }
 
@@ -199,15 +203,41 @@ function Rand({ s, p, sem, necitite }: { s: SessionInfo; p: PanouProps; sem: Ses
     inchisa: "închisă", asteapta: "așteaptă un răspuns de la tine", lucreaza: `${sem.working} agenți lucrează`,
     liber: `${sem.agents} agenți conectați, niciunul nu lucrează`, fara: "niciun agent pornit",
   }[stare];
+  const [armat, setArmat] = React.useState(false);
+  React.useEffect(() => {
+    if (!armat) return;
+    const t = window.setTimeout(() => setArmat(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armat]);
+  // arhivarea cere sesiune închisă: pe una deschisă, prima apăsare doar întreabă (închiderea oprește agenții ei)
+  const arhiveaza = () => {
+    if (s.archived) { p.onArchive(s, true); return; }
+    if (!s.closed && !armat) { setArmat(true); return; }
+    setArmat(false); p.onArchive(s);
+  };
+  const actiune = s.archived ? "Scoate din arhivă" : s.closed ? "Arhivează" : "Închide și arhivează";
   return (
-    <button className={"pp-ses" + (s.closed ? " inchisa" : "")} aria-current={activ}
-      title={`${s.name} — ${eticheta}`}
-      onClick={() => p.onSelect(s.id)} onContextMenu={(e) => p.onMenu(e, s)}>
-      <span className={"pp-dot " + stare} aria-hidden="true" />
-      <span className="pp-nume">{s.name}</span>
-      {sem.waiting > 0 && <span className="rbadge warn" title="Te așteaptă un răspuns">{sem.waiting}</span>}
-      {necitite > 0 && <span className="rbadge" title="Mesaje noi">{necitite > 99 ? "99+" : necitite}</span>}
-      <span className="pp-v">{varsta(s.updatedAt)}</span>
-    </button>
+    <div className={"pp-srow" + (armat ? " armat" : "")}>
+      <button className={"pp-ses" + (s.closed ? " inchisa" : "")} aria-current={activ}
+        title={`${s.name} — ${eticheta}`}
+        onClick={() => p.onSelect(s.id)} onContextMenu={(e) => p.onMenu(e, s)}>
+        <span className={"pp-dot " + stare} aria-hidden="true" />
+        <span className="pp-nume">{s.name}</span>
+        {sem.waiting > 0 && <span className="rbadge warn" title="Te așteaptă un răspuns">{sem.waiting}</span>}
+        {necitite > 0 && <span className="rbadge" title="Mesaje noi">{necitite > 99 ? "99+" : necitite}</span>}
+        <span className="pp-v">{varsta(s.updatedAt)}</span>
+      </button>
+      <span className="pp-acts">
+        <button className={"pp-act" + (armat ? " conf" : "")} aria-label={`${actiune}: ${s.name}`}
+          title={armat ? "Închide sesiunea (agenții ei se opresc) și o arhivează — apasă din nou" : actiune}
+          onClick={arhiveaza}>
+          {armat ? <span>Închid?</span> : <Icon name={s.archived ? "refresh" : "inbox"} className="s14" />}
+        </button>
+        <button className="pp-act bad" aria-label={`Șterge sesiunea ${s.name}`} title="Șterge sesiunea"
+          onClick={() => p.onDelete(s)}>
+          <Icon name="trash" className="s14" />
+        </button>
+      </span>
+    </div>
   );
 }
