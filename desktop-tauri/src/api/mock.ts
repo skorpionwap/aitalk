@@ -807,6 +807,10 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
+  async summarizeSession(sid: string, handle: string, ultimele = 200): Promise<{ n: number }> {
+    await this.postMessage(sid, `📝 Rezumat automat (demo) al ultimelor ${ultimele} mesaje.`, "info", "toți", undefined, handle);
+    return { n: this.msgN };
+  }
   async setAgentTrezire(_sid: string, handle: string, trezire: "mereu" | "chemat"): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.trezire = trezire;

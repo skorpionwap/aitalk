@@ -383,6 +383,16 @@ prompt; altfel e invitată ca agent nou (handle + rol + contextul ca sarcină).
 niciodată automat: la limită de cotă/rate limit supervizorul postează blocaj cu
 propunerea, owner-ul decide (abonamentele sunt ale lui).
 
+### `POST /api/v1/sesiuni/{s}/acp/agenti/{handle}/rezuma` `{de: "owner", ultimele?: int}`
+Rezumat la cerere (nu rulează niciodată automat), doar owner (`de: "owner"` explicit). `{handle}` trebuie să fie asistentul local (preset `ollama`) și pornit, altfel 400. Ia ultimele `ultimele` mesaje publice (20–500, implicit 200), le trimite agentului ca mesaj privat și postează răspunsul în chat ca mesaj `info`, către toți, care începe cu `📝 Rezumat automat (mesajele #a–#b)` și nu trezește pe nimeni. Cererea **blochează** până vine răspunsul (max 240 s, apoi 400). Răspuns: `{n, de_la, pana_la, mesaje, text}`. CLI: `canal acp rezuma --pe H --ultimele N`.
+
+### Asistentul local (Ollama): setări
+- `CANAL_OLLAMA_MODEL`: modelul implicit la `session/new`, dacă e instalat; altfel `gemma4:e4b` sau cel mai mic model care nu e de embedding.
+- `CANAL_OLLAMA_CONTEXT`: fereastra de context (implicit 16384; cu gândirea pornită cel puțin 32768, dacă variabila nu e setată). `usage_update` raportează valoarea folosită.
+- Opțiunea ACP `gandire` (`thought_level`: `oprita` | `pornita`) se schimbă cu `…/config` și se păstrează la repornire. Gândirea modelului apare ca `agent_thought_chunk` (activitate), nu în chat.
+- Uneltele de citire (`citeste_fisier`, `cauta_in_proiect`, `diff_git`) lucrează doar în `project_dir` al sesiunii, exclud secrete (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.git/`, `node_modules/`, binare…) și au plafoane (200 linii / 20 KB, 30 rezultate); se pot înlănțui până la 5 pași pe mesaj, iar prima unealtă care scrie oprește lanțul.
+- `noteaza_in_memorie` e oferită doar când owner-ul cere explicit să se rețină ceva («ține minte», «am decis», «regula e», «de acum încolo»…).
+
 ### `POST /api/v1/sesiuni/{s}/acp/agenti/{handle}/prompt`
 Corp: `{de, text?, continut?, asteapta?}`. `continut` = blocuri ACP brute
 (`[{"type":"text","text":"…"}, {"type":"image","data":"<base64>","mimeType":"image/png"},

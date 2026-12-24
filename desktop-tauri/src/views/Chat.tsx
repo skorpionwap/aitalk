@@ -4,6 +4,7 @@ import type { ViewProps } from "../components/context";
 import type { Message, SearchHit } from "../api/types";
 import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick, numeAfisat } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
+import { ComentariuSelectie } from "../components/ComentariuSelectie";
 import { esc, highlightHtml, md, rel } from "../lib/md";
 import { MAX_ATAS, esteImagine, pregateste, type AtasLocal } from "../lib/atasamente";
 import { plural } from "../lib/plural";
@@ -18,6 +19,7 @@ import { plural } from "../lib/plural";
 
 export interface ChatHandle { jump: (n: number) => void; reply: (n: number) => void }
 
+const MAX_REZUMAT = 200;
 const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
 
 /** Numele documentelor din snapshot devin doclink-uri clickabile în textul randat. */
@@ -466,6 +468,18 @@ export const Chat = React.forwardRef<ChatHandle, {
     setSending(false);
   };
 
+  // «Rezumă sesiunea»: doar dacă există un agent ollama activ; primul activ, numit în toast
+  const agentRezumat = snap.agents.find((a) => a.preset === "ollama" && !["oprit", "mort", "eroare"].includes(a.status));
+  const rezuma = () => {
+    if (!agentRezumat) return;
+    const h = agentRezumat.handle;
+    const mai = snap.agents.filter((a) => a.preset === "ollama" && !["oprit", "mort", "eroare"].includes(a.status)).length > 1;
+    ctx.toast(`Cer rezumatul lui ${h}…${mai ? " (primul agent ollama activ)" : ""}`);
+    ctx.api.summarizeSession(sid, h, MAX_REZUMAT)
+      .then((r) => { ctx.toast(`Rezumat postat de ${h}${r.n ? ` (#${r.n})` : ""}.`); ctx.refresh(); })
+      .catch((e) => ctx.toast("Eroare la rezumat: " + (e as Error).message));
+  };
+
   const replyMsg = replyToN != null ? msgs.find((m) => m.n === replyToN) : undefined;
 
   /* randează un mesaj; #67: acțiunile stau la fiecare mesaj care nu e al tău */
@@ -587,7 +601,13 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   return (
     <section className="chat" ref={chatRef} aria-label="Canalul sesiunii" style={{ position: "relative" }}>
-      <div className="chat-h" style={{ position: "relative", overflow: "visible" }}>
+      <div className="chat-h" style={{ position: "relative", overflow: "visible" }}
+        onContextMenu={(e) => {
+          if ((e.target as HTMLElement).closest("input, textarea") || !agentRezumat) return;
+          ctx.ctxMenu(e, "Canal", [{
+            label: `Rezumă ultimele ${MAX_REZUMAT} de mesaje cu ${agentRezumat.handle}`, icon: "chat", fn: rezuma,
+          }]);
+        }}>
         <span className="ct" title="Canalul sesiunii"><Icon name="chat" />Canal<em>{msgs.length} {msgs.length === 1 ? "mesaj" : "mesaje"}</em></span>
         <div className="searchrow" style={{ display: "flex", flex: 1, minWidth: 0 }}>
           <input placeholder="Caută în tot istoricul… (Enter = toate potrivirile, ‹› între ele)" value={qRaw}
@@ -753,6 +773,9 @@ export const Chat = React.forwardRef<ChatHandle, {
         }}>↓ {plural(unseen, "mesaj nou", "mesaje noi")}</button>
       )}
       </div>
+
+      <ComentariuSelectie snap={snap} msgs={msgs} sid={sid} from={from} log={logRef}
+        api={ctx.api} toast={ctx.toast} refresh={ctx.refresh} />
 
       <footer className={`composer${drag ? " drop" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}

@@ -183,16 +183,17 @@ class Unelte(unittest.TestCase):
         self.addCleanup(sup._close_thread_db)
         rand = lambda de, text, catre="toți": {"de": de, "text": text, "catre": catre}
         self.assertEqual(sup._drepturi_local(rand("claude", "@local notează"))["nivel"], "citire")
-        self.assertEqual(sup._drepturi_local(rand("owner", "de acum pe master"))["nivel"], "memorie")
+        self.assertEqual(sup._drepturi_local(rand("owner", "de acum încolo doar pe master"))["nivel"], "memorie")
         self.assertEqual(sup._drepturi_local(rand("owner", "cu ce mă poți ajuta?"))["nivel"], "citire")
         self.assertTrue(acp.e_intrebare("ce culoare am spus?"))
         self.assertTrue(acp.e_intrebare("Unde trebuie pus"))
         self.assertFalse(acp.e_intrebare("vreau să adaug un buton roșu"))
-        self.assertTrue(acp.e_decizie("Nu mai facem commit fără mine"))
+        self.assertTrue(acp.e_decizie("Reține: nu facem commit fără mine"))
+        self.assertFalse(acp.e_decizie("Nu mai facem commit fără mine, doar test"))
         self.assertFalse(acp.e_decizie("cine să răspundă?"))
         self.assertEqual(sup._drepturi_local(rand("owner", "@local pune pe tablou"))["nivel"], "tot")
         nume = lambda nivel: {u["function"]["name"] for u in unelte.schemele(self.c, self.sid, "local", nivel)}
-        self.assertEqual(nume("citire"), {"cine_ce_face", "cauta"})
+        self.assertEqual(nume("citire"), {"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"})
         self.assertNotIn("trimite_agentului", nume("memorie"))
 
 

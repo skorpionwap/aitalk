@@ -18,13 +18,18 @@ import urllib.request
 
 URL = os.environ.get("CANAL_OLLAMA_URL", "http://127.0.0.1:11434")  # schimbat doar de teste
 PREFERAT = "gemma4:e4b"
-CONTEXT = int(os.environ.get("CANAL_OLLAMA_CONTEXT", "8192"))
+CONTEXT_IMPLICIT = 16384
+CONTEXT_GANDIRE = 32768  # gândirea consumă tokeni: cu ea pornită contextul nu coboară sub atât
+CONTEXT = int(os.environ.get("CANAL_OLLAMA_CONTEXT") or CONTEXT_IMPLICIT)
+MAX_PASI = 5            # unelte de citire înlănțuite într-un singur mesaj
+PLAFON_TOKENI = 48000   # tokeni procesați în total (prompt + răspuns, pe toți pașii) într-un mesaj
 SISTEM = (
     "Ești asistentul local al unei echipe de agenți, pe calculatorul owner-ului. Răspunzi în "
     "română, scurt și la obiect. La întrebări generale (comenzi, noțiuni, limbaj, programare) "
     "răspunzi din ce știi. Despre proiect spui doar ce scrie în context, nu inventa. Nu poți "
-    "rula comenzi, citi sau modifica fișiere de cod. Folosește o unealtă numai când ultima cerere "
-    "o cere, cel mult una. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva.")
+    "rula comenzi sau modifica fișiere; fișierele proiectului le citești doar cu uneltele de citire "
+    "(citeste_fisier, cauta_in_proiect, diff_git), când cererea o cere. În memoria proiectului notezi doar reguli sau decizii durabile cerute explicit, nu rezultate de teste sau progres. Folosește o unealtă numai "
+    "când ultima cerere o cere; cele de citire le poți înlănțui, dar cea care scrie e una singură. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva.")
 
 # un model mic mai «confirmă» fapte pe care nu le-a făcut: fără unealtă apelată, nu trec
 PRETINDE = re.compile(r"\b(am notat|decizie notată|am pus pe tablou|am creat|am adăugat|am trimis|"
@@ -63,9 +68,22 @@ def modele(timeout=2):
                   key=lambda m: (m[1], m[0]))
 
 
-def alege_implicit(nume):
-    """Modelul implicit: cel preferat dacă e instalat, altfel primul (cel mai mic) care nu e
-    evident de embedding (numele conține «embed»). Lista afișată rămâne nefiltrată."""
+def context(gandire=False):
+    """Fereastra de context cerută: CANAL_OLLAMA_CONTEXT dacă e setat (alegerea owner-ului câștigă),
+    altfel 16384, iar cu gândirea pornită cel puțin 32768."""
+    if os.environ.get("CANAL_OLLAMA_CONTEXT"):
+        return CONTEXT
+    return max(CONTEXT, CONTEXT_GANDIRE) if gandire else CONTEXT
+
+
+def alege_implicit(nume, dorit=None):
+    """Modelul implicit: cel setat în CANAL_OLLAMA_MODEL dacă e instalat; altfel cel preferat dacă
+    e instalat, altfel primul (cel mai mic) care nu e evident de embedding (numele conține «embed»).
+    Lista afișată rămâne nefiltrată."""
+    dorit = (os.environ.get("CANAL_OLLAMA_MODEL", "") if dorit is None else dorit).strip()
+    for varianta in (dorit, dorit + ":latest") if dorit else ():
+        if varianta in nume:
+            return varianta
     if PREFERAT in nume:
         return PREFERAT
     return next((n for n in nume if "embed" not in n.lower()), nume[0] if nume else "")
@@ -84,6 +102,7 @@ class Adaptor:
     def __init__(self):
         self.lista = []
         self.model = ""
+        self.gandire = False
         self.anulat = threading.Event()
         self.asteptate = {}  # id cerere către supervizor → (eveniment, răspuns)
         self.nr = 0
@@ -103,12 +122,13 @@ class Adaptor:
                 return False
         return ((raspuns.get("result") or {}).get("outcome") or {}).get("optionId") == "da"
 
-    def actioneaza(self, sesiune, canal, apel):
+    def _executa(self, sesiune, canal, nume, argumente, tid):
+        """Rulează o unealtă, cu tool_call / tool_call_update în activitate. Întoarce (stare, text)."""
         import canal_core as core
         import canal_unelte_local as unelte
-        nume, argumente = apel.get("name") or "", apel.get("arguments") or {}
-        self.noutate(sesiune, {"sessionUpdate": "tool_call", "toolCallId": nume, "title": nume,
-                               "kind": "other", "status": "in_progress", "rawInput": argumente})
+        self.noutate(sesiune, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": nume,
+                               "kind": "read" if nume in unelte.CITIRE else "other",
+                               "status": "in_progress", "rawInput": argumente})
         stare = "completed"
         try:
             c = core.connect(canal["db"])
@@ -119,13 +139,22 @@ class Adaptor:
                 c.close()
         except core.CanalError as e:
             stare, text = "failed", f"Nu am reușit: {e}"
-        self.noutate(sesiune, {"sessionUpdate": "tool_call_update", "toolCallId": nume, "status": stare})
-        self.bucata(sesiune, text)
+        self.noutate(sesiune, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": stare})
+        return stare, text
+
+    def actioneaza(self, sesiune, canal, apel):
+        """Unealta care scrie: trece prin garda și aprobarea existente, iar confirmarea ajunge în chat."""
+        nume, argumente = apel.get("name") or "", apel.get("arguments") or {}
+        self.bucata(sesiune, self._executa(sesiune, canal, nume, argumente, nume)[1])
 
     def optiuni(self):
         return [{"id": "model", "name": "Model", "category": "model", "type": "select",
                  "currentValue": self.model,
-                 "options": [{"value": n, "name": f"{n} ({o / 1e9:.1f} GB)"} for n, o in self.lista]}]
+                 "options": [{"value": n, "name": f"{n} ({o / 1e9:.1f} GB)"} for n, o in self.lista]},
+                {"id": "gandire", "name": "Gândire", "category": "thought_level", "type": "select",
+                 "currentValue": "pornita" if self.gandire else "oprita",
+                 "options": [{"value": "oprita", "name": "Oprită"},
+                             {"value": "pornita", "name": "Pornită (mai lent, mai atent)"}]}]
 
     def trimite(self, obiect):
         with _scriere:
@@ -140,11 +169,45 @@ class Adaptor:
         self.noutate(sesiune, {"sessionUpdate": "agent_message_chunk",
                                "content": {"type": "text", "text": text}})
 
+    def _pas(self, sesiune, date, canal):
+        """Un apel /api/chat. Gândirea merge în activitate (agent_thought_chunk), niciodată în chat.
+        Întoarce (texte, apeluri, tokeni) sau None dacă a fost anulat."""
+        try:
+            raspuns = _http("/api/chat", date, timeout=600)
+        except urllib.error.HTTPError as e:
+            if e.code != 400 or "think" not in date:
+                raise
+            date.pop("think")  # modelele fără „gândire” pot refuza parametrul
+            raspuns = _http("/api/chat", date, timeout=600)
+        apeluri, spus, tokeni = [], [], 0
+        with raspuns:
+            for linie in raspuns:
+                if self.anulat.is_set():
+                    return None
+                d = json.loads(linie)
+                if d.get("error"):
+                    raise RuntimeError(d["error"])
+                mesaj = d.get("message") or {}
+                apeluri += [a.get("function") or {} for a in mesaj.get("tool_calls") or []]
+                if mesaj.get("thinking"):
+                    self.noutate(sesiune, {"sessionUpdate": "agent_thought_chunk",
+                                           "content": {"type": "text", "text": mesaj["thinking"]}})
+                if mesaj.get("content"):
+                    if canal:  # se verifică întreg, la final
+                        spus.append(mesaj["content"])
+                    else:
+                        self.bucata(sesiune, mesaj["content"])
+                if d.get("done"):
+                    tokeni = (d.get("prompt_eval_count") or 0) + (d.get("eval_count") or 0)
+                    self.noutate(sesiune, {"sessionUpdate": "usage_update",
+                                           "size": date["options"]["num_ctx"], "used": tokeni})
+        return spus, apeluri, tokeni
+
     def genereaza(self, sesiune, text, canal=None):
         if not self.model:
             raise RuntimeError("Ollama nu răspunde sau nu are niciun model instalat")
-        date = {"model": self.model, "stream": True, "think": False,
-                "options": {"num_ctx": CONTEXT},
+        date = {"model": self.model, "stream": True, "think": bool(self.gandire),
+                "options": {"num_ctx": context(self.gandire)},
                 "messages": [{"role": "system", "content": SISTEM},
                              {"role": "user", "content": text}]}
         if canal and canal.get("conversatie"):
@@ -155,45 +218,54 @@ class Adaptor:
             core.DATA = canal["data"]
             c = core.connect(canal["db"])
             try:
-                date["tools"] = unelte.schemele(c, canal["sid"], canal["handle"], canal["nivel"])
+                date["tools"] = unelte.schemele(c, canal["sid"], canal["handle"], canal["nivel"],
+                                                canal.get("memorie", True))
             finally:
                 c.close()
-        apeluri, spus = [], []
-        try:
-            raspuns = _http("/api/chat", date, timeout=600)
-        except urllib.error.HTTPError as e:
-            if e.code != 400:
-                raise
-            date.pop("think")  # modelele fără „gândire” pot refuza parametrul
-            raspuns = _http("/api/chat", date, timeout=600)
-        with raspuns:
-            for linie in raspuns:
-                if self.anulat.is_set():
-                    return "cancelled"
-                d = json.loads(linie)
-                if d.get("error"):
-                    raise RuntimeError(d["error"])
-                apeluri += [a.get("function") or {} for a in (d.get("message") or {}).get("tool_calls") or []]
-                if (d.get("message") or {}).get("content"):
-                    if canal:  # se verifică întreg, la final
-                        spus.append(d["message"]["content"])
-                    else:
-                        self.bucata(sesiune, d["message"]["content"])
-                if d.get("done"):
-                    self.noutate(sesiune, {"sessionUpdate": "usage_update", "size": CONTEXT,
-                                           "used": (d.get("prompt_eval_count") or 0)
-                                           + (d.get("eval_count") or 0)})
-        if canal and not apeluri:
-            scris = apel_scris("".join(spus), date["tools"])
-            apeluri = [scris] if scris else []
-        if apeluri and canal:
-            self.actioneaza(sesiune, canal, apeluri[0])
-            if len(apeluri) > 1:
-                self.bucata(sesiune, "\n(Fac o singură acțiune pe mesaj; cere-mi restul separat.)")
-        elif canal and spus:
-            text = "".join(spus)
+            citire = unelte.CITIRE
+        rezultat = self._pas(sesiune, date, canal)
+        if rezultat is None:
+            return "cancelled"
+        spus, apeluri, tokeni = rezultat
+        if not canal:
+            return "end_turn"
+        total, pasi, ultim = tokeni, 0, ""
+        while True:
+            if not apeluri:
+                scris = apel_scris("".join(spus), date["tools"])
+                apeluri = [scris] if scris else []
+            if not apeluri:
+                break
+            apel = apeluri[0]
+            nume, argumente = apel.get("name") or "", apel.get("arguments") or {}
+            if nume not in citire:  # prima unealtă care scrie oprește bucla: garda și aprobarea de până acum
+                self.actioneaza(sesiune, canal, apel)
+                if len(apeluri) > 1:
+                    self.bucata(sesiune, "\n(Fac o singură acțiune pe mesaj; cere-mi restul separat.)")
+                return "end_turn"
+            if pasi >= MAX_PASI or total >= PLAFON_TOKENI:
+                motiv = (f"am făcut deja {MAX_PASI} pași de citire" if pasi >= MAX_PASI
+                         else f"am atins plafonul de {PLAFON_TOKENI} de tokeni")
+                self.bucata(sesiune, f"M-am oprit: {motiv} într-un singur mesaj. Cere-mi mai precis ce te "
+                                     "interesează și continui." + (f"\n\nCe am aflat până acum:\n{ultim}" if ultim else ""))
+                return "end_turn"
+            pasi += 1
+            _, ultim = self._executa(sesiune, canal, nume, argumente, f"{nume}-{pasi}")
+            date["messages"] += [
+                {"role": "assistant", "content": "".join(spus), "tool_calls": [{"function": {
+                    "name": nume, "arguments": argumente}}]},
+                {"role": "tool", "tool_name": nume, "content": ultim}]
+            rezultat = self._pas(sesiune, date, canal)
+            if rezultat is None:
+                return "cancelled"
+            spus, apeluri, tokeni = rezultat
+            total += tokeni
+        raspuns = "".join(spus)
+        if raspuns.strip():
             self.bucata(sesiune, NIMIC.format(h=canal["handle"])
-                        if PRETINDE.search(text) and not canal.get("text_liber") else text)
+                        if PRETINDE.search(raspuns) and not canal.get("text_liber") and not pasi else raspuns)
+        elif pasi and ultim:  # modelul n-a mai zis nimic după citire: arătăm ce a aflat
+            self.bucata(sesiune, ultim)
         return "end_turn"
 
     def prompt(self, rid, p):
@@ -235,16 +307,25 @@ class Adaptor:
             self.lista = modele()
             nume = [n for n, _ in self.lista]
             self.model = alege_implicit(nume)
+            self.gandire = False
             rezultat = {"sessionId": f"ollama-{os.getpid()}", "configOptions": self.optiuni()}
         elif metoda == "session/set_config_option":
-            nou = p.get("value")
-            if nou not in [n for n, _ in self.lista]:
-                self.trimite({"jsonrpc": "2.0", "id": rid,
-                              "error": {"code": -32602, "message": f"model neinstalat: {nou}"}})
+            nou, cheie = p.get("value"), p.get("configId") or "model"
+            if cheie == "gandire":
+                if nou not in ("oprita", "pornita"):
+                    self.trimite({"jsonrpc": "2.0", "id": rid,
+                                  "error": {"code": -32602, "message": f"valoare de gândire necunoscută: {nou}"}})
+                    return
+                self.gandire = nou == "pornita"
+            elif cheie != "model" or nou not in [n for n, _ in self.lista]:
+                self.trimite({"jsonrpc": "2.0", "id": rid, "error": {
+                    "code": -32602, "message": f"model neinstalat: {nou}" if cheie == "model"
+                    else f"opțiune necunoscută: {cheie}"}})
                 return
-            if self.model and self.model != nou:
-                descarca(self.model)  # cel vechi nu rămâne în memorie
-            self.model = nou
+            else:
+                if self.model and self.model != nou:
+                    descarca(self.model)  # cel vechi nu rămâne în memorie
+                self.model = nou
             rezultat = {"configOptions": self.optiuni()}
         elif metoda == "session/prompt":
             self.anulat.clear()

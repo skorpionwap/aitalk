@@ -17,6 +17,7 @@ import canal_acp as acp  # noqa: E402
 import canal_atasamente as atasamente  # noqa: E402
 import canal_conectare as conectare  # noqa: E402
 import canal_asist_bs as asist_bs  # noqa: E402
+import canal_rezumat as rezumat  # noqa: E402
 from urllib.parse import unquote
 
 import canal_core as core  # noqa: E402
@@ -714,6 +715,9 @@ def _acp(c, sid, rest, method, q, d):
         return 200, acp.seteaza_mod_permisiune(
             c, sid, de, handle_agent,
             d.get("mod") or d.get("mod_permisiune") or "intreaba")
+    if sub == ["rezuma"]:
+        _cere_owner(d, "rezumatul la cerere")
+        return 200, rezumat.rezuma_sesiunea(c, sid, handle_agent, de="owner", ultimele=d.get("ultimele"))
     if sub != ["transfer"]:
         # prompt/slash/anuleaza/opreste/config/mod-acp/optiuni/sesiuni-acp/auth:
         # owner-ul sau proprietarul agentului (pornit_de/pereche), nu oricine

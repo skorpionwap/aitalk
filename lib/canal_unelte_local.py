@@ -1,7 +1,9 @@
 """Uneltele asistentului local. Modelul doar alege una; o execută programul, iar
 confirmarea o scrie tot programul, după ce fapta chiar s-a făcut."""
 
+import fnmatch
 import os
+import subprocess
 
 import canal_acp as acp
 import canal_core as core
@@ -14,23 +16,209 @@ def _f(nume, descriere, optionale=(), **campuri):
         "type": "object", "properties": props, "required": [k for k in props if k not in optionale]}}}
 
 
+# unelte fără efect: se pot înlănțui în același tur
+CITIRE = frozenset({"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"})
+
+MAX_LINII, MAX_OCTETI, MAX_REZULTATE, MAX_DIFF = 200, 20_000, 30, 20_000
+# nume (sau părți de cale) pe care nu le citim niciodată; rezultatul ajunge în canal, deci e public
+EXCLUSE_NUME = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+                "*.p12", "*.pfx", ".netrc", ".npmrc", "credentials*", "secrets*")
+EXCLUSE_DIRURI = (".git", "node_modules", "target")
+NEPERMIS = "Nu pot citi «{}»: nu există în proiect sau e exclus din motive de siguranță."
+
+
+def _exclus(rel):
+    """Calea (relativă la rădăcină) trece prin ceva exclus: un director ocolit sau un nume de secret."""
+    parti = [x for x in rel.replace("\\", "/").split("/") if x not in ("", ".")]
+    for x in parti:
+        if x in EXCLUSE_DIRURI:
+            return True
+        if any(fnmatch.fnmatchcase(x.lower(), m) for m in EXCLUSE_NUME):
+            return True
+    return False
+
+
+def _radacina(c, sid):
+    pdir = core.get_session(c, sid)["project_dir"] or ""
+    if not pdir:
+        raise core.CanalError("Sesiunea nu are proiect (niciun folder de proiect setat): "
+                              "uneltele de citire a fișierelor nu au unde să caute.")
+    return os.path.realpath(pdir)
+
+
+def _in(radacina, cale):
+    return cale == radacina or cale.startswith(radacina + os.sep)
+
+
+def _rezolva(c, sid, cale):
+    """(radacina, cale reală) doar pentru ce rămâne în proiect și nu e exclus; altfel eroare fără detalii."""
+    radacina = _radacina(c, sid)
+    cale = (cale or "").strip()
+    if not cale or "\x00" in cale:
+        raise core.CanalError("Spune-mi ce cale să citesc.")
+    real = os.path.realpath(os.path.join(radacina, cale))
+    if not _in(radacina, real):
+        raise core.CanalError(NEPERMIS.format(cale))
+    # și calea cerută, și cea la care duce un symlink: un nume nevinovat nu ascunde un secret
+    lexical = os.path.normpath(os.path.join(radacina, cale))
+    if (_in(radacina, lexical) and _exclus(os.path.relpath(lexical, radacina))) \
+            or _exclus(os.path.relpath(real, radacina)):
+        raise core.CanalError(NEPERMIS.format(cale))
+    return radacina, real
+
+
+def _binar(real):
+    try:
+        with open(real, "rb") as f:
+            return b"\0" in f.read(8192)
+    except OSError:
+        return True
+
+
+def _public(text):
+    return acp.redacteaza(text)
+
+
+def _int(v, implicit, maxim=None):
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return implicit
+    n = max(1, n)
+    return min(n, maxim) if maxim else n
+
+
+def _citeste_fisier(c, sid, cale, de_la, linii):
+    _, real = _rezolva(c, sid, cale)
+    if not os.path.isfile(real) or _binar(real):
+        raise core.CanalError(NEPERMIS.format(cale))
+    start, n = _int(de_la, 1), _int(linii, MAX_LINII, MAX_LINII)
+    iesire, octeti, ultima, mai = [], 0, start - 1, False
+    with open(real, encoding="utf-8", errors="replace") as f:
+        for nr, linie in enumerate(f, 1):
+            if nr < start:
+                continue
+            if len(iesire) >= n or octeti + len(linie.encode()) > MAX_OCTETI:
+                mai = True
+                break
+            iesire.append(linie.rstrip("\n"))
+            octeti += len(linie.encode()) + 1
+            ultima = nr
+    if not iesire:
+        return f"«{cale}» nu are linii de la linia {start}."
+    text = _public("\n".join(iesire))
+    capat = (f"\n… trunchiat: am afișat liniile {start}–{ultima}; mai sunt linii (continuă cu "
+             f"de_la_linia={ultima + 1}). Plafon: {MAX_LINII} linii și {MAX_OCTETI // 1000} KB." if mai else "")
+    return f"{cale} (liniile {start}–{ultima}):\n{text}{capat}"
+
+
+def _cauta_in_proiect(c, sid, text, glob):
+    radacina = _radacina(c, sid)
+    text = (text or "").strip()
+    if not text:
+        raise core.CanalError("Spune-mi ce text să caut.")
+    glob = (glob or "").strip()
+    cautat, gasite, mai, vazute = text.lower(), [], False, 0
+    for director, dirs, fisiere in os.walk(radacina, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not _exclus(d))
+        for nume in sorted(fisiere):
+            if _exclus(nume):
+                continue
+            rel = os.path.relpath(os.path.join(director, nume), radacina)
+            if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(nume, glob)):
+                continue
+            real = os.path.realpath(os.path.join(director, nume))
+            if not _in(radacina, real) or _exclus(os.path.relpath(real, radacina)) \
+                    or not os.path.isfile(real):
+                continue
+            vazute += 1
+            if vazute > 20000:
+                break
+            try:
+                if os.path.getsize(real) > 2_000_000 or _binar(real):
+                    continue
+                with open(real, encoding="utf-8", errors="replace") as f:
+                    for nr, linie in enumerate(f, 1):
+                        if cautat in linie.lower():
+                            if len(gasite) >= MAX_REZULTATE:
+                                mai = True
+                                break
+                            gasite.append(f"{rel}:{nr}: {' '.join(linie.split())[:200]}")
+            except OSError:
+                continue
+            if mai:
+                break
+        if mai or vazute > 20000:
+            break
+    if not gasite:
+        return f"N-am găsit «{text}» în proiect."
+    capat = f"\n… alte rezultate există; afișez doar primele {MAX_REZULTATE}. Restrânge căutarea." if mai else ""
+    return _public(f"Am găsit «{text}» în:\n" + "\n".join(gasite)) + capat
+
+
+def _git(radacina, *argumente):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", LC_ALL="C.UTF-8")
+    r = subprocess.run(["git", "-C", radacina, "-c", "core.quotepath=off", *argumente],
+                       capture_output=True, timeout=20, env=env)
+    return r.returncode, r.stdout.decode("utf-8", "replace")
+
+
+def _diff_git(c, sid, cale):
+    radacina = _radacina(c, sid)
+    if cale and cale.strip():
+        tinte = [os.path.relpath(_rezolva(c, sid, cale)[1], radacina)]
+    else:
+        tinte = None
+    baza = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative"]
+    try:
+        cod, nume = _git(radacina, *baza, "--name-only", "-z", "HEAD", "--", *(tinte or []))
+        if cod != 0:  # fără niciun commit încă
+            cod, nume = _git(radacina, *baza, "--name-only", "-z", "--", *(tinte or []))
+            sus = []
+        else:
+            sus = ["HEAD"]
+        if cod != 0:
+            return "Folderul proiectului nu e un depozit git (sau git nu răspunde)."
+        fisiere = [f for f in nume.split("\0") if f and not _exclus(f)
+                   and (not os.path.exists(os.path.join(radacina, f)) or not _binar(os.path.join(radacina, f)))]
+        if not fisiere:
+            return "Nicio modificare față de ultimul commit."
+        cod, diff = _git(radacina, *baza, *sus, "--", *fisiere)
+    except (OSError, subprocess.SubprocessError):
+        return "Nu pot rula git acum."
+    if not diff.strip():
+        return "Nicio modificare față de ultimul commit."
+    taiat = len(diff.encode()) > MAX_DIFF
+    diff = diff.encode()[:MAX_DIFF].decode("utf-8", "ignore")
+    return _public(diff) + (f"\n… trunchiat la {MAX_DIFF // 1000} KB; cere diff pe o cale anume." if taiat else "")
+
+
 def _ceilalti(c, sid, eu):
     return [r["handle"] for r in c.execute(
         "SELECT handle FROM participants WHERE session=? AND kind!='owner' AND status!='eliminat' AND handle!=?",
         (sid, eu))]
 
 
-def schemele(c, sid, eu, nivel):
+def schemele(c, sid, eu, nivel, memorie=True):
     """nivel: «citire» (cererea nu vine de la owner), «memorie» (mesaj al owner-ului
     către toți: restul echipei îl primește și ea) sau «tot»."""
     unelte = [
         _f("cine_ce_face", "Arată agenții, sarcinile deschise și fișierele rezervate"),
         _f("cauta", "Caută în mesajele și documentele sesiunii", cuvinte="unul-două cuvinte"),
+        _f("citeste_fisier", "Citește un fișier text din proiect (max 200 linii)", ("de_la_linia", "linii"),
+           cale="calea relativă la proiect", de_la_linia="prima linie, implicit 1", linii="câte linii, max 200"),
+        _f("cauta_in_proiect", "Caută un text în fișierele proiectului", ("glob",),
+           text="textul căutat", glob="filtru de nume, de ex. *.py"),
+        _f("diff_git", "Arată modificările necomise din proiect (doar citire)", ("cale",),
+           cale="un singur fișier, opțional"),
     ]
     if nivel == "citire":
         return unelte
-    unelte.append(_f("noteaza_in_memorie", "Salvează o decizie a owner-ului în memoria proiectului",
-                     titlu="titlu scurt", text="decizia, o propoziție"))
+    if memorie:  # oferită doar când owner-ul a cerut explicit să se rețină ceva (decide programul)
+        unelte.append(_f("noteaza_in_memorie", "Salvează în memoria proiectului O regulă sau decizie durabilă, doar "
+                         "când owner-ul cere explicit să se rețină. NU pentru rezultate de teste, progres, stare "
+                         "curentă sau fapte de moment", titlu="titlu scurt", text="regula sau decizia, o propoziție"))
     if nivel == "memorie":
         return unelte
     agenti = _ceilalti(c, sid, eu)
@@ -88,7 +276,15 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None):
         return _cine_ce_face(c, sid, eu)
     if nume == "cauta":
         return _cauta(c, sid, eu, a.get("cuvinte", ""))
+    if nume == "citeste_fisier":
+        return _citeste_fisier(c, sid, a.get("cale"), a.get("de_la_linia"), a.get("linii"))
+    if nume == "cauta_in_proiect":
+        return _cauta_in_proiect(c, sid, a.get("text"), a.get("glob"))
+    if nume == "diff_git":
+        return _diff_git(c, sid, a.get("cale"))
     if nume == "noteaza_in_memorie":
+        if cerere is not None and not acp.cere_memorie(cerere):  # apărare în adâncime: unealta nu fusese oferită
+            return "Nu am notat nimic: nu mi-ai cerut să rețin."
         text = a.get("text", "")
         titlu = a.get("titlu") or text[:80]
         if not aproba(f"Notez în memoria proiectului: {text}", {"titlu": titlu, "text": text}):

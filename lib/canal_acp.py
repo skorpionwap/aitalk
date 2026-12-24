@@ -2044,8 +2044,19 @@ def _maybe_wait(c, sid, r, asteapta):
 _MENTIUNE_RE = re.compile(r"(?<![\w@.\-])@([A-Za-z0-9_.\-]{1,40})")
 
 
-_DECIZIE_RE = re.compile(r"\b(de acum|de azi|nu mai|doar|numai|intotdeauna|mereu|niciodata|regula|sa nu|"
-                         r"fara sa|am decis|decid|decizia)\b")
+# memoria proiectului e durabilă: intră în ea doar ce owner-ul cere explicit să se rețină sau declară regulă/decizie.
+# Cuvinte banale («doar», «mereu», «nu mai», «decid», «de azi») și rapoartele de stare («am testat», «a mers») nu contează.
+_MEMORIE_RE = re.compile(
+    r"\b(tine(ti)? minte|retine(ti)?|memoreaza|(salveaza|noteaza|pune|adauga) in memorie(a)?|"
+    r"am decis|decizia (e|este)|regula (e|este)|de acum (incolo|inainte))\b")
+_NOTEAZA_CA_RE = re.compile(r"\bnoteaza ca\b")
+_NOTEAZA_CONTEXT_RE = re.compile(r"\b(regula|decizia|memorie|memoria|decizie|regula)\b")
+
+
+def cere_memorie(text):
+    """Owner-ul cere explicit să se rețină ceva sau declară o decizie/regulă durabilă? Decide programul, nu modelul."""
+    t = core._fara_diacritice(text or "")
+    return bool(_MEMORIE_RE.search(t)) or bool(_NOTEAZA_CA_RE.search(t) and _NOTEAZA_CONTEXT_RE.search(t))
 
 
 _INTREBARE_RE = re.compile(r"^(ce|cine|cum|unde|cand|de ce|care|cat|cati|cate|poti|stii|esti|ai|mai|tu)\b")
@@ -2058,8 +2069,8 @@ def e_intrebare(text):
 
 
 def e_decizie(text):
-    """Sună a regulă sau decizie a owner-ului? Decide programul, nu modelul mic."""
-    return bool(_DECIZIE_RE.search(core._fara_diacritice(text or "")))
+    """Cere owner-ul să se rețină o regulă sau decizie? (Același criteriu ca `cere_memorie`.)"""
+    return cere_memorie(text)
 
 
 def cere_privat(c, sid, agent, text):
@@ -3701,7 +3712,7 @@ class Supervisor:
         if r["de"] == "owner" and core.SARCINILE_SECRETARULUI not in r["text"] and not privat:
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
             nivel = ("memorie" if e_decizie(r["text"]) else "citire") if adr == "echipa" else "tot"
-        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "cerere": r["text"], "text_liber": privat,
+        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "memorie": cere_memorie(r["text"]), "cerere": r["text"], "text_liber": privat,
                 "data": core.DATA, "db": _db_path(c)}
 
     def _livreaza_mesaje(self):
@@ -3804,6 +3815,7 @@ class Supervisor:
             return {"oprire": True}
         if actiune == "config":
             rezultat = cl.set_config_option(payload.get("config_id"), payload.get("valoare"))
+            self._pastreaza_config_dorita(payload.get("config_id"), payload.get("valoare"))
             self._salveaza_starea_clientului()
             _event(self.db(), self.sid, self.handle, "config",
                    f"{payload.get('config_id')} = {payload.get('valoare')!r}")
@@ -3947,6 +3959,20 @@ class Supervisor:
                 time.sleep(0.5)
         finally:
             self._close_thread_db()
+
+    def _pastreaza_config_dorita(self, config_id, valoare):
+        """Alegerea făcută cu agentul pornit (model, gândire…) supraviețuiește repornirii, ca cea de la invitare."""
+        db = self.db()
+        rand = db.execute("SELECT config_dorita_json FROM acp_agents WHERE session=? AND handle=?",
+                          (self.sid, self.handle)).fetchone()
+        dorita = _loads(rand["config_dorita_json"] if rand else "", {})
+        opt = next((o for o in self.client.config_options if _opt_id(o) == config_id), None)
+        if opt is not None and opt.get("category") == "model":
+            dorita["model"] = valoare
+        else:
+            dorita.setdefault("config", {})[config_id] = valoare
+        db.execute("UPDATE acp_agents SET config_dorita_json=? WHERE session=? AND handle=?",
+                   (json.dumps(dorita, ensure_ascii=False), self.sid, self.handle))
 
     def _aplica_config_dorita(self):
         """Modelul/configul/modul alese la invitare, aplicate cinstit după session/new."""

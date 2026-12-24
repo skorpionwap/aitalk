@@ -36,6 +36,7 @@ import canal_invitatie as inv  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_proiecte as proiecte  # noqa: E402
+import canal_rezumat as rezumat  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
 PID = os.path.join(HERE, ".canal.pid")
@@ -1555,6 +1556,10 @@ def cmd_acp(a):
         return
     if not a.pe:
         sys.exit("lipsește --pe HANDLE")
+    if a.act == "rezuma":
+        r = rezumat.rezuma_sesiunea(c, sid, a.pe, de=de, ultimele=a.ultimele)
+        print(f"ok rezumat postat (#{r['n']}) pentru mesajele #{r['de_la']}–#{r['pana_la']}\n\n{r['text']}")
+        return
     asteapta = a.asteapta or 0
     if a.act in ("prompt", "slash", "anuleaza", "opreste", "config", "mod-acp",
                  "sesiune-noua", "incarca", "reia", "bifurca", "inchide-sesiune",
@@ -2083,14 +2088,16 @@ def main():
                                        "sesiuni | sesiune-noua | incarca | reia | bifurca | inchide-sesiune | "
                                        "sterge-sesiune | titlu | optiuni | autentifica | deconecteaza | "
                                        "auth-stare | aproba | refuza | elicitare | consum | "
-                                       "mod-permisiune | transfera | trezire | reporneste"))
+                                       "mod-permisiune | transfera | trezire | reporneste | rezuma"))
     q.add_argument("act", choices=["lista", "presetari", "sondeaza", "prompt", "slash", "anuleaza",
                                    "opreste", "stare", "config", "mod-acp", "modele", "comenzi",
                                    "sesiuni", "sesiune-noua", "incarca", "reia", "bifurca",
                                    "inchide-sesiune", "sterge-sesiune", "titlu", "optiuni",
                                    "autentifica", "deconecteaza", "auth-stare",
                                    "aproba", "refuza", "elicitare", "consum",
-                                   "mod-permisiune", "transfera", "trezire", "reporneste"])
+                                   "mod-permisiune", "transfera", "trezire", "reporneste", "rezuma"])
+    q.add_argument("--ultimele", type=int, default=200,
+                   help="rezuma: câte dintre ultimele mesaje publice intră în rezumat (20–500)")
     q.add_argument("--de")
     q.add_argument("--pe", help="handle-ul agentului ACP")
     q.add_argument("--id", type=int, help="id permisiune (aproba/refuza) sau elicitation")

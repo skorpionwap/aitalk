@@ -44,10 +44,10 @@ function semnalTimeout(ms: number): AbortSignal | undefined {
   return c.signal;
 }
 /** fetch cu timeout (15 s) și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
-async function cere(path: string, init: RequestInit = {}): Promise<Json> {
+async function cere(path: string, init: RequestInit = {}, timeoutMs = CERERE_TIMEOUT_MS): Promise<Json> {
   let r: Response;
   try {
-    r = await fetch(BASE + path, { ...init, signal: semnalTimeout(CERERE_TIMEOUT_MS) });
+    r = await fetch(BASE + path, { ...init, signal: semnalTimeout(timeoutMs) });
   } catch (e) {
     const nume = (e as { name?: string })?.name;
     if (nume === "TimeoutError" || nume === "AbortError") throw new NucleuIndisponibil("cerere expirată");
@@ -68,11 +68,13 @@ async function getJson(path: string): Promise<unknown> {
 async function getJsonOrNull(path: string): Promise<unknown | null> {
   try { return await getJson(path); } catch { return null; }
 }
-async function postJson(path: string, body: Json): Promise<unknown> {
+async function postJson(path: string, body: Json, timeoutMs = CERERE_TIMEOUT_MS): Promise<unknown> {
   return cere(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
+  }, timeoutMs);
 }
+/** Rezumatul cere modelului local un răspuns întreg: ruta e blocantă (până la ~240 s pe server). */
+export const REZUMAT_TIMEOUT_MS = 270000;
 
 /** Opțiune de config ACP: select (opțiuni plate sau grupate {group,name,options[]})
  *  sau boolean (currentValue true/false — pleacă înapoi ca boolean, nu "true"). */
@@ -713,6 +715,11 @@ export class HttpApi implements CanalApi {
   }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
+  }
+  async summarizeSession(s: string, handle: string, ultimele?: number): Promise<{ n: number }> {
+    const d = (await postJson(this.agentPath(s, handle, "rezuma"),
+      { de: "owner", ...(ultimele != null ? { ultimele } : {}) }, REZUMAT_TIMEOUT_MS)) as Json | null;
+    return { n: num(d?.n) };
   }
   private gitPath(s: string, rest = "") { return `/api/v1/sesiuni/${enc(s)}/git${rest}`; }
   async gitStare(s: string, punct?: string | null): Promise<GitStare> {

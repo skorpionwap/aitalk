@@ -406,6 +406,8 @@ export interface CanalApi {
   authenticateAgent(sessionId: string, handle: string, methodId: string): Promise<void>;
   promptAgent(sessionId: string, handle: string, text: string): Promise<void>;
   slashAgent(sessionId: string, handle: string, name: string, args?: string): Promise<void>;
+  /** Cere agentului ollama local un rezumat al ultimelor `ultimele` mesaje; îl postează în chat. Întoarce numărul mesajului postat. */
+  summarizeSession(sessionId: string, handle: string, ultimele?: number): Promise<{ n: number }>;
   gitStare(sessionId: string, punct?: string | null): Promise<GitStare>;
   gitRezumat(sessionId: string): Promise<GitRezumat>;
   gitRamuri(sessionId: string): Promise<GitRamura[]>;
