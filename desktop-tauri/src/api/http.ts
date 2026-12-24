@@ -27,8 +27,33 @@ const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : v == nu
 const num = (v: unknown, d = 0): number => (typeof v === "number" ? v : d);
 const enc = encodeURIComponent;
 
-async function getJson(path: string): Promise<unknown> {
-  const r = await fetch(BASE + path, { cache: "no-store" });
+/** Eroare de rețea (nucleul nu răspunde / cerere agățată): mesaj clar în română, nu «Load failed». */
+export class NucleuIndisponibil extends Error {
+  constructor(detaliu = "") {
+    super("Nucleul local nu răspunde" + (detaliu ? ` (${detaliu})` : "") + ".");
+    this.name = "NucleuIndisponibil";
+  }
+}
+export const CERERE_TIMEOUT_MS = 15000;
+function semnalTimeout(ms: number): AbortSignal | undefined {
+  const AS = AbortSignal as unknown as { timeout?: (ms: number) => AbortSignal };
+  if (typeof AS.timeout === "function") return AS.timeout(ms);
+  if (typeof AbortController === "undefined") return undefined;
+  const c = new AbortController();
+  setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+/** fetch cu timeout (15 s) și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
+async function cere(path: string, init: RequestInit = {}): Promise<Json> {
+  let r: Response;
+  try {
+    r = await fetch(BASE + path, { ...init, signal: semnalTimeout(CERERE_TIMEOUT_MS) });
+  } catch (e) {
+    const nume = (e as { name?: string })?.name;
+    if (nume === "TimeoutError" || nume === "AbortError") throw new NucleuIndisponibil("cerere expirată");
+    if (e instanceof TypeError) throw new NucleuIndisponibil();
+    throw e;
+  }
   const data = (await r.json().catch(() => ({}))) as Json;
   if (!r.ok) {
     const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
@@ -36,21 +61,17 @@ async function getJson(path: string): Promise<unknown> {
     throw err;
   }
   return data;
+}
+async function getJson(path: string): Promise<unknown> {
+  return cere(path, { cache: "no-store" });
 }
 async function getJsonOrNull(path: string): Promise<unknown | null> {
   try { return await getJson(path); } catch { return null; }
 }
 async function postJson(path: string, body: Json): Promise<unknown> {
-  const r = await fetch(BASE + path, {
+  return cere(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  const data = (await r.json().catch(() => ({}))) as Json;
-  if (!r.ok) {
-    const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
-    if (typeof data.cod === "string") err.cod = data.cod;
-    throw err;
-  }
-  return data;
 }
 
 /** Opțiune de config ACP: select (opțiuni plate sau grupate {group,name,options[]})

@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -19,6 +20,9 @@ import canal_gandire as g  # noqa: E402
 
 class AsistentDezbatere(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.object(acp, "_e_supervizor", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
         self.c = core.connect()
         self.addCleanup(self.c.close)
         self.sid = core.new_session(self.c, "d", "scop", sid=f"d-{self._testMethodName[:40]}")

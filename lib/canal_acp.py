@@ -201,6 +201,22 @@ def preset_command(preset, comanda_custom=None):
     return list(PRESETS[p]["comanda"])
 
 
+_SEMNE_AUTH = ("auth_required", "authentication_required", "authentication required",
+               "not authenticated", "unauthenticated", "login required", "sign in required",
+               "sign-in required", "autentificare necesar")
+_AUTH_CUVANT_RE = re.compile(r"\b(?:auth|authenticate|authentication|log ?in|sign[ -]?in)\b", re.I)
+
+
+def e_eroare_autentificare(eroare, metode_auth=None):
+    """Eroarea ACP cere autentificare? Doar cod/mesaj explicit: «auth_required» & co.; sau
+    -32000 cu metode de autentificare anunțate și cuvântul întreg «auth/authentication/login».
+    Un -32000 oarecare sau subșirul «auth» din «author»/«unauthorized» NU sunt autentificare."""
+    t = str(eroare).lower()
+    if any(semn in t for semn in _SEMNE_AUTH):
+        return True
+    return bool(metode_auth) and "-32000" in t and bool(_AUTH_CUVANT_RE.search(t))
+
+
 def canonical_preset(preset):
     """Numele canonic al unei presetări (aliasul agy -> antigravity)."""
     p = (preset or "").strip().lower()
@@ -383,7 +399,19 @@ _REDACT_RE = [
     (re.compile(r"(?i)([\"']?" + _CHEI_SECRETE + r"[\"']?\s*[:=]\s*[\"']?)"
                 r"[^\"'\s,}]+"),
      r"\1***"),
-    (re.compile(r"(?i)(https?://)[^/@\s:]+:[^/@\s]+@"), r"\1***@"),
+    # userinfo cu parolă în URL, pe ORICE schemă (postgres://u:pw@host, ssh://, amqp://…)
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s:]*:[^/@\s]*@"), r"\1***@"),
+    # curl -u user:parolă / --user user:parolă (nu «docker -u 1000:1000»: cere un nume cu litere)
+    (re.compile(r"(?i)((?:\s|^)(?:-u|--user)(?:\s+|=))(?=[^\s\"']*[a-z_])[^\s\"':]+:[^\s\"']+"),
+     r"\1***"),
+    # mysql -psecret (lipit) / docker login -p x / --password x
+    (re.compile(r"(?i)(\b(?:mysql|mysqldump|mysqladmin|mariadb)\w*\b[^\n;|&]*?\s-p)(?!\s)[^\s\"']+"),
+     r"\1***"),
+    (re.compile(r"(?i)(\b(?:docker|podman)\s+login\b[^\n;|&]*?\s-p\s*)[^\s\"']+"), r"\1***"),
+    # tokeni goi, recunoscuți după prefix (fără cheie în față)
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|"
+                r"sk-[A-Za-z0-9][A-Za-z0-9_-]{14,}|xox[abprs]-[A-Za-z0-9-]{10,}|"
+                r"(?:AKIA|ASIA)[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{16,})"), "***"),
 ]
 
 
@@ -924,6 +952,37 @@ class AcpClient:
     def notify(self, method, params=None):
         self._send({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
+    def _trateaza_mesaj(self, msg):
+        rid = msg.get("id")
+        if isinstance(rid, (list, dict)):
+            return  # id nehașabil (listă/dict): nu poate corespunde unei cereri
+        if "method" in msg and "id" in msg:
+            # cerere de la agent (request_permission, fs/*): fir separat, poate aștepta owner-ul
+            fir = threading.Thread(target=self._handle_agent_request, args=(msg,), daemon=True)
+            with self._lock:
+                self._handler_threads = {t for t in self._handler_threads if t.is_alive()}
+                self._handler_threads.add(fir)
+            fir.start()
+        elif "method" in msg:
+            try:
+                if msg["method"] == "session/update":
+                    self._track_update(msg.get("params") or {})
+                    self.on_update(msg.get("params") or {})
+                elif self.on_notification:
+                    self.on_notification(msg["method"], msg.get("params") or {})
+            except Exception as e:  # noqa: BLE001 — jurnalizarea nu are voie să rupă fluxul
+                print(f"[canal_acp] avertisment update/notificare: {e}", file=sys.stderr)
+        elif "id" in msg:
+            with self._lock:
+                slot_ev = self._pending.pop(rid, None)
+            if slot_ev:
+                ev, slot = slot_ev
+                if "error" in msg:
+                    slot["error"] = msg["error"]
+                else:
+                    slot["result"] = msg.get("result")
+                ev.set()
+
     def _read_loop(self):
         try:
             for linie in self.proc.stdout:
@@ -936,32 +995,10 @@ class AcpClient:
                     continue  # zgomot non-JSON pe stdout: îl ignorăm, protocolul e NDJSON
                 if not isinstance(msg, dict):
                     continue
-                if "method" in msg and "id" in msg:
-                    # cerere de la agent (request_permission, fs/*): fir separat, poate aștepta owner-ul
-                    fir = threading.Thread(target=self._handle_agent_request, args=(msg,), daemon=True)
-                    with self._lock:
-                        self._handler_threads = {t for t in self._handler_threads if t.is_alive()}
-                        self._handler_threads.add(fir)
-                    fir.start()
-                elif "method" in msg:
-                    try:
-                        if msg["method"] == "session/update":
-                            self._track_update(msg.get("params") or {})
-                            self.on_update(msg.get("params") or {})
-                        elif self.on_notification:
-                            self.on_notification(msg["method"], msg.get("params") or {})
-                    except Exception as e:  # noqa: BLE001 — jurnalizarea nu are voie să rupă fluxul
-                        print(f"[canal_acp] avertisment update/notificare: {e}", file=sys.stderr)
-                elif "id" in msg:
-                    with self._lock:
-                        slot_ev = self._pending.pop(msg["id"], None)
-                    if slot_ev:
-                        ev, slot = slot_ev
-                        if "error" in msg:
-                            slot["error"] = msg["error"]
-                        else:
-                            slot["result"] = msg.get("result")
-                        ev.set()
+                try:
+                    self._trateaza_mesaj(msg)
+                except Exception as e:  # noqa: BLE001 — un mesaj malformat nu omoară bucla de citire
+                    print(f"[canal_acp] mesaj ACP ignorat ({type(e).__name__}): {e}", file=sys.stderr)
         except (ValueError, OSError):
             pass
         finally:
@@ -1249,7 +1286,10 @@ class AcpClient:
             self.notify("session/cancel", {"sessionId": self.session_id})
 
     def alive(self):
-        return bool(self.proc and self.proc.poll() is None)
+        # procesul viu ȘI cititorul viu: fără cititor nu se mai primesc răspunsuri/cereri de permisiune
+        return bool(self.proc and self.proc.poll() is None
+                    and not self._inchis.is_set()
+                    and (self._reader is None or self._reader.is_alive()))
 
     def close(self, grace=5):
         if not self.proc:
@@ -1331,26 +1371,78 @@ def _row(r):
     return {k: r[k] for k in r.keys()} if r is not None else None
 
 
-def _pid_alive(pid):
+def _cmdline(pid):
+    """argv-ul procesului din /proc, sau None dacă /proc nu e disponibil."""
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    except (OSError, ValueError):
+        return None
+
+
+def _e_supervizor(pid, handle):
+    """Pid-ul e supervizorul agentului `handle` (canal_acp.py … --handle H)? Un pid
+    refolosit (după reboot) de alt program nu e al agentului. Fără /proc nu putem
+    verifica: tratăm ca fiind al lui (comportamentul de dinainte)."""
+    argv = _cmdline(pid)
+    if argv is None:
+        return True
+    if not argv:  # zombie/proces în curs de ieșire: cmdline gol
+        return True
+    if not any(os.path.basename(a) == "canal_acp.py" for a in argv):
+        return False
+    if handle and "--handle" in argv:
+        i = argv.index("--handle")
+        return i + 1 < len(argv) and argv[i + 1] == handle
+    return True
+
+
+def _pid_alive(pid, handle=None):
+    """Procesul există; cu `handle`, e și supervizorul acelui agent (pid refolosit ≠ viu)."""
     if not pid:
         return False
     try:
         os.kill(int(pid), 0)
-        return True
     except (OSError, ValueError):
         return False
+    return _e_supervizor(pid, handle) if handle else True
 
 
-def agent_view(c, d):
+def _redacteaza_comanda(comanda):
+    """`comanda` e JSON (listă argv): redactăm argumentele, apoi forma serializată
+    (flag + valoare în elemente separate: «--api-key», «X» se prinde la text)."""
+    brut = comanda or ""
+    try:
+        argv = json.loads(brut)
+    except ValueError:
+        return redacteaza(brut)
+    if isinstance(argv, list):
+        argv = [str(a) for a in argv]
+        # lipim cu spațiu ca să prindem «--token X»; păstrăm lista element cu element
+        rez, i = [], 0
+        while i < len(argv):
+            a = argv[i]
+            if i + 1 < len(argv) and redacteaza(f"{a} {argv[i + 1]}") != f"{a} {argv[i + 1]}" \
+                    and redacteaza(a) == a:
+                rez += [a, "***"]
+                i += 2
+                continue
+            rez.append(redacteaza(a))
+            i += 1
+        return json.dumps(rez, ensure_ascii=False)
+    return redacteaza(brut)
+
+
+def agent_view(c, d, brut=False):
     """Rândul agentului + câmpurile parsate pentru API/CLI/MCP: capabilități anunțate,
     opțiuni de configurare, modele disponibile, moduri ACP, comenzi slash, consum,
     contract și rol activ. Coloanele *_json rămân pentru supervizor."""
     if d is None:
         return None
     d = dict(d)
-    if d["status"] in ("activ", "pornire", "autentificare_necesara") and not _pid_alive(d["pid"]):
+    if d["status"] in ("activ", "pornire", "autentificare_necesara") and not _pid_alive(d["pid"], d.get("handle")):
         d["status"] = "mort"
-    d["supervizor_viu"] = _pid_alive(d["pid"])
+    d["supervizor_viu"] = _pid_alive(d["pid"], d.get("handle"))
     d["mod_permisiune"] = _norm_mod_permisiune(d.get("mod_permisiune"))
     d["agent_info"] = _loads(d.get("agent_info_json"), {})
     d["capabilitati"] = _loads(d.get("capabilitati_json"), {})
@@ -1366,6 +1458,14 @@ def agent_view(c, d):
     d["cota"] = _loads(d.get("cota_json"), {}) or None
     d["titlu"] = redacteaza(d.get("titlu") or "")
     d["detalii"] = redacteaza(d.get("detalii") or "")
+    # comanda (--api-key în argumente) și configul dorit nu ajung în clar la alți agenți;
+    # `brut=True` doar pentru repornire/supervizor, care au nevoie de valorile reale
+    if brut:
+        return d
+    if "comanda" in d:
+        d["comanda"] = _redacteaza_comanda(d.get("comanda"))
+    if d.get("config_dorita_json"):
+        d["config_dorita_json"] = redacteaza(d["config_dorita_json"])
     return d
 
 
@@ -1387,10 +1487,10 @@ def ferestre_cota(raspuns):
     return out
 
 
-def get_agent(c, sid, handle):
+def get_agent(c, sid, handle, brut=False):
     ensure_schema(c)
     return agent_view(c, _row(c.execute(
-        "SELECT * FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()))
+        "SELECT * FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()), brut=brut)
 
 
 def list_agents(c, sid):
@@ -1445,8 +1545,11 @@ def _event(c, sid, handle, tip, text="", date=None):
 def list_events(c, sid, handle, limit=30, dupa=0):
     ensure_schema(c)
     out = []
+    # cu cursor: primele `limit` după el (ASC), altfel s-ar pierde ce e între cursor și ultimele `limit`
+    ordine = "ASC" if int(dupa or 0) > 0 else "DESC"
     for r in c.execute(
-            "SELECT * FROM acp_events WHERE session=? AND handle=? AND id>? ORDER BY id DESC LIMIT ?",
+            "SELECT * FROM acp_events WHERE session=? AND handle=? AND id>? "
+            f"ORDER BY id {ordine} LIMIT ?",
             (sid, handle, int(dupa or 0), int(limit))):
         d = _row(r)
         d["text"] = redacteaza(d.get("text") or "")
@@ -1666,12 +1769,16 @@ def probe_preset(c, preset="claude", comanda=None, cwd=None, timeout=30, de="own
                                  (cheie,)).fetchone())
 
 
+# prefixul detaliilor unei livrări eșuate pentru că agentul a murit în tur (se reia la repornire)
+MOTIV_PROCES_INCHIS = "procesul agentului s-a închis"
+
 # statusuri în care supervizorul e viu (sau pe cale să fie): repornirea ar dubla supervizorul
 STATUSURI_VII = ("activ", "pornire", "autentificare_necesara")
 
 
 def _agent_ruleaza(agent):
-    return bool(agent and agent["status"] in STATUSURI_VII and _pid_alive(agent["pid"]))
+    return bool(agent and agent["status"] in STATUSURI_VII
+                and _pid_alive(agent["pid"], agent["handle"]))
 
 
 def _snapshot_rand(c, tabel, unde, params):
@@ -1696,9 +1803,15 @@ def _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj):
     with core._tx(c):
         _restaureaza_rand(c, "acp_agents", {"session": sid, "handle": handle}, snap["agent"])
         _restaureaza_rand(c, "participants", {"session": sid, "handle": handle}, snap["participant"])
-        # doar mesajele create de pornirea asta, nu ale altora postate concurent
-        c.execute("DELETE FROM messages WHERE session=? AND pk>? AND de IN (?,?)",
-                  (sid, max_mesaj, de, handle))
+        # doar mesajele agentului create de pornirea asta: un mesaj al owner-ului
+        # (sau al altcuiva) postat în fereastra pornirii eșuate rămâne; livrările
+        # mesajelor șterse nu rămân orfane
+        ns = [r["n"] for r in c.execute(
+            "SELECT n FROM messages WHERE session=? AND pk>? AND de=?", (sid, max_mesaj, handle))]
+        for n in ns:
+            c.execute("DELETE FROM message_deliveries WHERE session=? AND message_n=?", (sid, n))
+        c.execute("DELETE FROM messages WHERE session=? AND pk>? AND de=?",
+                  (sid, max_mesaj, handle))
         core.bump(c)
 
 
@@ -1835,7 +1948,7 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                          timeout_permisiune=excluded.timeout_permisiune, detalii='', pid=NULL,
                          config_dorita_json=excluded.config_dorita_json, buget_prag_atins=0,
                          buget_avertisment='', mod_permisiune=excluded.mod_permisiune,
-                         actualizat=excluded.actualizat""",
+                         tur_de='', actualizat=excluded.actualizat""",
                       (sid, handle, preset if not comanda else "custom", json.dumps(cmd), cwd,
                        rol or "", sarcina or "", de,
                        timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
@@ -1895,7 +2008,7 @@ def _command(c, sid, de, handle, actiune, payload=None):
     core.bump(c)
     return {"id": int(cur.lastrowid), "comanda_id": int(cur.lastrowid), "actiune": actiune,
             "handle": handle, "status": "in_coada",
-            "supervizor_viu": _pid_alive(agent["pid"])}
+            "supervizor_viu": _pid_alive(agent["pid"], handle)}
 
 
 def get_command(c, sid, command_id):
@@ -2018,7 +2131,7 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     gandire.guard_post(c, sid, de, tip=tip)
     avertisment = gandire.phase_guard(c, sid, de, text or "", tip=tip)
     if gandire.active_brainstorm(c, sid):
-        gandire.agreement_guard(text or "")
+        gandire.agreement_guard(text or "", de=de)
     r = core.post(c, sid, de, text, catre or core.CATRE_TOȚI, tip, raspuns_la,
                   idempotency_key=idempotency_key, privat=privat, doar=doar)
     if avertisment:
@@ -2108,7 +2221,7 @@ def sterge_agent(c, sid, de, handle, forteaza=False, asteapta=20):
     if agent is None:
         raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
     agent = dict(agent)
-    viu = proces_viu(agent["pid"])
+    viu = proces_viu(agent["pid"], handle)
     # cu supervizorul mort, ocuparea nu dispare: terminalele (sesiune proprie) și rulările pot rămâne vii, orfane
     motiv = _motiv_ocupat(c, agent) if viu else _motiv_orfan(c, agent)
     if motiv and not forteaza:
@@ -2139,9 +2252,9 @@ def sterge_agent(c, sid, de, handle, forteaza=False, asteapta=20):
 
 
 # ───────────────────── închiderea garantată a agenților ─────────────────────
-def proces_viu(pid):
+def proces_viu(pid, handle=None):
     """Ca _pid_alive, dar un zombie (copil neculees al serverului) contează ca mort."""
-    if not _pid_alive(pid):
+    if not _pid_alive(pid, handle):
         return False
     try:
         with open(f"/proc/{int(pid)}/stat", "rb") as f:
@@ -2162,14 +2275,17 @@ def _motiv_ocupat(c, agent):
 
 
 def _e_comanda(pid, comanda):
-    """Procesul `pid` rulează comanda din rând? Un pid refolosit de alt program nu e al agentului și nu-l atingem."""
-    try:
-        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
-            argv0 = f.read().split(b"\0", 1)[0].decode("utf-8", "replace")
-    except (OSError, ValueError):
+    """Procesul `pid` rulează comanda din rând? Un pid refolosit de alt program nu e al agentului și nu-l atingem.
+    Comparăm basename-ul primului cuvânt al comenzii cu argv[0] ȘI cu argv[1]: un script cu
+    shebang (`./script.sh`) are argv[0]=interpretorul și argv[1]=scriptul."""
+    argv = _cmdline(pid)
+    if not argv:
         return False
     prim = (comanda or "").split(None, 1)[0] if (comanda or "").strip() else ""
-    return bool(prim) and os.path.basename(argv0) == os.path.basename(prim)
+    if not prim:
+        return False
+    baza = os.path.basename(prim)
+    return any(os.path.basename(a) == baza for a in argv[:2])
 
 
 def _terminale_vii(c, agent):
@@ -2225,7 +2341,7 @@ def inchide_agenti(c, sid=None, forteaza=False, asteapta=20, doar_libere=False):
     if sid:
         sql, args = sql + " WHERE session=?", (sid,)
     vii = [dict(r) for r in c.execute(sql + " ORDER BY session,handle", args)]
-    vii = [a for a in vii if proces_viu(a["pid"])]
+    vii = [a for a in vii if proces_viu(a["pid"], a["handle"])]
     if doar_libere:
         vii = [a for a in vii if not _motiv_ocupat(c, a)]
     elif not forteaza:
@@ -2237,9 +2353,9 @@ def inchide_agenti(c, sid=None, forteaza=False, asteapta=20, doar_libere=False):
     for a in vii:
         stop_agent(c, a["session"], "owner", a["handle"])
     termen = time.time() + asteapta
-    while any(proces_viu(a["pid"]) for a in vii) and time.time() < termen:
+    while any(proces_viu(a["pid"], a["handle"]) for a in vii) and time.time() < termen:
         time.sleep(0.1)
-    ramasi = [a["handle"] for a in vii if proces_viu(a["pid"])]
+    ramasi = [a["handle"] for a in vii if proces_viu(a["pid"], a["handle"])]
     if ramasi:
         raise core.CanalError(f"agenții {', '.join(ramasi)} nu s-au oprit în {asteapta} s — "
                               "operația a fost anulată")
@@ -2359,9 +2475,18 @@ def list_permissions(c, sid, doar_asteapta=True):
 # ───────────────────────── terminal gestionat (terminal/*) ─────────────────────────
 # Variabile de mediu pe care agentul nu le poate injecta în terminalul canalului:
 # ar schimba încărcarea de biblioteci/cod înainte de orice politică.
-_ENV_INTERZISE = ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
-                  "DYLD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "NODE_OPTIONS",
-                  "BASH_ENV", "ENV", "ZDOTDIR", "RUBYOPT", "PERL5OPT")
+_ENV_INTERZISE = ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES",
+                  "DYLD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP",
+                  "PYTHONUSERBASE", "NODE_OPTIONS", "NODE_PATH", "BASH_ENV", "ENV",
+                  "ZDOTDIR", "RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "SHELLOPTS",
+                  "BASHOPTS", "PS4", "PROMPT_COMMAND", "IFS",
+                  "GIT_SSH", "GIT_SSH_COMMAND", "GIT_PAGER", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS",
+                  "GIT_EDITOR", "GIT_EXEC_PATH", "GIT_PROXY_COMMAND", "GIT_TEMPLATE_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+                  "SSH_ASKPASS", "MANPAGER", "LESSOPEN",
+                  "LESSCLOSE", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+                  "JDK_JAVA_OPTIONS", "MAVEN_OPTS", "GRADLE_OPTS", "CARGO_BUILD_RUSTC_WRAPPER",
+                  "RUSTC_WRAPPER", "RUSTFLAGS", "GOFLAGS", "NPM_CONFIG_USERCONFIG")
+_ENV_PREFIX_INTERZIS = ("LD_", "DYLD_", "BASH_FUNC_", "GIT_CONFIG_", "NPM_CONFIG_")
 
 
 class TerminalManager:
@@ -2448,7 +2573,7 @@ class TerminalManager:
         env = mediu_curat()
         for pereche in params.get("env") or []:
             nume = (pereche or {}).get("name") or ""
-            if nume in _ENV_INTERZISE or nume.startswith(("LD_", "DYLD_")):
+            if nume in _ENV_INTERZISE or nume.startswith(_ENV_PREFIX_INTERZIS):
                 raise AcpError(f"variabila de mediu «{nume}» nu se injectează în terminalul canalului")
             if nume:
                 env[nume] = str(pereche.get("value") or "")
@@ -2461,8 +2586,15 @@ class TerminalManager:
         decizie, motiv = evaluate_permission(sup.db(), sup.sid, sup.handle, {"toolCall": {
             "kind": "execute", "title": linie, "locations": [{"path": cwd}],
             "rawInput": {"command": comanda, "args": args}}})
+        # variabilele de mediu cerute fac parte din ce aprobă owner-ul (valorile, redactate)
+        env_cerut = {(p or {}).get("name"): str((p or {}).get("value") or "")
+                     for p in params.get("env") or [] if (p or {}).get("name")}
+        text_env = (" [env: " + ", ".join(f"{k}={redacteaza(v)[:80]}" for k, v in env_cerut.items()) + "]"
+                    if env_cerut else "")
         if decizie == "ask" and not sup._asteapta_owner(
-                f"terminal: {linie}", motiv, raw={"command": comanda, "args": args, "cwd": cwd}):
+                f"terminal: {linie}{text_env}", motiv,
+                raw={"command": comanda, "args": args, "cwd": cwd,
+                     **({"env": {k: redacteaza(v) for k, v in env_cerut.items()}} if env_cerut else {})}):
             raise AcpError("terminal refuzat de owner (sau expirat fără decizie)")
         # poarta serială: un singur terminal gestionat odată, ca `canal serial`,
         # dar cu timeout — nu blocăm supervizorul la nesfârșit pe alt terminal
@@ -2485,8 +2617,9 @@ class TerminalManager:
                     break
                 except BlockingIOError:
                     if time.time() >= termen:
-                        raise AcpError(f"poarta serială a terminalului e ocupată de alt terminal "
-                                       f"(timeout {timeout_lock:g}s) — reîncearcă după ce se termină")
+                        raise AcpError(f"poarta serială a terminalului e ocupată (o altă pornire de terminal "
+                                       f"sau o comandă `canal serial` în curs; timeout {timeout_lock:g}s) "
+                                       "— reîncearcă imediat ce se eliberează")
                     time.sleep(0.1)
             tid = "term-" + uuid.uuid4().hex[:12]
             t0 = time.time()
@@ -2511,9 +2644,17 @@ class TerminalManager:
                     return bytes(t["buffer"]).decode("utf-8", errors="replace")
 
             def exit_status():
-                if proc.poll() is None:
+                cod = proc.poll()
+                if cod is None:
                     return None
-                return {"exitCode": t["exit_code"], "signal": t["semnal"]}
+                # din proc.returncode, nu din câmpurile puse de _monitor (pot veni mai târziu):
+                # wait_for_exit nu întoarce exitCode None pentru un proces deja terminat
+                if cod < 0:
+                    try:
+                        return {"exitCode": None, "signal": signal.Signals(-cod).name}
+                    except ValueError:
+                        return {"exitCode": None, "signal": str(-cod)}
+                return {"exitCode": cod, "signal": None}
 
             t["output_text"], t["exit_status"] = output_text, exit_status
             with self._lock:
@@ -2530,6 +2671,9 @@ class TerminalManager:
                 if hasattr(sup, "_inregistreaza_fir"):
                     sup._inregistreaza_fir(fir)
             monitor_started = True
+            # poarta serială acoperă doar PORNIREA: un terminal de lungă durată (`tail -f`)
+            # nu mai blochează `terminal/create` pentru ceilalți agenți/sesiuni
+            lock_f.close()
             return {"terminalId": tid}
         finally:
             if not monitor_started:
@@ -2622,10 +2766,6 @@ class TerminalManager:
             _event(self.sup.db(), self.sup.sid, self.sup.handle, "terminal",
                    f"{t['id']} încheiat: exit={t['exit_code']} semnal={t['semnal']}")
         finally:
-            try:
-                t["lock_f"].close()  # eliberează poarta serială
-            except Exception:  # noqa: BLE001
-                pass
             if hasattr(self.sup, "_close_thread_db"):
                 self.sup._close_thread_db()
 
@@ -2722,7 +2862,7 @@ def restart_agent(c, sid, de, handle, spawn=True, conversatie_noua=False):
     ensure_schema(c)
     if gandire._actor(c, sid, de) != "owner":
         raise core.CanalError("repornirea unui agent o face doar owner-ul")
-    a = get_agent(c, sid, handle)
+    a = get_agent(c, sid, handle, brut=True)  # comanda/configul reale: se repornește cu ele
     if not a:
         raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
     if _agent_ruleaza(a):
@@ -2831,7 +2971,7 @@ class Supervisor:
         self._db_conns = {}  # id(conn) -> (conn, firul proprietar)
         self._fire = set()
         ensure_schema(self.db())
-        self.agent = get_agent(self.db(), sid, handle)
+        self.agent = get_agent(self.db(), sid, handle, brut=True)
         if not self.agent:
             raise AcpError(f"agent ACP necunoscut: {sid}/{handle}")
         self.cwd = self.agent["cwd"] or core.ROOT
@@ -2940,6 +3080,11 @@ class Supervisor:
             continut = upd.get("content") or {}
             if continut.get("type") == "text" and not self._replay:
                 self._ganduri.append(continut.get("text") or "")
+        elif self._replay and fel in ("tool_call", "tool_call_update", "plan", "plan_update",
+                                      "plan_removed", "usage_update", "session_info_update"):
+            # istoricul reluat (session/load) nu produce evenimente noi și nici rânduri
+            # în acp_tool_calls/acp_usage: doar textul se strânge în _replay_text
+            pass
         elif fel in ("tool_call", "tool_call_update"):
             if fel == "tool_call" and not self._replay:
                 # textul de dinaintea unui apel de unealtă e narațiune de parcurs
@@ -3309,9 +3454,11 @@ class Supervisor:
         self._ganduri = []
         self._prompt_activ.set()
         self._marcheaza_tur(core.now())
+        terminat = False
         try:
             timeout = int(os.environ.get("CANAL_ACP_PROMPT_TIMEOUT", "1800"))
             stop = self.client.prompt_blocks(blocuri, timeout=timeout)
+            terminat = True
         except AcpError as e:
             if is_quota_error(str(e)):
                 _event(self.db(), self.sid, self.handle, "limita_cota", str(e)[:500])
@@ -3325,6 +3472,8 @@ class Supervisor:
         finally:
             self._prompt_activ.clear()
             self._marcheaza_tur("")
+            if not terminat:
+                self._salveaza_text_pierdut()
         raspuns, intermediar = segment_final(self._text_curent, getattr(self, "_limite", []))
         ganduri = "".join(self._ganduri).strip()
         if ganduri:
@@ -3343,6 +3492,17 @@ class Supervisor:
         elif raspuns:
             self._post(self._pentru_chat(raspuns), sistem=False)
         return stop
+
+    def _salveaza_text_pierdut(self):
+        """Turul s-a oprit prin excepție (agent mort, timeout, anulare): textul deja primit nu
+        se pierde — rămâne în activitatea agentului ca `text_intermediar`, nu ca răspuns în chat."""
+        try:
+            text = "".join(self._text_curent).strip()
+            if text:
+                _event(self.db(), self.sid, self.handle, "text_intermediar", text,
+                       date={"text": text[:7000], "lungime": len(text), "intrerupt": True})
+        except Exception:  # noqa: BLE001 — salvarea nu maschează eroarea turului
+            pass
 
     def _marcheaza_tur(self, de_cand):
         c = self.db()
@@ -3602,10 +3762,14 @@ class Supervisor:
                                        self.client.supports("promptCapabilities.embeddedContext")) if ids_atas else []
             self._ruleaza_prompt([bloc, *extra], eticheta="mesaje noi")
         except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare
+            motiv = str(e)[:500]
+            if self.client is not None and not self.client.alive():
+                # agentul a murit în tur: la repornire mesajele revin în așteptare (vezi _readu_livrari_esuate)
+                motiv = (MOTIV_PROCES_INCHIS + ": " + motiv)[:500]
             self.db().execute(
                 f"UPDATE message_deliveries SET status='esuat', detalii=?, actualizat=? "
                 f"WHERE session=? AND handle=? AND message_n IN ({semne}) AND status='in_lucru'",
-                (str(e)[:500], core.now(), self.sid, self.handle, *numere))
+                (motiv, core.now(), self.sid, self.handle, *numere))
             core.bump(self.db())
             _event(self.db(), self.sid, self.handle, "livrare_esuata",
                    f"{len(numere)} mesaje: {e}")
@@ -3841,8 +4005,8 @@ class Supervisor:
             else:
                 raise AcpError("agentul nu anunță nici «session/resume», nici «loadSession»")
         except AcpError as e:
-            if "-32000" in str(e) or "auth" in str(e).lower():
-                raise
+            if e_eroare_autentificare(e, self.client.auth_methods):
+                raise  # numai autentificarea explicită urcă; orice altă eroare = conversație nouă
             _event(self.db(), self.sid, self.handle, "reluare_esuata", f"{tinta}: {e}"[:500])
             self._post(f"⚠️ `{self.handle}` a fost repornit, dar conversația lui anterioară nu s-a putut relua ({str(e)[:200]}). "
                        "A pornit o conversație nouă; primește starea canalului, dar nu își amintește tururile de dinainte.")
@@ -3869,7 +4033,7 @@ class Supervisor:
                                  cwd=self.cwd, sursa="new")
                 return acp_sid
             except AcpError as e:
-                if "-32000" not in str(e) and "auth" not in str(e).lower():
+                if not e_eroare_autentificare(e, self.client.auth_methods):
                     raise
                 metode = ", ".join(f"{m.get('id')} ({m.get('name')})"
                                    for m in self.client.auth_methods) or "nicio metodă anunțată"
@@ -3904,7 +4068,34 @@ class Supervisor:
                     time.sleep(0.5)
         return ""
 
+    def _readu_livrari_in_asteptare(self):
+        """Livrări rămase «în lucru» dintr-o generație moartă a supervizorului, sau eșuate
+        pentru că procesul agentului s-a închis în tur, revin în așteptare: mesajele
+        owner-ului nu se pierd la repornire."""
+        c = self.db()
+        c.execute("UPDATE message_deliveries SET status='in_asteptare', detalii='', actualizat=? "
+                  "WHERE session=? AND handle=? AND (status='in_lucru' "
+                  "OR (status='esuat' AND detalii LIKE ?))",
+                  (core.now(), self.sid, self.handle, MOTIV_PROCES_INCHIS + "%"))
+        core.bump(c)
+
+    def _elibereaza_terminale_pierdute(self):
+        """Terminale rămase «ruleaza» de la un supervizor ucis: dacă procesul nu mai trăiește
+        (sau pid-ul e al altui program), rândul se eliberează — altfel `_motiv_ocupat`
+        raportează «comandă în terminal» la nesfârșit."""
+        c = self.db()
+        for r in c.execute("SELECT terminal_id, comanda, pid FROM acp_terminals "
+                           "WHERE session=? AND handle=? AND status='ruleaza'",
+                           (self.sid, self.handle)).fetchall():
+            if r["pid"] and proces_viu(r["pid"]) and _e_comanda(r["pid"], r["comanda"]):
+                continue  # încă trăiește (orfan real): îl vede _motiv_orfan
+            c.execute("UPDATE acp_terminals SET status='eliberat', actualizat=? "
+                      "WHERE session=? AND handle=? AND terminal_id=? AND status='ruleaza'",
+                      (core.now(), self.sid, self.handle, r["terminal_id"]))
+        core.bump(c)
+
     def run(self):
+        self._elibereaza_terminale_pierdute()
         cmd = json.loads(self.agent["comanda"] or "[]")
         self.client = AcpClient(cmd, self.cwd, on_update=self._on_update,
                                 on_permission=self._on_permission,
@@ -3934,10 +4125,7 @@ class Supervisor:
             self._aplica_config_dorita()
             # livrări rămase «în lucru» dintr-o generație moartă a supervizorului:
             # revin în așteptare, mesajele nu se pierd
-            self.db().execute(
-                "UPDATE message_deliveries SET status='in_asteptare', actualizat=? "
-                "WHERE session=? AND handle=? AND status='in_lucru'",
-                (core.now(), self.sid, self.handle))
+            self._readu_livrari_in_asteptare()
             # primul prompt: invitația (handle, rol, sarcină, reguli)
             import canal_invitatie as inv
             invitatie = inv.build_typed(self.db(), self.sid, self.handle,

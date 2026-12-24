@@ -379,7 +379,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
       {/* cititul mare: doar documentul; lista revine la «Standard» sau Esc */}
       <div className="doclist" style={ctx.wideRead ? { display: "none" } : undefined}>
         <div className="dltitle">
-          <b>Documente</b>
+          <h1 className="vtitle-s"><Icon name="file" className="s14" />Documente</h1>
           <button className="btn sm pri" onClick={() => ctx.openDialog(<NewDocDialog ctx={ctx} />, true)}>+ Doc</button>
         </div>
         <div className="dlhead">

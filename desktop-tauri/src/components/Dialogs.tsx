@@ -395,10 +395,12 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
   const [completa, setCompleta] = React.useState(false);
   const [text, setText] = React.useState("");
   const [copied, setCopied] = React.useState(false);
+  const [eroareText, setEroareText] = React.useState("");
   React.useEffect(() => {
     let live = true;
     ctx.api.invitationText(ctx.sid, handle, role, withState, takeFrom, completa)
-      .then((t) => { if (live) setText(t); }).catch(() => {});
+      .then((t) => { if (live) { setText(t); setEroareText(""); } })
+      .catch((e) => { if (live) { setText(""); setEroareText("Textul invitației nu s-a putut genera: " + (e as Error).message); } });
     return () => { live = false; };
   }, [ctx.api, ctx.sid, handle, role, withState, takeFrom, completa]);
   return (
@@ -435,6 +437,7 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
         <div className="frow2">
           <label>Textul de invitație</label>
           <textarea rows={16} readOnly style={{ fontFamily: "var(--mono)", fontSize: 12.5, lineHeight: 1.45 }} value={text} />
+          {eroareText && <div className="ddesc" role="alert" style={{ color: "var(--bad)" }}>{eroareText}</div>}
         </div>
       </div>
       <div className="dfoot">
@@ -933,7 +936,8 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const local = preset === "ollama";
   React.useEffect(() => {
     // lista modelelor instalate se citește de fiecare dată: se pot adăuga oricând
-    if (local && app?.installed) void ctx.api.connectApp("ollama").then(ctx.refresh).catch(() => {});
+    if (local && app?.installed) void ctx.api.connectApp("ollama").then(ctx.refresh)
+      .catch((e) => ctx.toast("Lista modelelor Ollama nu s-a actualizat: " + (e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);
   const modele = app?.models.map((m) => m.id).join("|");

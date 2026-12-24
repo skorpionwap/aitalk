@@ -207,6 +207,7 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
   return (
     <section className="git" aria-label="Modificări">
       <header className="git-h">
+        <h1 className="vtitle-s"><Icon name="git" className="s14" />Modificări</h1>
         <span className="git-ram"><Icon name="git" className="s14" />
           <select aria-label="Ramura" value={st.ramura} onChange={(e) => {
             if (e.target.value === "\0nou") ramuraNoua(); else if (e.target.value !== st.ramura) schimbaRamura(e.target.value);

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -24,6 +25,9 @@ def git(folder, *a):
 
 class Git(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.object(acp, "_e_supervizor", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
         self.dir = tempfile.mkdtemp(prefix="proiect-", dir=TMP)
         self.remote = tempfile.mkdtemp(prefix="remote-", dir=TMP)
         git(self.remote, "init", "-q", "--bare", "-b", "master")

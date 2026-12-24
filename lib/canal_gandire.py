@@ -206,10 +206,10 @@ def set_brainstorm_phase(c, bid, de, faza):
                 f"(creat de «{bs['creat_de']}») — altfel oricine ar dezvălui runda oarbă devreme")
         curenta = FAZE_BRAINSTORM.index(bs["faza"])
         tinta = FAZE_BRAINSTORM.index(faza)
-        if tinta <= curenta:
-            raise core.CanalError(f"fazele merg doar înainte: ești deja la `{bs['faza']}`")
         if bs["faza"] == "inchis":
             raise core.CanalError("brainstormingul e închis — fazele nu mai avansează")
+        if tinta <= curenta:
+            raise core.CanalError(f"fazele merg doar înainte: ești deja la `{bs['faza']}`")
         if bs["nivel"] == "minimal" and bs["faza"] in ("incadrare", "generare") and tinta != curenta + 1:
             urmat = FAZE_BRAINSTORM[curenta + 1]
             raise core.CanalError(
@@ -249,19 +249,27 @@ def _add_item(c, bid, de, tip, text, parinti=None, tinta=None, dovada_convingere
 def submit_proposal(c, bid, de, text, dovada_convingere=""):
     """Generare oarbă: propunerea e sigilată — ceilalți văd doar că există, nu ce conține —
     până la dezvăluirea simultană. Sub pragul mic, generarea poate fi deschisă."""
-    bs = _bs(c, bid)
-    if bs["faza"] not in ("incadrare", "generare"):
-        raise core.CanalError(f"propunerile se depun în generare (faza curentă: {bs['faza']}); "
-                              "după dezvăluire propunerea nouă e pentru runda următoare")
-    sigilat = 1 if bs["prag"] == "mare" else 0
-    iid = _add_item(c, bid, de, "propunere", text, dovada_convingere=dovada_convingere, sigilat=sigilat)
-    if sigilat:
-        # la anonim, anunțul nu semnează autorul: postează owner-ul, fără nume
-        semnatar = "owner" if bs["anonim"] else de
-        core.post(c, bs["session"], semnatar,
-                  f"🔒 Brainstorming #{bid}: propunere sigilată depusă (item #{iid}). "
-                  "Conținutul se dezvăluie simultan la cartografiere.", tip="info")
-    _avanseaza_automat(c, bid)
+    # faza se verifică și propunerea se inserează în aceeași tranzacție: owner-ul nu poate dezvălui
+    # runda între cele două (altfel propunerea ar rămâne sigilată pentru totdeauna)
+    with core._tx(c):
+        bs = _bs(c, bid)
+        if bs["faza"] not in ("incadrare", "generare"):
+            raise core.CanalError(f"propunerile se depun în generare (faza curentă: {bs['faza']}); "
+                                  "după dezvăluire propunerea nouă e pentru runda următoare")
+        sigilat = 1 if bs["prag"] == "mare" else 0
+        iid = _add_item(c, bid, de, "propunere", text, dovada_convingere=dovada_convingere, sigilat=sigilat)
+    # propunerea e salvată: ce urmează (anunț, avansare automată) nu mai poate face apelul să pară eșuat,
+    # altfel agentul ar retrimite și ar apărea un duplicat
+    try:
+        if sigilat:
+            # la anonim, anunțul nu semnează autorul: postează owner-ul, fără nume
+            semnatar = "owner" if bs["anonim"] else de
+            core.post(c, bs["session"], semnatar,
+                      f"🔒 Brainstorming #{bid}: propunere sigilată depusă (item #{iid}). "
+                      "Conținutul se dezvăluie simultan la cartografiere.", tip="info")
+        _avanseaza_automat(c, bid)
+    except Exception as e:  # noqa: BLE001
+        print(f"avertisment: propunerea #{iid} e salvată, dar pasul următor a eșuat: {e}", file=sys.stderr)
     return iid
 
 
@@ -404,6 +412,7 @@ def add_counterargument(c, bid, de, tinta, text, dovada_convingere=""):
     """Atac structurat: contraargumentul vine de la ne-autor; autorul ascultă."""
     bs = _bs(c, bid)
     _cere_dezvaluire(bs)
+    de = _actor(c, bs["session"], de)
     item = next((i for i in _items(c, bid) if i["id"] == tinta), None)
     if item is None:
         raise core.CanalError(f"itemul #{tinta} nu există în brainstormingul #{bid}")
@@ -437,6 +446,7 @@ def add_synthesis(c, bid, de, text, castigator=None):
     """Sinteza o scrie ne-autorul variantei câștigătoare; sinteza e hartă, nu aplatizare."""
     bs = _bs(c, bid)
     _cere_dezvaluire(bs)
+    de = _actor(c, bs["session"], de)
     if castigator is None and any(i["tip"] == "propunere" for i in _items(c, bid)):
         raise core.CanalError(
             "sinteza cere itemul câștigător (castigator=#id): fără el, garda de "
@@ -445,6 +455,9 @@ def add_synthesis(c, bid, de, text, castigator=None):
         item = next((i for i in _items(c, bid) if i["id"] == castigator), None)
         if item is None:
             raise core.CanalError(f"itemul câștigător #{castigator} nu există")
+        if item["tip"] not in ("propunere", "hibrid"):
+            raise core.CanalError(f"câștigătorul poate fi doar o propunere sau un hibrid, nu «{item['tip']}» "
+                                  f"(item #{castigator})")
         if item["autor"] == de:
             raise core.CanalError("sinteza o scrie ne-autorul variantei câștigătoare")
     return _add_item(c, bid, de, "sinteza", text, tinta=castigator)
@@ -602,7 +615,13 @@ def merge_brainstorm(c, sid, de, sursa, tinta):
             raise core.CanalError("brainstormingurile trebuie să fie din aceeași sesiune")
         if s_["faza"] == "inchis" or t_["faza"] == "inchis":
             raise core.CanalError("se unifică doar brainstorminguri deschise")
-        dezvaluire = FAZE_BRAINSTORM.index(t_["faza"]) > FAZE_BRAINSTORM.index("generare")
+        i_gen = FAZE_BRAINSTORM.index("generare")
+        if FAZE_BRAINSTORM.index(t_["faza"]) <= i_gen < FAZE_BRAINSTORM.index(s_["faza"]):
+            raise core.CanalError(
+                f"nu se unifică #{sursa} (faza `{s_['faza']}`, ideile dezvăluite) în #{tinta} (faza `{t_['faza']}`, "
+                "încă în runda oarbă): ideile sursei ar intra vizibile în generarea oarbă. Avansează ținta "
+                "până la cartografiere sau unifică în sens invers")
+        dezvaluire = FAZE_BRAINSTORM.index(t_["faza"]) > i_gen
         if dezvaluire:
             c.execute("UPDATE brainstorm_items SET sigilat=0 WHERE brainstorm=?", (sursa,))
         mutate = c.execute("UPDATE brainstorm_items SET brainstorm=? WHERE brainstorm=?", (tinta, sursa)).rowcount
@@ -634,7 +653,7 @@ def guard_post(c, sid, de, tip="info"):
                               "(tip propunere/info) — decizia și merge-ul sunt ale omului")
 
 
-_ACORD_RE = re.compile(r"\b(de acord|bun[aă] idee|exact|perfect|sus[țt]in|aprob|\+1)\b", re.I)
+_ACORD_RE = re.compile(r"(?<!\w)(de acord|bun[aă] idee|exact|perfect|sus[țt]in|aprob|\+1)(?!\w)", re.I)
 _CONTRA_RE = re.compile(r"\b(dar|însă|insa|contraargument|riscul|problema e|nu merge|dezacord|obiec[țt]ie)\b", re.I)
 _EVALUARE_RE = re.compile(r"\b(nu merge|nu func[țt]ioneaz[aă]|e gre[șs]it|prost|slab|inutil|nu are sens)\b", re.I)
 
@@ -674,6 +693,8 @@ def phase_guard(c, sid, de, text, tip="info"):
     """Garda de fază pentru mesajele din canal cât un brainstorming e activ:
     în generare nu se evaluează propunerile altora; în atac (nivel complet) nu se
     generează idei noi. Întoarce avertisment sau ridică."""
+    if de == "owner":
+        return ""  # owner-ul vorbește liber în orice fază (ca în guard_post)
     bs = active_brainstorm(c, sid)
     if not bs:
         return ""
@@ -691,8 +712,11 @@ def phase_guard(c, sid, de, text, tip="info"):
     return ""
 
 
-def agreement_guard(text):
-    """Acordul scump: «de acord» gol, fără adăugare proprie, e invalid în dezbatere."""
+def agreement_guard(text, de=None):
+    """Acordul scump: «de acord» gol, fără adăugare proprie, e invalid în dezbatere
+    (pentru agenți; owner-ul răspunde liber)."""
+    if de == "owner":
+        return ""
     t = (text or "").strip()
     if re.fullmatch(r"(de acord|bun[aă] idee|exact|perfect|\+1|ok|da)[.! ]*", t, re.I):
         raise core.CanalError("acordul scump: «de acord» fără adăugare proprie nu se postează în "
@@ -713,8 +737,9 @@ def validate_plan_hypothesis(content):
     cine verifică (altul decât cine implementează), întreținere (regula oboselii owner-ului)."""
     text = (content or "").lower()
     verificari = {
-        "riscuri": bool(re.search(r"risc", text)),
-        "puncte_decizie": bool(re.search(r"(punct|decizie necesar|decizii pentru owner)", text)),
+        # antet/listă («## Riscuri», «- Risc: …») sau «Riscuri:» în proză; nu «riscant»/«punct slab»
+        "riscuri": bool(re.search(r"(^|\n)[ \t]*(#+|[-*]|\d+[.)])?[ \t*_]*risc(uri(le)?|ul)?\b|\brisc(uri(le)?|ul)?[ \t*_]*:", text)),
+        "puncte_decizie": bool(re.search(r"\bpuncte?\s+de\s+decizie\b|\bdecizie necesar|\bdecizii pentru owner", text)),
         "plan_b": bool(re.search(r"plan b|alternativ", text)),
         "estimare_interval": bool(re.search(r"\d+\s*[–—-]\s*\d+\s*(ore|zile|minute|h\b)", text)),
         "estimare_baza": bool(re.search(r"pentru c[aă]|bazat pe|am mai f[aă]cut", text)),

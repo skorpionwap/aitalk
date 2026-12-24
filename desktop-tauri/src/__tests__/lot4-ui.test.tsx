@@ -102,7 +102,7 @@ describe("Lot 4: interfața de chat pe fereastră + căutare", () => {
     fireEvent.change(input, { target: { value: "cuvânt" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(spy).toHaveBeenCalledWith(ctx.sid, expect.objectContaining({ q: "cuvânt", limita: 50 })));
-    await waitFor(() => expect(screen.getByText(/1 rezultate în tot istoricul/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/1 rezultat în tot istoricul/)).toBeTruthy());
     fireEvent.click(screen.getByTitle("Potrivirea următoare"));
     // jump() curăță filtrele locale, deci și căutarea din input
     await waitFor(() => expect(input.value).toBe(""));

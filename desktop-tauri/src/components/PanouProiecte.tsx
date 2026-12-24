@@ -31,14 +31,14 @@ export interface PanouProps {
   onProjects: () => void;
 }
 
-type Grup = { dir: string; nume: string; sesiuni: SessionInfo[] };
+type Grup<T> = { dir: string; nume: string; sesiuni: T[] };
 
 /** Proiecte cu nume înregistrat primele, apoi folderele fără nume, apoi sesiunile fără proiect. Ordinea din
  *  interior: cele care te așteaptă, apoi după ultima activitate (lista vine deja sortată de server). */
-export function grupeaza(sessions: SessionInfo[], nume: (dir: string) => string,
-  signals: Record<string, SessionSignals>): Grup[] {
+export function grupeaza<T extends { id: string; closed: boolean; projectDir: string }>(
+  sessions: T[], nume: (dir: string) => string, signals: Record<string, SessionSignals> = {}): Grup<T>[] {
   const ordine: string[] = [];
-  const pe = new Map<string, SessionInfo[]>();
+  const pe = new Map<string, T[]>();
   for (const s of sessions) {
     const d = s.projectDir || "";
     if (!pe.has(d)) { pe.set(d, []); ordine.push(d); }
@@ -93,22 +93,35 @@ export function PanouProiecte(p: PanouProps) {
     .filter((g) => g.sesiuni.length > 0 || (!qn && !doarAsteapta && g.dir));
   const arhivate = p.sessions.filter((s) => s.archived && potrivit(s, ""));
 
-  /* bara restrânsă: câte un folder pe proiect, cu un punct de stare; clic = extinde bara */
+  /* bara restrânsă: câte un folder pe proiect (inclusiv «Fără proiect»), cu un punct de stare; clic = extinde bara.
+     Plus «sesiune nouă» și arhiva, ca să nu dispară funcțiile din starea restrânsă. */
   if (!p.railOpen) {
+    const nrArhivate = p.sessions.filter((s) => s.archived).length;
     return (
       <div className="pp pp-mic" aria-label="Proiecte">
-        {toate.filter((g) => g.dir).map((g) => {
+        <button className="ritem" title="Sesiune nouă" aria-label="Sesiune nouă" onClick={() => p.onNew("")}>
+          <Icon name="plus" />
+        </button>
+        {toate.map((g) => {
           const activ = g.sesiuni.some((s) => s.id === p.activeSid);
           const asteaptaG = g.sesiuni.some((s) => !s.archived && sem(s.id).waiting > 0);
           const lucreaza = g.sesiuni.some((s) => !s.archived && sem(s.id).working > 0);
+          const nr = g.sesiuni.filter((s) => !s.archived).length;
+          if (!g.dir && nr === 0) return null;
           return (
-            <button key={g.dir} className="ritem" aria-current={activ} onClick={p.onExpandRail}
-              title={`${g.nume} · ${g.sesiuni.filter((s) => !s.archived).length} sesiuni`}>
-              <Icon name="folder" />
+            <button key={g.dir || "fara"} className="ritem" aria-current={activ} onClick={p.onExpandRail}
+              title={g.dir ? `${g.nume} · ${nr} sesiuni` : `Fără proiect · ${nr} sesiuni (atribuie-le un proiect)`}>
+              <Icon name={g.dir ? "folder" : "alert"} />
               {(asteaptaG || lucreaza) && <span className={"rdot " + (asteaptaG ? "warn" : "ok")} />}
             </button>
           );
         })}
+        {nrArhivate > 0 && (
+          <button className="ritem" title={`Arhivă · ${nrArhivate} sesiuni`} aria-label="Arhivă"
+            onClick={() => { setArhivaDeschisa(true); p.onExpandRail(); }}>
+            <Icon name="inbox" />
+          </button>
+        )}
       </div>
     );
   }
@@ -139,20 +152,20 @@ export function PanouProiecte(p: PanouProps) {
           const totalAsteapta = g.sesiuni.reduce((n, s) => n + sem(s.id).waiting, 0);
           return (
             <div key={g.dir || "fara"} className="pp-grup">
-              <button className="pp-proj" aria-expanded={deschis} onClick={() => comuta(g.dir || "fara")}
-                title={g.dir || "Sesiuni fără proiect: atribuie-le unul din meniul lor"}>
-                <Icon name={deschis ? "chd" : "chr"} className="s14" />
-                <Icon name={g.dir ? "folder" : "alert"} className="s14" />
-                <span className="pp-nume">{g.nume}</span>
-                {!deschis && totalAsteapta > 0 && <span className="rbadge warn">{totalAsteapta}</span>}
+              <div className="pp-row">
+                <button className="pp-proj" aria-expanded={deschis} onClick={() => comuta(g.dir || "fara")}
+                  title={g.dir || "Sesiuni fără proiect: atribuie-le unul din meniul lor"}>
+                  <Icon name={deschis ? "chd" : "chr"} className="s14" />
+                  <Icon name={g.dir ? "folder" : "alert"} className="s14" />
+                  <span className="pp-nume">{g.nume}</span>
+                  {!deschis && totalAsteapta > 0 && <span className="rbadge warn">{totalAsteapta}</span>}
+                </button>
                 {g.dir && (
-                  <span className="pp-plus" role="button" tabIndex={0} title={`Sesiune nouă în ${g.nume}`}
-                    aria-label={`Sesiune nouă în ${g.nume}`}
-                    onClick={(e) => { e.stopPropagation(); p.onNew(g.dir); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); p.onNew(g.dir); } }}>
-                    <Icon name="plus" className="s14" /></span>
+                  <button className="pp-plus" title={`Sesiune nouă în ${g.nume}`}
+                    aria-label={`Sesiune nouă în ${g.nume}`} onClick={() => p.onNew(g.dir)}>
+                    <Icon name="plus" className="s14" /></button>
                 )}
-              </button>
+              </div>
               {deschis && g.sesiuni.length === 0 && <div className="pp-gol">Nicio sesiune încă</div>}
               {deschis && g.sesiuni.map((s) => <Rand key={s.id} s={s} p={p} sem={sem(s.id)} necitite={necitite(s.id)} />)}
             </div>

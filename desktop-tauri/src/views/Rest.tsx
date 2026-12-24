@@ -1,4 +1,5 @@
 import React from "react";
+import { ButonConfirmat } from "./Confirma";
 import { cotePeProvider } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu } from "../api/types";
@@ -170,8 +171,8 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
                   {a.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                   <button className="btn sm" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>Gestionează</button>{" "}
-                  <button className="btn sm bad" onClick={() => ctx.act(
-                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}>Oprește</button>
+                  <ButonConfirmat className="btn sm bad" onConfirm={() => ctx.act(
+                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}>Oprește</ButonConfirmat>
                 </td>
               </tr>
             );
@@ -377,8 +378,8 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
                     <b>{m.title}</b><time>{rel(m.at)}</time></div>
                   <div className="ittxt"><Fmt text={m.text} /></div>
                 </div>
-                <button className="btn bad" onClick={() => ctx.act(
-                  () => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</button>
+                <ButonConfirmat className="btn bad" ariaLabel={`Șterge intrarea «${m.title}»`} title="Șterge intrarea (a doua apăsare confirmă)"
+                  onConfirm={() => ctx.act(() => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</ButonConfirmat>
               </div>
             ))}
             {!snap.memory.length && (

@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import canal_acp as acp  # noqa: E402
@@ -12,6 +13,9 @@ from test_livrare import Baza  # noqa: E402
 
 class Activitate(Baza):
     def setUp(self):
+        p = mock.patch.object(acp, "_e_supervizor", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
         super().setUp()
         acp.start_agent(self.c, self.sid, "owner", "vera", preset="custom", comanda=[sys.executable], spawn=False)
         self.c.execute("UPDATE acp_agents SET pid=?, status='activ'", (os.getpid(),))

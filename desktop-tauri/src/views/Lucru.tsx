@@ -1,4 +1,5 @@
 import React from "react";
+import { ButonConfirmat } from "./Confirma";
 import { fereastraTrecuta } from "../lib/cota";
 import type { ViewProps } from "../components/context";
 import type { AgentInstance, Participant } from "../api/types";
@@ -324,8 +325,8 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
           <>
             <button className="btn" onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.")}>
               <Icon name="stop" className="s14" />Anulează turul</button>
-            <button className="btn bad" onClick={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
-              <Icon name="power" className="s14" />Oprește</button>
+            <ButonConfirmat className="btn bad" onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
+              <Icon name="power" className="s14" />Oprește</ButonConfirmat>
           </>
         )}
         {a && !viu && (

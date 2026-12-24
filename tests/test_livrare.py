@@ -191,9 +191,10 @@ class Iesire(Baza):
         r = core.leave(self.c, self.sid, "sonda", by="owner")
         self.assertEqual(r, {"de": "sonda", "rezervari_eliberate": 1, "sarcini_deschise": []})
         self.assertEqual(sorted(x["handle"] for x in core.reservations(self.c, self.sid)), ["A", "owner"])
-        # când owner-ul iese singur, nu duce cu el rezervările altora (în `release`, «owner» înseamnă «eliberează-le pe toate»)
-        core.leave(self.c, self.sid, "owner", by="owner")
-        self.assertEqual([x["handle"] for x in core.reservations(self.c, self.sid)], ["A"])
+        # owner-ul nu poate ieși (sesiunea ar rămâne inutilizabilă — review): nimic nu se schimbă
+        with self.assertRaises(core.CanalError):
+            core.leave(self.c, self.sid, "owner", by="owner")
+        self.assertEqual(sorted(x["handle"] for x in core.reservations(self.c, self.sid)), ["A", "owner"])
         with self.assertRaises(core.CanalError):
             core.leave(self.c, self.sid, "nu_exista", by="owner")
 

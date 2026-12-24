@@ -63,9 +63,12 @@ class HookulGlobal(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stderr, "")
 
-    def test_fara_global_vechiul_comportament_bloca_si_in_afara_proiectului(self):
+    def test_fara_global_garda_de_faza_nu_blocheaza_in_afara_proiectului(self):
+        # review: fără --global garda de fază rula pe TOATE sesiunile deschise; acum doar pe cele al căror proiect conține calea
         p = self.hook(os.path.join(self.tmp, "altul", "x.py"), global_=False)
-        self.assertEqual(p.returncode, 2)  # motivul pentru care instalarea globală cere --global
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.hook(os.path.join(self.tmp, "proiect", "x.py"), global_=False)
+        self.assertEqual(p.returncode, 2)  # în proiectul sesiunii în planificare rămâne blocat
 
     def test_in_proiect_faza_de_planificare_blocheaza_codul(self):
         p = self.hook(os.path.join(self.tmp, "proiect", "x.py"))

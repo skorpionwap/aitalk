@@ -73,7 +73,7 @@ import { existsSync } from "fs"
 const ROOT = %(root)r
 const UNELTE = ["edit", "write", "bash", "patch", "multiedit"]
 
-export const CanalPlugin = async () => ({
+export const CanalPlugin = async ({ directory } = {}) => ({
   "tool.execute.before": async (input, output) => {
     const tool = (output && output.tool) || input.tool
     const sursă = (output && output.input) || input.input
@@ -84,10 +84,13 @@ export const CanalPlugin = async () => ({
         `Editarea e blocată până repari: verifică rădăcina proiectului și rulează ` +
         `«canal instalare --client opencode --scrie» din rădăcina canalului.`)
     }
-    const sarcina = JSON.stringify({ hookEventName: "PreToolUse", toolName: tool, tool_input: sursă, cwd: ROOT })
+    // --global + cwd-ul real al proiectului din care editează opencode: garda se aplică doar proiectelor cu canal
+    // (rezolvă căile relative față de directorul de lucru), nu oricărei editări din orice proiect
+    const sarcina = JSON.stringify({ hookEventName: "PreToolUse", toolName: tool, tool_input: sursă,
+                                     cwd: directory || process.cwd() })
     let r
     try {
-      r = spawnSync("bash", [script], { input: sarcina, cwd: ROOT, encoding: "utf8", timeout: 10000 })
+      r = spawnSync("bash", [script, "--global"], { input: sarcina, cwd: ROOT, encoding: "utf8", timeout: 10000 })
     } catch (e) {
       throw new Error(`canal-agenti: garda de rezervări nu poate rula (${script}): ${e.message}. ` +
         `Editarea e blocată până repari: verifică rădăcina proiectului și rulează ` +

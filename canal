@@ -40,7 +40,8 @@ import canal_rulari as rulari  # noqa: E402
 
 PID = os.path.join(HERE, ".canal.pid")
 # căile date de unelte de editare (Edit/Write la ZCode și Claude Code, edit_file/write_file la Antigravity)
-CAI_UNELTE = ("file_path", "path", "Path", "TargetFile", "file", "cale")
+# (opencode: edit/write trimit `filePath`)
+CAI_UNELTE = ("file_path", "filePath", "path", "Path", "TargetFile", "file", "file_name", "filename", "cale")
 
 
 def sess(c, a):
@@ -140,6 +141,16 @@ def cmd_start(a):
     os.execv(sys.executable, srv)
 
 
+def _e_serverul_canal(pid):
+    """Procesul [pid] e serverul portalului (canal_server.py în linia de comandă)? Un .canal.pid vechi poate arăta
+    spre un pid reciclat, al altui program, pe care SIGTERM nu are voie să-l oprească."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"canal_server.py" in f.read()
+    except OSError:
+        return False
+
+
 def cmd_opreste(a):
     c = core.connect()
     try:
@@ -150,6 +161,11 @@ def cmd_opreste(a):
     try:
         with open(PID, encoding="utf-8") as f:
             pid = int(f.read().strip())
+        if not _e_serverul_canal(pid):
+            # pid reciclat de alt proces: nu-l oprim; fișierul pid vechi nu mai spune nimic
+            os.remove(PID)
+            print(f"pid-ul {pid} din {os.path.basename(PID)} nu mai e serverul canal (reciclat): nu l-am oprit")
+            return
         os.kill(pid, signal.SIGTERM)
         os.remove(PID)
         print(f"oprit (pid {pid})")
@@ -172,6 +188,9 @@ def cmd_sesiune(a):
         for s in core.list_sessions(c):
             print(f"{'[închisă]' if s['closed_at'] else '[activă] '} {s['id']:<24} {s['mesaje']:>4} mesaje  {s['name']} — {s['goal'] or ''}")
     elif a.act in ("inchide", "redeschide"):
+        if not a.nume:
+            # fără nume, acp.inchide_agenti ar închide agenții din TOATE sesiunile
+            sys.exit(f"lipsește id-ul sesiunii: canal sesiune {a.act} ID")
         if a.act != "redeschide":
             acp.inchide_agenti(c, a.nume, forteaza=a.forteaza)
         core.close_session(c, a.nume, reopen=a.act == "redeschide")
@@ -479,9 +498,10 @@ def cmd_hook(a):
               file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         eroare = f"{e.__class__.__name__}: {e}"
-        if ev == "PreToolUse" and not getattr(a, "global_hook", False):
+        if ev == "PreToolUse" and (not getattr(a, "global_hook", False) or getattr(a, "_in_proiect", False)):
             # garda de editare e fail-closed (D7): o eroare internă nu deschide
-            # editarea unui fișier rezervat; evenimentele de mesaje rămân fail-open
+            # editarea unui fișier rezervat; evenimentele de mesaje rămân fail-open.
+            # La --global, doar pentru căi dintr-un proiect cu canal (a._in_proiect): în rest hook-ul tace.
             print(f"[canal hook] eroare internă la verificarea editării ({eroare}) — "
                   "editarea e blocată preventiv; raportează în canal (canal doctor).",
                   file=sys.stderr)
@@ -547,8 +567,15 @@ def _hook(a, p, fmt, agy, ev):
             if raw and not os.path.isabs(raw) and cwd_h:
                 raw = os.path.join(cwd_h, raw)  # absolut: rezervările se compară pe căi reale, nu relative la altceva
             relevante = _sesiuni_proiectului(c, sid, raw or cwd_h)
+            if comanda_shell and not core.doar_citeste(comanda_shell):
+                # cwd în afara proiectelor, dar comanda poate atinge căi absolute dintr-un proiect cu canal
+                for cand in core.shell_candidati(comanda_shell, cwd_h or core.ROOT):
+                    for x in _sesiuni_proiectului(c, sid, cand.split("*")[0].split("?")[0].split("[")[0].rstrip(os.sep) or os.sep):
+                        if x not in relevante:
+                            relevante.append(x)
             if not relevante:
                 return  # în afara proiectelor cu canal: tăcere
+            a._in_proiect = True
         if comanda_shell and core.doar_citeste(comanda_shell) and not raw:
             return  # doar citește: rezervările apără scrierea, nu cititul
         if comanda_shell and not core.doar_citeste(comanda_shell):
@@ -589,8 +616,14 @@ def _hook(a, p, fmt, agy, ev):
                 print(msg, file=sys.stderr)  # ZCode și Claude Code: exit 2 = refuz deliberat, cu motivul din stderr
                 sys.exit(2)
             shown = os.path.relpath(raw, core.ROOT) if os.path.isabs(raw) else raw
-            check_sids = relevante if relevante is not None else (
-                [sid] if sid else [s["id"] for s in core.list_sessions(c) if not s["closed_at"]])
+            if relevante is not None:
+                check_sids = relevante
+            elif sid:
+                check_sids = [sid]
+            else:
+                # fără sesiune: garda de fază se aplică doar sesiunilor al căror proiect conține calea, nu tuturor
+                baza_c = str(p.get("cwd") or ti.get("cwd") or "") or os.getcwd()
+                check_sids = _sesiuni_proiectului(c, None, raw if os.path.isabs(raw) else os.path.join(baza_c, raw))
             for csid in check_sids:
                 radacina = os.path.abspath((core.get_session(c, csid)["project_dir"]
                                             if "project_dir" in core.get_session(c, csid).keys()
@@ -1003,6 +1036,14 @@ def cmd_instalare(a):
     domeniu = is_global or (fara_ses and not sid)
     comenzi = doctor.hook_comenzi(root, sid, global_=domeniu)
 
+    def _versionat(cale):
+        """Un fișier pe care proiectul îl versionează e al proiectului: îl scriem doar la cerere explicită."""
+        return (not is_global and not a.chiar_versionat
+                and core.urmarit_de_git(target_dir, os.path.relpath(cale, target_dir)))
+
+    def _neatins(cale):
+        print(f"fișier versionat în proiect, lăsat neatins: {cale} (adaugă --chiar-versionat ca să-l rescriu)")
+
     if a.client in ("zcode", "claude"):
         cfg_path = os.path.join(target_dir, ".zcode", "config.json") if a.client == "zcode" else os.path.join(target_dir, ".claude", "settings.json")
         mcp_path = (os.path.join(target_dir, ".claude.json") if is_global else os.path.join(target_dir, ".mcp.json")) if a.client == "claude" else None
@@ -1015,9 +1056,19 @@ def cmd_instalare(a):
             # identitatea unei singure sesiuni de agent; handle-ul vine din `handle` sau din identitatea legată)
             _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
             if a.scrie:
-                _scrie_json(cfg_path, cfg)
-                _scrie_json(mcp_path, mcp)
-                print(f"ok: {cfg_path} (hook-uri SessionStart/PreToolUse/Stop) și {mcp_path} (server MCP «canal»)")
+                scrise = []
+                if _versionat(cfg_path):
+                    _neatins(cfg_path)
+                else:
+                    _scrie_json(cfg_path, cfg)
+                    scrise.append(f"{cfg_path} (hook-uri SessionStart/PreToolUse/Stop)")
+                if _versionat(mcp_path):
+                    _neatins(mcp_path)
+                else:
+                    _actualizeaza_json(mcp_path, lambda m: _cere_dict(m, "mcpServers", mcp_path).__setitem__("canal", mcp_srv))
+                    scrise.append(f"{mcp_path} (server MCP «canal»)")
+                if scrise:
+                    print("ok: " + " și ".join(scrise))
             else:
                 print(f"# adaugă în {cfg_path}:\n{json.dumps({'hooks': cfg['hooks']}, ensure_ascii=False, indent=2)}")
                 print(f"# și în {mcp_path}:\n{json.dumps({'mcpServers': {'canal': mcp_srv}}, ensure_ascii=False, indent=2)}")
@@ -1029,8 +1080,11 @@ def cmd_instalare(a):
             _cere_dict(_cere_dict(cfg, "mcp", cfg_path), "servers", cfg_path)["canal"] = mcp_srv  # rescris: e al portalului
             text = json.dumps(cfg, ensure_ascii=False, indent=2)
             if a.scrie:
-                _scrie_json(cfg_path, cfg)
-                print(f"ok: {cfg_path} actualizat (hook-uri SessionStart/PreToolUse/Stop + server MCP «canal»)")
+                if _versionat(cfg_path):
+                    _neatins(cfg_path)
+                else:
+                    _scrie_json(cfg_path, cfg)
+                    print(f"ok: {cfg_path} actualizat (hook-uri SessionStart/PreToolUse/Stop + server MCP «canal»)")
             else:
                 print(f"# adaugă în {cfg_path} (sau rulează din nou cu --scrie):\n{text}")
         if not is_global:
@@ -1053,22 +1107,21 @@ def cmd_instalare(a):
         avea_legacy = "canal-hook" in agy_cfg
         agy_cfg.pop("canal-hook", None)
         _scrie_hookuri(_cere_dict(agy_cfg, "hooks", hooks_path), agy_cmds, matchers=agy_matchers)
-        # un fișier pe care proiectul îl versionează e al proiectului: îl scriem doar la cerere explicită
-        def _versionat(cale):
-            return (not is_global and not a.chiar_versionat
-                    and core.urmarit_de_git(target_dir, os.path.relpath(cale, target_dir)))
         if a.scrie:
             scrise = []
+            # citim și validăm TOT înainte de prima scriere: un MCP corupt nu lasă o scriere pe jumătate
+            mcp = None
+            if not _versionat(mcp_path):
+                mcp = _citeste_config(mcp_path)
+                _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
             if _versionat(hooks_path):
-                print(f"fișier versionat în proiect, lăsat neatins: {hooks_path} (adaugă --chiar-versionat ca să-l rescriu)")
+                _neatins(hooks_path)
             else:
                 _scrie_json(hooks_path, agy_cfg)
                 scrise.append(f"{hooks_path} (hook-uri Antigravity)")
-            if _versionat(mcp_path):
-                print(f"fișier versionat în proiect, lăsat neatins: {mcp_path} (adaugă --chiar-versionat ca să-l rescriu)")
+            if mcp is None:
+                _neatins(mcp_path)
             else:
-                mcp = _citeste_config(mcp_path)
-                _cere_dict(mcp, "mcpServers", mcp_path)["canal"] = mcp_srv
                 _scrie_json(mcp_path, mcp)
                 scrise.append(f"{mcp_path} (server MCP «canal»)")
             if scrise:
@@ -1100,9 +1153,19 @@ def cmd_instalare(a):
         _cere_dict(cfg, "mcp", cfg_path)["canal"] = srv  # rescris: e al portalului
         plugin = doctor.plugin_opencode(root)
         if a.scrie:
-            _scrie_json(cfg_path, cfg)
-            _scrie_text(plugin_path, plugin)
-            print(f"ok: {cfg_path} (server MCP «canal») și {plugin_path} (refuzul rezervărilor)")
+            scrise = []
+            if _versionat(cfg_path):
+                _neatins(cfg_path)
+            else:
+                _scrie_json(cfg_path, cfg)
+                scrise.append(f"{cfg_path} (server MCP «canal»)")
+            if _versionat(plugin_path):
+                _neatins(plugin_path)
+            else:
+                _scrie_text(plugin_path, plugin)
+                scrise.append(f"{plugin_path} (refuzul rezervărilor)")
+            if scrise:
+                print("ok: " + " și ".join(scrise))
         else:
             print(f"# adaugă în {cfg_path} (sau rulează din nou cu --scrie):\n{json.dumps({'mcp': cfg['mcp']}, ensure_ascii=False, indent=2)}")
             print(f"# și scrie pluginul {plugin_path} (conținutul îl scrie --scrie)")
@@ -1114,8 +1177,33 @@ def cmd_instalare(a):
 
 def _scrie_text(path, text):
     """Scrie text atomic (core.scrie_atomic), cu backup `.bak` și păstrarea
-    permisiunilor; prin symlink scrie în ținta lui, nu peste legătură."""
-    core.scrie_atomic(path, text, backup=True, pastreaza_mod=True)
+    permisiunilor; prin symlink scrie în ținta lui, nu peste legătură.
+    Conținut neschimbat: nu scrie nimic (nici .bak). Backup-ul e al ORIGINALULUI: un `.bak` existent nu se mai
+    suprascrie, altfel a doua rulare ar pierde fișierul utilizatorului."""
+    real = os.path.realpath(path)
+    if os.path.isfile(real):
+        try:
+            with open(real, encoding="utf-8") as f:
+                if f.read() == text:
+                    return
+        except (OSError, ValueError):
+            pass
+    core.scrie_atomic(path, text, backup=not os.path.exists(real + ".bak"), pastreaza_mod=True)
+
+
+def _actualizeaza_json(path, mutator):
+    """Citește fișierul JSON, aplică [mutator] și îl scrie atomic (temp + rename, permisiunile păstrate). Fișiere
+    pe care le poate rescrie și clientul (~/.claude.json): re-citește imediat înainte de scriere și, dacă între timp
+    s-a schimbat, reaplică mutația pe conținutul proaspăt, ca fereastra de pierdere să fie cât mai mică."""
+    for _ in range(3):
+        cfg = _citeste_config(path)
+        mutator(cfg)
+        nou = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
+        proaspat = _citeste_config(path)
+        mutator(proaspat)
+        if json.dumps(proaspat, ensure_ascii=False, indent=2) + "\n" == nou:
+            return _scrie_text(path, nou)
+    _scrie_text(path, json.dumps(proaspat, ensure_ascii=False, indent=2) + "\n")
 
 
 def _scrie_json(path, obj):
@@ -1453,7 +1541,10 @@ def cmd_acp(a):
     if a.act == "elicitare":
         if a.id is None or not a.actiune:
             sys.exit("lipsește --id ELICITATION sau --actiune accept|decline|cancel")
-        continut = json.loads(a.continut) if a.continut else None
+        try:
+            continut = json.loads(a.continut) if a.continut else None
+        except ValueError as e:
+            raise core.CanalError(f"--continut nu e JSON valid: {e}")
         r = acp.answer_elicitation(c, sid, de, a.id, a.actiune, continut=continut)
         print(f"ok elicitation #{r['id']} {r['status']} pentru {r['handle']}")
         return
@@ -1482,15 +1573,22 @@ def cmd_acp(a):
                 continut.append({"type": "text", "text": text})
             for cale, fel in ((a.imagine, "image"), (a.audio, "audio")):
                 if cale:
-                    with open(cale, "rb") as f:
-                        date = b64.b64encode(f.read()).decode("ascii")
+                    try:
+                        with open(cale, "rb") as f:
+                            date = b64.b64encode(f.read()).decode("ascii")
+                    except OSError as e:
+                        raise core.CanalError(f"nu pot citi --{'imagine' if fel == 'image' else 'audio'} «{cale}»: "
+                                              f"{e.strerror or e}")
                     continut.append({"type": fel, "data": date,
                                      "mimeType": mimetypes.guess_type(cale)[0] or "application/octet-stream"})
             if a.context:
-                with open(a.context, encoding="utf-8", errors="replace") as f:
-                    continut.append({"type": "resource", "resource": {
-                        "uri": "file://" + os.path.abspath(a.context), "text": f.read(),
-                        "mimeType": "text/plain"}})
+                try:
+                    with open(a.context, encoding="utf-8", errors="replace") as f:
+                        continut.append({"type": "resource", "resource": {
+                            "uri": "file://" + os.path.abspath(a.context), "text": f.read(),
+                            "mimeType": "text/plain"}})
+                except OSError as e:
+                    raise core.CanalError(f"nu pot citi --context «{a.context}»: {e.strerror or e}")
             if a.link:
                 continut.append({"type": "resource_link", "uri": a.link,
                                  "name": os.path.basename(a.link) or a.link})
@@ -1579,7 +1677,8 @@ def cmd_acp(a):
         if not a.la:
             sys.exit("lipsește --la HANDLE-ȚINTĂ")
         r = acp.transfer_agent(c, sid, de, a.pe, a.la, preset=a.preset, comanda=a.comanda,
-                               model=a.model, sarcina_extra=a.sarcina or "")
+                               model=a.model, rol=a.rol, mod_permisiune=a.mod_permisiune,
+                               trezire=a.trezire, sarcina_extra=a.sarcina or "")
         print(f"ok context predat {r['de_la']} -> {r['la']} ({r['mod_transfer']})")
     elif a.act == "stare":
         r = acp.get_agent(c, sid, a.pe)
@@ -1964,7 +2063,7 @@ def main():
     q.add_argument("--pe", help="handle-ul agentului adăugat")
     q.add_argument("--rol", help="rolul agentului, text liber (ex. «recenzează diff-ul»)")
     q.add_argument("--via", choices=["acp"], help="pornește agentul prin ACP (Agent Client Protocol)")
-    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode")
+    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode | ollama")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")
     q.add_argument("--sarcina", help="sarcina din invitație")
     q.add_argument("--trezire", choices=list(acp.TREZIRI), help="când e trezit: mereu (implicit) sau doar când e chemat")
@@ -1976,15 +2075,15 @@ def main():
                    help="opțiune de configurare ACP la pornire (repetabil; ex. thought_level=high)")
     q.add_argument("--mod-acp", help="modul ACP al sesiunii la pornire (session/set_mode)")
     q.add_argument("--mod-permisiune", choices=list(acp.MODURI_PERMISIUNE), default=None,
-                   help="legea permisiunilor: deplin (implicit la invitare de owner — încrederea e în invitație) | intreaba (owner-ul decide tot) | "
-                        "deplin (lege — acces absolut, îl acordă doar owner-ul)")
+                   help="legea permisiunilor: deplin (implicit la invitare de owner — încrederea e în invitație; acces absolut, îl "
+                        "acordă doar owner-ul) | intreaba (owner-ul decide tot)")
 
     q = with_sess(sub("acp", cmd_acp, "agenți porniți prin ACP: lista | presetari | sondeaza | prompt | slash | "
                                        "anuleaza | opreste | stare | config | mod-acp | modele | comenzi | "
                                        "sesiuni | sesiune-noua | incarca | reia | bifurca | inchide-sesiune | "
                                        "sterge-sesiune | titlu | optiuni | autentifica | deconecteaza | "
                                        "auth-stare | aproba | refuza | elicitare | consum | "
-                                       "mod-permisiune | transfera | trezire"))
+                                       "mod-permisiune | transfera | trezire | reporneste"))
     q.add_argument("act", choices=["lista", "presetari", "sondeaza", "prompt", "slash", "anuleaza",
                                    "opreste", "stare", "config", "mod-acp", "modele", "comenzi",
                                    "sesiuni", "sesiune-noua", "incarca", "reia", "bifurca",

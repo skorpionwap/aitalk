@@ -74,3 +74,21 @@ export class GenerationGuard {
   isCurrent(gen: number): boolean { return gen === this.gen; }
   invalidate(): void { this.gen++; }
 }
+
+/** Un singur zbor per cheie: apelurile cu aceeași cheie reutilizează promisiunea în zbor.
+ *  `fresh=true` (după o acțiune de scriere) NU reutilizează un zbor început înainte de POST
+ *  — poate aduce un instantaneu mai vechi decât acțiunea —, ci așteaptă să se termine și rulează încă unul. */
+export class FlightGate {
+  private cur: { key: unknown[]; promise: Promise<void> } | null = null;
+  run(key: unknown[], start: () => Promise<void>, fresh = false): Promise<void> {
+    const cur = this.cur;
+    if (cur && cur.key.length === key.length && cur.key.every((k, i) => k === key[i])) {
+      if (!fresh) return cur.promise;
+      return cur.promise.catch(() => {}).then(() => this.run(key, start, false));
+    }
+    let promise!: Promise<void>;
+    promise = start().finally(() => { if (this.cur?.promise === promise) this.cur = null; });
+    this.cur = { key, promise };
+    return promise;
+  }
+}

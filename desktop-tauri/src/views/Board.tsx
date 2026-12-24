@@ -102,7 +102,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                 <div key={t.id} role="button" tabIndex={0}
                   className={`task${t.state === "facut" || t.state === "abandonat" ? " dimt" : ""}${isOpen ? " open" : ""}`}
                   onClick={() => { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); }}
-                  onKeyDown={(e) => { if (e.key === "Enter") { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); } }}
+                  onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); } }}
                   onContextMenu={(e) => ctx.ctxMenu(e, `${t.id} — ${t.title}`, [
                     { label: "Deschide în inspector", icon: "search", fn: () => inspectTask(t) },
                     { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "chd", fn: () => setOpen(isOpen ? null : t.id) },

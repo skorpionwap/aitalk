@@ -1,4 +1,5 @@
 import React from "react";
+import { ButonConfirmat } from "./Confirma";
 import { AnunturiAgent, TerminaleAgent } from "./TerminaleAgent";
 import type { ViewProps } from "../components/context";
 import type { AgentInstance, AgentSessionInfo } from "../api/types";
@@ -64,7 +65,7 @@ export function AgentsView({ ctx, doarAplicatii }: { ctx: ViewProps; doarAplicat
                   { label: "Anulează turul curent", icon: "stop", fn: () => ctx.act(() => ctx.api.cancelAgent(ctx.sid, a.handle), "Anulare cerută.") },
                   { label: "⇄ Transferă contextul", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />) },
                   "---",
-                  { label: "Oprește agentul", icon: "power", danger: true, fn: () => ctx.act(() => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`) },
+                  { label: "Oprește agentul…", icon: "power", danger: true, fn: () => setSelected(a.handle) },
                 ])}>
                 <Avatar handle={a.handle} color={colorOf(snap, a.handle)} />
                 <div className="pi" style={{ minWidth: 0 }}>
@@ -213,8 +214,8 @@ export function AgentManage({ ctx, agent, faraOprire }: {
           {!faraOprire && <button className="btn" title="session/cancel pe turul curent"
             onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, a.handle), "Anulare cerută.")}><Icon name="stop" className="s14" /> Anulează turul</button>}
           <button className="btn" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />)}>⇄ Transfer</button>
-          {!faraOprire && <button className="btn bad" title="Închide sesiunea ACP și oprește supervizorul"
-            onClick={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}><Icon name="power" className="s14" /> Oprește</button>}
+          {!faraOprire && <ButonConfirmat className="btn bad" title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
+            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}><Icon name="power" className="s14" /> Oprește</ButonConfirmat>}
         </div>
 
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>

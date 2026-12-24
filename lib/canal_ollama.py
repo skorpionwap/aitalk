@@ -63,6 +63,14 @@ def modele(timeout=2):
                   key=lambda m: (m[1], m[0]))
 
 
+def alege_implicit(nume):
+    """Modelul implicit: cel preferat dacă e instalat, altfel primul (cel mai mic) care nu e
+    evident de embedding (numele conține «embed»). Lista afișată rămâne nefiltrată."""
+    if PREFERAT in nume:
+        return PREFERAT
+    return next((n for n in nume if "embed" not in n.lower()), nume[0] if nume else "")
+
+
 def descarca(model):
     """Scoate modelul din memorie (keep_alive=0)."""
     try:
@@ -226,7 +234,7 @@ class Adaptor:
         elif metoda == "session/new":
             self.lista = modele()
             nume = [n for n, _ in self.lista]
-            self.model = PREFERAT if PREFERAT in nume else (nume[0] if nume else "")
+            self.model = alege_implicit(nume)
             rezultat = {"sessionId": f"ollama-{os.getpid()}", "configOptions": self.optiuni()}
         elif metoda == "session/set_config_option":
             nou = p.get("value")

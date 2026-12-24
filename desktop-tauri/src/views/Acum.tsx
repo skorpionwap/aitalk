@@ -140,8 +140,8 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
           <span className={`vchip ${att.total ? "warn" : "ok"}`}>{att.total ? att.total + " lucruri" : "ești la zi ✓"}</span>
           <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
             {att.total > 0 && <button className="btn" title="Curăță toate elementele afișate acum (acordurile rămân)"
-              onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set([...ctx.dismissed, ...att.allKeys])); }}><Icon name="trash" className="s14" /> Curăță tot</button>}
-            {att.hiddenCount > 0 && <button className="btn" title="Afișează din nou elementele curățate"
+              onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set([...ctx.dismissed, ...att.allKeys])); }}><Icon name="check" className="s14" /> Curăță tot</button>}
+            {att.hiddenCount > 0 && <button className="btn" title="Afișează din nou elementele curățate" aria-label={`Afișează din nou elementele curățate (${att.hiddenCount})`}
               onClick={(e) => { e.preventDefault(); ctx.setDismissed(new Set()); }}>↺ ({att.hiddenCount})</button>}
           </span>
           <Icon name="chd" className="s14 chev" />

@@ -6,6 +6,7 @@ import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdCli
 import { NewDocDialog } from "../components/Dialogs";
 import { esc, highlightHtml, md, rel } from "../lib/md";
 import { MAX_ATAS, esteImagine, pregateste, type AtasLocal } from "../lib/atasamente";
+import { plural } from "../lib/plural";
 
 /* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
    filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
@@ -21,15 +22,25 @@ const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
 
 /** Numele documentelor din snapshot devin doclink-uri clickabile în textul randat. */
 const FILE_SVG = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + (SPRITE.file || "") + "</svg>";
-function injectDoclinks(html: string, docNames: string[]): string {
-  let out = html;
-  for (const name of docNames) {
-    const safe = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    out = out.replace(
-      new RegExp("(?<![\\w./-])(" + safe + ")(?![\\w.-])", "g"),
-      `<button class="doclink" data-doc="${esc(name)}">${FILE_SVG}${esc(name)}</button>`);
-  }
-  return out;
+const escRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** O singură expresie pentru toate numele (cele lungi întâi), construită o dată pe set de documente, nu per mesaj. */
+export function doclinkRx(docNames: string[]): RegExp | null {
+  const nume = [...new Set(docNames.filter(Boolean))].sort((x, y) => y.length - x.length);
+  return nume.length ? new RegExp("(?<![\\w./-])(" + nume.map(escRe).join("|") + ")(?![\\w.-])", "g") : null;
+}
+/** Doar în textul dintre etichete: atributele (href="…") și interiorul unor <a>/<button> existente rămân neatinse. */
+export function injectDoclinks(html: string, docNames: string[], rx: RegExp | null = doclinkRx(docNames)): string {
+  if (!rx) return html;
+  let adanc = 0;
+  return html.split(/(<[^>]*>)/).map((part) => {
+    if (part.startsWith("<")) {
+      const m = /^<(\/?)(a|button)\b/i.exec(part);
+      if (m) adanc = Math.max(0, adanc + (m[1] ? -1 : 1));
+      return part;
+    }
+    if (adanc > 0) return part;
+    return part.replace(rx, (_m, n: string) => `<button class="doclink" data-doc="${esc(n)}">${FILE_SVG}${esc(n)}</button>`);
+  }).join("");
 }
 
 /** `[[atasament:ID:nume]]` din text devine un buton care deschide imaginea sau fișierul. */
@@ -38,16 +49,23 @@ function injectAtasamente(html: string): string {
     (_m, id: string, nume: string) => `<button class="doclink" data-atas="${id}">📎 ${nume}</button>`);
 }
 
-function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
+export function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
   const [a, setA] = React.useState<{ name: string; mime: string; data: string; kind: string } | null>(null);
   const [eroare, setEroare] = React.useState("");
+  /* atob/TextDecoder aruncă la o valoare invalidă: nu în render, ca să nu strice tot UI-ul */
+  const continut = React.useMemo(() => {
+    if (!a || a.kind === "imagine") return "";
+    try { return new TextDecoder().decode(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0))); } catch { return null; }
+  }, [a]);
   React.useEffect(() => { ctx.api.atasament(ctx.sid, id).then(setA).catch((e) => setEroare((e as Error).message)); }, [ctx.api, ctx.sid, id]);
   return (
     <div>
       <h3>{a?.name ?? "Atașament"}</h3>
       {eroare && <div className="ddesc">{eroare}</div>}
       {a?.kind === "imagine" && <img className="atas-img" alt={a.name} src={`data:${a.mime};base64,${a.data}`} />}
-      {a && a.kind !== "imagine" && <pre className="atas-txt">{new TextDecoder().decode(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)))}</pre>}
+      {a && a.kind !== "imagine" && (continut === null
+        ? <div className="ddesc" role="alert">Conținutul atașamentului nu s-a putut decoda.</div>
+        : <pre className="atas-txt">{continut}</pre>)}
       <div className="dfoot"><button className="btn pri" onClick={ctx.closeDialog}>Închide</button></div>
     </div>
   );
@@ -62,7 +80,9 @@ export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
   onUnread: (n: number) => void;
   onHide?: () => void;
-}>(function Chat({ ctx, onUnread, onHide }, ref) {
+  workHidden?: boolean;
+  onToggleWork?: () => void;
+}>(function Chat({ ctx, onUnread, onHide, workHidden, onToggleWork }, ref) {
   const { snap, sid } = ctx;
   const [tipf, setTipf] = React.useState<Set<string>>(new Set());
   const [who, setWho] = React.useState<Set<string>>(new Set());
@@ -73,6 +93,8 @@ export const Chat = React.forwardRef<ChatHandle, {
   // reorganizare (brainstorming #2): filtrele stau într-un singur meniu, ca antetul să nu mai fie tăiat
   const [filtre, setFiltre] = React.useState(false);
   const filtreRef = React.useRef<HTMLDivElement>(null);
+  const filtrePop = React.useRef<HTMLDivElement>(null);
+  const chatRef = React.useRef<HTMLElement>(null);
   const nrFiltre = tipf.size + (who.size ? 1 : 0) + (hideOps ? 1 : 0) + (onlyNew ? 1 : 0);
   React.useEffect(() => {
     if (!filtre) return;
@@ -84,6 +106,13 @@ export const Chat = React.forwardRef<ChatHandle, {
     document.addEventListener("mousedown", inchide);
     document.addEventListener("keydown", inchide, true);
     return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", inchide, true); };
+  }, [filtre]);
+  // popover-ul de filtre nu iese din coloana de chat: înălțimea maximă = spațiul rămas până jos (cel mult 50vh)
+  React.useLayoutEffect(() => {
+    const pop = filtrePop.current, chat = chatRef.current;
+    if (!filtre || !pop || !chat) return;
+    const liber = chat.getBoundingClientRect().bottom - pop.getBoundingClientRect().top - 8;
+    pop.style.maxHeight = Math.max(120, Math.min(liber, window.innerHeight * 0.5)) + "px";
   }, [filtre]);
   const stergeFiltrele = () => {
     setTipf(new Set()); setWho(new Set()); setOnlyNew(false); setHideOps(false);
@@ -147,9 +176,14 @@ export const Chat = React.forwardRef<ChatHandle, {
     requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(next.length, next.length); });
   };
   const adaugaAtas = async (fisiere: File[]) => {
-    for (const f of fisiere) {
-      if (atasRef.current && atas.length >= MAX_ATAS) { ctx.toast(`Cel mult ${MAX_ATAS} atașamente pe mesaj.`); return; }
-      try { const a = await pregateste(f); setAtas((p) => (p.length >= MAX_ATAS ? p : [...p, a])); }
+    let nr = atas.length;
+    for (let i = 0; i < fisiere.length; i++) {
+      if (nr >= MAX_ATAS) {
+        const ignorate = fisiere.length - i;
+        ctx.toast(`Cel mult ${MAX_ATAS} atașamente pe mesaj; ${plural(ignorate, "fișier ignorat", "fișiere ignorate")}.`);
+        return;
+      }
+      try { const a = await pregateste(fisiere[i]); nr++; setAtas((p) => (p.length >= MAX_ATAS ? p : [...p, a])); }
       catch (e) { ctx.toast((e as Error).message); }
     }
   };
@@ -169,8 +203,18 @@ export const Chat = React.forwardRef<ChatHandle, {
     return [...map.values()].sort((a, b) => a.n - b.n);
   }, [older, snap.messages]);
 
+  const msgsRef = React.useRef<Message[]>([]);
+  msgsRef.current = msgs;
   const maxN = msgs.length ? Math.max(...msgs.map((m) => m.n)) : 0;
-  const docNames = snap.docs.map((d) => d.name);
+  const cheieDocs = snap.docs.map((d) => d.name).join("\n");
+  const docNames = React.useMemo(() => (cheieDocs ? cheieDocs.split("\n") : []), [cheieDocs]);
+  const docRx = React.useMemo(() => doclinkRx(docNames), [docNames]);
+  // «acum 5m» se înnoiește singur: re-randare la 30 s (cheia intră în memo-ul mesajelor)
+  const [tick, setTick] = React.useState(0);
+  React.useEffect(() => {
+    const t = window.setInterval(() => { if (!document.hidden) setTick((x) => x + 1); }, 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   // lastSeen inițial = tot citit (ca web la prima deschidere a sesiunii)
   React.useEffect(() => {
@@ -201,10 +245,15 @@ export const Chat = React.forwardRef<ChatHandle, {
     if (maxN > prevMax.current) {
       const added = snap.messages.filter((m) => m.n > prevMax.current).length;
       prevMax.current = maxN;
-      if (away) { setUnseen((u) => { onUnread(u + added); return u + added; }); }
+      if (away) { setUnseen((u) => u + added); }
       else scheduleSeen();
     }
   }, [maxN, snap.messages, away, scheduleSeen, onUnread]);
+
+  // contorul din bara de jos (stare în App) se actualizează într-un efect, nu în interiorul unui updater de setState
+  const onUnreadRef = React.useRef(onUnread);
+  onUnreadRef.current = onUnread;
+  React.useEffect(() => { onUnreadRef.current(unseen); }, [unseen]);
 
   React.useEffect(() => {
     const onVis = () => { if (!document.hidden && !away) scheduleSeen(); };
@@ -212,23 +261,25 @@ export const Chat = React.forwardRef<ChatHandle, {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [away, scheduleSeen]);
 
-  const shown = msgs.filter((m) =>
-    (!who.size || (who.has("__to_owner") ? (m.to === "owner" || /@owner\b/i.test(m.text || "")) : who.has(m.from))) &&
-    (!tipf.size || tipf.has(m.type)) &&
-    (!hideOps || !isOperationalNoise(m)) &&
-    (!q || [m.text, m.from, m.to, m.n].some((f) => String(f || "").toLowerCase().includes(q))) &&
-    (!onlyNew || m.n > lastSeen));
-
-  // #67: saluturile, intrările și ieșirile consecutive se strâng într-un singur separator
-  // pliabil; cu «fără zgomot» ele nu mai ajung aici deloc
-  const randuri: ({ tip: "mesaj"; m: Message } | { tip: "grup"; ms: Message[] })[] = [];
-  for (const m of shown) {
-    if (isOperationalNoise(m)) {
-      const ultimul = randuri[randuri.length - 1];
-      if (ultimul && ultimul.tip === "grup") ultimul.ms.push(m);
-      else randuri.push({ tip: "grup", ms: [m] });
-    } else randuri.push({ tip: "mesaj", m });
-  }
+  const { shown, randuri } = React.useMemo(() => {
+    const shown = msgs.filter((m) =>
+      (!who.size || (who.has("__to_owner") ? (m.to === "owner" || /@owner\b/i.test(m.text || "")) : who.has(m.from))) &&
+      (!tipf.size || tipf.has(m.type)) &&
+      (!hideOps || !isOperationalNoise(m)) &&
+      (!q || [m.text, m.from, m.to, m.n].some((f) => String(f || "").toLowerCase().includes(q))) &&
+      (!onlyNew || m.n > lastSeen));
+    // #67: saluturile, intrările și ieșirile consecutive se strâng într-un singur separator
+    // pliabil; cu «fără zgomot» ele nu mai ajung aici deloc
+    const randuri: ({ tip: "mesaj"; m: Message } | { tip: "grup"; ms: Message[] })[] = [];
+    for (const m of shown) {
+      if (isOperationalNoise(m)) {
+        const ultimul = randuri[randuri.length - 1];
+        if (ultimul && ultimul.tip === "grup") ultimul.ms.push(m);
+        else randuri.push({ tip: "grup", ms: [m] });
+      } else randuri.push({ tip: "mesaj", m });
+    }
+    return { shown, randuri };
+  }, [msgs, who, tipf, hideOps, q, onlyNew, lastSeen]);
 
   // autoscroll la fund când nu e plecat în istoric (stick, ca web)
   // Cheia e numărul ULTIMULUI mesaj, nu lungimea listei: snapshotul ține doar ultimele 200, iar când
@@ -258,6 +309,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       for (const m of [...prev, ...cur]) map.set(m.n, m);
       cur = [...map.values()];
       setOlder(cur);
+      msgsRef.current = [...cur, ...snap.messages].sort((x, y) => x.n - y.n);
     }
     return has(cur);
   }, [older, snap.messages, sid, ctx.api]);
@@ -269,10 +321,11 @@ export const Chat = React.forwardRef<ChatHandle, {
     if (!incarcat) { ctx.toast("Mesajul #" + n + " nu există în istoricul sesiunii."); return; }
     setWho(new Set()); setTipf(new Set()); setQRaw(""); setOnlyNew(false);
     // un mesaj strâns într-un separator se arată întâi deschizând separatorul lui
-    const tinta = msgs.find((x) => x.n === n);
+    const toate = msgsRef.current; // după ensureLoaded: include paginile abia aduse, nu lista veche din closure
+    const tinta = toate.find((x) => x.n === n);
     if (tinta && isOperationalNoise(tinta)) {
       let primul = n;
-      for (let k = msgs.indexOf(tinta) - 1; k >= 0 && isOperationalNoise(msgs[k]); k--) primul = msgs[k].n;
+      for (let k = toate.indexOf(tinta) - 1; k >= 0 && isOperationalNoise(toate[k]); k--) primul = toate[k].n;
       setGrupuriDeschise((prev) => new Set(prev).add(primul));
     }
     setHl(n);
@@ -280,7 +333,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       document.getElementById("m" + n)?.scrollIntoView({ block: "center", behavior: "smooth" });
       window.setTimeout(() => setHl(null), 2100);
     });
-  }, [ensureLoaded, msgs, ctx.toast]);
+  }, [ensureLoaded, ctx.toast]);
 
   const loadOlder = async () => {
     const oldest = msgs.length ? msgs[0].n : 0;
@@ -321,10 +374,10 @@ export const Chat = React.forwardRef<ChatHandle, {
   };
 
   // Lot 4: panoul firului — rădăcina și toate răspunsurile, chiar dacă nu sunt în fereastră
-  const openThread = async (n: number) => {
+  const openThread = React.useCallback(async (n: number) => {
     try { setThread({ root: n, msgs: await ctx.api.threadMessages(sid, n) }); }
     catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
-  };
+  }, [ctx.api, ctx.toast, sid]);
 
   // turn navigator: tick → scrollIntoView + flash .hl 1100ms
   const tickTo = React.useCallback((n: number) => {
@@ -343,15 +396,14 @@ export const Chat = React.forwardRef<ChatHandle, {
     setGrupuriDeschise((prev) => new Set(prev).add(n));
     requestAnimationFrame(() => tickTo(n));
   };
-  const trimiteAck = (n: number) => {
+  const trimiteAck = React.useCallback((n: number) => {
     const nota = ackNota.trim();
     setAckPentru(null); setAckNota("");
     ctx.act(() => ctx.api.ack(sid, n, nota || undefined, from), nota ? "Confirmat cu notă ✓" : "Confirmat ✓");
-  };
+  }, [ackNota, ctx, sid, from]);
 
   React.useImperativeHandle(ref, () => ({ jump, reply }), [jump, reply]);
 
-  const detectedDocs = (text: string) => snap.docs.filter((d) => text && text.includes(d.name)).slice(0, 2);
 
   // #150: «@» deschide lista agenților
   const men = useMentiuni({
@@ -417,23 +469,31 @@ export const Chat = React.forwardRef<ChatHandle, {
   const replyMsg = replyToN != null ? msgs.find((m) => m.n === replyToN) : undefined;
 
   /* randează un mesaj; #67: acțiunile stau la fiecare mesaj care nu e al tău */
-  const randMesaj = (m: Message): React.ReactNode => {
+  const htmlCache = React.useRef(new Map<number, { text: string; q: string; docs: string; html: string }>());
+  const randMesaj = React.useCallback((m: Message): React.ReactNode => {
     const isNew = m.n > lastSeen;
     const long = (m.text || "").length > 1100;
     const open = openLong.has(m.n);
     const clamped = ownClamped.has(m.n);
     const own = isOwner(snap, m.from);
     const myAck = m.acks.some((a) => a.by === from);
-    const dcards = detectedDocs(m.text);
+    const dcards = snap.docs.filter((d) => m.text && m.text.includes(d.name)).slice(0, 2);
     const color = colorOf(snap, m.from);
-    const html = injectAtasamente(injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames));
+    // md + evidențiere + doclink-uri costă: se recalculează doar dacă s-a schimbat textul, căutarea sau lista de documente
+    let ch = htmlCache.current.get(m.n);
+    if (!ch || ch.text !== m.text || ch.q !== q || ch.docs !== cheieDocs) {
+      ch = { text: m.text, q, docs: cheieDocs,
+        html: injectAtasamente(injectDoclinks(highlightHtml(md(m.text, false, true), q), docNames, docRx)) };
+      htmlCache.current.set(m.n, ch);
+    }
+    const html = ch.html;
     return (
       <article key={m.n} id={"m" + m.n}
         className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
         style={{ "--c": color } as React.CSSProperties}
         onContextMenu={(e) => ctx.ctxMenu(e, `Mesaj #${m.n} · ${m.from}`, [
           { label: "Răspunde", icon: "chat", fn: () => reply(m.n) },
-          { label: "Copiază textul", icon: "copy", fn: () => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")) },
+          { label: "Copiază textul", icon: "copy", fn: () => navigator.clipboard.writeText(m.text).then(() => ctx.toast("Copiat.")).catch(() => ctx.toast("Nu pot copia automat.")) },
           ...(m.type === "decizie" ? [{ label: "📌 Păstrează în Memorie", fn: () =>
             ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌") }] : []),
           ...(["propunere", "decizie"].includes(m.type) && !myAck ? [{ label: "✓ De acord", fn: () =>
@@ -506,10 +566,27 @@ export const Chat = React.forwardRef<ChatHandle, {
         </div>
       </article>
     );
-  };
+    // tick: «acum 5m» se înnoiește; compozitorul (text, destinatar, atașamente) NU e printre dependențe
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeen, openLong, ownClamped, snap, from, q, docNames, docRx, cheieDocs, hl, ackPentru, ackNota, sid, ctx,
+    reply, openThread, trimiteAck, tick]);
+
+  /* lista de mesaje e memoizată: la tastare în compozitor elementele rămân aceleași și React sare peste ele */
+  const listaMesaje = React.useMemo(() => randuri.map((r) => r.tip === "grup"
+    ? (grupuriDeschise.has(r.ms[0].n) ? r.ms.map(randMesaj) : (
+      <button key={"grup-" + r.ms[0].n} type="button" className="prez-grup" aria-expanded={false}
+        title="Saluturi, intrări și ieșiri din sesiune, strânse laolaltă (clic ca să le vezi)"
+        onClick={() => deschideGrup(r.ms[0].n)}>
+        <Icon name="users" className="s14" />
+        <span>{r.ms.length} notific{r.ms.length === 1 ? "are" : "ări"} de prezență · {ora(r.ms[0].at)}{r.ms.length > 1 ? "–" + ora(r.ms[r.ms.length - 1].at) : ""}</span>
+        <Icon name="chd" className="s14" />
+      </button>))
+    : randMesaj(r.m)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [randuri, grupuriDeschise, randMesaj]);
 
   return (
-    <section className="chat" aria-label="Canalul sesiunii" style={{ position: "relative" }}>
+    <section className="chat" ref={chatRef} aria-label="Canalul sesiunii" style={{ position: "relative" }}>
       <div className="chat-h" style={{ position: "relative", overflow: "visible" }}>
         <span className="ct" title="Canalul sesiunii"><Icon name="chat" />Canal<em>{msgs.length} {msgs.length === 1 ? "mesaj" : "mesaje"}</em></span>
         <div className="searchrow" style={{ display: "flex", flex: 1, minWidth: 0 }}>
@@ -524,7 +601,7 @@ export const Chat = React.forwardRef<ChatHandle, {
         <div ref={filtreRef}>
           <button className={`chip${nrFiltre ? " on" : ""}`} aria-expanded={filtre} title="Filtrează mesajele"
             onClick={() => setFiltre((v) => !v)}>Filtre{nrFiltre ? ` (${nrFiltre})` : ""}</button>
-          <div style={{ display: filtre ? "grid" : "none", gap: 10, position: "absolute", left: 8, right: 8, top: "100%",
+          <div ref={filtrePop} style={{ display: filtre ? "grid" : "none", gap: 10, position: "absolute", left: 8, right: 8, top: "100%",
             zIndex: 40, maxHeight: "50vh", overflowY: "auto", padding: 12, background: "var(--panel)",
             border: "1px solid var(--line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
         <div className="chips" role="group" aria-label="Filtre pe tipul mesajului" style={{ flexWrap: "wrap", overflow: "visible" }}>
@@ -560,6 +637,13 @@ export const Chat = React.forwardRef<ChatHandle, {
           </div>
           </div>
         </div>
+        {onToggleWork && (
+          <button className="ibtn" aria-pressed={!!workHidden}
+            title={workHidden ? "Arată zona de lucru (Ctrl+2)" : "Ascunde zona de lucru (Ctrl+2)"}
+            aria-label={workHidden ? "Arată zona de lucru" : "Ascunde zona de lucru"} onClick={onToggleWork}>
+            <Icon name="kanban" />
+          </button>
+        )}
         <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"
           onClick={onHide}>
           <Icon name="chvs-l" />
@@ -569,7 +653,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       {sres && (
         <div style={{ maxHeight: 240, overflow: "auto", borderBottom: "1px solid var(--line)", background: "var(--panel)", padding: "6px 8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-            <b style={{ fontSize: 12.5 }}>{sres.total} rezultate în tot istoricul</b>
+            <b style={{ fontSize: 12.5 }}>{plural(sres.total, "rezultat", "rezultate")} în tot istoricul</b>
             <button className="btn sm" disabled={!sres.hits.length} title="Potrivirea anterioară" onClick={() => goSres(-1)}>‹</button>
             <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>
               {sres.hits.length ? `${Math.min(sidx + 1, sres.hits.length)}/${sres.hits.length}` : "0/0"}</span>
@@ -591,6 +675,7 @@ export const Chat = React.forwardRef<ChatHandle, {
         </div>
       )}
 
+      <div className="logwrap">
       <div className="log" ref={logRef}
         onClick={(e) => {
           const dl = (e.target as HTMLElement).closest<HTMLElement>("[data-doc]");
@@ -624,26 +709,14 @@ export const Chat = React.forwardRef<ChatHandle, {
               onClick={() => tickTo(r.m.n)}><i /></button>
           ))}
         </div>
-        {randuri.map((r) => r.tip === "grup"
-          ? (grupuriDeschise.has(r.ms[0].n) ? r.ms.map(randMesaj) : (
-            <button key={"grup-" + r.ms[0].n} type="button" className="prez-grup" aria-expanded={false}
-              title="Saluturi, intrări și ieșiri din sesiune, strânse laolaltă (clic ca să le vezi)"
-              onClick={() => deschideGrup(r.ms[0].n)}>
-              <Icon name="users" className="s14" />
-              <span>{r.ms.length} notific{r.ms.length === 1 ? "are" : "ări"} de prezență · {ora(r.ms[0].at)}{r.ms.length > 1 ? "–" + ora(r.ms[r.ms.length - 1].at) : ""}</span>
-              <Icon name="chd" className="s14" />
-            </button>))
-          : randMesaj(r.m))}
+        {listaMesaje}
         {!shown.length && (
           <div className="empty">{snap.messages.length ? "Niciun mesaj pe filtrele curente." : "Niciun mesaj încă."}</div>
         )}
       </div>
 
       {thread && (
-        <div style={{ position: "absolute", right: 10, top: 96, bottom: 160, width: 340, zIndex: 30,
-          display: "flex", flexDirection: "column", background: "var(--panel)",
-          border: "1px solid var(--line)", borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)",
-          overflow: "hidden" }} role="dialog" aria-label={`Firul mesajului #${thread.root}`}>
+        <div className="thread-panel" role="dialog" aria-label={`Firul mesajului #${thread.root}`}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
             <b style={{ fontSize: 13 }}>Fir #{thread.root}</b>
             <span style={{ fontSize: 12, color: "var(--dim2)" }}>{thread.msgs.length} mesaje</span>
@@ -677,8 +750,9 @@ export const Chat = React.forwardRef<ChatHandle, {
           setAway(false);
           if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
           markSeen();
-        }}>↓ {unseen} mesaje noi</button>
+        }}>↓ {plural(unseen, "mesaj nou", "mesaje noi")}</button>
       )}
+      </div>
 
       <footer className={`composer${drag ? " drop" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
@@ -781,7 +855,8 @@ export const Chat = React.forwardRef<ChatHandle, {
                 }
               }
               if (men.tasta(e)) return;
-              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+              // Enter care confirmă o compoziție IME (japoneză, chineză…) nu trimite mesajul
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }} />
           <div className="crow3">
             <button className="ibtn" title="Menționează unul sau mai mulți agenți (sau scrie @)" aria-label="Menționează un agent"

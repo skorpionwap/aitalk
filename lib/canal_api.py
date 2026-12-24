@@ -166,10 +166,11 @@ def _command_response(r):
 
 def handle(c, method, path, query, body, port=8766):
     """O cerere API v1 -> (cod, obiect). Ridică CanalError pentru 400, KeyError-rută
-    pentru 404 (serverul le traduce). `path` fără query, segmente decodificate."""
+    pentru 404 (serverul le traduce). `path` fără query, ÎNCĂ codificat procentual:
+    se împarte pe «/» și fiecare segment se decodează o singură dată (%2F rămâne în segment)."""
     q = query or {}
     d = body or {}
-    seg = [s for s in path.split("/") if s != ""]
+    seg = [unquote(s) for s in path.split("/") if s != ""]
     if seg[:2] != ["api", "v1"]:
         raise _RutaNecunoscuta(path)
     seg = seg[2:]
@@ -261,13 +262,13 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["arhiva"] and method == "GET":
         return 200, proiecte.list_archive(c, q.get("proiect"))
     if len(seg) == 2 and seg[0] == "arhiva" and method == "GET":
-        return 200, proiecte.get_archive(c, unquote(seg[1]))
+        return 200, proiecte.get_archive(c, seg[1])
     if len(seg) == 4 and seg[0] == "arhiva" and seg[2] == "documente" and method == "GET":
-        nume = unquote(seg[3])
-        return 200, {"name": nume, "text": proiecte.read_archive_doc(c, unquote(seg[1]), nume)}
+        nume = seg[3]
+        return 200, {"name": nume, "text": proiecte.read_archive_doc(c, seg[1], nume)}
     if len(seg) == 3 and seg[0] == "arhiva" and seg[2] == "sterge" and method == "POST":
         _cere_owner(d, "ștergerea arhivei")
-        proiecte.delete_archive(c, unquote(seg[1]))
+        proiecte.delete_archive(c, seg[1])
         return 200, {"ok": True}
 
     # ── sesiuni ──
@@ -314,7 +315,7 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"mesaje": core.thread(c, sid, _int(rest[1]), pentru="owner")}
     # ── comentarii pe documente + review adunat ──
     if len(rest) >= 3 and rest[0] == "documente":
-        doc = unquote(rest[1])
+        doc = rest[1]
         if rest[2:] == ["comentarii"] and method == "GET":
             return 200, plan_mod.list_doc_comments(c, sid, doc)
         if rest[2:] == ["comentarii"] and method == "POST":
@@ -331,20 +332,32 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"secretar": core.set_secretar(c, sid, d.get("handle"))}
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
-        # întâi agenții: dacă unul e ocupat, nu se schimbă nimic din sesiune
+        # întâi se validează TOT (tipuri, fază, folder): o intrare greșită nu lasă efecte parțiale
+        goal, pdir, faza = d.get("goal"), d.get("project_dir"), d.get("phase")
+        if goal is not None and not isinstance(goal, str):
+            raise core.CanalError("scopul trebuie să fie text")
+        if pdir is not None and not isinstance(pdir, str):
+            raise core.CanalError("project_dir trebuie să fie text (calea folderului)")
+        if faza is not None and (not isinstance(faza, str) or faza.strip().lower() not in plan_mod.PHASES):
+            raise core.CanalError(f"fază invalidă ({' | '.join(plan_mod.PHASES)})")
+        if pdir is not None:
+            core._norm_project_dir(pdir)
+        if d.get("playbook") and str(d.get("playbook")).strip().lower() not in next_mod.TEAM_PLAYBOOKS:
+            raise core.CanalError(f"playbook invalid: {d.get('playbook')!r} ({' | '.join(next_mod.TEAM_PLAYBOOKS)})")
+        # apoi agenții: dacă unul e ocupat, nu se schimbă nimic din sesiune
         if "closed" in d and _bool(d.get("closed")):
             acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
-        if d.get("goal") is not None:
-            core.update_session(c, sid, goal=d.get("goal"))
-        if d.get("project_dir") is not None:
-            core.update_session(c, sid, project_dir=d.get("project_dir"))
+        if goal is not None or pdir is not None:
+            core.update_session(c, sid, goal=goal, project_dir=pdir)  # atomic, ca și mesajul de sistem
+        with core._tx(c):  # restul, într-un singur commit
+            if faza is not None:
+                plan_mod.set_phase(c, sid, faza)
+            if d.get("playbook"):
+                next_mod.apply_playbook(c, sid, d.get("playbook"))
+            if "closed" in d:
+                core.close_session(c, sid, reopen=not _bool(d.get("closed")))
+        if pdir is not None:
             conectare.porneste_in_fundal("proiect schimbat")
-        if d.get("phase") is not None:
-            plan_mod.set_phase(c, sid, d.get("phase"))
-        if d.get("playbook"):
-            next_mod.apply_playbook(c, sid, d.get("playbook"))
-        if "closed" in d:
-            core.close_session(c, sid, reopen=not _bool(d.get("closed")))
         return 200, {"ok": True, "session": session_view(c, sid)}
     if rest == ["arhiveaza"] and method == "POST":
         _cere_owner(d, "arhivarea sesiunii")
@@ -432,7 +445,7 @@ def handle(c, method, path, query, body, port=8766):
         r = acp.post_in_canal(
             c, sid, de, text, catre=d.get("catre") or "toți",
             tip=d.get("tip") or "info",
-            raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
+            raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
             privat=_bool(d.get("privat")))
         return 201, r

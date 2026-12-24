@@ -105,14 +105,20 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     () => localStorage.getItem(cheieProblema(sid)) !== "0");
   const [nou, setNou] = React.useState(false);
   const menuRef = React.useRef<HTMLDetailsElement>(null);
+  // «Brainstorming nou» ține doar pentru brainstormingul închis pe care l-ai avut în față când ai apăsat
+  React.useEffect(() => { setNou(false); }, [sid, bs?.id]);
 
   // meniul «···» din rândul fix se închide la clic în afara lui
   React.useEffect(() => {
     const inchide = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) menuRef.current.open = false;
     };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && menuRef.current?.open) { menuRef.current.open = false; e.stopPropagation(); }
+    };
     document.addEventListener("mousedown", inchide);
-    return () => document.removeEventListener("mousedown", inchide);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", esc, true); };
   }, []);
 
   // decizia se deschide singură abia când se ajunge la sinteză
@@ -133,16 +139,16 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="bulb" className="s14" />Brainstorming nou</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
-            <p style={{ fontSize: 14, color: "var(--dim)", margin: "0 0 8px" }}>
+            <p className="bs-intro">
               Dezacord structurat, nu consens rapid: rundă oarbă cu propuneri sigilate, cartografiere pe familii,
               atac cu contraargumente și steelman, raport minoritar păstrat în memorie.</p>
-            <div className="row"><input className="inp" placeholder="Titlu" style={{ flex: 1 }} value={title}
+            <div className="row"><input className="inp bs-grow" placeholder="Titlu" value={title}
               onChange={(e) => setTitle(e.target.value)} /></div>
-            <div className="row"><textarea rows={2} placeholder="Problema…" style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+            <div className="row"><textarea className="bs-ta" rows={2} placeholder="Problema…"
               value={problem} onChange={(e) => setProblem(e.target.value)} /></div>
             <div className="row">
-              <input className="inp" placeholder="Constrângeri" style={{ flex: 1 }} value={constraints} onChange={(e) => setConstraints(e.target.value)} />
-              <input className="inp" placeholder="Criterii de decizie" style={{ flex: 1 }} value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+              <input className="inp bs-grow" placeholder="Constrângeri" value={constraints} onChange={(e) => setConstraints(e.target.value)} />
+              <input className="inp bs-grow" placeholder="Criterii de decizie" value={criteria} onChange={(e) => setCriteria(e.target.value)} />
             </div>
             <div className="row">
               <button className="btn pri" disabled={!title.trim()} onClick={() => ctx.act(
@@ -150,7 +156,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
                 "Brainstorming pornit — faza de încadrare.")}>🧠 Pornește brainstormingul</button>
             </div>
             {snap.brainstorms.length > 0 && (
-              <div style={{ marginTop: 12 }}>
+              <div className="bs-anterioare">
                 <div className="lbl">Anterioare</div>
                 {snap.brainstorms.map((b) => (
                   <div key={b.id} className="item"><div className="itmain">
@@ -282,14 +288,14 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             </div>
             <div className="atxt mdtext" dangerouslySetInnerHTML={{ __html: md(i.text, false, true) }} />
             {i.convictionEvidence && (
-              <div className="bs-note" style={{ marginTop: 4, fontSize: 13 }}>
+              <div className="bs-note bs-dovada">
                 Dovadă care m-ar convinge: {i.convictionEvidence}
               </div>
             )}
             {i.type === "propunere" && !inchis && (
               <div className="acard-act">
                 <span className="note">genealogie: {i.family ? i.family : i.parents?.length ? "din " + i.parents.map((p) => "#" + p).join(" + ") : "rădăcină"}</span>
-                <button className="btn ghost" style={{ marginLeft: "auto" }}
+                <button className="btn ghost bs-dr"
                   onClick={() => ctx.openDialog(<CounterArgumentDialog ctx={ctx} bsId={bs.id} target={i.id} />)}>
                   Atacă constructiv</button>
               </div>
@@ -307,37 +313,10 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   return (
     <div className="view on" data-v="brainstorm" onClick={mdClick(ctx.jumpMsg, ctx.toast)}
       style={{ overflow: "visible" }}>
-      {altele.length > 0 && !inchis && (
-        <div className="bs-dubla" role="alert" style={{ margin: "8px 12px", padding: "8px 12px", borderRadius: 10,
-          border: "1px solid var(--warn)", background: "var(--warn-soft)", fontSize: 13 }}>
-          <b>Mai sunt deschise {altele.length === 1 ? "încă un brainstorming" : `încă ${altele.length} brainstorminguri`}.</b>{" "}
-          Agenții lucrează în cel mai nou (#{bs.id}); ce au depus în celelalte nu apare aici. Unifică-le sau închide-le.
-          {altele.map((b) => (
-            <div key={b.id} className="row" style={{ marginTop: 6, alignItems: "center" }}>
-              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>#{b.id} «{b.title}» ({b.phase})</span>
-              <button className="btn" title={`Mută contribuțiile lui #${b.id} în #${bs.id} și închide #${b.id}`}
-                onClick={() => ctx.act(() => ctx.api.brainstormMerge(sid, b.id, bs.id), `#${b.id} unificat în #${bs.id}.`)}>
-                Unifică în #{bs.id}</button>
-              <button className="btn" title="Îl închide fără decizie; contribuțiile rămân consultabile"
-                onClick={() => ctx.act(() => ctx.api.brainstormAbandon(sid, b.id, "duplicat"), `#${b.id} închis fără decizie.`)}>
-                Închide #{b.id}</button>
-            </div>
-          ))}
-        </div>
-      )}
       {/* ── rândul fix: singurul care nu derulează ── */}
       <div className="bs-bar" role="region" aria-label="Brainstorming">
         <h1><Icon name="bulb" className="s20" />Idei</h1>
         <b className="bs-bar-title" title={bs.title}>{bs.title}</b>
-        <span className={"bs-faza bs-faza-nr" + (inchis ? " inchis" : "")}
-          title={PHASES_BRAINSTORM.map((ph, i) => `${i + 1}. ${ph}`).join("\n")}>
-          <span className="bs-dots" aria-hidden="true">
-            {PHASES_BRAINSTORM.map((ph, i) => (
-              <i key={ph} className={i < phaseIdx ? "done" : i === phaseIdx ? "cur" : ""} />
-            ))}
-          </span>
-          {phaseIdx + 1}/{PHASES_BRAINSTORM.length} · {bs.phase}
-        </span>
         {dep && (
           <span className="bs-faza"
             title={[dep.depus?.length ? `au depus: ${dep.depus.join(", ")}` : "",
@@ -383,6 +362,24 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         ))}
       </ol>
 
+      {altele.length > 0 && !inchis && (
+        <div className="bs-dubla" role="alert">
+          <b>Mai sunt deschise {altele.length === 1 ? "încă un brainstorming" : `încă ${altele.length} brainstorminguri`}.</b>{" "}
+          Agenții lucrează în cel mai nou (#{bs.id}); ce au depus în celelalte nu apare aici. Unifică-le sau închide-le.
+          {altele.map((b) => (
+            <div key={b.id} className="row bs-dubla-rand">
+              <span className="bs-dubla-titlu">#{b.id} «{b.title}» ({b.phase})</span>
+              <button className="btn" title={`Mută contribuțiile lui #${b.id} în #${bs.id} și închide #${b.id}`}
+                onClick={() => ctx.act(() => ctx.api.brainstormMerge(sid, b.id, bs.id), `#${b.id} unificat în #${bs.id}.`)}>
+                Unifică în #{bs.id}</button>
+              <button className="btn" title="Îl închide fără decizie; contribuțiile rămân consultabile"
+                onClick={() => ctx.act(() => ctx.api.brainstormAbandon(sid, b.id, "duplicat"), `#${b.id} închis fără decizie.`)}>
+                Închide #{b.id}</button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {bs.decision && (
         <div className="atxt bs-decizie" role="status">
           <Icon name="check" className="s14" />Decizie: {bs.decision}
@@ -390,7 +387,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       )}
 
       {/* ── problema: în zona derulabilă, pliabilă, deschisă implicit ── */}
-      <details className="panel bs-problema" id="bs-problema" open={problemaDeschisa}
+      <details className="panel" id="bs-problema" open={problemaDeschisa}
         onToggle={(e) => {
           const deschis = e.currentTarget.open;
           if (deschis !== problemaDeschisa) schimbaProblema(deschis);
@@ -409,7 +406,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             </button>
           )}
           {(bs.constraints || bs.criteria) && (
-            <div className="atxt" style={{ color: "var(--dim)", fontSize: 13, marginTop: 4 }}>
+            <div className="atxt bs-constr">
               {bs.constraints && <>Constrângeri: {bs.constraints} </>}
               {bs.criteria && <>· Criterii: {bs.criteria}</>}
             </div>
@@ -474,7 +471,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               {tipuri.map((t) => <option key={t} value={t}>{TYPE_LABEL[t] || t}</option>)}
             </select>
             <span className="cnt">{autor || tip ? `${vizibile.length} din ${principal.length} afișate` : `${principal.length} rânduri`}</span>
-            <span style={{ flex: 1 }} />
+            <span className="bs-sp" />
             <button className="btn sm" onClick={extindeTot} disabled={vizibile.length === 0}>
               {toateDeschise ? "▴ Strânge tot" : "▾ Extinde tot"}
             </button>
@@ -490,7 +487,6 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               <summary>
                 <span className="lbl"><Icon name="plus" className="s14" />Element nou</span>
                 <span className="cnt">{laGenerare ? "în runda oarbă se depun doar propuneri" : "orice tip de element"}</span>
-                <button className="btn ghost sm" onClick={(e) => { e.preventDefault(); setFormular(false); }}>Anulează</button>
               </summary>
               <div className="pbody">
                 <div className="row">
@@ -498,23 +494,22 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
                     {tipuriDupăFaza(bs.phase).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
                   </select>
                   {["contraargument", "steelman"].includes(itemType) && (
-                    <input className="inp" placeholder="ținta #id" style={{ width: 110 }} value={itemTarget}
+                    <input className="inp bs-tinta" placeholder="ținta #id" value={itemTarget}
                       onChange={(e) => setItemTarget(e.target.value)} />
                   )}
                 </div>
                 <div className="row">
-                  <textarea rows={3} placeholder="Textul elementului…"
-                    style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+                  <textarea className="bs-ta" rows={3} placeholder="Textul elementului…"
                     value={itemText} onChange={(e) => setItemText(e.target.value)} />
                 </div>
                 <div className="row">
-                  <input className="inp" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)"
-                    style={{ flex: 1 }} value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+                  <input className="inp bs-grow" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)" value={evidence} onChange={(e) => setEvidence(e.target.value)} />
                   <button className="btn pri" disabled={!itemText.trim()} onClick={() => ctx.act(async () => {
                     await ctx.api.brainstormAddItem(sid, bs.id, itemType, itemText.trim(),
                       itemTarget ? +itemTarget.replace("#", "") : undefined, evidence || undefined);
                     setItemText(""); setEvidence(""); setFormular(false);
                   }, "Item adăugat.")}>Adaugă</button>
+                  <button className="btn ghost" onClick={() => setFormular(false)}>Anulează</button>
                 </div>
               </div>
             </details>
@@ -522,7 +517,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
 
           {vizibile.map((i) => rand(i, false, new Set()))}
           {!vizibile.length && (
-            <div style={{ color: "var(--dim)", fontSize: 14 }}>
+            <div className="bs-gol">
               {principal.length ? "Niciun element pe filtrele alese." : "Niciun item dezvăluit încă."}
             </div>
           )}
@@ -544,7 +539,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             </div>
           ))}
           {!synthesis.length && (
-            <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
+            <div className="bs-gol sm">
               Sinteza se scrie la faza de sinteză, de către un participant care nu e autorul variantei câștigătoare.</div>
           )}
         </div>
@@ -571,12 +566,12 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               </div>
             ))}
             {bs.calibration.length > 0 && (
-              <table className="mx" style={{ marginTop: 10 }}>
+              <table className="mx bs-calib">
                 <thead><tr><th>Autor</th><th>Punctate</th><th>Brier ↓</th><th>Prob. medie</th><th>Frecvență reală</th></tr></thead>
                 <tbody>
                   {bs.calibration.map((c) => (
                     <tr key={c.author}>
-                      <td style={{ color: colorOf(snap, c.author), fontWeight: 600 }}>{c.author}</td>
+                      <td className="bs-calib-autor" style={{ color: colorOf(snap, c.author) }}>{c.author}</td>
                       <td>{c.scored}</td><td>{c.brier.toFixed(3)}</td>
                       <td>{c.avgProb != null ? Math.round(c.avgProb * 100) + "%" : "—"}</td>
                       <td>{c.realFreq != null ? Math.round(c.realFreq * 100) + "%" : "—"}</td>
@@ -599,11 +594,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             <Icon name="chd" className="s14 chev" />
           </summary>
           <div className="pbody">
-            <p style={{ fontSize: 13.5, color: "var(--dim)", margin: "0 0 8px" }}>
+            <p className="bs-intro sm">
               Decizia se scrie în memoria de proiect împreună cu rapoartele minoritare —
               dezacordul nu se șterge, se păstrează cu dovada care l-ar răsturna.</p>
             <div className="row">
-              <textarea rows={3} placeholder="Decizia + motivul…" style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
+              <textarea className="bs-ta" rows={3} placeholder="Decizia + motivul…"
                 value={decision} onChange={(e) => setDecision(e.target.value)} />
             </div>
             <button className="btn pri" disabled={!decision.trim()}

@@ -50,7 +50,7 @@ export function AsistentBs({ ctx, bid, onDecizie }:
   };
 
   return (
-    <details className="panel bs-asistent" open>
+    <details className="panel" open>
       <summary>
         <span className="lbl"><Icon name="bot" className="s14" />Asistent de dezbatere</span>
         <span className="cnt">harta după sens · proiect de decizie</span>

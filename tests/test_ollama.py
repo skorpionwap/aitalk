@@ -70,6 +70,15 @@ class Adaptor(unittest.TestCase):
         self.assertIn(("/api/generate", {"model": "mare:9b", "keep_alive": 0}), CERERI)
 
 
+class ImplicitFaraEmbedding(unittest.TestCase):
+    def test_implicitul_sare_peste_embedding(self):  # review #15
+        import canal_ollama as o
+        self.assertEqual(o.alege_implicit(["nomic-embed-text:latest", "mic:4b", "mare:9b"]), "mic:4b")
+        self.assertEqual(o.alege_implicit(["nomic-embed-text:latest", "gemma4:e4b"]), "gemma4:e4b")
+        self.assertEqual(o.alege_implicit(["bge-embed:1b"]), "bge-embed:1b")  # nu avem altceva
+        self.assertEqual(o.alege_implicit([]), "")
+
+
 class FaraUnealtaFaraPretentii(unittest.TestCase):
     def test_confirmarea_inventata_nu_trece(self):
         import canal_ollama as o

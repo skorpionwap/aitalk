@@ -44,8 +44,21 @@ def _notify():
         NOTIFY.notify_all()
 
 
-def _docs_sig(sid):
-    return [(d["name"], d["size"], d["mtime_ns"]) for d in core.list_docs(sid)]
+_DOCS_TTL = 2.0
+_docs_cache = {}  # (DATA, sid) -> (moment, semnătură): listdir+stat per client la fiecare tur era risipă
+
+
+def _docs_sig(sid, fresh=False):
+    cheie = (core.DATA, sid)
+    acum = time.monotonic()
+    hit = _docs_cache.get(cheie)
+    if hit and not fresh and acum - hit[0] < _DOCS_TTL:
+        return hit[1]
+    sig = [(d["name"], d["size"], d["mtime_ns"]) for d in core.list_docs(sid)]
+    if len(_docs_cache) > 256:
+        _docs_cache.clear()
+    _docs_cache[cheie] = (acum, sig)
+    return sig
 
 
 def state(c, sid, cm, cb, cr, cv=None, dsig=None):
@@ -83,7 +96,7 @@ def handle_legacy_post(c, sid, d, origin=""):
     return acp.post_in_canal(
         c, sid, d.get("de"), d.get("text"), catre=d.get("catre") or "toți",
         tip=d.get("tip") or "info",
-        raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
+        raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
         idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"))
 
 
@@ -264,11 +277,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self._cors()
         self.end_headers()
-        dsig = _docs_sig(sid)
         ping_at = time.time() + 15.0
         try:
+            dsig = _docs_sig(sid, fresh=True)
             while True:
                 now_t = time.time()
+                core.get_session(c, sid)  # sesiunea ștearsă între ture: eroare curată, nu al doilea răspuns HTTP
                 cnt = core.counts(c, sid)
                 ver = core.version(c)
                 cur_dsig = _docs_sig(sid)
@@ -285,6 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         cr = st_obj["counts"]["r"]
                         cv = st_obj["version"]
                         dsig = st_obj["docs_sig"]
+                        _docs_cache[(core.DATA, sid)] = (time.monotonic(), dsig)  # cache-ul rămâne în pas cu fluxul
                         ping_at = now_t + 15.0
                 if now_t >= ping_at:
                     self.wfile.write(b": ping\n\n")
@@ -294,6 +309,17 @@ class Handler(BaseHTTPRequestHandler):
                     NOTIFY.wait(0.35)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
+        except Exception as e:  # noqa: BLE001 — antetele sunt deja trimise: nu mai putem răspunde cu HTTP
+            if not isinstance(e, core.CanalError):
+                print(f"SSE: eroare internă: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            msg = str(e) if isinstance(e, core.CanalError) else "eroare internă"
+            try:
+                self.wfile.write(b"event: error\ndata: " + json.dumps({"error": msg}, ensure_ascii=False).encode("utf-8")
+                                 + b"\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
+            self.close_connection = True
 
     def do_GET(self):
         if not self._trusted():
@@ -324,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._sse(c, sid, q)
                 if u.path.startswith("/api/v1/"):
                     try:
-                        cod, obiect = api.handle(c, "GET", urllib.parse.unquote(u.path), q, {},
+                        cod, obiect = api.handle(c, "GET", u.path, q, {},
                                                  port=self.port)
                     except api._RutaNecunoscuta:
                         return self._json(404, {"error": "necunoscut"})
@@ -377,8 +403,9 @@ class Handler(BaseHTTPRequestHandler):
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError) as e:
             return self._json(400, {"error": str(e), **({"cod": e.cod} if getattr(e, "cod", None) else {})})
-        except Exception as e:
-            return self._json(500, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            print(f"GET {self._cale()}: eroare internă: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return self._json(500, {"error": "eroare internă a serverului"})
 
     def do_POST(self):
         if not self._trusted():
@@ -410,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
                                                 doar_libere=bool(d.get("doar_libere")))
                     ramasi = [f"{r['session']}/{r['handle']}" for r in
                               c.execute("SELECT session,handle,pid FROM acp_agents ORDER BY session,handle")
-                              if acp.proces_viu(r["pid"])]
+                              if acp.proces_viu(r["pid"], r["handle"])]
                 except core.CanalError as e:
                     return self._json(409, {"error": str(e)})
                 finally:
@@ -424,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     u = urllib.parse.urlsplit(self.path)
                     q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-                    cod, obiect = api.handle(c, "POST", urllib.parse.unquote(u.path), q, d,
+                    cod, obiect = api.handle(c, "POST", u.path, q, d,
                                              port=self.port)
                 except api._RutaNecunoscuta:
                     c.close()
@@ -609,8 +636,9 @@ class Handler(BaseHTTPRequestHandler):
                 c.close()  # fără conexiuni scăpate (T1)
         except (core.CanalError, ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as e:
             return self._json(400, {"error": str(e), **({"cod": e.cod} if getattr(e, "cod", None) else {})})
-        except Exception as e:
-            return self._json(500, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            print(f"POST {self._cale()}: eroare internă: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return self._json(500, {"error": "eroare internă a serverului"})
         _notify()
         self._json(200, r)
 

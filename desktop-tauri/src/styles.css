@@ -103,7 +103,7 @@ time,.cnt,.sbar,.tid,.mono-num{font-variant-numeric:tabular-nums}
 
 /* ── cochilie: antet 46px · corp grid 5 coloane · status 28px ── */
 .shell{display:flex;flex-direction:column;height:100vh}
-.main{flex:1;min-height:0;display:grid;grid-template-columns:auto var(--chat-w) 5px minmax(0,1fr) var(--dock-w);position:relative}
+.main{flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(240px,var(--chat-w)) 5px minmax(320px,1fr) var(--dock-w);position:relative}
 /* coloane fixe: un panou ascuns (display:none) nu trebuie să le mute pe celelalte */
 .main>.rail{grid-area:1/1}
 .main>.chat{grid-area:1/2}
@@ -118,10 +118,17 @@ body.dock-open{--dock-w:408px}
 body.dock-wide{--dock-w:620px}
 body.dock-free{--dock-w:var(--dock-user,408px)}
 body.dock-resizing .dock,body.dock-resizing .dock-in{transition:none}
-@media (max-width:1180px){body.dock-wide{--dock-w:500px}body.dock-open .dock-in,body.dock-wide .dock-in{width:500px}}
+@media (max-width:1180px){body.dock-wide{--dock-w:500px}body.dock-wide .dock-in{width:500px}}
+/* fereastră îngustă: panoul lateral acoperă zona de lucru în loc să o strivească (altfel rămâneau ~40px) */
+@media (max-width:1280px){
+  .main{grid-template-columns:auto minmax(240px,var(--chat-w)) 5px minmax(320px,1fr) 0}
+  body.chat-hidden .main{grid-template-columns:auto 0 0 minmax(320px,1fr) 0}
+  body.work-hidden .main{grid-template-columns:auto minmax(0,1fr) 0 0 0}
+  .main>.dock{position:absolute;right:0;top:0;bottom:0;z-index:30;box-shadow:var(--sh2)}
+}
 
 /* ── antet 46px, chrome, fără bordură ── */
-.bar{display:flex;align-items:center;gap:10px;padding:0 12px 0 10px;height:46px;background:var(--chrome);flex:none;z-index:5}
+.bar{display:flex;align-items:center;gap:10px;padding:0 12px 0 10px;height:46px;background:var(--chrome);flex:none}
 .brand{display:flex;align-items:center;gap:8px;padding-right:8px;border-right:1px solid var(--line);height:28px}
 .mark{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:color-mix(in srgb,var(--a) 80%,#000);color:#fff;font-size:14px;font-weight:600;flex:none}
 .brand b{font-size:13.5px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
@@ -260,6 +267,7 @@ html[data-theme="dark"] .ackbtn{color:var(--ok-text)}
 .split-h::after{content:"";position:absolute;inset:0 -3px}
 
 /* ── masa de lucru: strip de context + vederi ── */
+.chat-reveal{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);flex:none;font-size:12.5px;color:var(--dim)}
 .work{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
 .strip{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--bg);flex:none;flex-wrap:wrap}
 .goal{display:flex;align-items:center;gap:9px;min-width:0;max-width:52ch}
@@ -668,9 +676,10 @@ button:disabled{opacity:.5;cursor:default}
 /* ── Brainstorming: un singur rând fix (#96) ──
    Rândul fix are 44px oricât de lungă ar fi problema: titlul se taie cu puncte de suspensie,
    iar problema, constrângerile și criteriile derulează cu pagina. */
-.bs-bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:8px;height:44px;margin:-16px -20px 10px;padding:0 12px 0 16px;background:var(--bg);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.bs-bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:8px;height:44px;margin:-16px -20px 10px;padding:0 12px 0 16px;background:var(--bg);border-bottom:1px solid var(--line);white-space:nowrap}
 .bs-bar-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .bs-bar .ibtn,.bs-bar .bs-menu{flex:none}
+.bs-menu{position:relative}
 .bs-faza{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;height:24px;padding:0 8px;border-radius:99px;background:var(--panel);border:1px solid var(--line2);font-size:12px;font-weight:600;color:var(--txt);overflow:hidden}
 .bs-faza.inchis{border-color:var(--line);color:var(--dim)}
 .bs-dots{display:inline-flex;gap:3px;flex:none}
@@ -682,7 +691,7 @@ button:disabled{opacity:.5;cursor:default}
 .bs-menu>summary{list-style:none;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--dim);cursor:pointer}
 .bs-menu>summary::-webkit-details-marker{display:none}
 .bs-menu>summary:hover{background:var(--sel);color:var(--txt)}
-.bs-menu-body{position:absolute;right:0;top:calc(100% - 4px);z-index:40;min-width:240px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:10px 12px;white-space:normal}
+.bs-menu-body{position:absolute;right:0;top:calc(100% + 4px);z-index:40;min-width:240px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:10px 12px;white-space:normal}
 .bs-meniu-label{display:flex;gap:7px;align-items:center;font-size:12.5px;color:var(--txt);cursor:pointer}
 .bs-decizie{display:flex;gap:6px;align-items:flex-start;margin:0 0 10px;padding:8px 11px;border-radius:9px;background:var(--ok-soft);color:var(--ok-text);font-weight:600}
 .bs-decizie .ic{margin-top:3px}
@@ -726,7 +735,7 @@ button:disabled{opacity:.5;cursor:default}
 
 /* ── panou proiecte și sesiuni (în rail, în spațiul liber dintre vederi și Setări) ── */
 .pp{display:flex;flex-direction:column;min-height:0;flex:1;border-top:1px solid var(--line);margin-top:6px;padding-top:4px}
-.pp-mic{flex:none;overflow-y:auto;padding-top:6px;align-items:stretch}
+.pp-mic{flex:1 1 auto;overflow-y:auto;padding-top:6px;align-items:stretch}
 .pp-hd{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 4px 14px;flex:none}
 .pp-hd .lbl{font-size:11px;white-space:nowrap}
 .pp-acts{display:flex;gap:1px}
@@ -757,3 +766,35 @@ button:disabled{opacity:.5;cursor:default}
 .pp-ses .rbadge{flex:none}
 .pp-mic .ritem{justify-content:center;padding:0}
 .rdot.ok{background:var(--ok)}
+
+/* ── Brainstorm: ținte de derulare sub bara fixă, avertisment de duplicate ── */
+#bs-problema,#bs-decizie{scroll-margin-top:72px}
+.bs-dubla{margin:0 0 10px;padding:8px 12px;border-radius:10px;border:1px solid var(--warn);background:var(--warn-soft);font-size:13px}
+.bs-bar .btn.confirming{max-width:none;white-space:normal;height:auto;min-height:30px;line-height:1.25;padding-top:4px;padding-bottom:4px}
+.bs-bar .btn.confirming span{white-space:normal;overflow:visible}
+
+/* ── câmp de text generic (era folosit în vederi, dar nedefinit) ── */
+.inp{height:30px;box-sizing:border-box;background:var(--panel2,var(--panel));color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:0 10px;min-width:0;font:inherit;font-size:13px;outline:none}
+.inp:focus{border-color:var(--a)}
+
+/* ── Modificări: istoricul deschis nu mai scoate zona de commit din panou ── */
+.git-istoric{flex:none;max-height:180px;overflow:auto}
+.git-commit{flex:none}
+
+/* ── review shell (UI-1): rail derulabil, rând de proiect fără butoane imbricate, punct live, dialoguri, panou de fir ── */
+.rail-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column}
+.rail-scroll .pp{flex:1 1 auto;min-height:150px}
+.rail>.ritem,.rail>.rail-sep,.rail>.rail-exp{flex:none}
+.pp-row{display:flex;align-items:center;width:calc(100% - 16px);margin:1px 8px;border-radius:7px}
+.pp-row:hover{background:var(--sel)}
+.pp-row>.pp-proj{flex:1;min-width:0;width:auto;margin:0;background:transparent}
+.pp-row .pp-plus{opacity:0;display:grid;place-items:center;width:20px;height:20px;border-radius:5px;margin-right:4px;flex:none;color:var(--dim)}
+.pp-row:hover .pp-plus,.pp-row:focus-within .pp-plus{opacity:1}
+.pp-row .pp-plus:hover{background:var(--line)}
+.sbar .live.off::before{background:var(--warn)}
+.dlg .dbody{padding:0}
+.logwrap{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.logwrap>.log{flex:1;min-height:0}
+.logwrap>.newpill{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);align-self:auto}
+.thread-panel{position:absolute;right:10px;top:8px;bottom:8px;width:min(340px,calc(100% - 20px));max-width:calc(100% - 20px);z-index:30;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);overflow:hidden}
+/* ── sfârșit review shell (UI-1) ── */

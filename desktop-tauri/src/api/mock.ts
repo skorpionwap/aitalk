@@ -8,6 +8,7 @@ import type {
   AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
+import { NoSessionsError, NucleuIndisponibil } from "./http";
 
 const now = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
 
@@ -550,13 +551,17 @@ export class MockApi implements CanalApi {
     this.emit();
   }
 
+  /** Ca nucleul real: fără sesiuni → NoSessionsError (FirstRun); după stopPortal nu mai răspunde. */
   async getSnapshot(sessionId?: string): Promise<Snapshot> {
-    if (sessionId && sessionId !== this.snap.session.id) {
-      const s = this.snap.sessions.find((x) => x.id === sessionId);
-      if (s) return { ...this.snap, session: s };
-    }
-    return this.snap;
+    if (this.oprit) throw new NucleuIndisponibil("portal oprit");
+    if (!this.snap.sessions.length) throw new NoSessionsError();
+    const s = (sessionId && this.snap.sessions.find((x) => x.id === sessionId))
+      || this.snap.sessions.find((x) => x.id === this.snap.session.id)
+      || this.snap.sessions[0];
+    // copie nouă la fiecare citire: mutațiile pe loc din mock trebuie să re-randeze (identitate nouă)
+    return { ...this.snap, session: s };
   }
+  private oprit = false;
   subscribe(_sid: string, onChange: () => void, onStatus?: (live: boolean) => void): () => void {
     this.listeners.add(onChange);
     onStatus?.(true);
@@ -585,13 +590,19 @@ export class MockApi implements CanalApi {
   }
   async deleteSession(sessionId: string): Promise<void> {
     this.snap.sessions = this.snap.sessions.filter((s) => s.id !== sessionId);
+    // sesiunea curentă ștearsă: cea curentă devine prima rămasă (sau niciuna → NoSessionsError la citire)
+    if (this.snap.session.id === sessionId && this.snap.sessions.length) this.snap.session = this.snap.sessions[0];
     this.emit();
   }
-  async updateSession(_sid: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void> {
-    if (patch.goal != null) this.snap.session.goal = patch.goal;
-    if (patch.phase) this.snap.session.phase = patch.phase;
-    if (patch.projectDir != null) this.snap.session.projectDir = patch.projectDir;
-    if (patch.closed != null) this.snap.session.closed = patch.closed;
+  async updateSession(sid: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void> {
+    // se modifică sesiunea cerută, nu mereu cea curentă
+    const s = this.snap.sessions.find((x) => x.id === sid) ?? (sid === this.snap.session.id ? this.snap.session : null);
+    if (s) {
+      if (patch.goal != null) s.goal = patch.goal;
+      if (patch.phase) s.phase = patch.phase;
+      if (patch.projectDir != null) s.projectDir = patch.projectDir;
+      if (patch.closed != null) s.closed = patch.closed;
+    }
     this.emit();
   }
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
@@ -1182,7 +1193,7 @@ export class MockApi implements CanalApi {
     if (sk) { sk.content = text; sk.lines = text.split("\n").length; }
     this.emit();
   }
-  async stopPortal(): Promise<void> { /* mock: nu oprește nimic real */ }
+  async stopPortal(): Promise<void> { this.oprit = true; this.emit(); }
   private mobil = false;
   async getMobil() {
     return { pornit: this.mobil, adresa: this.mobil ? "http://192.168.1.20:8767" : null, port: 8767,

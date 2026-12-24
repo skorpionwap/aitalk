@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -18,6 +19,9 @@ atexit.register(shutil.rmtree, TMP, True)
 
 class Panou(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.object(acp, "_e_supervizor", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
         self.dir = tempfile.mkdtemp(dir=TMP)
         vechi = (core.DATA, os.environ.get("CANAL_DATA"), os.environ.get("CANAL_DB"))
         self.addCleanup(self._restaureaza, vechi)

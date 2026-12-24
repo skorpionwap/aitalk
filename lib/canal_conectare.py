@@ -177,20 +177,39 @@ def _skiluri_aplicatiei():
         return []
 
 
+def _loc_skill(cale, n):
+    """Ce e la [cale] pentru skill-ul aplicației [n]: «ok» (legătura bună), «lipsa», «veche» (legătura aplicației către
+    un loc vechi/mutat: ruptă sau spre un .agents/skills/<n> de altundeva — se poate reface) sau «ocupat» (orice
+    altceva: skill al utilizatorului, director real, legătură spre un loc străin — nu se atinge)."""
+    tinta = os.path.join(core.ROOT, ".agents", "skills", n)
+    if not os.path.lexists(cale):
+        return "lipsa"
+    if os.path.islink(cale):
+        if os.path.realpath(cale) == os.path.realpath(tinta):
+            return "ok"
+        dest = os.path.normpath(os.path.join(os.path.dirname(cale), os.readlink(cale)))
+        if not os.path.exists(cale) or dest.endswith(os.sep + os.path.join(".agents", "skills", n)):
+            return "veche"
+    return "ocupat"
+
+
 def stare_skiluri(clienti=None):
+    """Pe folder: `lipsa` (de scris sau de refăcut), `ocupate` (numele e al utilizatorului: nu le atingem, nu sunt o
+    eroare de reparat, deci nu țin `ok` pe fals) și `straine` (același lucru, nume păstrat pentru interfață)."""
     clienti = [c for c in CLIENTI if detectat(c)] if clienti is None else clienti
     nume = _skiluri_aplicatiei()
     rez = []
     for folder in _foldere_skiluri(clienti):
-        lipsa, straine = [], []
+        lipsa, ocupate = [], []
         for n in nume:
-            cale = os.path.join(folder, n)
-            tinta = os.path.join(core.ROOT, ".agents", "skills", n)
-            if os.path.islink(cale) and os.path.realpath(cale) == os.path.realpath(tinta):
-                continue
-            (straine if os.path.lexists(cale) else lipsa).append(n)
-        rez.append({"folder": folder, "total": len(nume), "lipsa": lipsa, "straine": straine,
-                    "ok": not lipsa and not straine})
+            loc = _loc_skill(os.path.join(folder, n), n)
+            if loc in ("lipsa", "veche"):
+                lipsa.append(n)
+            elif loc == "ocupat":
+                ocupate.append(n)
+        rez.append({"folder": folder, "total": len(nume), "lipsa": lipsa, "straine": ocupate, "ocupate": ocupate,
+                    "detaliu": (f"ocupat de utilizator (neatins): {', '.join(ocupate)}" if ocupate else ""),
+                    "ok": not lipsa})
     return rez
 
 
@@ -204,12 +223,11 @@ def repara_skiluri(clienti=None):
         for n in sorted(nume):
             cale = os.path.join(folder, n)
             tinta = os.path.join(core.ROOT, ".agents", "skills", n)
-            if os.path.islink(cale):
-                if os.path.realpath(cale) == os.path.realpath(tinta):
-                    continue
+            loc = _loc_skill(cale, n)
+            if loc in ("ok", "ocupat"):
+                continue  # ocupat = skill/legătură a utilizatorului cu același nume: nu o atingem
+            if loc == "veche":
                 os.unlink(cale)  # legătura veche a aplicației (folder mutat/redenumit)
-            elif os.path.lexists(cale):
-                continue  # skill al utilizatorului cu același nume: nu-l atingem
             os.symlink(tinta, cale)
             scrise += 1
         # legături ale aplicației pentru skiluri care nu mai există
@@ -351,7 +369,9 @@ def integrari(c=None):
     sk = st["skiluri"]
     out.append({"label": "Skiluri ale aplicației", "configured": all(x["ok"] for x in sk) if sk else True,
                 "path": ", ".join(x["folder"] for x in sk) or "—",
-                "desc": f"{sk[0]['total'] if sk else 0} skiluri, ca legături (rămân la zi cu aplicația)"})
+                "desc": f"{sk[0]['total'] if sk else 0} skiluri, ca legături (rămân la zi cu aplicația)"
+                        + "".join(f" · ocupat de utilizator (neatins) în {x['folder']}: {', '.join(x['ocupate'])}"
+                                  for x in sk if x.get("ocupate"))})
     lans = st["lansator"]
     out.append({"label": "Comanda canal", "configured": lans["ok"], "path": lans["cale"], "desc": lans["detaliu"]})
     return out

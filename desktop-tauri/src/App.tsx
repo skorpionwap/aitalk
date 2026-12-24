@@ -4,10 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
 import { CORE_PORT } from "./api/port";
 import type { GitRezumat, SessionSignals } from "./api/types";
-import { PanouProiecte } from "./components/PanouProiecte";
-import { NoSessionsError } from "./api/http";
+import { PanouProiecte, grupeaza } from "./components/PanouProiecte";
+import { NoSessionsError, NucleuIndisponibil } from "./api/http";
+import { blocheazaScrieri } from "./lib/mockGuard";
+import { plural } from "./lib/plural";
+import { DialogShell, MeniuContextual } from "./components/Modal";
+import { VedereErrorBoundary } from "./components/VedereErrorBoundary";
 import type { CtxMenuItem, TabId, ViewProps } from "./components/context";
-import { Icon, SPRITE, pendingAttention } from "./components/ui";
+import { Icon, pendingAttention } from "./components/ui";
 import {
   AtribuieProiectDialog, DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
   NewSessionDialog, NewTaskDialog, ProiecteManageDialog, StopPortalDialog,
@@ -22,7 +26,7 @@ import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
 import { GitView } from "./views/Git";
 import { setMentionNames } from "./lib/md";
-import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
+import { createRefreshScheduler, FlightGate, GenerationGuard } from "./lib/refresh";
 
 /* Shell desktop «Canal agenți» — redesignul aprobat (prototipuri/HANDOFF-implementare.md):
    rail extensibil cu puncte de stare (zero cifre), antet slim 46px, dock dreapta cu
@@ -31,28 +35,12 @@ import { createRefreshScheduler, GenerationGuard } from "./lib/refresh";
    Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + noi canal.rail/dock/dockwide/dockw. */
 
 
-/* Owner #345: proiectul e obiect — sesiunile apar doar grupate per proiect.
-   Proiectele cu nume înregistrat primele, apoi folderele fără nume, iar
-   sesiunile fără proiect la urmă (marcate acolo pentru atribuire). */
-export function grupeazaSesiuniPerProiect(
-  sessions: { id: string; name: string; closed: boolean; projectDir: string }[],
-  numePt: (dir: string) => string,
-): { dir: string; nume: string; sesiuni: typeof sessions }[] {
-  const ordine: string[] = [];
-  const peDir = new Map<string, typeof sessions>();
-  for (const s of sessions) {
-    const dir = s.projectDir || "";
-    if (!peDir.has(dir)) { peDir.set(dir, []); ordine.push(dir); }
-    peDir.get(dir)!.push(s);
-  }
-  const cuNume = ordine.filter((d) => d && numePt(d));
-  const faraNume = ordine.filter((d) => d && !numePt(d));
-  const faraProiect = ordine.filter((d) => !d);
-  return [...cuNume, ...faraNume, ...faraProiect].map((dir) => ({
-    dir,
-    nume: dir ? (numePt(dir) || dir.split("/").filter(Boolean).pop() || dir) : "Fără proiect",
-    sesiuni: peDir.get(dir) || [],
-  }));
+/* Owner #345: proiectul e obiect — sesiunile apar doar grupate per proiect. O singură implementare
+   (PanouProiecte.grupeaza), folosită și de meniul de sesiuni din antet. */
+export function grupeazaSesiuniPerProiect<T extends { id: string; closed: boolean; projectDir: string }>(
+  sessions: T[], numePt: (dir: string) => string,
+) {
+  return grupeaza(sessions, numePt);
 }
 
 /** Rail: fără „Documente" — documentele se deschid din chat sau din butonul Panou. */
@@ -66,6 +54,8 @@ const RAIL: { id: TabId; label: string; icon: string; leg: string; cap?: string 
   { id: "consum", label: "Bugete & context", icon: "pie", leg: "📊 Bugete & context" },
 ];
 const RAIL_TABS: TabId[] = [...RAIL.map((r) => r.id), "control"];
+/** Alt+1..8 urmează exact ordinea din rail (Setări e ultima). */
+export const ORDINE_ALT: TabId[] = RAIL_TABS;
 
 /** «Acum» și «Echipa» sunt un singur ecran; legăturile spre ele rămân valabile. */
 const VECHI: Partial<Record<TabId, LucruMod>> = { acum: "flux", agenti: "config", aplicatii: "apps" };
@@ -75,15 +65,38 @@ const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
 const params = new URLSearchParams(location.search);
 
 interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean; inspector: boolean }
-const loadLayout = (): Layout => {
+const TAB_IDS: readonly TabId[] = ["lucru", "documente", "aplicatii", "acum", "agenti", "docs", "tablou", "brainstorm",
+  "activitate", "consum", "git", "control"];
+/** Citește `canal.layout` și normalizează: `tab` necunoscut → «lucru»; chat și zonă de lucru nu pot fi ambele ascunse. */
+export const loadLayout = (): Layout => {
+  const implicit: Layout = { tab: "lucru", chatHidden: false, workHidden: false, inspector: false };
   try {
-    const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}");
-    return {
-      tab: tabNou(params.get("tab") as TabId || raw.tab || "lucru"),
-      chatHidden: Boolean(raw.chatHidden), workHidden: Boolean(raw.workHidden),
-      inspector: Boolean(raw.inspector),
-    };
-  } catch { return { tab: "lucru", chatHidden: false, workHidden: false, inspector: false }; }
+    const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}") ?? {};
+    const cerut = (params.get("tab") as TabId | null) || raw.tab;
+    const tab = typeof cerut === "string" && (TAB_IDS as readonly string[]).includes(cerut) ? tabNou(cerut as TabId) : "lucru";
+    const chatHidden = Boolean(raw.chatHidden);
+    return { tab, chatHidden, workHidden: chatHidden ? false : Boolean(raw.workHidden), inspector: Boolean(raw.inspector) };
+  } catch { return implicit; }
+};
+/** `canal.splitW`: doar «NNpx» sau «NN%»; orice altceva (valoare coruptă) → implicitul. */
+export const SPLIT_IMPLICIT = "340px";
+export const citesteSplit = (raw: string | null): string =>
+  raw && /^\d+(\.\d+)?(px|%)$/.test(raw) ? raw : SPLIT_IMPLICIT;
+/** Lățimea chatului la tragerea splitter-ului: față de marginea din stânga a lui `main` (nu a ferestrei), între 24%
+ *  din main și (main − rail − dock − 320 px) pentru zona de lucru; întoarce procente din lățimea lui main. */
+export function splitDinMouse(clientX: number, mainLeft: number, mainW: number, railW: number, dockW: number): string {
+  const x = clientX - mainLeft - railW; // lățimea chatului = de la capătul railului până la cursor
+  const maxPx = Math.max(240, mainW - railW - dockW - 320);
+  const px = Math.min(maxPx, Math.max(mainW * 0.24, x, 0));
+  return Math.min(60, (px / mainW) * 100).toFixed(1) + "%";
+}
+/** `canal.vazut`: obiect {sesiune: număr}; intrările invalide se aruncă. */
+export const citesteVazut = (raw: string | null): Record<string, number> => {
+  try {
+    const o = JSON.parse(raw || "{}");
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    return Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "number" && Number.isFinite(v))) as Record<string, number>;
+  } catch { return {}; }
 };
 
 export default function App() {
@@ -120,16 +133,15 @@ export default function App() {
   const [gitRez, setGitRez] = React.useState<GitRezumat | null>(null);
   /* panoul de proiecte: semnale per sesiune (agenți, în așteptare) și ultimul mesaj văzut pe fiecare */
   const [semnale, setSemnale] = React.useState<Record<string, SessionSignals>>({});
-  const [vazute, setVazute] = React.useState<Record<string, number>>(() => {
-    try { return JSON.parse(localStorage.getItem("canal.vazut") || "{}"); } catch { return {}; }
-  });
+  const [vazute, setVazute] = React.useState<Record<string, number>>(
+    () => citesteVazut(localStorage.getItem("canal.vazut")));
   const [error, setError] = React.useState("");
   const [stopped, setStopped] = React.useState(false);
   const [noSessions, setNoSessions] = React.useState(false);
   const [theme, setTheme] = React.useState(
     () => params.get("theme") || localStorage.getItem("canal.theme") || "light");
   const [layout, setLayout] = React.useState<Layout>(loadLayout);
-  const [split, setSplit] = React.useState(() => localStorage.getItem("canal.splitW") || "340px");
+  const [split, setSplit] = React.useState(() => citesteSplit(localStorage.getItem("canal.splitW")));
   const [wideRead, setWideRead] = React.useState(false);
   const [dialog, setDialog] = React.useState<{ node: React.ReactNode; wide?: boolean } | null>(null);
   const [toastState, setToastState] = React.useState<{ msg: string; label?: string; fn?: () => void } | null>(null);
@@ -177,6 +189,11 @@ export default function App() {
       return resolved;
     });
   }, []);
+  // cel puțin una dintre zone rămâne vizibilă: ascunzând-o pe una cât timp cealaltă e ascunsă, o readuc pe cealaltă
+  const comutaChat = React.useCallback(() => setLayoutPersist((prev) =>
+    prev.chatHidden ? { ...prev, chatHidden: false } : { ...prev, chatHidden: true, workHidden: false }), [setLayoutPersist]);
+  const comutaLucru = React.useCallback(() => setLayoutPersist((prev) =>
+    prev.workHidden ? { ...prev, workHidden: false } : { ...prev, workHidden: true, chatHidden: false }), [setLayoutPersist]);
   const openDock = React.useCallback((cat?: "docs" | "insp") => {
     if (cat) setDockCat(cat);
     setDockOpen(true);
@@ -253,16 +270,19 @@ export default function App() {
   }, []);
 
   const genRef = React.useRef(new GenerationGuard());
-  const inFlightRef = React.useRef<{ api: CanalApi; sid: string; promise: Promise<void> } | null>(null);
+  const gateRef = React.useRef(new FlightGate());
   const loadedRef = React.useRef<{ api: CanalApi; sid: string } | null>(null);
-  const refresh = React.useCallback((targetSid?: string, light = false): Promise<void> => {
+  /* eșecurile de REȚEA consecutive (nu răspunsurile HTTP de eroare): abia al treilea comută pe mock */
+  const eseciRetea = React.useRef(0);
+  const reincearcaTimer = React.useRef(0);
+  const refreshRef = React.useRef<(targetSid?: string, light?: boolean, fresh?: boolean) => Promise<void>>(() => Promise.resolve());
+  React.useEffect(() => () => window.clearTimeout(reincearcaTimer.current), []);
+  /** `fresh`: după o acțiune de scriere nu refolosește un refresh început înainte de ea (ar putea fi mai vechi). */
+  const refresh = React.useCallback((targetSid?: string, light = false, fresh = false): Promise<void> => {
     const apiNow = activeApiRef.current;
     const wantSid = targetSid || sidRef.current || "";
-    const flying = inFlightRef.current;
-    if (flying && flying.api === apiNow && flying.sid === wantSid) return flying.promise;
-    const gen = genRef.current.next();
-    let promise!: Promise<void>;
-    promise = (async () => {
+    return gateRef.current.run([apiNow, wantSid], async () => {
+      const gen = genRef.current.next();
       try {
         const s = await apiNow.getSnapshot(wantSid || undefined, { light });
         if (!genRef.current.isCurrent(gen)) return;
@@ -298,30 +318,48 @@ export default function App() {
           }
         }
         prevDocsRef.current = new Map(s.docs.map((d) => [d.name, d.mtimeNs ?? d.mtime]));
+        eseciRetea.current = 0;
       } catch (e) {
         if (!genRef.current.isCurrent(gen)) return;
         if (e instanceof NoSessionsError) {
           // baza goală (inclusiv după ștergerea ultimei sesiuni): FirstRun,
           // nu snapshotul sesiunii șterse
+          eseciRetea.current = 0;
           setNoSessions(true);
           setSnap(null);
           loadedRef.current = null;
           setError("");
           return;
         }
-        if (!forcedMockRef.current && apiNow === api) {
-          setActiveApi(new MockApi());
-          setError(`Nucleul local (127.0.0.1:${CORE_PORT}) nu răspunde — afișez date mock de demonstrație.`);
+        const retea = e instanceof NucleuIndisponibil || e instanceof TypeError;
+        // încă n-am văzut nucleul: reîncercăm singuri (altfel ecranul «Se conectează…» nu se mai mișcă)
+        const reincearca = () => {
+          if (loadedRef.current) return;
+          window.clearTimeout(reincearcaTimer.current);
+          reincearcaTimer.current = window.setTimeout(() => {
+            if (activeApiRef.current === apiNow) void refreshRef.current(wantSid || undefined);
+          }, 2000);
+        };
+        if (retea && !forcedMockRef.current && apiNow === api) {
+          eseciRetea.current += 1;
+          if (eseciRetea.current >= 3) {
+            eseciRetea.current = 0;
+            // mock doar de citire: acțiunile de scriere nu pleacă în date de demonstrație
+            setActiveApi(blocheazaScrieri(new MockApi()));
+            setError(`Nucleul local (127.0.0.1:${CORE_PORT}) nu răspunde — afișez date mock de demonstrație.`);
+          } else {
+            setError((e as Error).message);
+            reincearca();
+          }
         } else {
+          eseciRetea.current = 0;
           setError((e as Error).message);
+          reincearca();
         }
-      } finally {
-        if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
       }
-    })();
-    inFlightRef.current = { api: apiNow, sid: wantSid, promise };
-    return promise;
+    }, fresh);
   }, [api, toast, openDock]);
+  refreshRef.current = refresh;
 
   const schedulerRef = React.useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
   React.useEffect(() => {
@@ -352,6 +390,13 @@ export default function App() {
   }, [bootReady, sid, activeApi]);
 
   const onMock = !forcedMock && activeApi !== api;
+  /* SSE căzut (live=false): refresh ușor la 15 s, doar cât ține starea aceea */
+  React.useEffect(() => {
+    if (!bootReady || !sid || live || onMock) return;
+    const t = window.setInterval(() => { if (!document.hidden) void refresh(undefined, true); }, 15000);
+    return () => window.clearInterval(t);
+  }, [bootReady, sid, live, onMock, refresh]);
+
   React.useEffect(() => {
     if (!onMock) return;
     let alive = true;
@@ -443,7 +488,7 @@ export default function App() {
     try {
       await fn();
       if (success) toast(success);
-      await refresh();
+      await refresh(undefined, false, true);
     } catch (e) { toast((e as Error).message); }
   }, [refresh, toast]);
 
@@ -488,11 +533,8 @@ export default function App() {
   const closeDialog = React.useCallback(() => setDialog(null), []);
   const ctxMenu = React.useCallback((e: React.MouseEvent, title: string, items: (CtxMenuItem | "---")[]) => {
     e.preventDefault();
-    setCtxMenuState({
-      x: Math.min(e.clientX, window.innerWidth - 240),
-      y: Math.min(e.clientY, window.innerHeight - 40 - items.length * 34),
-      title, items,
-    });
+    // poziția exactă (măsurată, în viewport) o stabilește MeniuContextual
+    setCtxMenuState({ x: e.clientX, y: e.clientY, title, items });
   }, []);
   const setInspectorCb = React.useCallback((node: React.ReactNode | null) => {
     setInspector(node);
@@ -505,15 +547,17 @@ export default function App() {
     setAgentAles(handle); setLucruMod("config"); goTab("lucru");
   }, [goTab]);
 
-  const ctx: ViewProps | null = React.useMemo(() => snap ? {
-    snap, api: activeApi, sid, act, toast, openDoc, goTab, openAgent,
+  /* ctx există doar când snapshot-ul e al sesiunii curente: altfel Chat s-ar monta cu mesajele sesiunii vechi */
+  const snapCurent = snap && snap.session.id === sid ? snap : null;
+  const ctx: ViewProps | null = React.useMemo(() => snapCurent ? {
+    snap: snapCurent, api: activeApi, sid, act, toast, openDoc, goTab, openAgent,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead,
     inspector, setInspector: setInspectorCb,
     refresh: refreshCb,
   } : null, [
-    snap, activeApi, sid, act, toast, openDoc, goTab, openAgent,
+    snapCurent, activeApi, sid, act, toast, openDoc, goTab, openAgent,
     jumpMsg, replyTo, openDialog, closeDialog, ctxMenu,
     dismissed, setDismissed, unreadDocs, markDocSeen,
     docName, setDocName, wideRead, setWideRead, inspector, setInspectorCb, refreshCb,
@@ -526,35 +570,47 @@ export default function App() {
     let viu = true;
     activeApi.proiecte().then((ps) => {
       if (viu) setProiecteNume(Object.fromEntries(ps.map((p) => [p.dir, p.nume])));
-    }).catch(() => {});
+    }).catch((e) => { if (viu) toast("Lista proiectelor nu s-a încărcat: " + (e as Error).message); });
     return () => { viu = false; };
-  }, [bootReady, activeApi, nrSesiuni, sesMenu]);
+  }, [bootReady, activeApi, nrSesiuni, sesMenu, toast]);
 
   /* semnalele celorlalte sesiuni: o dată la 10 s, ca bara de Git */
+  const semnaleEsuat = React.useRef(false);
   React.useEffect(() => {
     if (!bootReady) return;
     let viu = true;
     const citeste = () => {
       if (document.hidden) return;
-      activeApi.sessionSignals().then((r) => { if (viu) setSemnale(r); }).catch(() => {});
+      activeApi.sessionSignals().then((r) => { semnaleEsuat.current = false; if (viu) setSemnale(r); })
+        .catch((e) => {
+          // un singur mesaj per serie de eșecuri (sondajul rulează la 10 s)
+          if (viu && !semnaleEsuat.current) toast("Semnalele celorlalte sesiuni nu s-au încărcat: " + (e as Error).message);
+          semnaleEsuat.current = true;
+        });
     };
     citeste();
     const t = window.setInterval(citeste, 10_000);
     window.addEventListener("focus", citeste);
     return () => { viu = false; window.clearInterval(t); window.removeEventListener("focus", citeste); };
-  }, [bootReady, activeApi, nrSesiuni]);
+  }, [bootReady, activeApi, nrSesiuni, toast]);
 
   /* ce ai văzut: sesiunea activă își avansează singură cursorul; la prima întâlnire o sesiune nu se numără necitită */
   React.useEffect(() => {
     setVazute((v) => {
       let n = v;
+      // sesiunile care nu mai există (șterse) nu rămân pe vecie în localStorage
+      if (snap?.sessions) {
+        const ids = new Set(snap.sessions.map((x) => x.id));
+        const curat = Object.fromEntries(Object.entries(n).filter(([id]) => ids.has(id)));
+        if (Object.keys(curat).length !== Object.keys(n).length) n = curat;
+      }
       const pune = (id: string, m: number) => { if (n[id] !== m) n = { ...n, [id]: m }; };
       if (sid && snap?.session.id === sid) pune(sid, Math.max(v[sid] ?? 0, snap.session.messages));
       for (const [id, s] of Object.entries(semnale)) if (n[id] === undefined) pune(id, s.messages);
       if (n !== v) localStorage.setItem("canal.vazut", JSON.stringify(n));
       return n;
     });
-  }, [sid, snap?.session.id, snap?.session.messages, semnale]);
+  }, [sid, snap?.session.id, snap?.session.messages, snap?.sessions, semnale]);
 
   /* sesiune nouă, opțional direct într-un proiect (din «+» de pe rândul proiectului) */
   const sesiuneNoua = (dir = "") => {
@@ -563,9 +619,9 @@ export default function App() {
       initial={dir ? { name: "", pb: "implementare", proj: dir, goal: "" } : undefined}
       onCreated={(id, invita) => {
         setSid(id);
-        // ctx e încă al sesiunii vechi: golim folderul, ca agentul să pornească în cel al sesiunii noi
-        if (invita) setDialog({ node: <InviteAgentDialog ctx={{ ...ctx, sid: id,
-          snap: { ...ctx.snap, session: { ...ctx.snap.session, id, projectDir: "" } } } as ViewProps} /> });
+        // ctx rămâne null («Se conectează…») până sosește snapshot-ul sesiunii noi; dialogul se montează abia atunci,
+        // cu ctx-ul REAL al sesiunii noi (fresh() îl înlocuiește), nu cu un ctx fabricat din cel vechi
+        if (invita) setDialog({ node: <InviteAgentDialog ctx={ctx} /> });
       }} /> });
   };
 
@@ -647,10 +703,28 @@ export default function App() {
   // Modificări: câte fișiere sunt schimbate acum (același număr ca ±N din bara de jos)
   if (gitRez?.git && gitRez.modificate) cifre.git = String(gitRez.modificate);
 
+  /* meniurile se închid la pierderea focusului ferestrei și la orice apăsare în afara lor, chiar dacă elementul
+     apăsat oprește propagarea clicului */
+  const meniuDeschis = Boolean(ctxMenuState || overflow || sesMenu);
+  React.useEffect(() => {
+    if (!meniuDeschis) return;
+    const inchide = () => { setCtxMenuState(null); setOverflow(false); setSesMenu(false); };
+    const jos = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".ctxmenu,.sesmenu,.overflow-wrap")) return;
+      inchide();
+    };
+    window.addEventListener("blur", inchide);
+    document.addEventListener("pointerdown", jos, true);
+    return () => { window.removeEventListener("blur", inchide); document.removeEventListener("pointerdown", jos, true); };
+  }, [meniuDeschis]);
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdk(true); return; }
+      const target = e.target as HTMLElement;
+      const typingEl = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
+      // cu un dialog deschis, paleta ar apărea sub el (dar și-ar lua focusul)
+      if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); if (!dialog) setCmdk(true); return; }
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) { e.preventDefault(); location.reload(); return; }
       if (e.key === "Escape") {
         // întâi se închide ce e deasupra; apoi cititul mare; dock-ul abia la urmă
@@ -658,21 +732,20 @@ export default function App() {
           setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); setSesMenu(false);
         } else if (wideRead) {
           setWideRead(false);
-        } else {
+        } else if (!typingEl) {
+          // Esc dintr-un câmp de text nu închide panoul lateral
           setDockOpen(false); localStorage.setItem("canal.dock", "0");
         }
         return;
       }
-      const target = e.target as HTMLElement;
-      const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
-      if (mod && e.key === "1") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, chatHidden: !prev.chatHidden })); }
-      else if (mod && e.key === "2") { e.preventDefault(); setLayoutPersist((prev) => ({ ...prev, workHidden: !prev.workHidden })); }
+      const typing = typingEl;
+      if (mod && e.key === "1") { e.preventDefault(); comutaChat(); }
+      else if (mod && e.key === "2") { e.preventDefault(); comutaLucru(); }
       else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault(); openDock("insp");
-      } else if (!typing && e.altKey && /^[1-7]$/.test(e.key)) {
+      } else if (!typing && e.altKey && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
-        const order: TabId[] = ["lucru", "tablou", "documente", "brainstorm", "activitate", "consum", "control"];
-        goTab(order[+e.key - 1]);
+        goTab(ORDINE_ALT[+e.key - 1]);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -682,9 +755,16 @@ export default function App() {
   const onSplitterDown = (e: React.MouseEvent) => {
     e.preventDefault();
     const move = (ev: MouseEvent) => {
-      const pct = Math.min(60, Math.max(24, (ev.clientX / window.innerWidth) * 100)).toFixed(1) + "%";
-      setSplit(pct);
-      localStorage.setItem("canal.splitW", pct);
+      const main = document.querySelector<HTMLElement>("main.main");
+      const r = main?.getBoundingClientRect();
+      const stanga = r?.left ?? 0;
+      const latime = r?.width ?? window.innerWidth;
+      const rail = document.querySelector<HTMLElement>("main.main > .rail")?.getBoundingClientRect().width ?? 0;
+      const dockEl = document.body.classList.contains("dock-open") && window.innerWidth > 1280
+        ? document.querySelector<HTMLElement>("main.main > .dock")?.getBoundingClientRect().width ?? 0 : 0;
+      const valoare = splitDinMouse(ev.clientX, stanga, latime, rail, dockEl);
+      setSplit(valoare);
+      localStorage.setItem("canal.splitW", valoare);
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
@@ -763,7 +843,9 @@ export default function App() {
     ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length;
 
   const pane = (id: TabId, node: React.ReactNode) => visited.has(id) || tab === id ? (
-    <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>{node}</div>
+    <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>
+      <VedereErrorBoundary nume={RAIL.find((r) => r.id === id)?.label || (id === "control" ? "Setări" : id)}>{node}</VedereErrorBoundary>
+    </div>
   ) : null;
   const workBody = (
     <>
@@ -870,7 +952,7 @@ export default function App() {
         </button>
         {snap.activeRuns.length > 0 && (
           <span className="runpill" title={snap.activeRuns.map((x) => `${x.source}: ${x.what} — ${x.cmd}`).join("\n")}>
-            <span className="dotp" />{snap.activeRuns.length} rulări în curs
+            <span className="dotp" />{plural(snap.activeRuns.length, "rulare în curs", "rulări în curs")}
           </span>
         )}
         {snap.freeze && (
@@ -947,53 +1029,55 @@ export default function App() {
             <Icon name={railOpen ? "chvs-l" : "chvs-r"} />
             <span className="rtxt">{railOpen ? "Restrânge meniul" : "Extinde meniul"}</span>
           </button>
-          {RAIL.map((r) => (
-            <React.Fragment key={r.id}>
-              {r.cap && <span className="rail-cap lbl">{r.cap}</span>}
-              <button className="ritem" data-v={r.id} aria-current={tab === r.id}
-                title={["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].includes(r.id)
-                  ? `${r.label} (Alt+${["lucru", "tablou", "documente", "brainstorm", "activitate", "consum"].indexOf(r.id) + 1})` : r.label}
-                onClick={() => goTab(r.id)}>
-                <Icon name={r.icon} />
-                <span className="rtxt">{r.label}</span>
-                <span className="sr-legacy">{r.leg}</span>
-                {cifre[r.id] && <span className={"rbadge" + (dots[r.id] ? " " + dots[r.id] : "")}>{cifre[r.id]}</span>}
-                {dots[r.id] !== undefined && (
-                  <span className={"rdot" + (dots[r.id] ? " " + dots[r.id] : "")}
-                    title={r.id === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
-                )}
-              </button>
-            </React.Fragment>
-          ))}
-          {snap && ctx ? (
-            <PanouProiecte sessions={snap.sessions} activeSid={sid} signals={semnale} seen={vazute}
-              projectName={(dir) => proiecteNume[dir] || ""} railOpen={railOpen}
-              onSelect={(id) => { if (id !== sid) { setSid(id); toast("Sesiune activă: " + (snap.sessions.find((s) => s.id === id)?.name ?? id)); } }}
-              onExpandRail={() => { setRailOpen(true); localStorage.setItem("canal.rail", "1"); }}
-              onNew={(dir) => sesiuneNoua(dir)}
-              onProjects={() => setDialog({ node: <ProiecteManageDialog ctx={ctx} /> })}
-              onMenu={(e, s) => ctx.ctxMenu(e, s.name, [
-                { label: "Deschide", fn: () => setSid(s.id) },
-                "---",
-                ...(s.archived
-                  ? [{ label: "Scoate din arhivă", fn: () => act(() => activeApi.archiveSession(s.id, true), "Sesiunea a revenit în listă.") }]
-                  : s.closed
-                    ? [{ label: "Arhivează", fn: () => act(() => activeApi.archiveSession(s.id), "Sesiune arhivată.") },
-                       { label: "Redeschide", fn: () => act(() => activeApi.updateSession(s.id, { closed: false }), "Sesiune redeschisă.") }]
-                    : [{ label: "Închide sesiunea", fn: () => act(() => activeApi.updateSession(s.id, { closed: true }), "Sesiune închisă; agenții ei au fost opriți.") }]),
-                "---",
-                { label: "Șterge sesiunea", danger: true, fn: () => setDialog({
-                  node: <DeleteSessionDialog ctx={ctx} sid={s.id} name={s.name} onDeleted={() => {
-                    if (s.id !== sid) { void refreshCb(); return; }
-                    const next = snap.sessions.find((x) => x.id !== s.id && !x.closed) || snap.sessions.find((x) => x.id !== s.id);
-                    if (next) setSid(next.id);
-                    else { setSnap(null); setSid(""); setNoSessions(true); }
-                  }} /> }) },
-              ])} />
-          ) : <div className="grow" />}
+          {/* zona derulabilă: pe ferestre scunde derulează vederile + proiectele, iar «Setări» rămâne vizibil jos */}
+          <div className="rail-scroll">
+            {RAIL.map((r) => (
+              <React.Fragment key={r.id}>
+                {r.cap && <span className="rail-cap lbl">{r.cap}</span>}
+                <button className="ritem" data-v={r.id} aria-current={tab === r.id}
+                  title={`${r.label} (Alt+${ORDINE_ALT.indexOf(r.id) + 1})`}
+                  onClick={() => goTab(r.id)}>
+                  <Icon name={r.icon} />
+                  <span className="rtxt">{r.label}</span>
+                  <span className="sr-legacy">{r.leg}</span>
+                  {cifre[r.id] && <span className={"rbadge" + (dots[r.id] ? " " + dots[r.id] : "")}>{cifre[r.id]}</span>}
+                  {dots[r.id] !== undefined && (
+                    <span className={"rdot" + (dots[r.id] ? " " + dots[r.id] : "")}
+                      title={r.id === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
+                  )}
+                </button>
+              </React.Fragment>
+            ))}
+            {snap && ctx ? (
+              <PanouProiecte sessions={snap.sessions} activeSid={sid} signals={semnale} seen={vazute}
+                projectName={(dir) => proiecteNume[dir] || ""} railOpen={railOpen}
+                onSelect={(id) => { if (id !== sid) { setSid(id); toast("Sesiune activă: " + (snap.sessions.find((s) => s.id === id)?.name ?? id)); } }}
+                onExpandRail={() => { setRailOpen(true); localStorage.setItem("canal.rail", "1"); }}
+                onNew={(dir) => sesiuneNoua(dir)}
+                onProjects={() => setDialog({ node: <ProiecteManageDialog ctx={ctx} /> })}
+                onMenu={(e, s) => ctx.ctxMenu(e, s.name, [
+                  { label: "Deschide", fn: () => setSid(s.id) },
+                  "---",
+                  ...(s.archived
+                    ? [{ label: "Scoate din arhivă", fn: () => act(() => activeApi.archiveSession(s.id, true), "Sesiunea a revenit în listă.") }]
+                    : s.closed
+                      ? [{ label: "Arhivează", fn: () => act(() => activeApi.archiveSession(s.id), "Sesiune arhivată.") },
+                         { label: "Redeschide", fn: () => act(() => activeApi.updateSession(s.id, { closed: false }), "Sesiune redeschisă.") }]
+                      : [{ label: "Închide sesiunea", fn: () => act(() => activeApi.updateSession(s.id, { closed: true }), "Sesiune închisă; agenții ei au fost opriți.") }]),
+                  "---",
+                  { label: "Șterge sesiunea", danger: true, fn: () => setDialog({
+                    node: <DeleteSessionDialog ctx={ctx} sid={s.id} name={s.name} onDeleted={() => {
+                      if (s.id !== sid) { void refreshCb(); return; }
+                      const next = snap.sessions.find((x) => x.id !== s.id && !x.closed) || snap.sessions.find((x) => x.id !== s.id);
+                      if (next) setSid(next.id);
+                      else { setSnap(null); setSid(""); setNoSessions(true); }
+                    }} /> }) },
+                ])} />
+            ) : <div className="grow" />}
+          </div>
           <div className="rail-sep" />
           <button className="ritem" aria-current={tab === "control"} onClick={() => goTab("control")}
-            title="Setări (Alt+7)" aria-label="Setări">
+            title="Setări (Alt+8)" aria-label="Setări">
             <Icon name="sliders" /><span className="rtxt">Setări</span>
             <span className="sr-legacy">⚙ Setări</span>
           </button>
@@ -1001,13 +1085,23 @@ export default function App() {
 
         {/* ── chat ── */}
         <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread}
-          onHide={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: true }))} />
+          onHide={comutaChat} workHidden={layout.workHidden} onToggleWork={comutaLucru} />
         <div className="split-h" title="Trage pentru a redimensiona (24–60%)"
           onMouseDown={onSplitterDown}
           onDoubleClick={() => { setSplit("340px"); localStorage.setItem("canal.splitW", "340px"); }} />
 
         {/* ── masa de lucru: strip + vederi ── */}
         <section className="work">
+          {layout.chatHidden && (
+            // în oglindă cu «Ascunde chatul» din antetul chatului: același colț, pe muchia dintre cele două zone
+            <div className="chat-reveal">
+              <button className="ibtn" title="Arată chatul (Ctrl+1)" aria-label="Arată chatul"
+                onClick={comutaChat}>
+                <Icon name="chvs-r" />
+              </button>
+              {chatUnread > 0 && <span className="sb-n">{plural(chatUnread, "mesaj nou", "mesaje noi")}</span>}
+            </div>
+          )}
           <div className="views" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div className="workbody" style={{ flex: 1, minHeight: 0, overflowY: "auto",
               display: tab === "docs" || wideRead ? "flex" : undefined, flexDirection: "column", position: "relative" }}>
@@ -1069,7 +1163,7 @@ export default function App() {
                 <span className="lbl">Inspector</span>
                 <div style={{ marginBottom: 14 }}>
                   {inspector || <div className="insp-card" style={{ color: "var(--dim2)" }}>
-                    Nimic selectat — dă click pe o sarcină în Tablou.
+                    Nimic selectat — dă click pe o sarcină în Sarcini.
                   </div>}
                 </div>
                 <span className="lbl" style={{ marginTop: 14 }}>Rezervări active</span>
@@ -1085,7 +1179,7 @@ export default function App() {
                 <span className="lbl" style={{ marginTop: 16 }}>Scurtături</span>
                 <div className="insp-card" style={{ display: "grid", gap: 5 }}>
                   <span><span className="kbd">Ctrl K</span>&nbsp; paletă rapidă</span>
-                  <span><span className="kbd">Alt 1–7</span>&nbsp; vederi</span>
+                  <span><span className="kbd">Alt 1–8</span>&nbsp; vederi</span>
                   <span><span className="kbd">Ctrl 1</span>&nbsp; chat</span>
                   <span><span className="kbd">Ctrl 2</span>&nbsp; lucru</span>
                   <span><span className="kbd">Ctrl I</span>&nbsp; panou → Inspector</span>
@@ -1112,52 +1206,29 @@ export default function App() {
             {!!gitRez.inUrma && <span className="sb-n">↓{gitRez.inUrma}</span>}
           </button>
         )}
-        <span className="si"><Icon name="bot" className="s14" />{activeAgents} agenți activi</span>
+        <span className="si"><Icon name="bot" className="s14" />{plural(activeAgents, "agent activ", "agenți activi")}</span>
         <button onClick={() => goTab("acum")} title="Lucruri care cer atenția ta">
           <Icon name="bolt" className="s14" /><b style={{ fontWeight: 600 }}>{attTotal}</b>&nbsp;în așteptare
         </button>
-        {chatUnread > 0 && <span className="si">{chatUnread} mesaje noi</span>}
-        {layout.chatHidden && (
-          <button onClick={() => setLayoutPersist((prev) => ({ ...prev, chatHidden: false }))}>
-            <Icon name="chat" className="s14" />Arată chatul
-          </button>
-        )}
-        {layout.workHidden && (
-          <button onClick={() => setLayoutPersist((prev) => ({ ...prev, workHidden: false }))}>
-            <Icon name="kanban" className="s14" />Arată zona de lucru
-          </button>
-        )}
+        {chatUnread > 0 && <span className="si">{plural(chatUnread, "mesaj nou", "mesaje noi")}</span>}
         <span className="sp" />
-        <span className="live">{live ? "live · SSE" : "reconectez…"}</span>
+        <span className={"live" + (live ? "" : " off")}>{live ? "live · SSE" : "reconectez…"}</span>
         <span style={{ color: "var(--dim2)" }}>
-          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–7</span> vederi ·{" "}
+          <span className="kbd">Ctrl K</span> caută · <span className="kbd">Alt 1–8</span> vederi ·{" "}
           <span className="kbd">Ctrl 1</span> chat · <span className="kbd">Ctrl 2</span> lucru ·{" "}
           <span className="kbd">Ctrl I</span> inspector
         </span>
       </footer>
 
       {dialog && (
-        <div className="dlgscrim on" onMouseDown={(e) => { if (e.target === e.currentTarget) setDialog(null); }}>
-          <div className={`dlg${dialog.wide ? " wide" : ""}`} role="dialog">{fresh(dialog.node)}</div>
-        </div>
+        <DialogShell wide={dialog.wide} token={dialog.node} onClose={closeDialog}>{fresh(dialog.node)}</DialogShell>
       )}
 
       {cmdk && <CmdK ctx={ctx} onClose={() => setCmdk(false)} />}
 
       {ctxMenuState && (
-        <div className="ctxmenu on" style={{ left: ctxMenuState.x, top: ctxMenuState.y }}
-          onClick={(e) => e.stopPropagation()}>
-          <div className="ctxhd">{ctxMenuState.title}</div>
-          {ctxMenuState.items.map((item, i) => item === "---"
-            ? <hr key={i} />
-            : (
-              <button key={i} className={item.danger ? "danger" : ""}
-                onClick={() => { setCtxMenuState(null); item.fn?.(); }}>
-                {item.icon && <span>{SPRITE[item.icon] ? <Icon name={item.icon} className="s14" /> : item.icon}</span>}<span style={{ flex: 1 }}>{item.label}</span>
-                {item.hint && <span className="kbd">{item.hint}</span>}
-              </button>
-            ))}
-        </div>
+        <MeniuContextual x={ctxMenuState.x} y={ctxMenuState.y} title={ctxMenuState.title} items={ctxMenuState.items}
+          onClose={() => setCtxMenuState(null)} />
       )}
 
       <div className={"toast" + (toastState ? " on" : "")} role="status">
@@ -1191,8 +1262,7 @@ function DesignNotes({ onClose }: { onClose: () => void }) {
     ["9", "Bule owner + ritm de ture", "Mesajele tale aliniate la dreapta, cu bule pliabile — mesajele agenților rămân plate, la stânga."],
   ];
   return (
-    <div className="dlgscrim on" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dlg" role="dialog" aria-label="Note de design">
+    <>
         <h3>Note de design — ce s-a schimbat și de ce</h3>
         <div className="dbody" style={{ gap: 0 }}>
           {moves.map(([n, t, d]) => (
@@ -1205,8 +1275,7 @@ function DesignNotes({ onClose }: { onClose: () => void }) {
         <div className="dfoot">
           <button className="btn ghost" onClick={onClose}>Închide</button>
         </div>
-      </div>
-    </div>
+    </>
   );
 }
 

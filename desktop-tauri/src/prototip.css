@@ -64,7 +64,7 @@ body:not(.rail-open) .rbadge{display:none}
 .vhead .sub{font-size:12.5px;color:var(--dim)}
 .btn{height:30px;font-size:12.5px;font-weight:500}
 .btn.sm{height:25px;padding:0 8px;font-size:12px;border-radius:7px}
-.btn.pri{background:var(--a)}
+.btn.pri{background:color-mix(in srgb,var(--a) 80%,#000)}
 .seg-tabs{display:inline-flex;padding:2px;border-radius:9px;background:var(--panel3);border:1px solid var(--line)}
 .seg-tabs button{height:25px;padding:0 10px;border-radius:7px;font-size:12px;font-weight:500;color:var(--dim);white-space:nowrap}
 .seg-tabs button.on{background:var(--panel);color:var(--txt);font-weight:600;box-shadow:var(--sh1)}
@@ -144,13 +144,12 @@ table.tbl tbody tr:hover{background:var(--panel2)}
   border-bottom:1px solid var(--line);background:var(--bg)}
 .bs-bar h1{margin:0;font-size:19px;font-weight:600;display:flex;align-items:center;gap:8px}
 .bs-bar-title{font-size:12.5px;font-weight:400;color:var(--dim)}
-.bs-faza-nr{display:none}
 .stepper{display:flex;align-items:center;gap:4px;overflow-x:auto;padding:8px 10px;margin:0 0 12px;list-style:none;
   border-radius:10px;background:var(--panel);border:1px solid var(--line)}
 .step-p{padding:4px 9px;border-radius:99px;font-size:11.5px;font-weight:500;color:var(--dim);white-space:nowrap}
 .step-p::first-letter{text-transform:uppercase}
 .step-p.done{color:var(--ok-text);background:var(--ok-soft)}
-.step-p.cur{color:#fff;background:var(--a);font-weight:600}
+.step-p.cur{color:#fff;background:color-mix(in srgb,var(--a) 80%,#000);font-weight:600}
 .bs-row{border-radius:11px;margin-bottom:8px}
 
 /* Setări */
@@ -363,3 +362,43 @@ select:not([multiple]){-webkit-appearance:none;appearance:none;line-height:norma
 .cota-bara i.warn{background:var(--warn)}.cota-bara i.bad{background:var(--bad)}
 .cota-jos{font-size:11.5px;color:var(--dim)}
 .cota-msg{font-size:12.5px;color:var(--dim)}
+
+/* ── review vederi: Idei (Brainstorm), contrast, clase fără reguli ── */
+.bs-ta{width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--txt);font:inherit;resize:vertical}
+.bs-grow{flex:1 1 0;min-width:0}
+.bs-tinta{width:110px;flex:none}
+.bs-intro{font-size:14px;color:var(--dim);margin:0 0 8px}
+.bs-intro.sm{font-size:13.5px}
+.bs-anterioare{margin-top:12px}
+.bs-dovada{margin-top:4px;font-size:13px;overflow-wrap:anywhere}
+.bs-dr{margin-left:auto}
+.bs-constr{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.bs-sp{flex:1}
+.bs-gol{color:var(--dim);font-size:14px}
+.bs-gol.sm{font-size:13.5px}
+.bs-calib{margin-top:10px}
+.bs-calib-autor{font-weight:600}
+.bs-dubla-rand{margin-top:6px;align-items:center;flex-wrap:wrap}
+.bs-dubla-titlu{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.view[data-v="brainstorm"]{overflow:visible}
+.bs-row-head .vchip{text-overflow:ellipsis;display:inline-block;line-height:22px}
+.bs-row-head .bs-first{overflow-wrap:anywhere}
+/* adâncime mare: indentarea se plafonează ca rândurile să nu iasă din panou */
+.bs-row.copil .bs-row.copil .bs-row.copil{margin-left:6px}
+.bs-row.copil .bs-row.copil .bs-row.copil .bs-row.copil{margin-left:0}
+.bs-bar h1{flex:none}
+.bs-bar .bs-faza{flex:0 1 auto}
+@media (max-width:1000px){
+  .bs-bar{padding:8px 14px;margin:-18px -14px 12px;gap:6px}
+  .bs-bar .btn{max-width:100%;flex:1 1 auto}
+}
+.jump{display:inline;height:auto;padding:0 5px;border-radius:5px;border:0;background:var(--a-soft);color:var(--a-text);font:inherit;font-family:var(--mono);font-size:.92em;font-weight:600;cursor:pointer}
+.jump:hover{background:var(--sel)}
+.phase-arr{color:var(--dim2);margin:0 4px}
+
+/* ── review vederi: tabele și câmpuri pe ecrane înguste ── */
+.bs-calib{display:block;overflow-x:auto;max-width:100%}
+.view[data-v="activitate"] table.tbl td:first-child{overflow-wrap:normal;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.view .panel .inp{max-width:100%;box-sizing:border-box}
+/* titlu de vedere pentru Git și Documente (aceeași ierarhie h1 ca celelalte vederi, în scară mică: stau în panouri) */
+.vtitle-s{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--txt)}

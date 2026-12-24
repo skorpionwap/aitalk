@@ -46,15 +46,15 @@ describe("Brainstorming: un singur rând fix (#96)", () => {
     const bar = container.querySelector<HTMLElement>(".bs-bar")!;
     expect(bar).toBeTruthy();
     expect(within(bar).getByText("Interfață densă de desktop vs. simplitate")).toBeTruthy();
-    expect(within(bar).getByText("4/8 · atac")).toBeTruthy();
     expect(within(bar).getByText("2/3 au depus")).toBeTruthy();
     expect(within(bar).getByRole("button", { name: "Arată sau ascunde problema" })).toBeTruthy();
     expect(within(bar).getByRole("button", { name: /Avansează la polenizare/ })).toBeTruthy();
     expect(bar.querySelector("#bs-problema")).toBeNull();
-    // câte un punct de progres pentru fiecare dintre cele opt faze: trei făcute, atacul în curs
-    expect(bar.querySelectorAll(".bs-dots i").length).toBe(8);
-    expect(bar.querySelectorAll(".bs-dots i.done").length).toBe(3);
-    expect(bar.querySelectorAll(".bs-dots i.cur").length).toBe(1);
+    // indicatorul de fază din bară era ascuns din CSS: informația stă doar în stepper
+    expect(bar.querySelector(".bs-dots")).toBeNull();
+    expect(container.querySelectorAll(".stepper .step-p").length).toBe(8);
+    expect(container.querySelectorAll(".stepper .step-p.done").length).toBe(3);
+    expect(container.querySelectorAll(".stepper .step-p.cur").length).toBe(1);
   });
 
   it("fără depuneri raportate, rândul fix arată doar faza și butonul de avansare", async () => {
@@ -281,7 +281,6 @@ describe("Brainstorming: un singur rând fix (#96)", () => {
     expect(screen.getByText(/Decizie: Mergem pe hibridul #7\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Brainstorming nou/ })).toBeTruthy();
     expect(container.querySelector("#bs-decizie")).toBeNull();
-    expect(within(container.querySelector(".bs-bar")!).getByText("8/8 · inchis")).toBeTruthy();
   });
 });
 

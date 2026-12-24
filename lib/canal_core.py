@@ -231,6 +231,8 @@ def slug(name):
 
 
 def _norm_project_dir(project_dir):
+    if project_dir is not None and not isinstance(project_dir, str):
+        raise CanalError("project_dir trebuie să fie text (calea folderului)")
     p = (project_dir or "").strip()
     if not p:
         return ""
@@ -241,7 +243,10 @@ def _norm_project_dir(project_dir):
 
 
 def new_session(c, name, goal="", rules=None, sid=None, project_dir=""):
+    if not isinstance(name or "", str) or not isinstance(goal or "", str):
+        raise CanalError("numele și scopul sesiunii trebuie să fie text")
     name = (name or "").strip()
+    goal = goal or ""
     if not name:
         raise CanalError("sesiunea are nevoie de un nume")
     if sid is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", sid or ""):
@@ -249,12 +254,15 @@ def new_session(c, name, goal="", rules=None, sid=None, project_dir=""):
     pdir = _norm_project_dir(project_dir)
     sid = sid or slug(name)
     base, i = sid, 2
-    while c.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone():
-        sid, i = f"{base}-{i}", i + 1
-    c.execute("INSERT INTO sessions(id,name,goal,rules,created_at,project_dir) VALUES(?,?,?,?,?,?)",
-              (sid, name, goal.strip(), default_rules() if rules is None else rules, now(), pdir))
-    join(c, sid, "owner", kind="owner", role="proprietarul proiectului — mesajele lui au prioritate")
-    bump(c)
+    # căutarea unui id liber, INSERT-ul și owner-ul într-o tranzacție: două creări simultane nu se ciocnesc,
+    # iar o cădere între ele nu lasă o sesiune fără owner
+    with _tx(c):
+        while c.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone():
+            sid, i = f"{base}-{i}", i + 1
+        c.execute("INSERT INTO sessions(id,name,goal,rules,created_at,project_dir) VALUES(?,?,?,?,?,?)",
+                  (sid, name, goal.strip(), default_rules() if rules is None else rules, now(), pdir))
+        join(c, sid, "owner", kind="owner", role="proprietarul proiectului — mesajele lui au prioritate")
+        bump(c)
     return sid
 
 
@@ -326,8 +334,8 @@ def session_signals(c):
     for r in c.execute("SELECT session, COUNT(*) n FROM acp_elicitations WHERE status='asteapta' GROUP BY session"):
         if r["session"] in out:
             out[r["session"]]["asteapta"] += r["n"]
-    for r in c.execute("SELECT session, pid, tur_de FROM acp_agents WHERE status IN ('activ','pornire','autentificare_necesara')"):
-        if r["session"] in out and acp._pid_alive(r["pid"]):
+    for r in c.execute("SELECT session, handle, pid, tur_de FROM acp_agents WHERE status IN ('activ','pornire','autentificare_necesara')"):
+        if r["session"] in out and acp._pid_alive(r["pid"], r["handle"]):
             out[r["session"]]["agenti"] += 1
             if r["tur_de"]:
                 out[r["session"]]["lucreaza"] += 1
@@ -353,7 +361,7 @@ def delete_session(c, sid):
                     "brainstorms", "brainstorm_items",
                     "acp_agents", "acp_events", "acp_commands", "acp_permissions",
                     "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
-                    "acp_terminals", "acp_usage"):
+                    "acp_terminals", "acp_usage", "message_attachments", "git_commit_agent"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:
@@ -400,13 +408,14 @@ def update_session(c, sid, goal=None, phase=None, project_dir=None):
         if ph not in ("planificare", "analiza", "implementare", "verificare"):
             raise CanalError("fază invalidă (planificare | analiza | implementare | verificare)")
     pdir = _norm_project_dir(project_dir) if project_dir is not None else None
-    if goal is not None:
-        c.execute("UPDATE sessions SET goal=? WHERE id=?", ((goal or "").strip(), sid))
-    if ph is not None:
-        c.execute("UPDATE sessions SET phase=? WHERE id=?", (ph, sid))
-    if pdir is not None:
-        c.execute("UPDATE sessions SET project_dir=? WHERE id=?", (pdir, sid))
-    bump(c)
+    with _tx(c):  # un singur commit: nu rămân scrieri parțiale
+        if goal is not None:
+            c.execute("UPDATE sessions SET goal=? WHERE id=?", ((goal or "").strip(), sid))
+        if ph is not None:
+            c.execute("UPDATE sessions SET phase=? WHERE id=?", (ph, sid))
+        if pdir is not None:
+            c.execute("UPDATE sessions SET project_dir=? WHERE id=?", (pdir, sid))
+        bump(c)
     schimbari = []
     if ph is not None and ph != vechi["phase"]:
         schimbari.append(f"faza: {vechi['phase']} → {ph}")
@@ -544,6 +553,8 @@ def set_participant_status(c, sid, handle, status):
     get_session(c, sid)
     if status not in ("activ", "inactiv", "eliminat"):
         raise CanalError("status invalid (activ | inactiv | eliminat)")
+    if handle == "owner":
+        raise CanalError("«owner» nu poate fi eliminat sau dezactivat: fără el sesiunea ar rămâne inutilizabilă")
     with _tx(c):
         vechi = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
                           (sid, handle)).fetchone()
@@ -1197,7 +1208,9 @@ def add_review(c, sid, de, despre, verdict, text, task=None):
 def ack(c, sid, de, mesaj, nota=None):
     """«De acord» structurat pe un mesaj, în loc de răspunsuri goale în chat. Event de tablou."""
     de = _actor(c, sid, de)
-    if not c.execute("SELECT 1 FROM messages WHERE session=? AND n=?", (sid, mesaj)).fetchone():
+    # același filtru de vizibilitate ca messages(): un mesaj privat al altora «nu există»
+    if not c.execute("SELECT 1 FROM messages WHERE session=? AND n=? AND (privat=0 OR ?='owner' OR de=? OR catre=?)",
+                     (sid, mesaj, de, de, de)).fetchone():
         raise CanalError(f"mesajul #{mesaj} nu există în această sesiune")
     return _board_write(c, sid, "ack", {"de": de, "mesaj": int(mesaj), "nota": (nota or "").strip() or None})
 
@@ -1606,6 +1619,8 @@ def cale_atinsa_de(candidat, rezervata_abs):
 
 def reserve(c, sid, handle, paths, scope=""):
     handle = _actor(c, sid, handle)
+    if not isinstance(paths, (list, tuple)) or not all(isinstance(p, str) for p in paths):
+        raise CanalError("«cai» trebuie să fie o listă de șiruri (căi)")
     sroot = session_root(c, sid)
     paths = [canon_path(p, sroot) for p in paths if (p or "").strip()]
     paths = list(dict.fromkeys(paths))
@@ -1694,6 +1709,8 @@ def leave(c, sid, handle, by=None):
     by = check_handle(by or handle)
     if by != handle and by != "owner":
         raise CanalError(f"numai owner-ul poate scoate din sesiune pe altcineva (tu ești «{by}»)")
+    if handle == "owner":
+        raise CanalError("«owner» nu poate ieși din sesiune: fără el sesiunea ar rămâne inutilizabilă")
     if not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone():
         raise CanalError(f"handle-ul «{handle}» nu e în sesiunea «{sid}»")
     c.execute("BEGIN IMMEDIATE")
@@ -1938,13 +1955,20 @@ def list_docs(sid):
 
 def save_doc(c, sid, name, content):
     get_session(c, sid)
+    if not isinstance(name or "", str) or not isinstance(content or "", str):
+        raise CanalError("numele și conținutul documentului trebuie să fie text")
     name = os.path.basename((name or "").strip())
     if not name or not name.lower().endswith(DOC_EXT):
         raise CanalError(f"nume sau extensie invalidă (doar {', '.join(DOC_EXT)})")
+    if name.startswith(".tmp."):
+        raise CanalError("numele care începe cu «.tmp.» e rezervat (fișiere temporare de scriere)")
     raw = (content or "").encode("utf-8")
     if len(raw) > DOC_MAX:
         raise CanalError("document prea mare (max 2 MB)")
-    scrie_atomic(os.path.join(docs_dir(sid), name), raw)
+    tinta = os.path.join(docs_dir(sid), name)
+    if os.path.islink(tinta):
+        raise CanalError(f"documentul {name!r} e un symlink — nu scriu prin el")
+    scrie_atomic(tinta, raw)
     bump(c)
     return name
 
@@ -1969,6 +1993,8 @@ def add_doc(sid, src, name=None):
     name = os.path.basename(name or src)
     if not name.lower().endswith(DOC_EXT):
         raise CanalError(f"extensie neacceptată (doar {', '.join(DOC_EXT)})")
+    if name.startswith(".tmp.") or os.path.islink(os.path.join(docs_dir(sid), name)):
+        raise CanalError(f"nume rezervat sau symlink: {name!r}")
     if os.path.getsize(src) > DOC_MAX:
         raise CanalError("fișier prea mare (max 2 MB)")
     with open(src, "rb") as fsrc:
