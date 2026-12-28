@@ -6,24 +6,29 @@ import { cereNotificari } from "../lib/notifica";
 /* Setări → Acces la distanță: aceeași aplicație, deschisă din browser pe alt dispozitiv, prin Tailscale
  * (HTTPS, doar contul owner-ului). Plus pornirea portalului la boot, ca accesul să meargă și cu aplicația
  * desktop închisă. Toate cererile de aici sunt comenzi ale owner-ului către portal. */
-export function AccesDistanta({ api }: { api: CanalApi }) {
+/** Starea accesului la distanță + acțiunile, comune panoului din Setări și butonului din antet. */
+export function useAccesDistanta(api: CanalApi) {
   const [st, setSt] = React.useState<StareAccesDistanta | null>(null);
   const [eroare, setEroare] = React.useState("");
   const [ocupat, setOcupat] = React.useState(false);
-  const [notif, setNotif] = React.useState<string>(
-    typeof Notification !== "undefined" ? Notification.permission : "indisponibil");
-
   React.useEffect(() => {
     let viu = true;
     api.getAccesDistanta().then((s) => { if (viu) { setSt(s); setEroare(""); } })
       .catch((e: Error) => { if (viu) setEroare(e.message); });
     return () => { viu = false; };
   }, [api]);
-
   const ruleaza = async (fn: () => Promise<StareAccesDistanta>) => {
     setOcupat(true); setEroare("");
     try { setSt(await fn()); } catch (e) { setEroare((e as Error).message); } finally { setOcupat(false); }
   };
+  return { st, eroare, ocupat, ruleaza };
+}
+
+export function AccesDistanta({ api, remote = IN_REMOTE }: { api: CanalApi; remote?: boolean }) {
+  const { st, eroare, ocupat, ruleaza } = useAccesDistanta(api);
+  const [notif, setNotif] = React.useState<string>(
+    typeof Notification !== "undefined" ? Notification.permission : "indisponibil");
+
 
   return (
     <details className="panel" open>
@@ -52,7 +57,9 @@ export function AccesDistanta({ api }: { api: CanalApi }) {
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {st && (
-            <button className={"btn" + (st.activ ? " bad" : " pri")} disabled={ocupat || (!st.tailscale && !st.activ)}
+            <button className={"btn" + (st.activ ? " bad" : " pri")}
+              disabled={ocupat || (!st.tailscale && !st.activ) || (remote && st.activ)}
+              title={remote && st.activ ? "Se oprește doar de pe acest calculator: altfel ți-ai tăia accesul." : undefined}
               onClick={() => ruleaza(() => api.setAccesDistanta(!st.activ))}>
               {st.activ ? "Oprește accesul la distanță" : "Pornește accesul la distanță"}
             </button>
@@ -78,7 +85,7 @@ export function AccesDistanta({ api }: { api: CanalApi }) {
           )}
         </div>
 
-        {IN_REMOTE && (
+        {remote && (
           <>
             <hr style={{ width: "100%", border: 0, borderTop: "1px solid var(--line)" }} />
             <div>

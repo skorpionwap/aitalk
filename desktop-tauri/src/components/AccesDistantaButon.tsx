@@ -1,0 +1,61 @@
+import React from "react";
+import type { CanalApi } from "../api/types";
+import { IN_REMOTE } from "../api/port";
+import { useAccesDistanta } from "./AccesDistanta";
+
+/* Butonul din antet (în locul vechiului «Telefon»): pornește și oprește accesul la distanță prin Tailscale.
+ * Detaliile (portal la boot, notificări) sunt în Setări → Acces la distanță. */
+export function AccesDistantaButon({ api, remote = IN_REMOTE }: { api: CanalApi; remote?: boolean }) {
+  const { st, eroare, ocupat, ruleaza } = useAccesDistanta(api);
+  const [deschis, setDeschis] = React.useState(false);
+  const radacina = React.useRef<HTMLSpanElement>(null);
+
+  React.useEffect(() => {
+    if (!deschis) return;
+    const inchide = (e: MouseEvent) => { if (!radacina.current?.contains(e.target as Node)) setDeschis(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setDeschis(false); };
+    document.addEventListener("mousedown", inchide);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", esc); };
+  }, [deschis]);
+
+  const stare = st ? (st.activ ? "pornit" : "oprit") : "";
+  return (
+    <span className="overflow-wrap" ref={radacina}>
+      <button className="tag" aria-expanded={deschis} title="Acces la AITalk de pe alte dispozitive, prin Tailscale"
+        aria-label={"Acces la distanță" + (stare ? ": " + stare : "")}
+        onClick={() => setDeschis(!deschis)}>
+        Acces la distanță{stare ? ": " + stare : ""}
+      </button>
+      {deschis && (
+        <div className="sesmenu on" role="dialog" aria-label="Acces la distanță"
+          style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 320, padding: 12 }}>
+          {st?.activ && st.url && (
+            <>
+              <div style={{ fontSize: 12.5, color: "var(--dim)" }}>Pe laptop sau telefon, în rețeaua ta Tailscale, deschide:</div>
+              <div style={{ fontFamily: "var(--mono)", userSelect: "all", margin: "4px 0 2px", wordBreak: "break-all" }}>{st.url}</div>
+              <div style={{ fontSize: 12.5, color: "var(--dim)", marginBottom: 8 }}>Intră doar contul {st.cont}.</div>
+            </>
+          )}
+          <div style={{ fontSize: 12.5, color: "var(--warn)", marginBottom: 10 }}>
+            De la distanță ai același acces ca pe acest calculator: poți porni agenți, aproba comenzi și șterge sesiuni.</div>
+          {st && !st.tailscale && (
+            <div style={{ fontSize: 12.5, color: "var(--warn)", marginBottom: 8 }}>Tailscale nu e instalat pe acest calculator.</div>
+          )}
+          {eroare && <div role="alert" style={{ fontSize: 12.5, color: "var(--bad)", marginBottom: 8 }}>{eroare}</div>}
+          {st && (
+            <button className={"btn" + (st.activ ? " bad" : " pri")}
+              disabled={ocupat || (!st.tailscale && !st.activ) || (remote && st.activ)}
+              onClick={() => ruleaza(() => api.setAccesDistanta(!st.activ))}>
+              {st.activ ? "Oprește" : "Pornește"}
+            </button>
+          )}
+          {remote && st?.activ && (
+            <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 8 }}>Se oprește doar de pe acest calculator.</div>
+          )}
+          <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 8 }}>Portal la boot și notificări: Setări → Acces la distanță.</div>
+        </div>
+      )}
+    </span>
+  );
+}

@@ -15,6 +15,7 @@ import getpass
 import ipaddress
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -58,8 +59,11 @@ def _rula(argv, timeout=20):
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except FileNotFoundError:
         return 127, "", f"{argv[0]}: negăsit"
-    except subprocess.TimeoutExpired:
-        return 124, "", f"{argv[0]}: nu a răspuns în {timeout} s"
+    except subprocess.TimeoutExpired as e:
+        # ce a apucat să scrie până atunci (ex. linkul de activare Tailscale) e cel mai util lucru de arătat
+        def _text(x):
+            return x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "")
+        return 124, _text(e.stdout), (_text(e.stderr) + f"\n{argv[0]}: nu a răspuns în {timeout} s").strip()
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
@@ -88,7 +92,7 @@ def identitate():
         raise DistantaEroare(f"Tailscale nu e conectat (stare: {stare or 'necunoscută'}). Rulează `tailscale up`.")
     if not host or not cont:
         raise DistantaEroare("Tailscale nu a dat numele sau contul acestui calculator.")
-    return {"host": host, "cont": cont, "stare": stare}
+    return {"host": host, "cont": cont, "stare": stare, "https_activ": bool(d.get("CertDomains"))}
 
 
 def _url(host, port):
@@ -119,6 +123,12 @@ def _pe_serve_deja(host, port):
 def _mesaj_serve(err):
     t = (err or "").strip()
     jos = t.lower()
+    if "nu a răspuns" in jos:
+        # `tailscale serve` așteaptă să activezi funcția în consola Tailscale și afișează linkul
+        link = re.search(r"https://[^\s'\"<>]+", t)
+        return ("Tailscale nu a terminat în timp: de obicei așteaptă să activezi funcția «Serve» în contul tău Tailscale. "
+                + (f"Deschide {link.group(0)}, activeaz-o, apoi apasă din nou." if link
+                   else "Activeaz-o din consola Tailscale (login.tailscale.com/admin), apoi apasă din nou."))
     if "access denied" in jos or "permission denied" in jos or "operator" in jos:
         return ("Tailscale cere drepturi pentru `serve`. O singură dată, în terminal: "
                 "`sudo tailscale set --operator=$USER`. " + t[:300])
@@ -128,16 +138,21 @@ def _mesaj_serve(err):
 def porneste_distanta(port_https=PORT_HTTPS_IMPLICIT):
     """Publică portalul în rețeaua Tailscale a owner-ului și fixează contul permis."""
     ident = identitate()
+    if not ident["https_activ"]:
+        raise DistantaEroare(
+            "HTTPS nu e activat pe rețeaua ta Tailscale, iar fără el nu pot publica pagina. O singură dată, din consola "
+            "Tailscale: deschide https://login.tailscale.com/admin/dns, la «HTTPS Certificates» apasă «Enable HTTPS», "
+            "apoi apasă din nou «Pornește accesul la distanță».")
     conflict = _pe_serve_deja(ident["host"], port_https)
     if conflict not in (None, "al-nostru"):
         raise DistantaEroare(
             f"Portul HTTPS {port_https} al acestui calculator e deja folosit de Tailscale pentru {conflict}. "
             "Nu l-am atins. Oprește-l tu sau alege alt port.")
     if conflict is None:
-        cod, _, err = _rula([_tailscale(), "serve", "--bg", f"--https={port_https}",
+        cod, out, err = _rula([_tailscale(), "serve", "--bg", f"--https={port_https}",
                              f"http://127.0.0.1:{PORT_PORTAL}"], timeout=45)
         if cod != 0:
-            raise DistantaEroare(_mesaj_serve(err))
+            raise DistantaEroare(_mesaj_serve(out + "\n" + err if cod == 124 else err))
     cfg = citeste_config()
     cfg.update({"activ": True, "cont": ident["cont"], "host": ident["host"], "port_https": port_https})
     _scrie_config(cfg)

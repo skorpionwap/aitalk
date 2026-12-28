@@ -31,7 +31,6 @@ import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
-import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
@@ -504,7 +503,6 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(409, {"error": str(e)})
                 finally:
                     c.close()
-                mobil.opreste()
                 self._json(200, {"ok": True, "agenti_opriti": opriti, "agenti_ramasi": ramasi})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return

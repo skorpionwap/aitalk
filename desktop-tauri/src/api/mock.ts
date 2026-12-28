@@ -1198,12 +1198,6 @@ export class MockApi implements CanalApi {
     this.emit();
   }
   async stopPortal(): Promise<void> { this.oprit = true; this.emit(); }
-  private mobil = false;
-  async getMobil() {
-    return { pornit: this.mobil, adresa: this.mobil ? "http://192.168.1.20:8767" : null, port: 8767,
-      retea: this.mobil ? true : null };
-  }
-  async setMobil(pornit: boolean) { this.mobil = pornit; return this.getMobil(); }
   private distanta = { activ: false, boot: false };
   async getAccesDistanta() {
     return { tailscale: true, activ: this.distanta.activ,

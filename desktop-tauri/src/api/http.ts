@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil, StareAccesDistanta, SessionSignals,
+  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StareAccesDistanta, SessionSignals,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -1199,12 +1199,6 @@ export class HttpApi implements CanalApi {
   }
   async stopPortal(forteaza = false): Promise<void> {
     await postJson("/api/v1/opreste", { de: "owner", forteaza });
-  }
-  async getMobil(): Promise<StarePortalMobil> {
-    return await getJson("/api/v1/mobil") as StarePortalMobil;
-  }
-  async setMobil(pornit: boolean): Promise<StarePortalMobil> {
-    return await postJson("/api/v1/mobil", { de: "owner", pornit }) as StarePortalMobil;
   }
   async getAccesDistanta(): Promise<StareAccesDistanta> {
     return await getJson("/api/v1/acces-distanta") as StareAccesDistanta;

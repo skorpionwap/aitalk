@@ -94,14 +94,6 @@ export interface SessionSignals {
   messages: number;
 }
 
-export interface StarePortalMobil {
-  pornit: boolean;
-  adresa: string | null;
-  port: number;
-  /** false = calculatorul nu pare conectat la o rețea */
-  retea: boolean | null;
-}
-
 export interface StareAccesDistanta {
   /** Tailscale e instalat pe calculatorul care rulează portalul */
   tailscale: boolean;
@@ -528,9 +520,6 @@ export interface CanalApi {
   browseFolders(path: string): Promise<FolderListing>;
   saveSkill(sessionId: string, skillId: string, text: string): Promise<void>;
   stopPortal(forteaza?: boolean): Promise<void>;
-  /** Portalul pentru telefon: server separat în rețeaua locală, fără parolă. */
-  getMobil(): Promise<StarePortalMobil>;
-  setMobil(pornit: boolean): Promise<StarePortalMobil>;
   /** Acces la distanță prin Tailscale + portalul la boot (Setări). */
   getAccesDistanta(): Promise<StareAccesDistanta>;
   setAccesDistanta(activ: boolean): Promise<StareAccesDistanta>;

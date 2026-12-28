@@ -19,7 +19,7 @@ import {
   AtribuieProiectDialog, DeleteSessionDialog, EditGoalDialog, FolderPicker, InviteAgentDialog, InviteTextDialog,
   NewSessionDialog, NewTaskDialog, ProiecteManageDialog, StopPortalDialog,
 } from "./components/Dialogs";
-import { PortalMobil } from "./components/PortalMobil";
+import { AccesDistantaButon } from "./components/AccesDistantaButon";
 import { Chat, type ChatHandle } from "./views/Chat";
 import { LucruView, type LucruMod } from "./views/Lucru";
 import { BoardView } from "./views/Board";
@@ -982,7 +982,7 @@ export default function App() {
         <div className="bar-r">
           <button className="cauta-pill" title="Salt rapid (Ctrl+K)" aria-label="Căutare și navigare rapidă"
             onClick={() => setCmdk(true)}><Icon name="search" className="s14" /><span>Caută sau sari la…</span><span className="kbd">Ctrl K</span></button>
-          <PortalMobil api={activeApi} />
+          <AccesDistantaButon api={activeApi} />
           <button className="btn pri" title="Invită un agent ACP cu model, rol și acces"
             onClick={() => setDialog({ node: <InviteAgentDialog ctx={ctx} /> })}>
             <Icon name="plus" className="s14" />Invită agent

@@ -141,12 +141,6 @@ Oprește întâi agenții ACP: dacă unul e ocupat → `409`, dacă nu e `fortea
 `doar_libere: true` se opresc doar cei liberi, fără eroare (aplicația, la închidere, trimite `forteaza: true`).
 → `{"ok": true, "agenti_opriti": [...], "agenti_ramasi": [...]}`
 
-### `GET /api/v1/mobil` · `POST /api/v1/mobil` `{de: "owner", pornit: bool}`
-Pagina pentru telefon, pornită în procesul nucleului pe portul 8767, în rețeaua locală și
-**fără parolă**. Oprită implicit; se închide odată cu nucleul și nu repornește singură.
-→ `{"pornit": bool, "adresa": "http://IP:port" | null, "port": 8767, "retea": bool | null}`.
-Port ocupat (de exemplu `canal mobil` pornit în terminal) → `400` cu explicația.
-
 ### `GET /api/v1/inghetare` · `POST /api/v1/inghetare` `{de: "owner", motiv}` (gol = dezgheață)
 → `{"freeze": "motiv sau ''"}` — înghețarea build-urilor (poarta serială).
 

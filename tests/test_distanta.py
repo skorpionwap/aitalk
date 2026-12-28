@@ -21,9 +21,11 @@ HOST = "calc.exemplu.ts.net"
 CONT = "owner-test@exemplu.test"
 
 
-def status_json(stare="Running", host=HOST + ".", cont=CONT):
-    return json.dumps({"BackendState": stare, "Self": {"DNSName": host, "UserID": 7},
-                       "User": {"7": {"LoginName": cont}}})
+def status_json(stare="Running", host=HOST + ".", cont=CONT, https=True):
+    d = {"BackendState": stare, "Self": {"DNSName": host, "UserID": 7}, "User": {"7": {"LoginName": cont}}}
+    if https:
+        d["CertDomains"] = [host.rstrip(".")]
+    return json.dumps(d)
 
 
 class Fals:
@@ -95,7 +97,7 @@ class Poarta(Baza):
 class Tailscale(Baza):
     def test_identitate_citeste_gazda_si_contul(self):
         self.cu({"status --json": (0, status_json(), "")})
-        self.assertEqual(dist.identitate(), {"host": HOST, "cont": CONT, "stare": "Running"})
+        self.assertEqual(dist.identitate(), {"host": HOST, "cont": CONT, "stare": "Running", "https_activ": True})
 
     def test_identitate_mesaje_clare(self):
         self.cu({"status": (127, "", "negăsit")})
@@ -298,6 +300,44 @@ class ServerHttp(Baza):
         self.assertEqual(st, 200)
 
 
+class PrimaPornire(Baza):
+    """Eroarea văzută de owner: «tailscale: nu a răspuns în 45 s». HTTPS nu era activat în rețeaua Tailscale,
+    iar `tailscale serve` afișează un link de activare și așteaptă la nesfârșit."""
+    def test_fara_https_in_retea_nu_rulam_serve_si_spunem_ce_trebuie_facut(self):
+        f = self.cu({"status --json": (0, status_json(https=False), ""), "serve status": (0, "{}", "")})
+        with self.assertRaises(dist.DistantaEroare) as cm:
+            dist.porneste_distanta()
+        msg = str(cm.exception)
+        self.assertIn("HTTPS", msg)
+        self.assertIn("admin/dns", msg)
+        self.assertFalse(any("--bg" in a for a in f.apeluri), "nu pornim serve, ar aștepta la nesfârșit")
+        self.assertFalse(dist.citeste_config().get("activ"))
+
+    def test_identitate_spune_daca_https_e_activ(self):
+        self.cu({"status --json": (0, status_json(), "")})
+        self.assertTrue(dist.identitate()["https_activ"])
+        self.cu({"status --json": (0, status_json(https=False), "")})
+        self.assertFalse(dist.identitate()["https_activ"])
+
+    def test_rula_pastreaza_ce_a_scris_comanda_inainte_de_timeout(self):
+        cod, out, err = dist._rula(["sh", "-c", "echo 'Deschide https://login.exemplu.test/f/serve?node=abc'; exec sleep 5"],
+                                   timeout=1)
+        self.assertEqual(cod, 124)
+        self.assertIn("https://login.exemplu.test/f/serve?node=abc", out + err)
+        self.assertIn("nu a răspuns", err)
+
+    def test_timeout_la_serve_arata_linkul_de_activare(self):
+        self.cu({"status --json": (0, status_json(), ""), "serve status": (0, "{}", ""),
+                 "serve --bg": (124, "Serve nu e activat. Deschide https://login.exemplu.test/f/serve?node=abc\n",
+                                "tailscale: nu a răspuns în 45 s")})
+        with self.assertRaises(dist.DistantaEroare) as cm:
+            dist.porneste_distanta()
+        msg = str(cm.exception)
+        self.assertIn("https://login.exemplu.test/f/serve?node=abc", msg)
+        self.assertIn("activeaz", msg)
+        self.assertFalse(dist.citeste_config().get("activ"))
+
+
 class Remedieri(Baza):
     def test_unitatea_pastreaza_path_ul_ca_agentii_sa_gaseasca_uneltele(self):
         with mock.patch.dict(os.environ, {"PATH": "/opt/exemplu/bin:/usr/bin"}):
@@ -379,6 +419,24 @@ class Cli(unittest.TestCase):
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("porneste", r.stdout)
+
+
+class PaginaVecheScoasa(Baza):
+    """Pagina separată pentru telefon (canal mobil, :8767, fără parolă) a fost înlocuită de interfața completă prin Tailscale."""
+    def test_modulul_si_comanda_nu_mai_exista(self):
+        import subprocess
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "lib", "canal_mobil.py")))
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), "mobil"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid choice", r.stderr)
+
+    def test_ruta_veche_da_404(self):
+        import canal_api as api
+        c = core.connect()
+        self.addCleanup(c.close)
+        with self.assertRaises(Exception) as cm:
+            api.handle(c, "GET", "/api/v1/mobil", {}, {})
+        self.assertIn("RutaNecunoscuta", type(cm.exception).__name__)
 
 
 if __name__ == "__main__":

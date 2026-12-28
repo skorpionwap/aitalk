@@ -4,7 +4,10 @@ AITalk se poate deschide din browser pe alt dispozitiv (laptop, telefon) printr-
 rețeaua ta Tailscale. Interfața e aceeași aplicație ca în fereastra desktop; datele și agenții rămân pe calculatorul
 unde rulează portalul. Dispozitivul de la distanță e doar o fereastră.
 
+Înlocuiește vechea pagină separată pentru telefon (`canal mobil`, portul 8767, fără parolă), scoasă din aplicație.
+
 ## Pornire
+- Butonul «Acces la distanță» din antet (în locul fostului «Telefon»).
 - Aplicația: Setări → **Acces la distanță** → «Pornește accesul la distanță».
 - Terminal: `canal acces-la-distanta porneste` (`opreste`, `stare`).
 - Prima oară Tailscale poate cere: `sudo tailscale set --operator=$USER` (ca `serve` să ruleze fără sudo) și activarea

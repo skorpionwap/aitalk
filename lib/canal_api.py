@@ -26,7 +26,6 @@ import canal_git as git_mod  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
-import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_proiecte as proiecte  # noqa: E402
@@ -236,13 +235,6 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["skill"] and method == "POST":
         _cere_owner(d, "salvarea unui skill")
         return 200, next_mod.save_skill(d.get("name"), d.get("text") or "", root=core.ROOT)
-
-    # ── portalul pentru telefon (rețeaua locală, fără parolă) ──
-    if seg == ["mobil"] and method == "GET":
-        return 200, mobil.stare_portal()
-    if seg == ["mobil"] and method == "POST":
-        _cere_owner(d, "pornirea sau oprirea portalului pentru telefon")
-        return 200, mobil.porneste() if _bool(d.get("pornit")) else mobil.opreste()
 
     # ── acces la distanță prin Tailscale + portalul la boot (Setări) ──
     if seg == ["acces-distanta"] and method == "GET":
