@@ -256,6 +256,38 @@ def cmd_arhiva(a):
         print("ok arhivă ștearsă definitiv")
 
 
+def cmd_distanta(a):
+    """Acces la distanță prin Tailscale: vorbește cu portalul care rulează (are datele aplicației instalate)."""
+    import urllib.error
+    import urllib.request
+    port = int(os.environ.get("CANAL_PORT") or 8766)
+    url = f"http://127.0.0.1:{port}/api/v1/acces-distanta"
+    corp = {"stare": None,
+            "porneste": {"de": "owner", "activ": True}, "opreste": {"de": "owner", "activ": False},
+            "boot-pornit": {"de": "owner", "portal_permanent": True},
+            "boot-oprit": {"de": "owner", "portal_permanent": False}}[a.act]
+    req = urllib.request.Request(url, data=None if corp is None else json.dumps(corp).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            st = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error")
+        except (ValueError, OSError):
+            msg = None
+        sys.exit(f"eroare: {msg or e}")
+    except OSError:
+        sys.exit("portalul nu rulează: pornește aplicația AITalk sau `canal start`")
+    print("Tailscale:", "instalat" if st.get("tailscale") else "NU e instalat")
+    print("Acces la distanță:", f"PORNIT → {st['url']} (doar contul {st['cont']})" if st.get("activ") else "oprit")
+    print("Portal la boot:", "pornit" if st.get("portal_permanent") else "oprit")
+    if st.get("avertisment"):
+        print("Atenție:", st["avertisment"])
+    if st.get("comanda_linger"):
+        print("Ca portalul să pornească la boot FĂRĂ să te loghezi, rulează o dată:", st["comanda_linger"])
+
+
 def cmd_mobil(a):
     import canal_mobil as mobil
     try:
@@ -1841,6 +1873,9 @@ def main():
     q.add_argument("--nu-deschide", action="store_true", help="fără efect, păstrat pentru scripturi vechi (nu se mai deschide browser)")
     q = sub("opreste", cmd_opreste, "oprește agenții ACP și serverul pornit cu --fundal")
     q.add_argument("--forteaza", action="store_true", help="oprește și agenții cu muncă în curs")
+
+    q = sub("acces-la-distanta", cmd_distanta, "acces la aplicație de pe alte dispozitive, prin Tailscale (HTTPS, doar contul tău)")
+    q.add_argument("act", choices=["stare", "porneste", "opreste", "boot-pornit", "boot-oprit"], nargs="?", default="stare")
 
     q = sub("mobil", cmd_mobil, "pagina pentru telefon, doar în rețeaua locală")
     q.add_argument("--port", type=int, default=8767)

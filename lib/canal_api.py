@@ -25,6 +25,7 @@ import canal_doctor as doctor  # noqa: E402
 import canal_git as git_mod  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
+import canal_distanta as distanta  # noqa: E402
 import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
@@ -242,6 +243,22 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["mobil"] and method == "POST":
         _cere_owner(d, "pornirea sau oprirea portalului pentru telefon")
         return 200, mobil.porneste() if _bool(d.get("pornit")) else mobil.opreste()
+
+    # ── acces la distanță prin Tailscale + portalul la boot (Setări) ──
+    if seg == ["acces-distanta"] and method == "GET":
+        if _bool(q.get("scurt")):  # verificat de aplicația desktop la închidere: lasă portalul pornit?
+            return 200, {"portal_permanent": distanta.boot_salvat()}
+        return 200, distanta.stare()
+    if seg == ["acces-distanta"] and method == "POST":
+        _cere_owner(d, "schimbarea accesului la distanță")
+        try:
+            if "activ" in d:
+                return 200, distanta.porneste_distanta() if _bool(d.get("activ")) else distanta.opreste_distanta()
+            if "portal_permanent" in d:
+                return 200, distanta.boot(_bool(d.get("portal_permanent")))
+        except distanta.DistantaEroare as e:
+            raise core.CanalError(str(e))
+        raise core.CanalError("trimite «activ» sau «portal_permanent»")
 
     # ── proiecte și arhiva sesiunilor șterse ──
     if seg == ["proiecte"] and method == "GET":

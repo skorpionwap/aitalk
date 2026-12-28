@@ -10,6 +10,7 @@
   GET  /api/v1/evenimente?s=ID    → SSE cu instantaneul complet la fiecare schimbare
 """
 import argparse
+import http.client
 import json
 import re
 import threading
@@ -29,6 +30,7 @@ import canal_core as core  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
+import canal_distanta as distanta  # noqa: E402
 import canal_mobil as mobil  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
@@ -37,6 +39,25 @@ import canal_rulari as rulari  # noqa: E402
 MAX_BODY = 2 * 1024 * 1024 + 8192
 HOSTS = ("127.0.0.1", "localhost")
 NOTIFY = threading.Condition()
+
+
+RADACINA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TIPURI_WEB = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+               ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8",
+               ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8",
+               ".webmanifest": "application/manifest+json; charset=utf-8", ".png": "image/png",
+               ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".txt": "text/plain; charset=utf-8",
+               ".map": "application/json; charset=utf-8"}
+_CSP_WEB = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "img-src 'self' data: blob:; font-src 'self' data:; manifest-src 'self'; worker-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def dir_web():
+    """Folderul cu interfața construită (index.html + assets/): CANAL_WEB, altfel <rădăcina>/web din pachet.
+    None dacă nu există: atunci `/` spune doar că portalul rulează."""
+    rad = os.environ.get("CANAL_WEB") or os.path.join(RADACINA, "web")
+    return rad if os.path.isfile(os.path.join(rad, "index.html")) else None
 
 
 def _notify():
@@ -247,9 +268,12 @@ class Handler(BaseHTTPRequestHandler):
         # POST + declarația explicită de:"owner" pe rutele sensibile. Rămâne încredere
         # locală: un proces local (inclusiv un agent cu shell, același utilizator)
         # poate apela API-ul fără Origin — politicile sunt coordonare, nu sandbox.
-        host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
-        if host not in HOSTS:
-            return False
+        host_brut = self.headers.get("Host") or ""
+        host = host_brut.split(":")[0].strip("[]")
+        login = self.headers.get(distanta.ANTET_CONT)
+        if login is not None or host not in HOSTS:
+            # de la distanță, prin `tailscale serve`: doar contul owner-ului (vezi canal_distanta.permis)
+            return distanta.permis(host_brut, self.client_address[0], login, self.headers.get("Origin"))
         origin = self.headers.get("Origin")
         return (origin is None
                 or origin == "http://" + (self.headers.get("Host") or "")
@@ -321,10 +345,48 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self.close_connection = True
 
+    def _web(self, cale):
+        """Interfața (aceeași aplicație React ca în Tauri), servită ca pagină web. Fișiere doar din dir_web()."""
+        rad = dir_web()
+        if not rad:
+            return False
+        rel = urllib.parse.unquote(cale)
+        if "\0" in rel or "\\" in rel:
+            self._json(400, {"error": "cale nevalidă"})
+            return True
+        rel = rel.lstrip("/") or "index.html"
+        rad_real = os.path.realpath(rad)
+        full = os.path.realpath(os.path.join(rad_real, rel))
+        if not (full == rad_real or full.startswith(rad_real + os.sep)) or not os.path.isfile(full):
+            self._json(404, {"error": "negăsit"})
+            return True
+        try:
+            with open(full, "rb") as f:
+                body = f.read()
+        except OSError:
+            self._json(404, {"error": "negăsit"})
+            return True
+        ext = os.path.splitext(full)[1].lower()
+        self.send_response(200)
+        self.send_header("Content-Type", _TIPURI_WEB.get(ext, "application/octet-stream"))
+        self.send_header("Content-Length", str(len(body)))
+        relativ = os.path.relpath(full, rad_real).replace(os.sep, "/")
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable" if relativ.startswith("assets/")
+                         else "no-store")
+        self.send_header("Content-Security-Policy", _CSP_WEB)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_GET(self):
         if not self._trusted():
             return self._json(403, {"error": "doar de pe acest calculator"})
         u = urllib.parse.urlsplit(self.path)
+        if not u.path.startswith("/api/") and self._web(u.path):
+            return
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         try:
             c = core.connect()
@@ -643,6 +705,19 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, r)
 
 
+def _portal_nostru_pe(port):
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        c.request("GET", "/api/v1/sanatate", headers={"Host": f"127.0.0.1:{port}"})
+        r = c.getresponse()
+        r.read()
+        ok = "CanalAgenti" in (r.getheader("Server") or "")
+        c.close()
+        return ok
+    except OSError:
+        return False
+
+
 def main():
     p = argparse.ArgumentParser(description="Serverul local al portalului de comunicare")
     p.add_argument("--port", type=int, default=8766)
@@ -654,7 +729,14 @@ def main():
     next_mod.ensure_schema(c)
     acp.ensure_schema(c)
     c.close()  # creează baza și tabelele dacă lipsesc
-    httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    except OSError as e:
+        # pornit la boot (systemd) după ce aplicația a pornit deja portalul: nu e eroare
+        if _portal_nostru_pe(a.port):
+            print(f"Portalul rulează deja pe 127.0.0.1:{a.port}: nu pornesc a doua copie.", flush=True)
+            return
+        raise SystemExit(f"Nu pot porni pe 127.0.0.1:{a.port}: {e}")
     httpd.daemon_threads = True
     # portul real, pentru supervizorii porniți fără CANAL_PORT în mediu
     # (canal_acp._portal_ports verifică pid-ul, deci un fișier vechi e ignorat)

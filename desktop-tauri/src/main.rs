@@ -18,7 +18,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -129,6 +129,15 @@ impl ServerGuard {
         let _restart_guard = self.restart_lock.lock();
         self.stop();
     }
+    /// Închidere în care portalul RĂMÂNE pornit (opțiunea «Portal la boot» din Setări):
+    /// copilul nu e oprit, doar lăsat în urmă (nu îl ucide nimeni la ieșire).
+    fn detach(&self) {
+        self.exiting.store(true, Ordering::SeqCst);
+        let _restart_guard = self.restart_lock.lock();
+        if let Ok(mut guard) = self.child.lock() {
+            let _ = guard.take(); // Child nu omoară procesul la drop
+        }
+    }
     fn ours_alive(&self) -> bool {
         if let Ok(mut guard) = self.child.lock() {
             if let Some(child) = guard.as_mut() {
@@ -165,6 +174,59 @@ fn stop_portal() {
     }
     let mut answer = String::new();
     let _ = stream.read_to_string(&mut answer);
+}
+
+/// Owner-ul a activat «Portal la boot»: atunci închiderea aplicației lasă portalul pornit
+/// (accesul de la distanță merge și cu aplicația închisă). La orice eroare: fals, adică
+/// comportamentul vechi (oprește portalul).
+fn portal_permanent() -> bool {
+    let addr: SocketAddr = ([127, 0, 0, 1], CORE_PORT).into();
+    for incercare in 0..2 {
+        if incercare > 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let req = format!(
+            "GET /api/v1/acces-distanta?scurt=1 HTTP/1.0\r\nHost: 127.0.0.1:{CORE_PORT}\r\n\r\n"
+        );
+        if stream.write_all(req.as_bytes()).is_err() {
+            continue;
+        }
+        let mut answer = String::new();
+        if stream.read_to_string(&mut answer).is_ok() && answer.starts_with("HTTP/1.") {
+            return answer_says_permanent(&answer);
+        }
+    }
+    false
+}
+
+fn answer_says_permanent(answer: &str) -> bool {
+    let compact: String = answer.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.starts_with("HTTP/1.") && compact.contains("\"portal_permanent\":true")
+}
+
+/// Redirecționează stdout/stderr ale portalului către `portal.log` (cu rotație la 5 MB).
+fn attach_portal_log(cmd: &mut Command, canal_data: &Path) {
+    let log_path = canal_data.join("portal.log");
+    rotate_log(&log_path, 5 * 1024 * 1024);
+    if let Ok(log) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+        if let Ok(log2) = log.try_clone() {
+            cmd.stdout(Stdio::from(log)).stderr(Stdio::from(log2));
+        }
+    }
+}
+
+/// Jurnalul portalului nu crește la nesfârșit: peste [max] octeți, cel vechi devine `.1` (unul singur).
+fn rotate_log(path: &Path, max: u64) {
+    if std::fs::metadata(path).map(|m| m.len() > max).unwrap_or(false) {
+        let mut vechi = path.as_os_str().to_owned();
+        vechi.push(".1");
+        let _ = std::fs::rename(path, PathBuf::from(vechi));
+    }
 }
 
 /// Nucleul răspunde pe CORE_PORT și e al nostru (server_version CanalAgenti)?
@@ -255,6 +317,7 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     let mut cmd = Command::new("python3");
     cmd.arg(&script).arg("--port").arg(port.to_string());
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    cmd.stdin(Stdio::null());
     // fixăm și mediul copilului: un CANAL_PORT moștenit din shell nu are voie
     // să mute nucleul de pe portul pe care îl știe frontendul/CSP-ul
     cmd.env("CANAL_PORT", port.to_string());
@@ -272,6 +335,11 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
     }
     if let Some(root) = script.parent().and_then(|p| p.parent()) {
         cmd.current_dir(root);
+        // din arborele de dezvoltare, interfața construită e în desktop-tauri/dist (în pachet: web/, găsit singur)
+        let dist = root.join("desktop-tauri/dist");
+        if !is_packaged(app, &script) && dist.join("index.html").is_file() {
+            cmd.env("CANAL_WEB", &dist);
+        }
     }
     if is_packaged(app, &script) {
         // aplicația instalată conectează singură clienții (hook-uri, MCP, skiluri, comanda `canal`);
@@ -283,6 +351,14 @@ fn start_core(app: Option<&tauri::AppHandle>) -> Result<Option<Child>, String> {
                 format!("nu pot crea folderul de date al aplicației ({}): {e}", canal_data.display())
             })?;
             cmd.env("CANAL_DATA", &canal_data);
+            attach_portal_log(&mut cmd, &canal_data);
+        }
+    } else if let Some(dev_data) = std::env::var_os("CANAL_DATA").map(PathBuf::from)
+        .or_else(|| app.and_then(|a| a.path().app_data_dir().ok()).map(|d| d.join("data")))
+    {
+        // și din dev, portalul poate rămâne pornit după închiderea aplicației: jurnal în fișier (cu rotație)
+        if std::fs::create_dir_all(&dev_data).is_ok() {
+            attach_portal_log(&mut cmd, &dev_data);
         }
     }
     let mut spawned = cmd
@@ -518,7 +594,11 @@ fn main() {
                     // o singură dată (ExitRequested e urmat de Exit). Stă aici, nu în
                     // begin_exit, ca testele să nu atingă nucleul real.
                     if !state.is_exiting() && is_canal_server() {
-                        stop_portal();
+                        if portal_permanent() {
+                            state.detach();
+                        } else {
+                            stop_portal();
+                        }
                     }
                     state.begin_exit();
                 }
@@ -561,6 +641,44 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         panic!("descendentul {descendant} a rămas orfan după stop_child");
+    }
+
+    #[test]
+    fn raspunsul_portal_permanent_se_recunoaste() {
+        assert!(answer_says_permanent("HTTP/1.0 200 OK\r\n\r\n{\"portal_permanent\": true}"));
+        assert!(answer_says_permanent("HTTP/1.0 200 OK\r\n\r\n{\"portal_permanent\":true}"));
+        assert!(!answer_says_permanent("HTTP/1.0 200 OK\r\n\r\n{\"portal_permanent\": false}"));
+        assert!(!answer_says_permanent("HTTP/1.0 403 Forbidden\r\n\r\n{\"error\": \"portal_permanent true\"}"));
+        assert!(!answer_says_permanent(""));
+    }
+
+    #[test]
+    fn jurnalul_mare_se_roteste_si_cel_mic_ramane() {
+        let dir = std::env::temp_dir().join(format!("aitalk-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("portal.log");
+        std::fs::write(&log, vec![b'x'; 100]).unwrap();
+        rotate_log(&log, 1000);
+        assert!(log.exists(), "sub prag rămâne");
+        rotate_log(&log, 50);
+        assert!(!log.exists() && dir.join("portal.log.1").exists(), "peste prag se rotește");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detach_nu_omoara_copilul() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let child = cmd.spawn().expect("spawn sleep");
+        let pid = child.id();
+        let guard = ServerGuard::new();
+        *guard.child.lock().unwrap() = Some(child);
+        guard.detach();
+        assert!(guard.is_exiting());
+        assert!(Path::new(&format!("/proc/{pid}")).exists(), "copilul trebuie să rămână viu");
+        drop(guard); // drop-ul nu are voie să-l omoare
+        assert!(Path::new(&format!("/proc/{pid}")).exists());
+        let _ = Command::new("kill").arg(pid.to_string()).status(); // curățenia testului
     }
 
     #[test]

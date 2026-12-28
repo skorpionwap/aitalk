@@ -47,7 +47,7 @@
           "gtk3",
           "python3"
         ],
-        "release": "21",
+        "release": "22",
         "obsoletes": [
           "canal-agenti"
         ],
@@ -70,7 +70,8 @@
       "../REGULI.md": "REGULI.md",
       "../extensions/canal-consilier-chrome": "extensions/canal-consilier-chrome",
       "../.agents": ".agents",
-      "../docs": "docs"
+      "../docs": "docs",
+      "dist": "web"
     }
   }
 }

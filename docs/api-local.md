@@ -642,3 +642,12 @@ instantaneu extins (câmpurile vechi neschimbate; cele noi sunt adiționale).
   ale owner-ului; `GET`-urile nu lansează procese.
 - Nu aprobă nimic singur: permisiunile ireversibile, acordurile și elicitation-ul
   așteaptă owner-ul, cu refuz/anulare implicită la timeout.
+
+## Acces la distanță (Tailscale)
+- `GET /api/v1/acces-distanta`: `{tailscale, activ, url, cont, portal_permanent, linger, comanda_linger}`.
+  Cu `?scurt=1`: doar `{portal_permanent}`.
+- `POST /api/v1/acces-distanta` cu `{"de":"owner","activ":true|false}` pornește/oprește `tailscale serve` pentru
+  portal și fixează contul permis; cu `{"de":"owner","portal_permanent":true|false}` activează/dezactivează
+  serviciul systemd de utilizator. Erorile (Tailscale lipsă, port ocupat, drepturi) vin ca 400 cu mesaj clar.
+- Cererile de la distanță (antet `Tailscale-User-Login`) sunt acceptate doar pentru contul fixat; vezi
+  `docs/acces-la-distanta.md`.

@@ -1,3 +1,4 @@
+import { AccesDistanta } from "../components/AccesDistanta";
 import React from "react";
 import { ButonConfirmat } from "./Confirma";
 import { cotePeProvider } from "../lib/cota";
@@ -246,7 +247,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
       <div className="set-shell">
       <nav className="set-nav" role="tablist" aria-label="Categorii setări">
         {([["sesiune","flag","Sesiune & Playbook"],["proiecte","folder","Proiecte & Arhivă"],["rezervari","lock","Fișiere rezervate"],
-          ["memorie","bookmark","Memorie & Reguli"],["skilluri","branch","Skill-uri & Integrări"],["diagnostic","pulse","Diagnostic & ACP"]] as [string,string,string][]).map(([id,ic,lb]) => (
+          ["memorie","bookmark","Memorie & Reguli"],["skilluri","branch","Skill-uri & Integrări"],["distanta","shield","Acces la distanță"],["diagnostic","pulse","Diagnostic & ACP"]] as [string,string,string][]).map(([id,ic,lb]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
             <Icon name={ic} className="s14" />{lb}</button>
         ))}
@@ -474,6 +475,9 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
         </details>
         </div>
 
+        <div className={"set-pane" + (tab === "distanta" ? "" : " off")}>
+          {tab === "distanta" && <AccesDistanta api={ctx.api} />}
+        </div>
         <div className={"set-pane" + (tab === "diagnostic" ? "" : " off")}>
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="pulse" className="s14" />Doctor &amp; registru ACP</span>

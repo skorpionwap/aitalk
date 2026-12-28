@@ -1204,4 +1204,14 @@ export class MockApi implements CanalApi {
       retea: this.mobil ? true : null };
   }
   async setMobil(pornit: boolean) { this.mobil = pornit; return this.getMobil(); }
+  private distanta = { activ: false, boot: false };
+  async getAccesDistanta() {
+    return { tailscale: true, activ: this.distanta.activ,
+      url: this.distanta.activ ? "https://calculator.exemplu.ts.net" : null,
+      cont: this.distanta.activ ? "owner@exemplu.test" : null,
+      portal_permanent: this.distanta.boot, linger: this.distanta.boot ? false : null,
+      comanda_linger: this.distanta.boot ? "sudo loginctl enable-linger utilizator" : null };
+  }
+  async setAccesDistanta(activ: boolean) { this.distanta.activ = activ; return this.getAccesDistanta(); }
+  async setPortalPermanent(pornit: boolean) { this.distanta.boot = pornit; return this.getAccesDistanta(); }
 }

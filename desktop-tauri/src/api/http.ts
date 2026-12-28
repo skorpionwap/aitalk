@@ -9,7 +9,7 @@
 import type {
   AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil, SessionSignals,
+  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StarePortalMobil, StareAccesDistanta, SessionSignals,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -1205,5 +1205,15 @@ export class HttpApi implements CanalApi {
   }
   async setMobil(pornit: boolean): Promise<StarePortalMobil> {
     return await postJson("/api/v1/mobil", { de: "owner", pornit }) as StarePortalMobil;
+  }
+  async getAccesDistanta(): Promise<StareAccesDistanta> {
+    return await getJson("/api/v1/acces-distanta") as StareAccesDistanta;
+  }
+  // `tailscale serve` poate dura câteva secunde la prima pornire (certificat HTTPS)
+  async setAccesDistanta(activ: boolean): Promise<StareAccesDistanta> {
+    return await postJson("/api/v1/acces-distanta", { de: "owner", activ }, 60000) as StareAccesDistanta;
+  }
+  async setPortalPermanent(pornit: boolean): Promise<StareAccesDistanta> {
+    return await postJson("/api/v1/acces-distanta", { de: "owner", portal_permanent: pornit }, 40000) as StareAccesDistanta;
   }
 }

@@ -156,11 +156,21 @@ export function ComentariuSelectie({ snap, msgs, sid, from, log, api, toast, ref
       if (radRef.current?.contains(e.target as Node)) return;
       if (modRef.current === "camp") inchide(); else if (selRef.current) { setSel(null); setPoz(null); }
     };
+    // telefon: selecția cu atingere lungă se termină la touchend, iar mânerele ei se mută încă puțin după
+    let touchTimer: number | null = null;
+    const laTouchEnd = (e: Event) => {
+      if (radRef.current?.contains(e.target as Node)) return;
+      if (touchTimer !== null) window.clearTimeout(touchTimer);
+      touchTimer = window.setTimeout(() => { touchTimer = null; evalueaza(); }, 250);
+    };
+    document.addEventListener("touchend", laTouchEnd);
     document.addEventListener("mouseup", laMouseUp);
     document.addEventListener("keyup", laKeyUp);
     document.addEventListener("mousedown", laMouseDown);
     document.addEventListener("selectionchange", laSelectionChange);
     return () => {
+      if (touchTimer !== null) window.clearTimeout(touchTimer);
+      document.removeEventListener("touchend", laTouchEnd);
       document.removeEventListener("mouseup", laMouseUp);
       document.removeEventListener("keyup", laKeyUp);
       document.removeEventListener("mousedown", laMouseDown);

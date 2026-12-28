@@ -102,6 +102,23 @@ export interface StarePortalMobil {
   retea: boolean | null;
 }
 
+export interface StareAccesDistanta {
+  /** Tailscale e instalat pe calculatorul care rulează portalul */
+  tailscale: boolean;
+  activ: boolean;
+  /** https://calculator.rețea.ts.net, când accesul e pornit */
+  url: string | null;
+  /** singurul cont Tailscale care are voie */
+  cont: string | null;
+  /** portalul pornește la boot, ca serviciu de utilizator */
+  portal_permanent: boolean;
+  /** serviciile de utilizator rămân pornite fără login (necesar pentru boot fără sesiune) */
+  linger: boolean | null;
+  /** comanda de rulat o dată (cere sudo) când linger lipsește */
+  comanda_linger: string | null;
+  avertisment?: string;
+}
+
 export interface Participant {
   handle: string; kind: string; role: string; status: string; color: string;
   lastSeen?: string; lastReadN?: number; lastBoardN?: number;
@@ -514,6 +531,10 @@ export interface CanalApi {
   /** Portalul pentru telefon: server separat în rețeaua locală, fără parolă. */
   getMobil(): Promise<StarePortalMobil>;
   setMobil(pornit: boolean): Promise<StarePortalMobil>;
+  /** Acces la distanță prin Tailscale + portalul la boot (Setări). */
+  getAccesDistanta(): Promise<StareAccesDistanta>;
+  setAccesDistanta(activ: boolean): Promise<StareAccesDistanta>;
+  setPortalPermanent(pornit: boolean): Promise<StareAccesDistanta>;
 }
 
 /** Fazele sesiunii — aceleași ca în nucleu (core.update_session). */

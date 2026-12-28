@@ -2,7 +2,10 @@ import React from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createApi, MockApi, type CanalApi, type Snapshot } from "./api";
-import { CORE_PORT } from "./api/port";
+import { CORE_BASE, IN_REMOTE } from "./api/port";
+import { notifica, notificariDisponibile } from "./lib/notifica";
+import { useTelefon, type PanouMobil } from "./lib/telefon";
+import { NavTelefon } from "./components/NavTelefon";
 import type { GitRezumat, SessionInfo, SessionSignals } from "./api/types";
 import { PanouProiecte, grupeaza } from "./components/PanouProiecte";
 import { NoSessionsError, NucleuIndisponibil } from "./api/http";
@@ -155,6 +158,13 @@ export default function App() {
   const [dismissed, setDismissedState] = React.useState<Set<string>>(new Set());
   const [unreadDocs, setUnreadDocs] = React.useState<Set<string>>(new Set());
   const [chatUnread, setChatUnread] = React.useState(0);
+  // telefon: un singur panou odată (chat | lucru | meniu), cu bară de jos
+  const telefon = useTelefon();
+  const [panouMobil, setPanouMobil] = React.useState<PanouMobil>(() => {
+    const v = sessionStorage.getItem("canal.mp");
+    return v === "lucru" || v === "meniu" ? v : "chat";
+  });
+  const alegePanou = React.useCallback((p: PanouMobil) => { setPanouMobil(p); sessionStorage.setItem("canal.mp", p); }, []);
   const [visited, setVisited] = React.useState<Set<TabId>>(new Set([layout.tab]));
   const notificate = React.useRef<Set<string>>(new Set());
   const [seenBoardB, setSeenBoardB] = React.useState(-1);
@@ -218,7 +228,8 @@ export default function App() {
     setWideRead(false);
     setVisited((prev) => new Set(prev).add(t));
     setLayoutPersist((prev) => ({ ...prev, tab: t, workHidden: false }));
-  }, [setLayoutPersist, openDock]);
+    alegePanou("lucru"); // pe telefon, vederea aleasă se deschide (și se salvează); pe desktop nu are efect
+  }, [setLayoutPersist, openDock, alegePanou]);
   const goTabRef = React.useRef(goTab);
   goTabRef.current = goTab;
   // ref-uri oglindă pentru callback-uri cu identitate stabilă (pct. 18):
@@ -238,8 +249,18 @@ export default function App() {
 
   // clasele de panouri pe <body> (CSS-ul cheamă body.rail-open / dock-open etc.)
   React.useEffect(() => {
-    document.body.classList.toggle("rail-open", railOpen);
-  }, [railOpen]);
+    // pe telefon meniul arată mereu etichetele
+    document.body.classList.toggle("rail-open", railOpen || telefon);
+  }, [railOpen, telefon]);
+  React.useEffect(() => {
+    document.body.classList.toggle("telefon", telefon);
+    for (const p of ["chat", "lucru", "meniu"] as const) document.body.classList.toggle("mp-" + p, telefon && panouMobil === p);
+  }, [telefon, panouMobil]);
+  // o sesiune aleasă din meniu duce la chat
+  const sidAnterior = React.useRef(sid);
+  React.useEffect(() => {
+    if (sidAnterior.current !== sid) { sidAnterior.current = sid; if (telefon) alegePanou("chat"); }
+  }, [sid, telefon, alegePanou]);
   React.useEffect(() => {
     // la cititul mare panoul lateral se strânge: documentul e deja în zona de lucru
     document.body.classList.toggle("dock-open", dockVizibil && !(wideRead && docName));
@@ -346,7 +367,7 @@ export default function App() {
             eseciRetea.current = 0;
             // mock doar de citire: acțiunile de scriere nu pleacă în date de demonstrație
             setActiveApi(blocheazaScrieri(new MockApi()));
-            setError(`Nucleul local (127.0.0.1:${CORE_PORT}) nu răspunde — afișez date mock de demonstrație.`);
+            setError(`Nucleul local (${CORE_BASE.replace(/^https?:\/\//, "")}) nu răspunde — afișez date mock de demonstrație.`);
           } else {
             setError((e as Error).message);
             reincearca();
@@ -463,24 +484,18 @@ export default function App() {
   }, [goTab, toast, refresh]);
 
   React.useEffect(() => {
-    if (!isTauri()) return;
+    if (!notificariDisponibile()) return;
     for (const perm of snap?.permissions || []) {
       const cheie = `perm-${perm.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      invoke("notify", {
-        title: "Permisiune ACP de aprobat",
-        body: `${perm.handle}: ${perm.title}`,
-      }).catch(() => {});
+      notifica("Permisiune ACP de aprobat", `${perm.handle}: ${perm.title}`);
     }
     for (const el of snap?.elicitations || []) {
       const cheie = `elic-${el.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      invoke("notify", {
-        title: "Agentul cere un răspuns",
-        body: `${el.handle}: ${el.message}`,
-      }).catch(() => {});
+      notifica("Agentul cere un răspuns", `${el.handle}: ${el.message}`);
     }
   }, [snap?.permissions, snap?.elicitations]);
 
@@ -644,7 +659,7 @@ export default function App() {
   // numerele mesajelor se repetă între sesiuni: cheile și „prima încărcare” sunt pe sesiune
   const sesiuniVazute = React.useRef(new Set<string>());
   React.useEffect(() => {
-    if (!snap || !isTauri()) return;
+    if (!snap || !notificariDisponibile()) return;
     const atent = att ?? pendingAttention(snap, dismissed);
     const s = snap.session.id;
     // un agent care și-a revenit poate fi anunțat din nou la următoarea cădere
@@ -666,23 +681,20 @@ export default function App() {
       const cheie = `msg-${s}-${q.n}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      invoke("notify", { title: "Întrebare nouă în canal",
-        body: `${q.from}: ${(q.text || "").replace(/\s+/g, " ").slice(0, 120)}` }).catch(() => {});
+      notifica("Întrebare nouă în canal", `${q.from}: ${(q.text || "").replace(/\s+/g, " ").slice(0, 120)}`);
     }
     for (const b of atent.blocks) {
       const cheie = `msg-${s}-${b.n}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      invoke("notify", { title: "Blocaj raportat",
-        body: `${b.from}: ${(b.text || "").replace(/\s+/g, " ").slice(0, 120)}` }).catch(() => {});
+      notifica("Blocaj raportat", `${b.from}: ${(b.text || "").replace(/\s+/g, " ").slice(0, 120)}`);
     }
     for (const a of snap.agents) {
       if (a.status !== "mort" && a.status !== "eroare") continue;
       const cheie = `agent-${s}-${a.handle}-${a.status}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
-      invoke("notify", { title: a.status === "mort" ? "Agent oprit" : "Agent în eroare",
-        body: `${a.handle} — vezi ecranul „Agenți ACP”.` }).catch(() => {});
+      notifica(a.status === "mort" ? "Agent oprit" : "Agent în eroare", `${a.handle} — vezi ecranul „Agenți ACP”.`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap, dismissed]);
@@ -997,11 +1009,11 @@ export default function App() {
                   <Icon name="trash" className="s15" />Șterge sesiunea</button>
                 <button onClick={() => { setOverflow(false); setDialog({ node: <DesignNotes onClose={() => setDialog(null)} /> }); }}>
                   <Icon name="info" className="s15" />Note de design</button>
-                <hr />
-                <button className="danger" onClick={() => {
+                {!IN_REMOTE && <hr />}
+                {!IN_REMOTE && <button className="danger" onClick={() => {
                   setOverflow(false);
                   setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => { if (isTauri()) void invoke("quit"); else setStopped(true); }} /> });
-                }}><Icon name="power" className="s15" />Oprește portalul</button>
+                }}><Icon name="power" className="s15" />Oprește portalul</button>}
               </div>
             )}
           </span>
@@ -1202,6 +1214,7 @@ export default function App() {
       </main>
 
       {/* ── status bar 28px ── */}
+      {telefon && <NavTelefon panou={panouMobil} onPick={alegePanou} necitite={chatUnread} />}
       <footer className="sbar">
         <span className="si" title="Faza sesiunii">fază: <b style={{ fontWeight: 600 }}>{sess.phase}</b></span>
         {gitRez?.git && (

@@ -1,5 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { IN_REMOTE } from "./api/port";
+import { inregistreazaSw } from "./lib/pwa";
 import "./styles.css";
 import App from "./App";
 import "./prototip.css";
@@ -34,3 +36,5 @@ createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </React.StrictMode>,
 );
+
+inregistreazaSw(IN_REMOTE);

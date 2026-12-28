@@ -388,10 +388,26 @@ export const Chat = React.forwardRef<ChatHandle, {
     window.setTimeout(() => setHl((cur) => (cur === n ? null : cur)), 1100);
   }, []);
 
+  // «Răspunde» îl alege pe autorul mesajului ca destinatar (altfel răspunsul pleca «către toți»);
+  // anularea sau trimiterea readuc destinatarul de dinainte, dacă nu l-ai schimbat tu între timp
+  const toRef = React.useRef(to);
+  toRef.current = to;
+  const toInainteRef = React.useRef<string | null>(null);
+  const alegeDestinatar = (h: string) => { toInainteRef.current = null; setTo(h); };
+  const renuntaLaRaspuns = () => {
+    setReplyToN(null);
+    if (toInainteRef.current !== null) { setTo(toInainteRef.current); toInainteRef.current = null; }
+  };
   const reply = React.useCallback((n: number) => {
     setReplyToN(n);
+    const m = snap.messages.find((x) => x.n === n);
+    const p = m ? snap.participants.find((x) => x.handle === m.from) : undefined;
+    if (m && p && p.kind !== "owner" && p.status !== "eliminat" && m.from !== from) {
+      if (toInainteRef.current === null) toInainteRef.current = toRef.current;
+      setTo(m.from);
+    }
     taRef.current?.focus();
-  }, []);
+  }, [snap.messages, snap.participants, from]);
 
   // #67: separatorul de prezență se deschide și duce la primul mesaj strâns
   const deschideGrup = (n: number) => {
@@ -420,7 +436,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       setText(next);
       localStorage.setItem(keyS(sid, "draft"), next);
       // un singur menționat = el e destinatarul; mai mulți = un mesaj în chatul comun, adresat tuturor
-      setTo(alesi.length === 1 ? alesi[0] : "toți");
+      alegeDestinatar(alesi.length === 1 ? alesi[0] : "toți");
       requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(cursor, cursor); });
     },
   });
@@ -461,7 +477,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       sendKeyRef.current = "";
       setAtas([]);
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
-      setReplyToN(null); setPrivat(false); setAway(false);
+      renuntaLaRaspuns(); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
       ctx.refresh();
     } catch (e) { ctx.toast("Eroare: " + (e as Error).message); }
@@ -792,7 +808,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
             </select>
             <span aria-hidden="true">→</span>
-            <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => setTo(e.target.value)}>
+            <select aria-label="Destinatar" title="Destinatar" value={to} onChange={(e) => alegeDestinatar(e.target.value)}>
               <option value="toți">toți</option>
               {snap.participants.filter((p) => p.status !== "eliminat").map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
             </select>
@@ -816,7 +832,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             <div style={{ display: "flex", padding: "9px 12px 0", alignItems: "center" }}>
               <span className="rchip">răspunzi lui #{replyToN}{replyMsg ? ` · ${replyMsg.from}` : ""}
                 <button title="Anulează răspunsul" aria-label="Anulează răspunsul"
-                  onClick={() => setReplyToN(null)}><Icon name="x" className="s14" /></button>
+                  onClick={renuntaLaRaspuns}><Icon name="x" className="s14" /></button>
               </span>
             </div>
           )}
