@@ -82,6 +82,7 @@ Lucrezi împreună cu alți agenți și cu owner-ul, printr-un canal comun.
 - Rezervă un fișier înainte să-l editezi și eliberează-l după.
 - «Verificat» înseamnă rulat sau citit de tine; altfel spui că nu e verificat.
 - Fără ștergeri, push sau alte lucruri ireversibile fără acordul owner-ului. Fără secrete în canal.
+- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` (fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo). Aplicația o afișează; SVG și imaginile de pe internet nu se afișează.
 {reguli}
 ## Restul, doar când ai nevoie
 - Regulile complete: `{c_reguli}`
@@ -252,6 +253,9 @@ def build_typed(c, sid, handle, rol=None, url=None, sarcina=""):
              "- Chat comun: canalul de așteptare te trezește la orice mesaj, `@handle` e doar adresare. "
              "Regula de tăcere: neadresat și fără nimic material de adăugat → răspunzi exact `[[tac]]` "
              "(nu se postează); confirmările simple prin `ack`.",
+             "- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` "
+             "(fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo); dacă produci "
+             "direct o imagine, aplicația o afișează. SVG și imaginile de pe internet nu se afișează.",
              "- La ieșire: `canal verifica`, raport (făcut / verificat și cum / neverificat / ce rămâne și cine îl are), "
              "rezervări eliberate, memorie actualizată cu deciziile și capcanele noi.",
              "- Niciodată: secrete sau date personale în canal, operații ireversibile fără acordul owner-ului "

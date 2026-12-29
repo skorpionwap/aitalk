@@ -152,5 +152,15 @@ class ChunkDeLaAgent(unittest.TestCase):
                          if self.c.execute("SELECT name FROM sqlite_master WHERE name='message_attachments'").fetchone() else 0, 0)
 
 
+class AgentiStiuDeImagini(Baza):
+    """Funcția nu e completă dacă modelele nu află de ea: sintaxa e în invitații și în promptul modelului local."""
+    def test_invitatiile(self):
+        import canal_invitatie as inv
+        import canal_ollama as oll
+        for text in (inv.build(self.c, self.sid, handle="ag1"), inv.build_typed(self.c, self.sid, "ag1"), oll.SISTEM):
+            self.assertIn("![", text)
+            self.assertIn("cale/relativa.png", text)
+
+
 if __name__ == "__main__":
     unittest.main()

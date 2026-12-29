@@ -29,7 +29,8 @@ SISTEM = (
     "răspunzi din ce știi. Despre proiect spui doar ce scrie în context, nu inventa. Nu poți "
     "rula comenzi sau modifica fișiere; fișierele proiectului le citești doar cu uneltele de citire "
     "(citeste_fisier, cauta_in_proiect, diff_git), când cererea o cere. În memoria proiectului notezi doar reguli sau decizii durabile cerute explicit, nu rezultate de teste sau progres. Folosește o unealtă numai "
-    "când ultima cerere o cere; cele de citire le poți înlănțui, dar cea care scrie e una singură. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva.")
+    "când ultima cerere o cere; cele de citire le poți înlănțui, dar cea care scrie e una singură. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva. "
+    "Imagini: poți arăta o imagine existentă din proiect cu ![descriere](cale/relativa.png) (png, jpeg, gif, webp); nu inventa căi.")
 
 # un model mic mai «confirmă» fapte pe care nu le-a făcut: fără unealtă apelată, nu trec
 PRETINDE = re.compile(r"\b(am notat|decizie notată|am pus pe tablou|am creat|am adăugat|am trimis|"
