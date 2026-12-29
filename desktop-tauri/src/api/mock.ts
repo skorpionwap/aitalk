@@ -617,6 +617,11 @@ export class MockApi implements CanalApi {
     const a = this.atasateMock[id - 1] ?? { name: "poza.png", mime: "image/png", data: "" };
     return { ...a, id, kind: a.mime.startsWith("image/") ? "imagine" : "fisier", size: a.data.length };
   }
+  async imagineProiect(_s: string, cale: string): Promise<AtasamentCitit> {
+    // un PNG 1x1 verde: în mod demo arată că imaginea din proiect se încarcă
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==";
+    return { id: 0, name: cale.split("/").pop() || "imagine.png", mime: "image/png", data, size: data.length, kind: "imagine" };
+  }
   // Lot 4: căutare (fără majuscule/diacritice), fir, pagina mai veche — peste mesajele mock
   private static faraDiacritice(t: string): string {
     return t.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();

@@ -141,6 +141,15 @@ Oprește întâi agenții ACP: dacă unul e ocupat → `409`, dacă nu e `fortea
 `doar_libere: true` se opresc doar cei liberi, fără eroare (aplicația, la închidere, trimite `forteaza: true`).
 → `{"ok": true, "agenti_opriti": [...], "agenti_ramasi": [...]}`
 
+### `GET /api/v1/sesiuni/{id}/imagine?cale=…`
+Imagine din proiectul sesiunii, pentru `![alt](cale)` din mesaje, documente și planuri → `{"name", "mime", "kind": "imagine", "size", "data": base64}`.
+Doar png, jpeg, gif, webp (semnătura fișierului se verifică), până la 4 MB, strict în interiorul proiectului
+(symlink-urile se rezolvă; `..` și căile din afară → `400`), fără nume de secrete. SVG nu se afișează.
+
+**Imagini în markdown.** `![alt](atasament:ID)` arată un atașament al sesiunii; `![alt](cale/relativa.png)` o imagine din
+proiect. Imaginile de pe internet nu se încarcă (apar ca legătură). Imaginile pe care un agent ACP le trimite ca bloc
+`image` se păstrează ca atașamente și apar în răspunsul lui ca `![imagine](atasament:ID)`.
+
 ### `GET /api/v1/inghetare` · `POST /api/v1/inghetare` `{de: "owner", motiv}` (gol = dezgheață)
 → `{"freeze": "motiv sau ''"}` — înghețarea build-urilor (poarta serială).
 

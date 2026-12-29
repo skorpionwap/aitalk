@@ -16,6 +16,7 @@ import canal_core as core
 MAX_PE_MESAJ = 4
 MAX_IMAGINE = 1_200_000  # octeți; cererea API are oricum plafon de 2 MiB, iar base64 umflă cu o treime
 MAX_FISIER = 200_000
+MAX_IMAGINE_AGENT = 4_000_000  # imaginile generate de agenți sau din proiect (se afișează, nu se trimit înapoi la modele)
 BUGET_TEXT = 60_000  # caractere de fișiere trimise ca text într-un singur prompt
 TIPURI_IMAGINE = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 EXTENSII_TEXT = {".md", ".txt", ".json", ".csv", ".log", ".diff", ".patch", ".py", ".ts", ".tsx", ".js", ".jsx",
@@ -84,6 +85,68 @@ def ia(c, sid, aid):
         raise core.CanalError("atașament inexistent")
     return {"id": r["id"], "name": r["name"], "mime": r["mime"], "kind": r["kind"], "size": r["size"],
             "data": base64.b64encode(r["data"]).decode("ascii")}
+
+
+_SEMNATURI = {"image/png": (b"\x89PNG\r\n\x1a\n",), "image/jpeg": (b"\xff\xd8\xff",),
+              "image/gif": (b"GIF87a", b"GIF89a")}
+_EXT_IMAGINE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp"}
+
+
+def _semnatura_ok(mime, brut):
+    """Conținutul chiar e imaginea declarată (nu HTML/SVG cu extensie de imagine)."""
+    if mime == "image/webp":
+        return brut[:4] == b"RIFF" and brut[8:12] == b"WEBP"
+    return any(brut.startswith(s) for s in _SEMNATURI.get(mime, ()))
+
+
+def salveaza_imagine(c, sid, de, mime, data_b64, nume):
+    """Imagine primită de la un agent (bloc ACP `image`): se păstrează ca atașament al sesiunii și se
+    întoarce marcajul markdown `![nume](atasament:ID)`. Ce nu e png/jpeg/gif/webp valid sau e prea mare → None
+    (SVG nu se acceptă: poate purta script)."""
+    mime = str(mime or "").lower()
+    if mime not in TIPURI_IMAGINE:
+        return None
+    try:
+        brut = base64.b64decode(data_b64 or "", validate=True)
+    except (binascii.Error, ValueError, TypeError):
+        return None
+    if not brut or len(brut) > MAX_IMAGINE_AGENT or not _semnatura_ok(mime, brut):
+        return None
+    ensure_schema(c)
+    nume = _nume(nume or "imagine")
+    cur = c.execute("INSERT INTO message_attachments(session,name,mime,kind,size,data,de,ts) VALUES(?,?,?,?,?,?,?,?)",
+                    (sid, nume, mime, "imagine", len(brut), brut, de, core.now()))
+    return f"![{nume}](atasament:{cur.lastrowid})"
+
+
+def imagine_proiect(c, sid, cale):
+    """Imaginea de la `cale` (relativă la proiectul sesiunii), pentru `![alt](cale)` din mesaje și documente.
+    Rămâne strict în interiorul proiectului (symlink-urile se rezolvă), doar png/jpeg/gif/webp cu semnătură
+    corectă, fără nume de secrete."""
+    cale = str(cale or "").strip()
+    if not cale or "\0" in cale:
+        raise core.CanalError("cale de imagine lipsă")
+    radacina = core.session_root(c, sid)
+    real = os.path.realpath(cale if os.path.isabs(cale) else os.path.join(radacina, cale))
+    if real != radacina and not real.startswith(radacina + os.sep):
+        raise core.CanalError("imaginea trebuie să fie în proiectul sesiunii")
+    rel = os.path.relpath(real, radacina)
+    mime = _EXT_IMAGINE.get(os.path.splitext(real)[1].lower())
+    if not mime:
+        raise core.CanalError("se afișează doar imagini png, jpeg, gif sau webp")
+    if _SECRET.search(rel):
+        raise core.CanalError("seamănă a fișier cu secrete: nu îl afișez")
+    if not os.path.isfile(real):
+        raise core.CanalError(f"imaginea «{rel}» nu există")
+    if os.path.getsize(real) > MAX_IMAGINE_AGENT:
+        raise core.CanalError(f"«{rel}» e prea mare (maxim {MAX_IMAGINE_AGENT // 1_000_000} MB)")
+    with open(real, "rb") as f:
+        brut = f.read(MAX_IMAGINE_AGENT + 1)
+    if not brut or len(brut) > MAX_IMAGINE_AGENT or not _semnatura_ok(mime, brut):
+        raise core.CanalError(f"«{rel}» nu e o imagine {mime.split('/')[1]} validă")
+    return {"name": os.path.basename(real), "mime": mime, "kind": "imagine", "size": len(brut),
+            "data": base64.b64encode(brut).decode("ascii")}
 
 
 def ids_din(texte):

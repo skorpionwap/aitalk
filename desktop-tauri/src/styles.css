@@ -597,6 +597,10 @@ body.dock-open .dock-res{display:block}
 .usage-bar i.warn{background:var(--warn)}
 .usage-bar i.bad{background:var(--bad)}
 .mdtext{white-space:normal;word-break:break-word}
+.md-img{display:block;max-width:100%;max-height:420px;margin:6px 0;border-radius:8px;border:1px solid var(--line,#2a3140);background:var(--bg2,#0000);cursor:zoom-in;object-fit:contain}
+.md-img:not([src]){width:140px;height:80px;opacity:.4}
+.md-img.zoom{position:fixed;inset:3vh 3vw;width:94vw;height:94vh;max-width:none;max-height:none;margin:0;z-index:1000;cursor:zoom-out;background:rgba(0,0,0,.88);border:0;border-radius:0;padding:8px}
+.md-img-eroare{color:var(--dim2);font-size:12.5px;font-style:italic}
 .mdtext.clamp{max-height:280px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 72%,transparent);mask-image:linear-gradient(180deg,#000 72%,transparent)}
 .mdtext.clamp-sm{max-height:118px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 68%,transparent);mask-image:linear-gradient(180deg,#000 68%,transparent)}
 .mdtext ul,.mdtext ol{margin:5px 0;padding-left:20px}

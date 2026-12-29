@@ -666,6 +666,11 @@ export class HttpApi implements CanalApi {
     return { id: num(d.id), name: str(d.name), mime: str(d.mime), data: str(d.data), size: num(d.size),
       kind: str(d.kind) === "imagine" ? "imagine" : "fisier" };
   }
+  async imagineProiect(s: string, cale: string): Promise<AtasamentCitit> {
+    const d = (await getJson(`/api/v1/sesiuni/${enc(s)}/imagine?cale=${encodeURIComponent(cale)}`)) as Json;
+    return { id: 0, name: str(d.name), mime: str(d.mime), data: str(d.data), size: num(d.size),
+      kind: str(d.kind) === "imagine" ? "imagine" : "fisier" };
+  }
   async ack(s: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje/${messageN}/ack`, { de: from, nota: note ?? "" });
   }

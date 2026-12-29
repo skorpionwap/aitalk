@@ -3082,6 +3082,12 @@ class Supervisor:
             if continut.get("type") == "text":
                 (self._replay_text if self._replay else self._text_curent).append(
                     continut.get("text") or "")
+            elif continut.get("type") == "image" and not self._replay:
+                # imaginea generată de agent se păstrează ca atașament și apare în răspuns ca ![nume](atasament:ID)
+                marcaj = atasamente.salveaza_imagine(c, self.sid, self.handle, continut.get("mimeType"),
+                                                     continut.get("data"), "imagine")
+                if marcaj:
+                    self._text_curent.append(f"\n\n{marcaj}\n\n")
         elif fel == "user_message_chunk":
             if self._replay:
                 continut = upd.get("content") or {}

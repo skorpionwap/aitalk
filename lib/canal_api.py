@@ -461,6 +461,8 @@ def handle(c, method, path, query, body, port=8766):
         return 201, r
     if len(rest) == 2 and rest[0] == "atasamente" and method == "GET":
         return 200, atasamente.ia(c, sid, _int(rest[1]))
+    if rest == ["imagine"] and method == "GET":
+        return 200, atasamente.imagine_proiect(c, sid, q.get("cale"))
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "livrari" and method == "GET":
         return 200, {"n": _int(rest[1]), "livrari": core.livrari_mesaj(c, sid, _int(rest[1]))}
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "ack" and method == "POST":

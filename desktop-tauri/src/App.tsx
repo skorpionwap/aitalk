@@ -29,6 +29,7 @@ import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, ConsumView, SetariView } from "./views/Rest";
 import { GitView } from "./views/Git";
 import { setMentionNames } from "./lib/md";
+import { pornesteImagini, setContextImagini } from "./lib/imagini";
 import { createRefreshScheduler, FlightGate, GenerationGuard } from "./lib/refresh";
 
 /* Shell desktop «Canal agenți» — redesignul aprobat (prototipuri/HANDOFF-implementare.md):
@@ -237,6 +238,8 @@ export default function App() {
   sidRef.current = sid;
   const activeApiRef = React.useRef(activeApi);
   activeApiRef.current = activeApi;
+  setContextImagini(activeApi, sid);
+  React.useEffect(() => pornesteImagini(), []);
   const snapRef = React.useRef(snap);
   snapRef.current = snap;
   const forcedMockRef = React.useRef(forcedMock);

@@ -404,6 +404,8 @@ export interface CanalApi {
   saveRules(sessionId: string, text: string): Promise<void>;
   postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[]): Promise<void>;
   atasament(sessionId: string, id: number): Promise<AtasamentCitit>;
+  /** Imagine din proiectul sesiunii, pentru `![alt](cale)` din mesaje și documente. */
+  imagineProiect(sessionId: string, cale: string): Promise<AtasamentCitit>;
   ack(sessionId: string, messageN: number, note?: string, from?: string): Promise<void>;
   promoteMemory(sessionId: string, messageN: number): Promise<void>;
   nudge(sessionId: string, handle: string): Promise<void>;

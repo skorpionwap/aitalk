@@ -16,11 +16,29 @@ let mentionNames: string[] = [];
 /** Numele participanților, pentru evidențierea mențiunilor @handle ca în web. */
 export function setMentionNames(names: string[]) { mentionNames = names; }
 
+/** `![alt](tinta)` → <img> fără src (îl încarcă lib/imagini.ts): doar atașamentele sesiunii și căile relative din proiect.
+ *  Imaginile de pe internet nu se încarcă (urmărire, CSP); apar ca legătură. `alt` și `tinta` sosesc deja escapate. */
+function imagine(alt: string, tinta: string): string {
+  const eticheta = alt.trim() || "imagine";
+  let m: RegExpMatchArray | null;
+  if ((m = tinta.match(/^atasament:(\d{1,9})$/))) return `<img class="md-img" alt="${eticheta}" data-atas-img="${m[1]}">`;
+  if (/^https?:/i.test(tinta)) return `<a href="${tinta}" target="_blank" rel="noopener noreferrer">🖼 ${eticheta}</a>`;
+  const cale = tinta.replace(/^\.\//, "");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(cale) || cale.startsWith("/") || cale.startsWith("\\") || cale.split("/").includes("..") || !cale)
+    return `🖼 ${eticheta}`;
+  return `<img class="md-img" alt="${eticheta}" data-img-cale="${cale}">`;
+}
+
 function inlineFmt(s: string, forChat = true): string {
   const names = forChat ? [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : [];
   const mentionRe = names.length ? new RegExp("@(" + names.join("|") + ")(?![\\w-])", "g") : null;
   const links: string[] = [];
-  let x = esc(s).replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, lbl, url) => {
+  let x = esc(s).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt, tinta) => {
+    const i = links.length;
+    links.push(imagine(alt, tinta));
+    return `\x00L${i}\x00`;
+  });
+  x = x.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, lbl, url) => {
     const i = links.length;
     links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${lbl}</a>`);
     return `\x00L${i}\x00`;
