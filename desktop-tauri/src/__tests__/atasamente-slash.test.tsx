@@ -52,7 +52,8 @@ describe("comenzi slash în chat", () => {
     const slash = vi.spyOn(api, "slashAgent").mockResolvedValue(undefined);
     const ctx = await ctxDe(api);
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText("Destinatar"), { target: { value: ctx.snap.agents[0].handle } });
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId(`dest-opt-${ctx.snap.agents[0].handle}`));
     const ta = screen.getByPlaceholderText(/Scrie ca/) as HTMLTextAreaElement;
     fireEvent.change(ta, { target: { value: "/co" } });
     expect(screen.getByText("/compact")).toBeTruthy();

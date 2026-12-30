@@ -55,7 +55,8 @@ describe("Lot 6 partea 2: mesaje private în composer și chat", () => {
     const btn = await screen.findByRole("button", { name: /Mesaj privat/ });
     expect((btn as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.change(screen.getByLabelText("Destinatar"), { target: { value: "claude-acp" } });
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId("dest-opt-claude-acp"));
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(btn);
     fireEvent.change(screen.getByPlaceholderText(/Scrie ca owner/), { target: { value: "numai pentru tine" } });

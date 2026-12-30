@@ -24,7 +24,7 @@ describe("Mențiunile din chat (#150)", () => {
     scrie(ta, "@mus");
     fireEvent.keyDown(ta, { key: "Enter" });
     await waitFor(() => expect(ta.value).toBe("@muse "));
-    expect((screen.getByLabelText("Destinatar") as HTMLSelectElement).value).toBe("muse");
+    expect(screen.getByLabelText("Destinatar").getAttribute("data-value")).toBe("muse");
     expect(screen.queryByRole("listbox", { name: "Cui îi scrii" })).toBeNull();
   });
 
@@ -36,6 +36,6 @@ describe("Mențiunile din chat (#150)", () => {
     fireEvent.click(screen.getAllByRole("checkbox", { name: /Bifează/ })[1]);
     fireEvent.click(screen.getByRole("button", { name: "Adaugă 2 agenți" }));
     await waitFor(() => expect(ta.value.match(/@/g)!.length).toBe(2));
-    expect((screen.getByLabelText("Destinatar") as HTMLSelectElement).value).toBe("toți");
+    expect(screen.getByLabelText("Destinatar").getAttribute("data-value")).toBe("toți");
   });
 });

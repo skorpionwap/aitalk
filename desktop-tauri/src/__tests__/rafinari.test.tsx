@@ -31,8 +31,8 @@ describe("rafinări: adresare vizibilă în composer", () => {
     const ctx = await makeCtx();
     const spy = vi.spyOn(ctx.api, "postMessage");
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    const selects = document.querySelectorAll("select");
-    fireEvent.change(selects[1], { target: { value: "claude-acp" } });
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId("dest-opt-claude-acp"));
     const ta = screen.getByPlaceholderText(/Scrie ca owner/);
     fireEvent.change(ta, { target: { value: "verifică planul" } });
     fireEvent.keyDown(ta, { key: "Enter" });
@@ -44,8 +44,8 @@ describe("rafinări: adresare vizibilă în composer", () => {
   it("butonul @ inserează mențiunea destinatarului ales", async () => {
     const ctx = await makeCtx();
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    const selects = document.querySelectorAll("select");
-    fireEvent.change(selects[1], { target: { value: "opencode-verifier" } });
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId("dest-opt-opencode-verifier"));
     fireEvent.click(screen.getByLabelText("Menționează un agent"));
     const ta = screen.getByPlaceholderText(/Scrie ca owner/) as HTMLTextAreaElement;
     await waitFor(() => expect(ta.value).toContain("@opencode-verifier "));

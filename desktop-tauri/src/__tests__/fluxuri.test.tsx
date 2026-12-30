@@ -102,8 +102,8 @@ describe("chat la paritate web", () => {
     const ctx = await makeCtx();
     const spy = vi.spyOn(ctx.api, "postMessage");
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    const selects = document.querySelectorAll("select");
-    fireEvent.change(selects[1], { target: { value: "gemini-consilier" } });
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId("dest-opt-gemini-consilier"));
     const ta = screen.getByPlaceholderText(/Scrie ca owner/);
     fireEvent.change(ta, { target: { value: "ce părere ai?" } });
     fireEvent.keyDown(ta, { key: "Enter" });

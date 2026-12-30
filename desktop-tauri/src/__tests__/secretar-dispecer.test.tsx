@@ -63,7 +63,7 @@ describe("Secretar de serviciu / dispecer (P4 + P5 UI)", () => {
     });
   });
 
-  it("Chat «Cui trimit» marchează ⭐ secretar și avertizează când secretarul e oprit", async () => {
+  it("Chat afișează ⭐ secretar în popover-ul Destinatar și avertisment de o linie când e oprit", async () => {
     const ctx = await makeCtx();
     ctx.snap = { ...ctx.snap, secretar: "claude-acp" };
     vi.spyOn(ctx.api, "previewDelivery").mockResolvedValue([
@@ -72,12 +72,13 @@ describe("Secretar de serviciu / dispecer (P4 + P5 UI)", () => {
     ]);
 
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("cui-trimit")).toBeTruthy());
-    expect(screen.getByTestId("cui-trimit-claude-acp").textContent).toContain("⭐");
-    expect(screen.getByTestId("avertisment-secretar").textContent).toMatch(/secretar.*oprit/i);
+    await waitFor(() => expect(screen.getByTestId("avertisment-secretar").textContent).toMatch(/secretar.*oprit/i));
+    expect(screen.queryByTestId("cui-trimit")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    expect((await screen.findByTestId("dest-opt-claude-acp")).textContent).toContain("⭐");
   });
 
-  it("Chat «Cui trimit» arată avertisment «fără cotă» dar păstrează agentul selectat (acum=true)", async () => {
+  it("Chat arată avertisment «fără cotă» de o linie și păstrează secretarul disponibil în popover", async () => {
     const ctx = await makeCtx();
     ctx.snap = { ...ctx.snap, secretar: "claude-acp" };
     vi.spyOn(ctx.api, "previewDelivery").mockResolvedValue([
@@ -86,9 +87,9 @@ describe("Secretar de serviciu / dispecer (P4 + P5 UI)", () => {
     ]);
 
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("cui-trimit")).toBeTruthy());
-    expect(screen.getByTestId("cui-trimit-claude-acp").getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("avertisment-secretar").textContent).toMatch(/fără cotă/i);
+    await waitFor(() => expect(screen.getByTestId("avertisment-secretar").textContent).toMatch(/fără cotă/i));
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    expect((await screen.findByTestId("dest-opt-claude-acp")).textContent).toContain("fără cotă");
   });
 
   it("HttpApi.setSecretar trimite trece_ceilalti_chemat și previewDelivery mapează secretar", async () => {

@@ -164,9 +164,8 @@ describe("Chat: antet și composer (#67)", () => {
       s.participants.find((p) => p.handle === "opencode-verifier")!.status = "eliminat";
     });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
-    const selects = document.querySelectorAll("select");
-    const valori = [...selects[1].querySelectorAll("option")].map((o) => (o as HTMLOptionElement).value);
-    expect(valori).not.toContain("opencode-verifier");
-    expect(valori).toContain("claude-acp");
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    expect(screen.queryByTestId("dest-opt-opencode-verifier")).toBeNull();
+    expect(screen.getByTestId("dest-opt-claude-acp")).toBeTruthy();
   });
 });

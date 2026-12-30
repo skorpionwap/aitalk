@@ -43,7 +43,7 @@ async function makeCtx(messages: Message[], apiOverrides?: Record<string, unknow
 }
 
 describe("L4 — Starea livrării pe mesaj în chat (Chat.tsx)", () => {
-  it("afișează toate cele 6 stări per agent și pune «Reîncearcă» doar la eșuat", async () => {
+  it("implicit arată doar eșecurile (nu rânduri verzi); la clic pe «livrări» arată toate stările onest", async () => {
     const retryDelivery = vi.fn().mockResolvedValue({ reluate: 1 });
     const msg: Message = {
       n: 42,
@@ -54,7 +54,8 @@ describe("L4 — Starea livrării pe mesaj în chat (Chat.tsx)", () => {
       at: "2026-12-29T22:30:00+02:00",
       acks: [],
       livrari: [
-        { handle: "ag-primit", status: "in_asteptare" },
+        { handle: "ag-asteptare", status: "in_asteptare" },
+        { handle: "ag-oprit", status: "agent_oprit" },
         { handle: "ag-lucru", status: "in_lucru" },
         { handle: "ag-livrat", status: "livrat", rezultat: "raspuns" },
         { handle: "ag-tacut", status: "livrat", rezultat: "tacut" },
@@ -65,20 +66,19 @@ describe("L4 — Starea livrării pe mesaj în chat (Chat.tsx)", () => {
     const ctx = await makeCtx([msg], { retryDelivery });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
 
-    expect(screen.getByTestId("livrare-42-ag-primit").textContent).toContain("primit");
-    expect(screen.getByTestId("livrare-42-ag-lucru").textContent).toContain("în lucru");
-    expect(screen.getByTestId("livrare-42-ag-livrat").textContent).toContain("livrat");
-    expect(screen.getByTestId("livrare-42-ag-tacut").textContent).toContain("tăcut");
+    // Implicit: NU apar rândurile de zgomot (în așteptare / oprit / în lucru / livrat / tăcut)
+    expect(screen.queryByTestId("livrare-42-ag-asteptare")).toBeNull();
+    expect(screen.queryByTestId("livrare-42-ag-oprit")).toBeNull();
+    expect(screen.queryByTestId("livrare-42-ag-lucru")).toBeNull();
+    expect(screen.queryByTestId("livrare-42-ag-livrat")).toBeNull();
+    expect(screen.queryByTestId("livrare-42-ag-tacut")).toBeNull();
+
+    // Implicit: apar DOAR cele 2 eșecuri (cotă + timeout), fără clasa verde acksrow
+    expect(screen.getByTestId("livrari-msg-42").className).not.toContain("acksrow");
     expect(screen.getByTestId("livrare-42-ag-cota").textContent).toContain("fără cotă până la 01:00");
     expect(screen.getByTestId("livrare-42-ag-esuat").textContent).toContain("eșuat");
 
-    // «Reîncearcă» NU apare la primit / în lucru / livrat / tăcut
-    expect(screen.queryByTestId("reincearca-42-ag-primit")).toBeNull();
-    expect(screen.queryByTestId("reincearca-42-ag-lucru")).toBeNull();
-    expect(screen.queryByTestId("reincearca-42-ag-livrat")).toBeNull();
-    expect(screen.queryByTestId("reincearca-42-ag-tacut")).toBeNull();
-
-    // «Reîncearcă» apare doar la cele două eșuate (cotă + timeout) și apelează retryDelivery
+    // «Reîncearcă» apelează retryDelivery
     fireEvent.click(screen.getByTestId("reincearca-42-ag-cota"));
     await waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(1));
     expect(retryDelivery).toHaveBeenCalledWith(ctx.sid, "ag-cota", 42);
@@ -86,6 +86,45 @@ describe("L4 — Starea livrării pe mesaj în chat (Chat.tsx)", () => {
     fireEvent.click(screen.getByTestId("reincearca-42-ag-esuat"));
     await waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(2));
     expect(retryDelivery).toHaveBeenCalledWith(ctx.sid, "ag-esuat", 42);
+
+    // La clic pe butonul discret «livrări», se extind toate stările cu etichete oneste (nu «primit»)
+    fireEvent.click(screen.getByTestId("toggle-livrari-42"));
+    expect(screen.getByTestId("livrare-42-ag-asteptare").textContent).toContain("în așteptare");
+    expect(screen.getByTestId("livrare-42-ag-asteptare").textContent).not.toContain("primit");
+    expect(screen.getByTestId("livrare-42-ag-oprit").textContent).toContain("oprit");
+    expect(screen.getByTestId("livrare-42-ag-oprit").textContent).not.toContain("primit");
+    expect(screen.getByTestId("livrare-42-ag-lucru").textContent).toContain("în lucru");
+    expect(screen.getByTestId("livrare-42-ag-livrat").textContent).toContain("livrat");
+    expect(screen.getByTestId("livrare-42-ag-tacut").textContent).toContain("tăcut");
+
+    // «Reîncearcă» NU apare la ne-eșuate
+    expect(screen.queryByTestId("reincearca-42-ag-asteptare")).toBeNull();
+    expect(screen.queryByTestId("reincearca-42-ag-oprit")).toBeNull();
+    expect(screen.queryByTestId("reincearca-42-ag-lucru")).toBeNull();
+    expect(screen.queryByTestId("reincearca-42-ag-livrat")).toBeNull();
+    expect(screen.queryByTestId("reincearca-42-ag-tacut")).toBeNull();
+  });
+
+  it("fără eșecuri: ZERO rânduri de livrare implicit; clic pe «livrări» deschide și închide", async () => {
+    const msg: Message = {
+      n: 12, from: "owner", to: "toți", type: "info", text: "Mesaj obișnuit",
+      at: "2026-12-29T22:10:00+02:00", acks: [],
+      livrari: [
+        { handle: "ag-activ", status: "livrat", rezultat: "raspuns" },
+        { handle: "ag-oprit", status: "agent_oprit" },
+      ],
+    };
+    const ctx = await makeCtx([msg]);
+    render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+
+    expect(screen.queryByTestId("livrari-msg-12")).toBeNull();
+    const toggle = screen.getByTestId("toggle-livrari-12");
+    expect(toggle.textContent).toContain("1/2");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("livrare-12-ag-activ").textContent).toContain("livrat");
+    expect(screen.getByTestId("livrare-12-ag-oprit").textContent).toContain("oprit");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("livrari-msg-12")).toBeNull();
   });
 
   it("mesajele fără livrari nu randează rând gol de livrări", async () => {

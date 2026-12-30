@@ -48,43 +48,62 @@ const PREVIEW: DeliveryPreviewItem[] = [
   { handle: "opencode-verifier", acum: false, motiv: "doar chemat", context: "90k/100k" },
 ];
 
-describe("T2 — «Cui trimit» sub caseta de mesaj (Chat.tsx)", () => {
-  it("arată pastilele înainte de trimitere; fără atingere trimite fără «doar» (comportament neschimbat)", async () => {
+describe("T2 — Control unic «Destinatar» cu popover (Chat.tsx)", () => {
+  it("arată un singur buton «toți ▾» (fără rândul Cui trimit); detaliile apar doar în popover", async () => {
     const postMessage = vi.fn().mockResolvedValue(undefined);
     const ctx = await makeCtx(PREVIEW, { postMessage });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
 
-    const strip = await screen.findByTestId("cui-trimit");
-    expect(strip.textContent).toContain("claude-acp");
-    expect(strip.textContent).toContain("42k/200k");
-    expect(strip.textContent).toContain("muse");
+    // Nu mai există rândul duplicat «Cui trimit»
+    expect(screen.queryByTestId("cui-trimit")).toBeNull();
+    const btn = screen.getByLabelText("Destinatar");
+    expect(btn.textContent).toContain("toți");
+    expect(btn.textContent).not.toContain("42k/200k");
 
+    // La clic pe buton se deschide popover-ul cu context și motive
+    fireEvent.click(btn);
+    const pop = await screen.findByTestId("destinatar-popover");
+    expect(pop.textContent).toContain("claude-acp");
+    expect(pop.textContent).toContain("42k/200k");
+    expect(pop.textContent).toContain("doar chemat");
+
+    // Fără bifare: trimite către toți fără «doar»
+    fireEvent.click(btn); // închide popover
     const ta = screen.getByPlaceholderText(/Scrie ca owner/i);
     fireEvent.change(ta, { target: { value: "Salut echipa" } });
     fireEvent.click(screen.getByRole("button", { name: /Trimite mesajul/i }));
 
     await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
-    // Fără atingere: al 10-lea parametru (doar) nu e trimis
+    expect(postMessage.mock.calls[0][3]).toBe("toți");
     expect(postMessage.mock.calls[0][9]).toBeUndefined();
   });
 
-  it("scoaterea unei pastile schimbă «doar» la trimitere; adăugarea uneia o include", async () => {
+  it("bifarea unui agent trimite direct lui; bifarea mai multora trimite «toți» cu «doar»", async () => {
     const postMessage = vi.fn().mockResolvedValue(undefined);
     const ctx = await makeCtx(PREVIEW, { postMessage });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
 
-    const pillMuse = await screen.findByTestId("cui-trimit-muse");
-    expect(pillMuse.getAttribute("aria-pressed")).toBe("true");
-    // Scoate muse
-    fireEvent.click(pillMuse);
-    expect(pillMuse.getAttribute("aria-pressed")).toBe("false");
+    const btn = screen.getByLabelText("Destinatar");
+    // Un singur agent -> destinatar direct
+    fireEvent.click(btn);
+    fireEvent.click(await screen.findByTestId("dest-opt-claude-acp"));
+    expect(btn.getAttribute("data-value")).toBe("claude-acp");
+    expect(btn.textContent).toContain("claude-acp");
+
+    // Al doilea agent -> mesaj comun cu «doar» = cei 2 bifați
+    fireEvent.click(screen.getByTestId("dest-opt-muse"));
+    expect(btn.getAttribute("data-value")).toBe("toți");
+    expect(btn.textContent).toContain("2 aleși");
+    // Privat e dezactivat când sunt mai mulți
+    expect((screen.getByRole("button", { name: /Mesaj privat/ }) as HTMLButtonElement).disabled).toBe(true);
 
     const ta = screen.getByPlaceholderText(/Scrie ca owner/i);
-    fireEvent.change(ta, { target: { value: "Doar pentru Claude" } });
+    fireEvent.change(ta, { target: { value: "Pentru voi doi" } });
     fireEvent.click(screen.getByRole("button", { name: /Trimite mesajul/i }));
 
     await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
-    expect(postMessage.mock.calls[0][9]).toEqual(["claude-acp"]);
+    expect(postMessage.mock.calls[0][3]).toBe("toți");
+    expect(postMessage.mock.calls[0][9]).toEqual(["claude-acp", "muse"]);
   });
 
   it("HttpApi folosește POST /api/v1/sesiuni/{sid}/livrare/previzualizare cu textul în corp (#51)", async () => {

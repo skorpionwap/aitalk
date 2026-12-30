@@ -62,7 +62,8 @@ describe("T4 UI — Buton «Întreabă-i pe toți» (Chat.tsx)", () => {
     const ctx = await makeCtx(undefined, { createBlindQuestion }, { openDialog: (el) => { dialog = el; } });
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
 
-    fireEvent.click(screen.getByTestId("intreaba-pe-toti-btn"));
+    fireEvent.click(screen.getByLabelText("Destinatar"));
+    fireEvent.click(await screen.findByTestId("intreaba-pe-toti-btn"));
     expect(dialog).not.toBeNull();
 
     const { getByTestId } = render(<>{dialog}</>);
