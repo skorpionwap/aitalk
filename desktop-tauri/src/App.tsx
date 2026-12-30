@@ -482,7 +482,6 @@ export default function App() {
     const alreadyLoaded = loadedRef.current?.api === activeApi
       && loadedRef.current?.sid === sid;
     if (!alreadyLoaded) initialLoad.current = true;
-    notificate.current.clear();
     try { setDismissedState(new Set(JSON.parse(localStorage.getItem(keyS(sid, "dismissedAtt")) || "[]"))); }
     catch { setDismissedState(new Set()); }
     setSeenBoardB(+(localStorage.getItem(keyS(sid, "seenBoardB")) ?? -1));
@@ -509,20 +508,21 @@ export default function App() {
   }, [goTab, toast, refresh]);
 
   React.useEffect(() => {
-    if (!notificariDisponibile()) return;
-    for (const perm of snap?.permissions || []) {
-      const cheie = `perm-${perm.id}`;
+    if (!snap || !notificariDisponibile()) return;
+    const s = snap.session.id;
+    for (const perm of snap.permissions || []) {
+      const cheie = `perm-${s}-${perm.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
       notifica("Permisiune ACP de aprobat", `${perm.handle}: ${perm.title}`);
     }
-    for (const el of snap?.elicitations || []) {
-      const cheie = `elic-${el.id}`;
+    for (const el of snap.elicitations || []) {
+      const cheie = `elic-${s}-${el.id}`;
       if (notificate.current.has(cheie)) continue;
       notificate.current.add(cheie);
       notifica("Agentul cere un răspuns", `${el.handle}: ${el.message}`);
     }
-  }, [snap?.permissions, snap?.elicitations]);
+  }, [snap?.session.id, snap?.permissions, snap?.elicitations]);
 
   const act = React.useCallback(async (fn: () => Promise<void>, success?: string) => {
     try {
