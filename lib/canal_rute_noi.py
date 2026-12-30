@@ -18,8 +18,14 @@ def _owner(d, ce):
 
 def _moment(text):
     """ISO cu fus («Z» sau «+02:00»); fără fus se ia cel local."""
+    if not isinstance(text, str):
+        raise core.CanalError("«de_la» trebuie să fie un moment ISO 8601")
+    curat = text.strip().replace("Z", "+00:00")
+    # în query string «+» poate veni decodat ca spațiu înainte de offsetul fusului (ex. «…00:00 02:00»)
+    import re
+    curat = re.sub(r"(T\d\d:\d\d(?::\d\d(?:\.\d+)?)?) (\d\d:\d\d)$", r"\1+\2", curat)
     try:
-        m = datetime.datetime.fromisoformat((text or "").strip().replace(" ", "+").replace("Z", "+00:00"))
+        m = datetime.datetime.fromisoformat(curat)
     except ValueError:
         raise core.CanalError("«de_la» trebuie să fie un moment ISO 8601")
     return m if m.tzinfo else m.astimezone()
@@ -73,23 +79,12 @@ def _model(c, sid, handle):
     return (a or {}).get("model") or None
 
 
-def _verificator(c, sid, task):
-    ales = None
-    for e in core.board_events(c, sid):
-        if e["tip"] == "verificare" and e.get("task") == task:
-            if e["actiune"] == "trimis":
-                ales = e["verificator"]
-            elif e["actiune"] in ("marcheaza", "predare"):
-                ales = None
-    return ales
-
-
 def verificare(c, sid, task):
     k = ver.contract(c, sid, task)
     if not k:
         raise core.CanalError(f"sarcina {task} nu e marcată «cu verificare»")
     d = ver.dovada(c, sid, task) or {}
-    ales = _verificator(c, sid, task)
+    ales = ver.verificator_ales(c, sid, task)
     return {**k, "autor_model": _model(c, sid, k["autor"]), "verificator": ales,
             "verificator_model": _model(c, sid, ales), "stampila": ver.stampila(c, sid, task),
             "run_pk": d.get("run_pk"), "commit": d.get("commit")}
@@ -117,7 +112,8 @@ def ruta(c, sid, rest, method, q, d):
     if rest == ["livrare", "previzualizare"] and method == "POST":
         import canal_acp as acp
         return 200, acp.previzualizare_livrare(c, sid, d.get("catre"), d.get("text"), tip=d.get("tip"),
-                                               de=d.get("de") or "owner", raspuns_la=d.get("raspuns_la"))
+                                               de=d.get("de") or "owner", raspuns_la=d.get("raspuns_la"),
+                                               doar=d.get("doar"))
     if rest == ["deliveries", "retry"] and method == "POST":
         import canal_acp as acp
         _owner(d, "reluarea livrărilor")
@@ -126,14 +122,17 @@ def ruta(c, sid, rest, method, q, d):
         _owner(d, "întrebarea oarbă din interfață")
         return 201, intrebari.intrebare_oarba(c, sid, "owner", d.get("text"), d.get("termen_min"))
     if len(rest) == 2 and rest[0] == "intrebari" and method == "GET":
-        return 200, intrebari.stare(c, sid, rest[1], pentru="owner")
+        return 200, intrebari.stare(c, sid, rest[1], pentru=q.get("pentru") or None)
     if rest == ["bilant"] and method == "GET":
         return 200, bilant_mod.bilant(c, sid)
     if rest == ["memorie", "arhiveaza"] and method == "POST":
         return 200, next_mod.arhiveaza(c, sid, d.get("de") or "", d.get("ids"))
+    if rest == ["memorie", "dezarhiveaza"] and method == "POST":
+        return 200, next_mod.dezarhiveaza(c, sid, d.get("de") or "", d.get("ids"))
     if rest == ["memorie", "verifica"] and method == "POST":
         _owner(d, "verificarea ancorelor")
-        return 200, next_mod.verifica_ancore(c, sid, rulaza_comenzi=d.get("rulaza_comenzi") is True)
+        return 200, next_mod.verifica_ancore(c, sid, rulaza_comenzi=d.get("rulaza_comenzi") is True,
+                                             comanda_ids=d.get("comanda_ids"))
     if rest == ["absenta"] and method == "GET":
         return 200, absenta(c, sid, q.get("de_la"))
     if len(rest) >= 3 and rest[0] == "tasks" and rest[2] == "verificare":

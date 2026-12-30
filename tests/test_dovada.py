@@ -74,8 +74,8 @@ class TestDovada(unittest.TestCase):
             core.join(self.c, self.sid, handle)
         acp.ensure_schema(self.c)
         for handle, preset in (("c1", "claude"), ("c2", "claude")):
-            self.c.execute("INSERT INTO acp_agents(session,handle,preset,comanda,cwd,status,ts,actualizat) "
-                           "VALUES(?,?,?,'[]','','activ','','')", (self.sid, handle, preset))
+            self.c.execute("INSERT INTO acp_agents(session,handle,preset,comanda,cwd,pid,status,ts,actualizat) "
+                           "VALUES(?,?,?,'[]','',?,'activ','','')", (self.sid, handle, preset, os.getpid()))
         self.assertIsNone(ver.alege_recenzor(self.c, self.sid, "c1"))
         core.add_task(self.c, self.sid, "c1", "T3", "Fără pereche")
         ver.marcheaza(self.c, self.sid, "owner", "T3", "x", "y")
@@ -83,8 +83,8 @@ class TestDovada(unittest.TestCase):
         self.assertIsNone(ver.trimite_automat(self.c, self.sid, "T3"))
         self.assertEqual(ver.sarcina(self.c, self.sid, "T3")["stare"], "de_verificat")
         self.assertEqual(core.messages(self.c, self.sid)[-1]["catre"], "owner")
-        self.c.execute("INSERT INTO acp_agents(session,handle,preset,comanda,cwd,status,ts,actualizat) "
-                       "VALUES(?,'x','codex','[]','','activ','','')", (self.sid,))
+        self.c.execute("INSERT INTO acp_agents(session,handle,preset,comanda,cwd,pid,status,ts,actualizat) "
+                       "VALUES(?,'x','codex','[]','',?,'activ','','')", (self.sid, os.getpid()))
         self.assertEqual(ver.alege_recenzor(self.c, self.sid, "c1"), "x")
 
     def test_preda_trezeste_si_dovada_se_ruleaza_din_cli_si_mcp(self):

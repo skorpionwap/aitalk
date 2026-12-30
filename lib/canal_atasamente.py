@@ -22,6 +22,7 @@ TIPURI_IMAGINE = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 EXTENSII_TEXT = {".md", ".txt", ".json", ".csv", ".log", ".diff", ".patch", ".py", ".ts", ".tsx", ".js", ".jsx",
                  ".rs", ".toml", ".yaml", ".yml", ".html", ".css", ".sh", ".sql", ".xml", ".ini", ".conf"}
 _MARCAJ = re.compile(r"\[\[atasament:(\d+):([^\]\n]*)\]\]")
+_MARCAJ_MD = re.compile(r"!\[[^\]\n]*\]\(atasament:(\d+)\)")
 _SECRET = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|kdbx)|id_(rsa|dsa|ecdsa|ed25519)|"
                      r"credentials(\..*)?|secrets?\.[a-z]+|\.netrc|\.npmrc)$", re.I)
 
@@ -126,16 +127,22 @@ def salveaza_imagine(c, sid, de, mime, data_b64, nume):
 
 
 def imagine_proiect(c, sid, cale):
-    """Imaginea de la `cale` (relativă la proiectul sesiunii), pentru `![alt](cale)` din mesaje și documente.
-    Rămâne strict în interiorul proiectului (symlink-urile se rezolvă), doar png/jpeg/gif/webp cu semnătură
-    corectă, fără nume de secrete."""
+    """Imaginea de la `cale` (relativă la proiectul sesiunii sau la folderul documentelor sesiunii),
+    pentru `![alt](cale)` din mesaje și documente. Rămâne strict în interiorul rădăcinii acceptate
+    (symlink-urile se rezolvă), doar png/jpeg/gif/webp cu semnătură corectă, fără nume de secrete."""
     cale = str(cale or "").strip()
     if not cale or "\0" in cale:
         raise core.CanalError("cale de imagine lipsă")
     radacina = core.session_root(c, sid)
+    docs_rad = os.path.realpath(core.docs_dir(sid))
     real = os.path.realpath(cale if os.path.isabs(cale) else os.path.join(radacina, cale))
-    if real != radacina and not real.startswith(radacina + os.sep):
+    in_proiect = real == radacina or real.startswith(radacina + os.sep)
+    if not in_proiect:
         raise core.CanalError("imaginea trebuie să fie în proiectul sesiunii")
+    if not os.path.isfile(real) and not os.path.isabs(cale):
+        alt = os.path.realpath(os.path.join(docs_rad, cale))
+        if (alt == docs_rad or alt.startswith(docs_rad + os.sep)) and os.path.isfile(alt):
+            real, radacina = alt, docs_rad
     rel = os.path.relpath(real, radacina)
     mime = _EXT_IMAGINE.get(os.path.splitext(real)[1].lower())
     if not mime:
@@ -155,7 +162,12 @@ def imagine_proiect(c, sid, cale):
 
 
 def ids_din(texte):
-    return [int(m.group(1)) for t in texte for m in _MARCAJ.finditer(t or "")]
+    out = []
+    for t in texte:
+        s = t or ""
+        out.extend(int(m.group(1)) for m in _MARCAJ.finditer(s))
+        out.extend(int(m.group(1)) for m in _MARCAJ_MD.finditer(s))
+    return out
 
 
 def curata(text):

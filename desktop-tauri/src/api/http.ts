@@ -721,8 +721,12 @@ export class HttpApi implements CanalApi {
         ...(atasamente?.length ? { atasamente } : {}),
         ...(doar !== undefined ? { doar } : {}) });
   }
-  async previewDelivery(s: string, catre: string, text: string, tip = "info", de = "owner"): Promise<DeliveryPreviewItem[]> {
-    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/livrare/previzualizare`, { de, catre, text, tip });
+  async previewDelivery(s: string, catre: string, text: string, tip = "info", de = "owner",
+    raspunsLa?: number, doar?: string[]): Promise<DeliveryPreviewItem[]> {
+    const body: Json = { de, catre, text, tip };
+    if (raspunsLa != null) body.raspuns_la = raspunsLa;
+    if (doar !== undefined) body.doar = doar;
+    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/livrare/previzualizare`, body);
     const list = Array.isArray(r) ? (r as Json[]) : arr((r as Json)?.livrari ?? (r as Json)?.agenti);
     return list.map((x) => ({
       handle: str(x.handle),
@@ -801,6 +805,8 @@ export class HttpApi implements CanalApi {
     return {
       unelte,
       erori: num(d.erori),
+      ...(typeof d.erori_unelte === "number" ? { eroriUnelte: d.erori_unelte } : {}),
+      ...(typeof d.livrari_esuate === "number" ? { livrariEsuate: d.livrari_esuate } : {}),
       tacPeLivrari: typeof d.tac_pe_livrari === "number" ? d.tac_pe_livrari : null,
       caracterePeTur: typeof d.caractere_pe_tur === "number" ? d.caractere_pe_tur : null,
       surseAcoperite: Array.isArray(d.surse_acoperite) ? d.surse_acoperite.map((x) => str(x)) : [],
@@ -1285,6 +1291,10 @@ export class HttpApi implements CanalApi {
   async archiveMemory(s: string, ids: number[]): Promise<{ arhivate: number }> {
     const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/arhiveaza`, { de: "owner", ids })) as Json;
     return { arhivate: num(r?.arhivate, ids.length) };
+  }
+  async unarchiveMemory(s: string, ids: number[]): Promise<{ dezarhivate: number }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/dezarhiveaza`, { de: "owner", ids })) as Json;
+    return { dezarhivate: num(r?.dezarhivate, ids.length) };
   }
   async verifyMemoryAnchors(s: string): Promise<{ verificate: number; de_reverificat: number[] }> {
     const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/verifica`, { de: "owner" })) as Json;

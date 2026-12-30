@@ -694,8 +694,11 @@ def _acp(c, sid, rest, method, q, d):
     if rest == ["agenti"] and method == "GET":
         return 200, acp.agenti_cu_activitate(c, sid)
     if rest == ["agenti"] and method == "POST":
+        de_pornire = _cere_de(d, "pornirea unui agent ACP")
+        if _bool(d.get("secretar")) or _bool(d.get("trece_ceilalti_chemat")):
+            _cere_owner(d, "numirea secretarului")
         r = acp.start_agent(
-            c, sid, _cere_de(d, "pornirea unui agent ACP"), d.get("pe"),
+            c, sid, de_pornire, d.get("pe"),
             preset=d.get("preset") or "claude", comanda=d.get("comanda"),
             rol=d.get("rol"), sarcina=d.get("sarcina") or "",
             cwd=d.get("cwd"), timeout_permisiune=_int(d.get("timeout_permisiune"), 120),
@@ -705,7 +708,7 @@ def _acp(c, sid, rest, method, q, d):
         if _bool(d.get("secretar")):
             core.set_secretar(c, sid, d.get("pe"))
             if _bool(d.get("trece_ceilalti_chemat")):
-                acp.trece_ceilalti_pe_chemat(c, sid, "owner", d.get("pe"))
+                acp.trece_ceilalti_pe_chemat(c, sid, de_pornire, d.get("pe"))
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))

@@ -3,14 +3,17 @@
 Totul se ține în evenimentele tabloului (tip `verificare` și `stare`), ca restul sarcinilor:
 nimic nu se editează, starea se derivă.
 """
+import datetime
 import hashlib
 import os
 import subprocess
 import sys
+import uuid
 
 import canal_core as core
 
 DE_VERIFICAT = "de_verificat"
+COOLDOWN_DOVADA_SEC = 30
 
 
 # ───────────────────────── dovada rulată și ștampila (V2) ─────────────────────────
@@ -41,28 +44,68 @@ def _commit(radacina):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def verificator_ales(c, sid, task):
+    """Ultimul verificator desemnat prin «trimis» după ultima marcare/predare, sau None."""
+    ales = None
+    for e in core.board_events(c, sid):
+        if e["tip"] == "verificare" and e.get("task") == task:
+            if e["actiune"] == "trimis":
+                ales = e["verificator"]
+            elif e["actiune"] in ("marcheaza", "predare"):
+                ales = None
+    return ales
+
+
 def ruleaza_dovada(c, sid, task, de=None):
     """Rulează comanda predată prin poarta serială și notează rezultatul."""
     k = _cerut(c, sid, task)
+    t = sarcina(c, sid, task)
     autor, comanda = k["autor"], k["comanda"]
     if not comanda:
         raise core.CanalError(f"sarcina {task} nu a fost predată spre verificare")
-    de = core.check_handle(de or autor)
+    if t["stare"] != DE_VERIFICAT:
+        raise core.CanalError(f"sarcina {task} e «{t['stare']}», nu «{DE_VERIFICAT}»")
+    de = core._actor(c, sid, de or autor)
+    ales = verificator_ales(c, sid, task)
+    if de != "owner" and de != autor and ales and de != ales:
+        raise core.CanalError(f"sarcina {task} e repartizată lui «{ales}»: doar owner-ul, autorul sau verificatorul rulează dovada")
     radacina = core.session_root(c, sid)
-    rezultat = {"stare": "neverificabil", "run_pk": None, "commit": _commit(radacina)}
     amprenta = _amprenta(radacina, k["fisiere"])
+    commit_curent = _commit(radacina)
+    prev = dovada(c, sid, task)
+    prev_st = stampila(c, sid, task)
+    if prev and de != "owner":
+        if prev_st == "confirmat" and prev.get("commit") == commit_curent and prev.get("amprenta") == amprenta:
+            return {"stare": "confirmat", "run_pk": prev.get("run_pk"), "commit": commit_curent, "reutilizat": True}
+        ts = prev.get("ts") or ""
+        if ts:
+            try:
+                t0 = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if t0.tzinfo is None:
+                    t0 = t0.replace(tzinfo=datetime.timezone.utc)
+                elapsed = (datetime.datetime.now(datetime.timezone.utc) - t0.astimezone(datetime.timezone.utc)).total_seconds()
+                if 0 <= elapsed < COOLDOWN_DOVADA_SEC:
+                    raise core.CanalError(f"dovada a rulat acum {int(elapsed)} s — așteaptă {COOLDOWN_DOVADA_SEC - int(elapsed)} s înainte de rerulare")
+            except ValueError:
+                pass
+    rezultat = {"stare": "neverificabil", "run_pk": None, "commit": commit_curent}
     if _poate_rula(c, sid, autor, de):
         baza = c.execute("PRAGMA database_list").fetchone()[2]
-        inainte = (core.latest_run_for(c, sid, de=autor) or {}).get("pk")
+        tag = f"CANAL_DOVADA_ID={uuid.uuid4().hex}"
         env = dict(os.environ, CANAL_DB=baza, CANAL_DATA=os.path.dirname(baza))
         # comanda nu moștenește baza canalului: un test al proiectului n-are ce scrie în ea
         subprocess.run([sys.executable, os.path.join(core.ROOT, "canal"), "serial", "--sesiune", sid,
                         "--de", autor, "--asteapta", "verificare", "--",
-                        "env", "-u", "CANAL_DB", "-u", "CANAL_DATA", "sh", "-c", comanda],
+                        "env", "-u", "CANAL_DB", "-u", "CANAL_DATA", tag, "sh", "-c", comanda],
                        cwd=radacina, env=env, capture_output=True)
-        run = core.latest_run_for(c, sid, de=autor)
-        if run and run["pk"] != inainte:
-            rezultat.update(stare="confirmat" if run["exit"] == 0 else "infirmat", run_pk=run["pk"])
+        r = c.execute(
+            "SELECT pk, exit FROM runs WHERE session=? AND de=? AND nume='verificare' "
+            "AND cmd LIKE ? AND ts_end IS NOT NULL ORDER BY pk DESC LIMIT 1",
+            (sid, autor, f"%{tag}%")).fetchone()
+        if r:
+            rezultat.update(stare="confirmat" if r["exit"] == 0 else "infirmat", run_pk=r["pk"])
+    if rezultat["stare"] == "neverificabil" and prev_st == "confirmat":
+        raise core.CanalError("nu suprascriu ștampila «confirmat» cu «neverificabil» (rularea nu a produs un rezultat nou)")
     _scrie(c, sid, de, task, "dovada", amprenta=amprenta, **rezultat)
     return rezultat
 
@@ -160,14 +203,17 @@ def preda_spre_verificare(c, sid, de, task, fisiere, comanda):
         raise core.CanalError("predarea cere fișierele livrate și comanda care dovedește")
     with core._tx(c):
         de = core._actor(c, sid, de)
-        _cerut(c, sid, task)
+        k = _cerut(c, sid, task)
         t = sarcina(c, sid, task)
         if de != t["pista"]:
             raise core.CanalError(f"sarcina {task} e la «{t['pista']}»: doar el o predă")
         if t["stare"] in ("facut", "abandonat"):
             raise core.CanalError(f"sarcina {task} e {t['stare']}")
+        if t["stare"] == DE_VERIFICAT and k.get("fisiere") == fisiere and k.get("comanda") == comanda:
+            return {"duplicat": True}
         _scrie(c, sid, de, task, "predare", fisiere=fisiere, comanda=comanda)
         core._board_write(c, sid, "stare", {"de": de, "task": task, "stare": DE_VERIFICAT, "text": None, "run": None})
+        return {"duplicat": False}
 
 
 def pachet(c, sid, task):
@@ -201,39 +247,46 @@ def trimite(c, sid, de, task, verificator):
 
 
 def alege_recenzor(c, sid, autor):
-    """Un agent prezent cu altă aplicație sau alt model decât autorul; None dacă nu există."""
+    """Un agent pornit (și cu cotă) cu altă aplicație sau alt model decât autorul; None dacă nu există."""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='acp_agents'").fetchone():
         return None
     import canal_acp as acp
-    agenti = {a["handle"]: (a.get("preset"), a.get("model") or "") for a in acp.list_agents(c, sid)}
+    lista = acp.list_agents(c, sid)
+    agenti = {a["handle"]: (a.get("preset"), a.get("model") or "") for a in lista}
+    # același test de «viu» ca în secretar_indisponibil/previzualizare_livrare
+    vii = {r["handle"] for r in c.execute(
+        "SELECT handle, status, pid FROM acp_agents WHERE session=?", (sid,))
+        if r["status"] in ("activ", "pornire", "autentificare_necesara")
+        and core._pid_viu(r["pid"]) and not acp._agent_fara_cota(c, sid, r["handle"])}
     al_autorului = agenti.get(autor)
     if not al_autorului:
         return None  # nu știm ce model e autorul: nu garantăm că altul diferă
     prezenti = {p["handle"] for p in core.participants(c, sid) if p.get("status") == "activ"}
     return next((h for h, m in agenti.items()
-                 if h != autor and h in prezenti and m != al_autorului and m[0] != "ollama"), None)
+                 if h != autor and h in prezenti and h in vii and m != al_autorului and m[0] != "ollama"), None)
 
 
 def trimite_automat(c, sid, task):
-    """Trimite la alt model; fără unul, sarcina rămâne «de_verificat» și owner-ul e anunțat."""
+    """Trimite la alt model; fără unul, sarcina rămâne «de_verificat» și owner-ul e anunțat (fără a trezi echipa)."""
     autor = _cerut(c, sid, task)["autor"]
     ales = alege_recenzor(c, sid, autor)
     if ales:
         trimite(c, sid, autor, task, ales)
     else:
-        core.post(c, sid, autor, f"Sarcina {task} așteaptă verificare și nu am găsit alt model în sesiune.",
-                  catre="owner", tip="blocaj")
+        core.post(c, sid, autor, f"Sarcina {task} așteaptă verificare și nu am găsit alt model activ în sesiune.",
+                  catre="owner", tip="blocaj", doar=set())
     return ales
 
 
 def verdict(c, sid, de, task, rezultat, text):
-    """`ok` încheie sarcina; `de_corectat` o întoarce autorului."""
+    """`ok` încheie sarcina; `de_corectat` o întoarce autorului și îl anunță."""
     stari = {"ok": "facut", "de_corectat": "in_lucru"}
     text = (text or "").strip()
     if rezultat not in stari:
         raise core.CanalError("verdict: ok | de_corectat")
     if not text:
         raise core.CanalError("verdictul cere ce ai verificat și cum")
+    autor = None
     with core._tx(c):
         de = core._actor(c, sid, de)
         k = _cerut(c, sid, task)
@@ -242,6 +295,19 @@ def verdict(c, sid, de, task, rezultat, text):
             raise core.CanalError(f"sarcina {task} nu e în așteptarea verificării")
         if de in (k["autor"], t["pista"]):
             raise core.CanalError("autorul nu își poate verifica singur sarcina")
+        ales = verificator_ales(c, sid, task)
+        if ales and de not in (ales, "owner"):
+            raise core.CanalError(f"sarcina {task} e repartizată lui «{ales}»: doar el sau owner-ul dă verdictul")
+        if rezultat == "ok" and de != "owner":
+            st = stampila(c, sid, task)
+            if st in ("infirmat", "expirat", "neverificabil"):
+                raise core.CanalError(
+                    f"nu poți da verdict «ok»: dovada e «{st}» (rulează din nou dovada sau cere decizia owner-ului)")
         _scrie(c, sid, de, task, "verdict", rezultat=rezultat, text=text)
         core._board_write(c, sid, "stare", {"de": de, "task": task, "stare": stari[rezultat],
                                             "text": text, "run": None})
+        autor = k["autor"] or t["pista"]
+    if autor and autor != de:
+        eticheta = "acceptată (ok)" if rezultat == "ok" else "trimisă înapoi (de_corectat)"
+        core.post(c, sid, de, f"Verdict verificare pentru sarcina {task}: {eticheta} — {text}",
+                  catre=autor, tip="info", doar={autor})

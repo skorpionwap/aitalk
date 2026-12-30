@@ -153,6 +153,8 @@ export interface BilantToolRow {
 export interface BilantReport {
   unelte: BilantToolRow[];
   erori: number;
+  eroriUnelte?: number;
+  livrariEsuate?: number;
   tacPeLivrari: number | null;
   caracterePeTur: number | null;
   surseAcoperite: string[];
@@ -500,7 +502,8 @@ export interface CanalApi {
   saveRules(sessionId: string, text: string): Promise<void>;
   postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[], doar?: string[]): Promise<void>;
   /** T2 (#189, #51): previzualizare cui i se livrează mesajul (POST, textul în corp). */
-  previewDelivery(sessionId: string, catre: string, text: string, tip?: string, de?: string): Promise<DeliveryPreviewItem[]>;
+  previewDelivery(sessionId: string, catre: string, text: string, tip?: string, de?: string,
+    raspunsLa?: number, doar?: string[]): Promise<DeliveryPreviewItem[]>;
   /** T3 (#192, #51): rezumat «De când ai plecat» (GET /api/v1/sesiuni/{sid}/absenta?de_la=…). */
   getAbsenceSummary(sessionId: string, sinceIso: string): Promise<AbsenceSummary | null>;
   /** T4 (#191, #51): întrebare oarbă într-un singur pas. */
@@ -611,8 +614,9 @@ export interface CanalApi {
   messagesBefore(sessionId: string, before: number, limita?: number): Promise<Message[]>;
   addMemory(sessionId: string, kind: string, title: string, text: string): Promise<void>;
   deleteMemory(sessionId: string, id: number): Promise<void>;
-  /** C4 (#205): arhivare în lot (reversibilă) și verificare ancore la cererea owner-ului. */
+  /** C4 (#205): arhivare în lot (reversibilă), dezarhivare și verificare ancore la cererea owner-ului. */
   archiveMemory(sessionId: string, ids: number[]): Promise<{ arhivate: number }>;
+  unarchiveMemory(sessionId: string, ids: number[]): Promise<{ dezarhivate: number }>;
   verifyMemoryAnchors(sessionId: string): Promise<{ verificate: number; de_reverificat: number[] }>;
   /** L2/L4: reia livrarea eșuată a unui mesaj (sau a cozii eșuate) pentru un agent. */
   retryDelivery(sessionId: string, handle: string, messageN?: number): Promise<{ reluate: number }>;

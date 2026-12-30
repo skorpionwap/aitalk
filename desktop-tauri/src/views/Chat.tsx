@@ -192,8 +192,26 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [multi, setMulti] = React.useState<Set<string>>(() => new Set());
   const destRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if ((to === "toți" || multi.size > 0) && privat) setPrivat(false);
-  }, [to, multi, privat]);
+    if ((to === "toți" || multi.size > 0) && privat) {
+      setPrivat(false);
+      ctx.toast("Mesaj privat dezactivat (necesită un singur destinatar).");
+    }
+  }, [to, multi, privat, ctx]);
+  // curăță destinatarul sau selecția multiplă dacă un participant a fost eliminat
+  React.useEffect(() => {
+    const activi = new Set(snap.participants.filter((p) => p.status !== "eliminat").map((p) => p.handle));
+    if (to !== "toți" && !activi.has(to)) {
+      setTo("toți");
+    }
+    if (multi.size > 0) {
+      const filtrat = [...multi].filter((h) => activi.has(h));
+      if (filtrat.length !== multi.size) {
+        if (filtrat.length === 0) { setMulti(new Set()); setTo("toți"); }
+        else if (filtrat.length === 1) { setMulti(new Set()); setTo(filtrat[0]); }
+        else { setMulti(new Set(filtrat)); setTo("toți"); }
+      }
+    }
+  }, [snap.participants, to, multi]);
   React.useEffect(() => {
     if (!destOpen) return;
     const inchide = (e: MouseEvent | KeyboardEvent) => {
@@ -207,16 +225,18 @@ export const Chat = React.forwardRef<ChatHandle, {
   }, [destOpen]);
   const [text, setText] = React.useState(() => localStorage.getItem(keyS(sid, "draft")) || "");
   const agentsKey = snap.agents.map((a) => `${a.handle}:${a.status}:${a.trezire || ""}:${a.usage.contextUsed || ""}`).join("|");
+  const multiKey = multi.size >= 2 ? [...multi].sort().join(",") : "";
   React.useEffect(() => {
     let activ = true;
     const t = window.setTimeout(() => {
       if (typeof ctx.api.previewDelivery !== "function") return;
-      ctx.api.previewDelivery(sid, to, text, type, from)
+      const doarPrev = multiKey ? multiKey.split(",") : undefined;
+      ctx.api.previewDelivery(sid, to, text, type, from, replyToN ?? undefined, doarPrev)
         .then((list) => { if (activ) setPreview(list); })
         .catch(() => { /* ruta backend poate lipsi temporar — păstrăm starea curentă */ });
     }, text ? 100 : 0);
     return () => { activ = false; window.clearTimeout(t); };
-  }, [ctx.api, sid, to, text, type, from, agentsKey]);
+  }, [ctx.api, sid, to, text, type, from, agentsKey, replyToN, multiKey]);
   const toggleDestinatar = (h: string) => {
     toInainteRef.current = null;
     const cur = multi.size > 0 ? new Set(multi) : (to !== "toți" ? new Set([to]) : new Set<string>());
@@ -469,18 +489,27 @@ export const Chat = React.forwardRef<ChatHandle, {
   // anularea sau trimiterea readuc destinatarul de dinainte, dacă nu l-ai schimbat tu între timp
   const toRef = React.useRef(to);
   toRef.current = to;
-  const toInainteRef = React.useRef<string | null>(null);
+  const multiRef = React.useRef(multi);
+  multiRef.current = multi;
+  const toInainteRef = React.useRef<{ to: string; multi: string[] } | null>(null);
   const alegeDestinatar = (h: string) => { toInainteRef.current = null; setMulti(new Set()); setTo(h); };
   const renuntaLaRaspuns = () => {
     setReplyToN(null);
-    if (toInainteRef.current !== null) { setTo(toInainteRef.current); toInainteRef.current = null; }
+    if (toInainteRef.current !== null) {
+      const prev = toInainteRef.current;
+      toInainteRef.current = null;
+      setTo(prev.to);
+      setMulti(new Set(prev.multi));
+    }
   };
   const reply = React.useCallback((n: number) => {
     setReplyToN(n);
     const m = snap.messages.find((x) => x.n === n);
     const p = m ? snap.participants.find((x) => x.handle === m.from) : undefined;
     if (m && p && p.kind !== "owner" && p.status !== "eliminat" && m.from !== from) {
-      if (toInainteRef.current === null) toInainteRef.current = toRef.current;
+      if (toInainteRef.current === null) {
+        toInainteRef.current = { to: toRef.current, multi: [...multiRef.current] };
+      }
       setMulti(new Set());
       setTo(m.from);
     }
@@ -513,8 +542,16 @@ export const Chat = React.forwardRef<ChatHandle, {
     scrie: (next, cursor, alesi) => {
       setText(next);
       localStorage.setItem(keyS(sid, "draft"), next);
-      // un singur menționat = el e destinatarul; mai mulți = un mesaj în chatul comun, adresat tuturor
-      alegeDestinatar(alesi.length === 1 ? alesi[0] : "toți");
+      // un singur menționat = el e destinatarul; mai mulți = mesaj comun cu «doar» = cei menționați
+      if (alesi.length === 1) {
+        alegeDestinatar(alesi[0]);
+      } else if (alesi.length >= 2) {
+        toInainteRef.current = null;
+        setTo("toți");
+        setMulti(new Set(alesi));
+      } else {
+        alegeDestinatar("toți");
+      }
       requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(cursor, cursor); });
     },
   });
@@ -561,7 +598,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       }
       sendKeyRef.current = "";
       setAtas([]);
-      setMulti(new Set());
+      // la trimitere multi fără răspuns, păstrăm subsetul selectat pentru follow-up
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
       renuntaLaRaspuns(); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
@@ -668,6 +705,20 @@ export const Chat = React.forwardRef<ChatHandle, {
                 <button className="ackbtn" title="Păstrează în Memoria de proiect pentru toate sesiunile"
                   onClick={() => ctx.act(() => ctx.api.promoteMemory(sid, m.n), "Decizia a fost salvată în Memoria de proiect 📌")}>📌 Memorie</button>
               )}
+              {(() => {
+                const mq = m.text?.match(/Întrebare oarbă #(\d+):/);
+                if (!mq || typeof ctx.api.getBlindQuestion !== "function") return null;
+                const qid = Number(mq[1]);
+                return (
+                  <button type="button" data-testid={`intrebare-stare-${qid}`}
+                    title="Vezi starea întrebării oarbe și răspunsurile (după dezvăluire)"
+                    onClick={() => ctx.act(async () => {
+                      const det = await ctx.api.getBlindQuestion(sid, qid);
+                      if (!det) { ctx.toast(`Întrebarea oarbă #${qid} nu a fost găsită.`); return; }
+                      ctx.openDialog(<IntrebareOarbaStatusDialog det={det} onClose={ctx.closeDialog} />);
+                    })}>🔒 Stare #{qid}</button>
+                );
+              })()}
               {long && !open && (
                 <button onClick={() => setOpenLong((prev) => new Set(prev).add(m.n))}>⋯ arată tot</button>
               )}
@@ -957,7 +1008,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                   : to !== "toți"
                     ? `${snap.secretar === to ? "⭐ " : ""}${to}`
                     : secDoar
-                      ? `⭐ ${secDoar.handle}`
+                      ? `toți (⭐ ${secDoar.handle})`
                       : "toți";
                 const titluBtn = multi.size >= 2
                   ? `Mesaj comun, livrat doar la: ${[...multi].join(", ")}`
@@ -1079,6 +1130,9 @@ export const Chat = React.forwardRef<ChatHandle, {
           )}
           {atas.length > 0 && (
             <div className="atas-tray" aria-label="Atașamente">
+              <span className="vb" style={{ fontSize: 11 }}>
+                pentru: {multi.size >= 2 ? [...multi].join(", ") : to}
+              </span>
               {atas.map((a, i) => (
                 <span className="atas-chip" key={i} title={a.name}>
                   {a.previzualizare ? <img alt="" src={a.previzualizare} /> : <Icon name="file" className="s14" />}
@@ -1200,6 +1254,36 @@ function IntreabaPeTotiDialog({ ctx }: { ctx: ViewProps }) {
         <button type="button" className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
         <button type="button" className="btn pri" data-testid="intrebare-oarba-trimite"
           disabled={!qText.trim()} onClick={trimite}>Trimite întrebare oarbă</button>
+      </div>
+    </div>
+  );
+}
+
+function IntrebareOarbaStatusDialog({ det, onClose }: {
+  det: import("../api/types").BlindQuestionDetail; onClose: () => void;
+}) {
+  return (
+    <div data-testid="intrebare-oarba-status">
+      <h3>Întrebare oarbă #{det.id} — {det.stare === "dezvaluita" ? "dezvăluită" : "sigilată"}</h3>
+      <p className="ddesc">{det.text}</p>
+      <div className="dbody" style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+        {det.stare === "dezvaluita" ? (
+          <>
+            {det.raspunsuri.length > 0 ? det.raspunsuri.map((r) => (
+              <div key={r.de} className="item"><div className="itmain"><b>{r.de}</b>: {r.text}</div></div>
+            )) : <div style={{ color: "var(--dim)" }}>Niciun răspuns.</div>}
+            {det.lipsesc.length > 0 && (
+              <div style={{ color: "var(--dim)" }}>Lipsesc: {det.lipsesc.join(", ")}</div>
+            )}
+          </>
+        ) : (
+          <div style={{ color: "var(--dim)" }}>
+            Răspunsurile sunt sigilate până răspund toți sau expiră termenul ({det.termenMin} min).
+          </div>
+        )}
+      </div>
+      <div className="dfoot">
+        <button type="button" className="btn pri" onClick={onClose}>Închide</button>
       </div>
     </div>
   );

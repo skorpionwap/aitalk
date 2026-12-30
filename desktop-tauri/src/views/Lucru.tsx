@@ -154,7 +154,19 @@ function DeCandAiPlecatCard({ ctx }: { ctx: ViewProps }) {
     }
     const tsUltim = Date.parse(ultim);
     if (Number.isNaN(tsUltim) || (Date.now() - tsUltim) < pragMin * 60_000 || inchis === ultim) {
-      return;
+      // cât owner-ul e prezent și activ (sub prag), actualizăm momentul ultimei prezențe
+      const marcheazaPrezent = () => {
+        if (document.visibilityState === "hidden") return;
+        localStorage.setItem(keyUltim, new Date().toISOString());
+      };
+      const timer = window.setInterval(marcheazaPrezent, 60_000);
+      window.addEventListener("pointerdown", marcheazaPrezent, { passive: true });
+      window.addEventListener("keydown", marcheazaPrezent, { passive: true });
+      return () => {
+        window.clearInterval(timer);
+        window.removeEventListener("pointerdown", marcheazaPrezent);
+        window.removeEventListener("keydown", marcheazaPrezent);
+      };
     }
     if (typeof ctx.api.getAbsenceSummary !== "function") return;
     ctx.api.getAbsenceSummary(sid, ultim)
@@ -465,7 +477,7 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
 
       <div className="lbl lucru-subtitlu">Configurare</div>
       {a
-        ? <AgentManage ctx={ctx} agent={a} faraOprire />
+        ? <AgentManage ctx={ctx} agent={a} key={a.handle} faraOprire />
         : <div className="lucru-gol">Agent pornit din terminal: nu are setări care pot fi schimbate de aici.</div>}
     </div>
   );

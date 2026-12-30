@@ -165,7 +165,7 @@ def _stare_compacta(c, sid):
         blocaje.append(rand(t) + (f" — {' '.join(motiv.split())[:140]}" if motiv else ""))
     if blocaje:
         linii += ["**Blocaje:**", *blocaje[:6]]
-    decizii = next_mod.list_memory(c, kind="decizie", sid=sid)[:3]
+    decizii = [m for m in next_mod.list_memory(c, kind="decizie", sid=sid, include_arhivate=False)][:3]
     if decizii:
         linii += ["**Ultimele decizii:**", *[f"- **{m['title']}**: {m['text'][:140]}" for m in decizii]]
     rezervari = [f"- `{r['handle']}`: {r['path']}" for r in core.reservations(c, sid)]

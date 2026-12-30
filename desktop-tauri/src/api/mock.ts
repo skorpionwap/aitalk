@@ -607,12 +607,22 @@ export class MockApi implements CanalApi {
   }
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
   async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner",
-    _idempotencyKey?: string, privat = false, atasamente?: Atasament[], _doar?: string[]): Promise<void> {
+    _idempotencyKey?: string, privat = false, atasamente?: Atasament[], doar?: string[]): Promise<void> {
     const marcaje = (atasamente ?? []).map((a, i) => `[[atasament:${i + 1}:${a.name}]]`).join(" ");
     this.atasateMock = [...(atasamente ?? [])];
     this.pushMsg(from, to, type, (text + (marcaje ? "\n" + marcaje : "")).trim(), replyTo, privat);
+    if (doar && doar.length > 0) {
+      const last = this.snap.messages[this.snap.messages.length - 1];
+      if (last) {
+        last.livrari = this.snap.agents
+          .filter((a) => a.handle !== from && doar.includes(a.handle))
+          .map((a) => ({ handle: a.handle, status: a.status === "oprit" ? "agent_oprit" : "in_asteptare" }));
+      }
+    }
   }
-  async previewDelivery(_sid: string, catre: string, text: string, _tip = "info", _de = "owner") {
+  async previewDelivery(_sid: string, catre: string, text: string, _tip = "info", _de = "owner",
+    _raspunsLa?: number, doar?: string[]) {
+    const doarSet = doar ? new Set(doar) : null;
     return this.snap.agents
       .filter((a) => a.status !== "mort")
       .map((a) => {
@@ -621,10 +631,14 @@ export class MockApi implements CanalApi {
         const context = u.contextUsed != null
           ? `${Math.round(u.contextUsed / 1000)}k${u.contextSize ? "/" + Math.round(u.contextSize / 1000) + "k" : ""}`
           : undefined;
+        if (doarSet && !doarSet.has(a.handle)) {
+          return { handle: a.handle, acum: false, motiv: "nu e în selecție", context, ...(eSec ? { secretar: true } : {}) };
+        }
         if (a.status === "oprit" || a.status === "eroare") {
           return { handle: a.handle, acum: false, motiv: eSec ? "secretar oprit" : "oprit", context, ...(eSec ? { secretar: true } : {}) };
         }
-        const mentionat = text.toLowerCase().includes("@" + a.handle.toLowerCase());
+        const escH = a.handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const mentionat = new RegExp(`@${escH}(?![\\w-])`, "i").test(text);
         const direct = catre === a.handle;
         const acum = direct || mentionat || (catre === "toți" && (a.trezire !== "chemat" || eSec));
         return {
@@ -1214,9 +1228,36 @@ export class MockApi implements CanalApi {
     this.emit();
     return { arhivate: n };
   }
+  async unarchiveMemory(_sid: string, ids: number[]): Promise<{ dezarhivate: number }> {
+    const set = new Set(ids);
+    let n = 0;
+    this.snap.memory = this.snap.memory.map((m) => {
+      if (!set.has(m.id)) return m;
+      n += 1;
+      return { ...m, stare: "activa" };
+    });
+    this.emit();
+    return { dezarhivate: n };
+  }
   async verifyMemoryAnchors(_sid: string): Promise<{ verificate: number; de_reverificat: number[] }> {
     const cuAncora = this.snap.memory.filter((m) => m.ancora && (m.stare || "activa") === "activa");
-    return { verificate: cuAncora.length, de_reverificat: [] };
+    const msgSet = new Set(this.snap.messages.map((m) => m.n));
+    const cazute: number[] = [];
+    for (const m of cuAncora) {
+      const anc = (m.ancora || "").trim();
+      if (anc.startsWith("mesaj:")) {
+        const n = Number(anc.slice("mesaj:".length).replace(/^#/, ""));
+        if (!Number.isInteger(n) || !msgSet.has(n)) cazute.push(m.id);
+      } else if (!anc.startsWith("fisier:") && !anc.startsWith("comanda:")) {
+        cazute.push(m.id);
+      }
+    }
+    if (cazute.length) {
+      const cSet = new Set(cazute);
+      this.snap.memory = this.snap.memory.map((m) => (cSet.has(m.id) ? { ...m, stare: "de_reverificat" } : m));
+      this.emit();
+    }
+    return { verificate: cuAncora.length, de_reverificat: cazute };
   }
   async retryDelivery(_sid: string, handle: string, messageN?: number): Promise<{ reluate: number }> {
     let n = 0;

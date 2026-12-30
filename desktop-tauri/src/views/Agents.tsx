@@ -332,7 +332,7 @@ export function AgentManage({ ctx, agent, faraOprire }: {
               model: editModel,
               modAcp: editPreset === a.preset && editModAcp ? editModAcp : undefined,
               rol: editRol,
-              cwd: editCwd.trim() || undefined,
+              cwd: editCwd.trim(),
               modPermisiune: editPerm,
               trezire: editTrezire,
             });
@@ -383,7 +383,7 @@ export function AgentManage({ ctx, agent, faraOprire }: {
                           }
                         }}>
                         {snap.apps.map((app) => (
-                          <option key={app.preset} value={app.preset}>
+                          <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
                             {app.name}{app.installed ? "" : " (neinstalat)"}
                           </option>
                         ))}

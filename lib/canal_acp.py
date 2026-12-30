@@ -193,9 +193,16 @@ def _loads(text, implicit):
 
 
 def preset_command(preset, comanda_custom=None):
-    """Comanda de pornire pentru o presetare sau una custom (listă sau șir shell)."""
+    """Comanda de pornire pentru o presetare sau una custom (listă/tuplu sau șir shell)."""
     if comanda_custom:
-        cmd = shlex.split(comanda_custom) if isinstance(comanda_custom, str) else list(comanda_custom)
+        if isinstance(comanda_custom, str):
+            cmd = shlex.split(comanda_custom)
+        elif isinstance(comanda_custom, (list, tuple)):
+            cmd = list(comanda_custom)
+            if not all(isinstance(x, str) for x in cmd):
+                raise core.CanalError("comanda ACP custom trebuie să conțină doar șiruri de caractere")
+        else:
+            raise core.CanalError("comanda ACP custom trebuie să fie șir sau listă de argumente")
         if not cmd:
             raise core.CanalError("comandă ACP custom goală")
         return cmd
@@ -223,7 +230,11 @@ def e_eroare_autentificare(eroare, metode_auth=None):
 
 def canonical_preset(preset):
     """Numele canonic al unei presetări (aliasul agy -> antigravity)."""
-    p = (preset or "").strip().lower()
+    if preset is None:
+        return ""
+    if not isinstance(preset, str):
+        raise core.CanalError("presetarea ACP trebuie să fie text")
+    p = preset.strip().lower()
     return PRESET_ALIASES.get(p, p)
 
 
@@ -1455,6 +1466,9 @@ def agent_view(c, d, brut=False):
     d["stare_autentificare"] = stare_auth or None
     d["optiuni_config"] = _loads(d.get("optiuni_config_json"), [])
     d["modele"] = models_from_config(d["optiuni_config"])
+    _dorita_v = _loads(d.get("config_dorita_json"), {})
+    _model_curent = next((m.get("id") for m in d["modele"] if m.get("curent") and m.get("id")), None)
+    d["model"] = _model_curent or _dorita_v.get("model") or None
     d["moduri_acp"] = _loads(d.get("moduri_acp_json"), {})
     d["comenzi_slash"] = _loads(d.get("comenzi_slash_json"), [])
     consum = _loads(d.get("consum_json"), {})
@@ -2218,13 +2232,14 @@ def motiv_trezire(c, sid, handle, rand):
     tip = rand["tip"] if "tip" in rand.keys() else "info"
     text = rand["text"] if "text" in rand.keys() else ""
     privat = bool(rand["privat"]) if "privat" in rand.keys() else False
-    if de == "owner":
+    adr = adresare_mesaj(c, sid, {"catre": catre, "text": text}, handle)
+    if de == "owner" and adr != "altcuiva":
         return "owner"
     if privat:
         return "privat"
     if tip == "blocaj":
         return "blocaj"
-    if adresare_mesaj(c, sid, {"catre": catre, "text": text}, handle) == "tie":
+    if adr == "tie":
         return "mentiune"
     autor_parinte = rand["autor_parinte"] if "autor_parinte" in rand.keys() else None
     if autor_parinte is None and "raspuns_la" in rand.keys() and rand["raspuns_la"]:
@@ -2305,26 +2320,46 @@ def trece_ceilalti_pe_chemat(c, sid, de, secretar):
         raise core.CanalError("trecerea echipei pe «doar chemat» o face doar owner-ul")
     secretar = (secretar or "").strip()
     trecuti = []
-    for a in list_agents(c, sid):
-        h = a["handle"]
-        if h == secretar or a.get("preset") == "ollama":
-            continue
-        part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
-                         (sid, h)).fetchone()
-        if part and part["status"] == "eliminat":
-            continue
-        if (a.get("trezire") or "mereu") != "chemat":
-            set_trezire(c, sid, "owner", h, "chemat")
-            trecuti.append(h)
+    with core._tx(c):
+        for a in list_agents(c, sid):
+            h = a["handle"]
+            if h == secretar or a.get("preset") == "ollama":
+                continue
+            part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                             (sid, h)).fetchone()
+            if part and part["status"] == "eliminat":
+                continue
+            if (a.get("trezire") or "mereu") != "chemat":
+                c.execute("UPDATE acp_agents SET trezire='chemat', actualizat=? WHERE session=? AND handle=?",
+                          (core.now(), sid, h))
+                trecuti.append(h)
+        if trecuti:
+            core.bump(c)
     return trecuti
 
 
-def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_la=None):
+def _reia_dupa_cota(c, sid, handle):
+    r = c.execute(
+        "SELECT status, motiv, reia_dupa FROM message_deliveries "
+        "WHERE session=? AND handle=? AND status IN ('esuat','livrat') "
+        "ORDER BY message_n DESC LIMIT 1",
+        (sid, handle)).fetchone()
+    if r and r["status"] == "esuat" and r["motiv"] == "cota":
+        return r["reia_dupa"] or ""
+    return ""
+
+
+def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_la=None, doar=None):
     """T2: previzualizare cui i se livrează imediat un mesaj și cu ce context (fără a posta)."""
     ensure_schema(c)
     catre = catre or core.CATRE_TOȚI
     tip = tip or "info"
     sec = core.get_secretar(c, sid)
+    doar_set = set(doar) if isinstance(doar, (list, tuple, set)) else None
+    autor_parinte = None
+    if raspuns_la:
+        p = c.execute("SELECT de FROM messages WHERE session=? AND n=?", (sid, raspuns_la)).fetchone()
+        autor_parinte = p["de"] if p else None
     out = []
     for a in list_agents(c, sid):
         h = a["handle"]
@@ -2342,20 +2377,30 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
         # același test de «viu» ca la livrarea reală din core.post, ca previzualizarea să nu promită altceva
         rand = c.execute("SELECT status, pid FROM acp_agents WHERE session=? AND handle=?", (sid, h)).fetchone()
         extra = {"secretar": True} if e_sec else {}
+        if doar_set is not None and h not in doar_set:
+            out.append({"handle": h, "acum": False, "motiv": "nu e în selecție", "context": ctx_str, **extra})
+            continue
         if not (rand["status"] in ("activ", "pornire", "autentificare_necesara") and core._pid_viu(rand["pid"])):
             out.append({"handle": h, "acum": False, "motiv": "secretar oprit" if e_sec else "oprit",
                         "context": ctx_str, **extra})
             continue
         if _agent_fara_cota(c, sid, h):
             extra["avertisment"] = "secretar fără cotă" if e_sec else "fără cotă"
-        rand_sim = {"de": de, "catre": catre, "tip": tip, "text": text or "", "raspuns_la": raspuns_la, "privat": False}
+        rand_sim = {"de": de, "catre": catre, "tip": tip, "text": text or "", "raspuns_la": raspuns_la,
+                    "autor_parinte": autor_parinte, "privat": False}
         tr = a.get("trezire") or "mereu"
         adr = adresare_mesaj(c, sid, {"catre": catre, "text": text or ""}, h)
-        if catre != core.CATRE_TOȚI and catre != h and h not in mentiuni(text or "", [h]):
+        e_raspuns = (autor_parinte == h)
+        if catre != core.CATRE_TOȚI and catre != h and h not in mentiuni(text or "", [h]) and not e_raspuns:
+            if tr == "dirijat":
+                m_dir = motiv_trezire(c, sid, h, rand_sim)
+                if m_dir:
+                    out.append({"handle": h, "acum": True, "motiv": m_dir, "context": ctx_str, **extra})
+                    continue
             out.append({"handle": h, "acum": False, "motiv": "adresat altcuiva", "context": ctx_str, **extra})
             continue
         if a.get("preset") == "ollama":
-            ok = ((de == "owner" and (adr == "tie" or (e_sec and adr == "echipa")))
+            ok = ((de == "owner" and (adr == "tie" or e_raspuns or (e_sec and adr == "echipa")))
                   or (de != "owner" and h in mentiuni(text or "", [h])))
             m = ("secretar" if (ok and e_sec and adr == "echipa") else ("chemat" if ok else "doar chemat"))
             out.append({"handle": h, "acum": ok, "motiv": m, "context": ctx_str, **extra})
@@ -2365,7 +2410,7 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
             out.append({"handle": h, "acum": True, "motiv": m, "context": ctx_str, **extra})
         elif tr == "chemat":
             sec_owner = (e_sec and de == "owner" and adr == "echipa")
-            ok = (tip == "blocaj" or adr == "tie" or sec_owner)
+            ok = (tip == "blocaj" or adr == "tie" or e_raspuns or sec_owner)
             m = "secretar" if sec_owner else ("chemat" if ok else "doar chemat")
             out.append({"handle": h, "acum": ok, "motiv": m, "context": ctx_str, **extra})
         else:  # dirijat
@@ -2402,8 +2447,15 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
         if not mentiuni(text or "", participanti):
             sec, motiv = secretar_indisponibil(c, sid)
             if sec:
-                av_sec = (f"⚠ Secretarul «{sec}» e {motiv} — mesajul #{r['n']} e în așteptare la el "
-                          "(i se va livra la repornire/reluare); poți chema alt agent cu @handle.")
+                if motiv == "fără cotă":
+                    reset = _reia_dupa_cota(c, sid, sec)
+                    nota = (f"se va relua automat după {reset}" if reset
+                            else "livrările eșuate pe cotă se reiau manual de owner")
+                    av_sec = (f"⚠ Secretarul «{sec}» e {motiv} — mesajul #{r['n']} e în așteptare la el "
+                              f"({nota}); poți chema alt agent cu @handle.")
+                else:
+                    av_sec = (f"⚠ Secretarul «{sec}» e {motiv} — mesajul #{r['n']} e în așteptare la el "
+                              "(i se va livra la repornire); poți chema alt agent cu @handle.")
                 r["avertisment_secretar"] = av_sec
                 if not r.get("avertisment"):
                     r["avertisment"] = av_sec
@@ -2710,8 +2762,15 @@ def editeaza_agent(c, sid, de, handle, *, model=None, config=None, mod_acp=None,
         raise core.CanalError("oprește agentul înainte să-i editezi presetarea sau comanda")
     if config is not None and not isinstance(config, dict):
         raise core.CanalError("config trebuie să fie un obiect JSON {config_id: valoare}")
-    if cwd is not None and not os.path.isdir(cwd):
+    if model is not None and not isinstance(model, str):
+        raise core.CanalError("model trebuie să fie text")
+    if cwd is not None and not isinstance(cwd, str):
+        raise core.CanalError("cwd trebuie să fie text")
+    if cwd is not None and cwd != "" and not os.path.isdir(cwd):
         raise core.CanalError(f"cwd inexistent pentru agentul ACP: {cwd}")
+    if mod_permisiune is not None:
+        if not isinstance(mod_permisiune, str) or mod_permisiune.strip().lower() not in ("deplin", "intreaba"):
+            raise core.CanalError("mod_permisiune invalid (deplin | intreaba)")
 
     preset_nou = canonical_preset(preset) if preset is not None else (a.get("preset") or "claude")
     comanda_noua = comanda if comanda is not None else _loads(a.get("comanda"), [])
@@ -2785,6 +2844,21 @@ def editeaza_agent(c, sid, de, handle, *, model=None, config=None, mod_acp=None,
             c.execute("UPDATE acp_agent_sessions SET activa=0, actualizat_la=? WHERE session=? AND handle=?",
                       (ts, sid, handle))
         core.bump(c)
+    schimbari = []
+    if preset_nou != a.get("preset"):
+        schimbari.append(f"preset {a.get('preset')} → {preset_nou}")
+    if model is not None:
+        schimbari.append(f"model → {dorita.get('model') or '(implicit)'}")
+    if cwd is not None and cwd != a.get("cwd"):
+        schimbari.append(f"cwd → {cwd or '(implicit)'}")
+    if mod_permisiune is not None and mod_permisiune_nou != a.get("mod_permisiune"):
+        schimbari.append(f"acces → {mod_permisiune_nou}")
+    if trezire is not None and trezire_noua != a.get("trezire"):
+        schimbari.append(f"trezire → {trezire_noua}")
+    if rol is not None:
+        schimbari.append(f"rol → {rol}")
+    if schimbari:
+        core.post(c, sid, "owner", f"⚙ Configurația lui `{handle}` (la repornire): " + ", ".join(schimbari) + ".", sistem=True)
     return {"handle": handle, "necesita_repornire": True, "preset": preset_nou,
             "model": dorita.get("model"), "config": dorita.get("config", {}),
             "conversatie_noua": schimbat_provider}
@@ -4632,16 +4706,49 @@ class Supervisor:
                     time.sleep(0.5)
         return ""
 
+    def _reia_cota_expirata(self):
+        """Livrările eșuate pe cotă cu `reia_dupa` expirat revin automat în așteptare."""
+        c = self.db()
+        acum = datetime.datetime.now(datetime.timezone.utc)
+        rows = c.execute(
+            "SELECT message_n, reia_dupa FROM message_deliveries "
+            "WHERE session=? AND handle=? AND status='esuat' AND motiv='cota' AND reia_dupa<>''",
+            (self.sid, self.handle)).fetchall()
+        reluate = []
+        for r in rows:
+            try:
+                t = datetime.datetime.fromisoformat(r["reia_dupa"].replace("Z", "+00:00"))
+                if t.tzinfo is None:
+                    t = t.replace(tzinfo=datetime.timezone.utc)
+                if acum >= t.astimezone(datetime.timezone.utc):
+                    reluate.append(r["message_n"])
+            except ValueError:
+                continue
+        if not reluate:
+            return 0
+        semne = ",".join("?" * len(reluate))
+        with core._tx(c):
+            c.execute(
+                f"UPDATE message_deliveries SET status='in_asteptare', motiv='', reia_dupa='', "
+                f"detalii='reluare automată după resetarea cotei', actualizat=? "
+                f"WHERE session=? AND handle=? AND status='esuat' AND motiv='cota' AND message_n IN ({semne})",
+                (core.now(), self.sid, self.handle, *reluate))
+            for mn in reluate:
+                _eveniment_livrare(c, self.sid, mn, self.handle, "reluare", "cota_reset")
+            core.bump(c)
+        return len(reluate)
+
     def _readu_livrari_in_asteptare(self):
         """Livrări rămase «în lucru» dintr-o generație moartă a supervizorului, sau eșuate
-        pentru că procesul agentului s-a închis în tur, revin în așteptare: mesajele
-        owner-ului nu se pierd la repornire."""
+        pentru că procesul agentului s-a închis în tur, revin în așteptare; livrările eșuate
+        pe cotă al căror `reia_dupa` a expirat revin și ele."""
         c = self.db()
         c.execute("UPDATE message_deliveries SET status='in_asteptare', detalii='', actualizat=? "
                   "WHERE session=? AND handle=? AND (status='in_lucru' "
                   "OR (status='esuat' AND detalii LIKE ?))",
                   (core.now(), self.sid, self.handle, MOTIV_PROCES_INCHIS + "%"))
         core.bump(c)
+        self._reia_cota_expirata()
 
     def _elibereaza_terminale_pierdute(self):
         """Terminale rămase «ruleaza» de la un supervizor ucis: dacă procesul nu mai trăiește
@@ -4741,6 +4848,14 @@ class Supervisor:
                                f"comanda {r['actiune']}: {e}")
                 if not self._stop.is_set():
                     livrate = 0
+                    acum_mono = time.monotonic()
+                    if acum_mono - getattr(self, "_ultima_verif_cota", 0.0) >= 15.0:
+                        self._ultima_verif_cota = acum_mono
+                        try:
+                            self._reia_cota_expirata()
+                        except Exception as e:  # noqa: BLE001
+                            _event(self.db(), self.sid, self.handle, "eroare",
+                                   f"reluare cotă: {e}")
                     try:
                         livrate = self._livreaza_mesaje()
                     except Exception as e:  # noqa: BLE001 — livrarea nu omoară supervizorul

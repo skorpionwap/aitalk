@@ -219,7 +219,11 @@ function BilantPanel({ ctx }: { ctx: ViewProps }) {
       {data && (
         <div className="acard" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12.5 }}>
-            <span><b>Erori:</b> {data.erori}</span>
+            <span><b>Erori:</b> {data.erori}
+              {(data.eroriUnelte != null || data.livrariEsuate != null) && (
+                <span style={{ color: "var(--dim)" }}> (unelte: {data.eroriUnelte ?? 0}, livrări eșuate: {data.livrariEsuate ?? 0})</span>
+              )}
+            </span>
             <span><b>Tăceri din livrări:</b> {data.tacPeLivrari != null ? `${Math.round(data.tacPeLivrari * 100)}%` : "—"}</span>
             <span><b>Caractere/tur:</b> {data.caracterePeTur != null ? Math.round(data.caracterePeTur) : "—"}</span>
           </div>
@@ -738,6 +742,13 @@ function MemoriePanel({ ctx, projName }: { ctx: ViewProps; projName: string }) {
                   <b>{m.title}</b><time>{rel(m.at)}</time></div>
                 <div className="ittxt"><Fmt text={m.text} /></div>
               </div>
+              {st === "arhivata" && (
+                <button type="button" className="btn sm" data-testid={`memorie-dezarhiveaza-${m.id}`}
+                  onClick={() => ctx.act(async () => {
+                    await ctx.api.unarchiveMemory(sid, [m.id]);
+                    ctx.toast(`Intrarea #${m.id} a fost reactivată.`);
+                  })}>Dezarhivează</button>
+              )}
               <ButonConfirmat className="btn bad" ariaLabel={`Șterge intrarea «${m.title}»`} title="Șterge intrarea (a doua apăsare confirmă)"
                 onConfirm={() => ctx.act(() => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</ButonConfirmat>
             </div>

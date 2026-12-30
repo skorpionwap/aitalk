@@ -120,22 +120,26 @@ def add_memory(c, kind, title, text, author="owner", source_session=None, source
         raise core.CanalError("memoria are nevoie de titlu și text")
     pdir = _norm_mem_project(c, project_dir=project_dir, sid=source_session)
     ts = core.now()
+    ancora_s = (ancora or "").strip()[:300] or None
+    if ancora_s and ancora_s.lower().startswith("comanda:") and (author or "owner").strip() != "owner":
+        raise core.CanalError("ancorele executabile «comanda:» pot fi adăugate doar de owner")
     cur = c.execute(
         "INSERT INTO project_memory(kind,title,text,author,source_session,source_msg,project_dir,ts,ancora) "
         "VALUES(?,?,?,?,?,?,?,?,?)",
-        (k, title, text, (author or "owner").strip(), source_session, source_msg, pdir, ts,
-         (ancora or "").strip()[:300] or None)
+        (k, title, text, (author or "owner").strip(), source_session, source_msg, pdir, ts, ancora_s)
     )
     core.bump(c)
     return _row_dict(c.execute("SELECT * FROM project_memory WHERE id=?", (int(cur.lastrowid),)).fetchone())
 
 
-def list_memory(c, kind=None, project_dir=None, sid=None, all_projects=False):
+def list_memory(c, kind=None, project_dir=None, sid=None, all_projects=False, include_arhivate=True):
     ensure_schema(c)
     clauses, params = [], []
     if kind:
         clauses.append("kind=?")
         params.append(kind)
+    if not include_arhivate:
+        clauses.append("COALESCE(stare,'activa')!='arhivata'")
     if not all_projects:
         proj = _norm_mem_project(c, project_dir=project_dir, sid=sid)
         if proj == os.path.abspath(core.ROOT):
@@ -198,13 +202,48 @@ def arhiveaza(c, sid, de, ids):
     return {"arhivate": len(rows)}
 
 
-def verifica_ancore(c, sid, root=None, rulaza_comenzi=False):
+def dezarhiveaza(c, sid, de, ids):
+    """Readuce intrările arhivate pe «activa» — reversibil."""
+    core.get_session(c, sid)
+    ensure_schema(c)
+    de = core._actor(c, sid, de)
+    if not isinstance(ids, (list, tuple)):
+        raise core.CanalError("«ids» trebuie să fie o listă de numere întregi")
+    try:
+        iduri = [int(i) for i in ids]
+    except (TypeError, ValueError):
+        raise core.CanalError("«ids» trebuie să conțină doar numere întregi")
+    if not iduri:
+        return {"dezarhivate": 0}
+    semne = ",".join("?" * len(iduri))
+    rows = c.execute(f"SELECT id, author FROM project_memory WHERE id IN ({semne})", iduri).fetchall()
+    if not rows:
+        raise core.CanalError("niciuna din intrările date nu există")
+    for r in rows:
+        if de != "owner" and r["author"] != de:
+            raise core.CanalError(f"intrarea #{r['id']} aparține lui «{r['author']}» — "
+                                  "doar owner-ul sau autorul o poate dezarhiva")
+    with core._tx(c):
+        c.execute(f"UPDATE project_memory SET stare='activa' WHERE id IN ({semne})", iduri)
+        core.bump(c)
+    return {"dezarhivate": len(rows)}
+
+
+def verifica_ancore(c, sid, root=None, rulaza_comenzi=False, comanda_ids=None):
     """Verifică ancorele intrărilor ACTIVE («mesaj:#n», «fisier:cale#linie#hash8», «comanda:…»);
     cele căzute sau schimbate primesc «de_reverificat» — niciodată șterse. Se rulează la
     cererea owner-ului. Ancorele executabile («comanda:…») rulează DOAR când
-    [rulaza_comenzi] e cerut explicit (C3) — altfel intră în «necesita_rulare»."""
+    [rulaza_comenzi] e cerut explicit (C3); cu [comanda_ids], doar ID-urile aprobate — altfel intră în «necesita_rulare»."""
     core.get_session(c, sid)
     ensure_schema(c)
+    permise = None
+    if comanda_ids is not None:
+        if not isinstance(comanda_ids, (list, tuple)):
+            raise core.CanalError("«comanda_ids» trebuie să fie o listă de ID-uri")
+        try:
+            permise = {int(i) for i in comanda_ids}
+        except (TypeError, ValueError):
+            raise core.CanalError("«comanda_ids» trebuie să conțină doar numere întregi")
     rad = os.path.realpath(session_project_dir(c, sid) if root is None else root)
     rows = [r for r in list_memory(c, sid=sid)
             if (r.get("ancora") or "").strip() and (r.get("stare") or "activa") == "activa"]
@@ -212,7 +251,7 @@ def verifica_ancore(c, sid, root=None, rulaza_comenzi=False):
     for r in rows:
         anc = r["ancora"].strip()
         if anc.startswith("comanda:"):
-            if rulaza_comenzi:
+            if rulaza_comenzi and (permise is None or r["id"] in permise):
                 verificate += 1
                 if not _comanda_ok(rad, anc[len("comanda:"):].strip()):
                     cazute.append(r["id"])
@@ -234,10 +273,11 @@ def verifica_ancore(c, sid, root=None, rulaza_comenzi=False):
 
 
 def _comanda_ok(rad, comanda):
-    """C3: rularea ancorei executabile — din rădăcina proiectului, fără CANAL_DB în mediu
-    (o comandă de verificare nu are ce să scrie în baza live), termen 120 s."""
+    """C3: rularea ancorei executabile — din rădăcina proiectului, fără CANAL_DB/CANAL_DATA
+    în mediu (o comandă de verificare nu are ce să scrie în baza live), termen 120 s."""
     import subprocess
-    env = {k: v for k, v in os.environ.items() if k != "CANAL_DB"}
+    excluse = {"CANAL_DB", "CANAL_DATA", "CANAL_DE", "CANAL_SESIUNE"}
+    env = {k: v for k, v in os.environ.items() if k not in excluse}
     try:
         r = subprocess.run(comanda, shell=True, cwd=rad, env=env,
                            capture_output=True, timeout=120)

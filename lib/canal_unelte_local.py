@@ -261,8 +261,6 @@ def _cine_ce_face(c, sid, eu):
             detaliu = f" · model: {a.get('model') or a.get('preset') or '?'}"
             if a.get("trezire"):
                 detaliu += f" · trezire: {a['trezire']}"
-            if a.get("unealta"):
-                detaliu += f" · rulează: {a['unealta'][:80]}"
         linii.append(f"- {h}{stare}{detaliu} · sarcini: {ale or 'niciuna'}")
     linii.append("Sarcini deschise:" if deschise else "Nu e nicio sarcină deschisă.")
     linii += [f"- {t['task']} ({t['stare']}, {t['pista']}): {t['titlu']}" for t in deschise[:15]]
@@ -295,6 +293,15 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None, nivel="tot", delegabili=No
     [delegabili] vine din canal_acp la difuzare (secretar de serviciu, piesa 3):
     lista agenților pe care difuzarea NU îi trezește — trimite_agentului refuză altcineva."""
     a = {k: str(v).strip() for k, v in (a or {}).items() if v not in (None, "")}
+    citire = {"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"}
+    memorie = citire | {"noteaza_in_memorie", "trimite_agentului"}
+    if nivel == "citire" and nume not in citire:
+        return f"Nu am voie să rulez «{nume}» la nivel «citire»."
+    if nivel == "memorie":
+        if nume not in memorie:
+            return f"Nu am voie să rulez «{nume}» la nivel «memorie»."
+        if nume == "trimite_agentului" and not delegabili:
+            return "Nu am voie să deleg niciun agent la această difuzare."
     if nume == "cine_ce_face":
         return _cine_ce_face(c, sid, eu)
     if nume == "cauta":

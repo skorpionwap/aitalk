@@ -248,7 +248,7 @@ TOOLS = [
                                                      "titlu": _str("titlu scurt"),
                                                      "text": _str("conținutul deciziei/capcanei"),
                                                      "proiect": _str("cale folder proiect (implicit al sesiunii)"),
-                                                     "ancora": _str("ancoră de sursă: «mesaj:#n» sau «fisier:cale#linie#hash8»"),
+                                                     "ancora": _str("ancoră de sursă: «mesaj:#n» sau «fisier:cale#linie#hash8» (ancorele «comanda:» sunt rezervate owner-ului)"),
                                                      "toate": {"type": "boolean", "description": "listează din toate proiectele"},
                                                      "mesaj": _num("numărul mesajului #n din canal (la «promoveaza»)")},
                      "required": ["actiune"], "additionalProperties": False}},
@@ -631,7 +631,10 @@ def tool_board(c, a):
             verificare.preluare(c, sid, me, a.get("task"))
             return {"ok": True, "sesiune": sid, "task": a.get("task"), "sub": sub}
         if sub == "preda":
-            verificare.preda_spre_verificare(c, sid, me, a.get("task"), a.get("fisiere") or [], a.get("comanda") or "")
+            rez = verificare.preda_spre_verificare(c, sid, me, a.get("task"), a.get("fisiere") or [], a.get("comanda") or "")
+            if isinstance(rez, dict) and rez.get("duplicat"):
+                return {"ok": True, "sesiune": sid, "task": a.get("task"), "sub": sub, "stare": "de_verificat",
+                        "duplicat": True, "verificator": verificare.verificator_ales(c, sid, a.get("task"))}
             ales = verificare.trimite_automat(c, sid, a.get("task"))
             return {"ok": True, "sesiune": sid, "task": a.get("task"), "sub": sub, "stare": "de_verificat",
                     "verificator": ales}
@@ -856,8 +859,8 @@ def tool_memorie(c, a):
 def tool_participanti(c, a):
     """Piesa 3 (secretar-dispecer): vederea completă a echipei pentru delegare informată —
     pentru fiecare participant: starea reală a agentului ACP (lucrează acum / oprit / mort),
-    modelul, modul de trezire, unealta curentă, sarcinile deschise de pe pista lui,
-    rezervările lui și contractul de capabilități."""
+    modelul, modul de trezire, sarcinile deschise de pe pista lui,
+    rezervările lui și contractul de capabilități (fără titlurile uneltelor: pot veni din tururi private)."""
     sid = resolve_sid(c, a)
     _handle(c, a, sid)
     sarcini, _ = core.derive(core.board_events(c, sid))
@@ -890,7 +893,6 @@ def tool_participanti(c, a):
                 dorita = {}
             d.update({"status_ag": ag["status"],
                       "lucreaza_acum": bool(ag.get("tur_de")) and bool(ag.get("supervizor_viu")),
-                      "unealta": acp.redacteaza(ag.get("unealta") or "") or None,
                       "ultim_contact": ag.get("ultim_contact") or None,
                       "model": dorita.get("model") or None,
                       "trezire": ag.get("trezire") or ""})

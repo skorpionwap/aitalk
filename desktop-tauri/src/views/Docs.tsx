@@ -688,31 +688,40 @@ function DeleteDocDialog({ ctx, docName, planInRevizie }: {
   ctx: ViewProps; docName: string; planInRevizie: boolean;
 }) {
   const [confirmPlan, setConfirmPlan] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
   return (
     <div>
       <h3>🗑 Șterge documentul — <code className="cmd">{docName}</code></h3>
       <p className="ddesc">
-        Fișierul <code className="cmd">{docName}</code> și comentariile lui vor fi șterse definitiv din sesiunea activă.
+        Fișierul <code className="cmd">{docName}</code> și comentariile lui vor fi mutate în coșul sesiunii (.sters).
         {planInRevizie && " Acest document este un plan în revizie: versiunile lui vor deveni «abandonat» și nu va mai putea primi «Proceed»."}
       </p>
       {planInRevizie && (
         <div className="dbody">
           <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, cursor: "pointer" }}>
-            <input type="checkbox" checked={confirmPlan} onChange={(e) => setConfirmPlan(e.target.checked)} />
+            <input type="checkbox" checked={confirmPlan} disabled={deleting}
+              onChange={(e) => setConfirmPlan(e.target.checked)} />
             <span>Confirm separat ștergerea planului în revizie (va deveni abandonat, fără Proceed posibil).</span>
           </label>
         </div>
       )}
       <div className="dfoot">
-        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn bad" disabled={planInRevizie && !confirmPlan}
-          onClick={() => ctx.act(async () => {
-            await ctx.api.deleteDoc(ctx.sid, docName, planInRevizie);
-            ctx.closeDialog();
-            if (ctx.docName === docName) ctx.setDocName(null);
-            ctx.toast(`Documentul «${docName}» a fost șters.`);
-          })}>
-          {planInRevizie ? "Șterge planul" : "Șterge definitiv"}
+        <button className="btn ghost" disabled={deleting} onClick={ctx.closeDialog}>Anulează</button>
+        <button className="btn bad" disabled={deleting || (planInRevizie && !confirmPlan)}
+          onClick={() => {
+            setDeleting(true);
+            ctx.act(async () => {
+              try {
+                await ctx.api.deleteDoc(ctx.sid, docName, planInRevizie);
+                ctx.closeDialog();
+                if (ctx.docName === docName) ctx.setDocName(null);
+                ctx.toast(`Documentul «${docName}» a fost șters.`);
+              } finally {
+                setDeleting(false);
+              }
+            });
+          }}>
+          {deleting ? "Se șterge…" : planInRevizie ? "Șterge planul" : "Șterge definitiv"}
         </button>
       </div>
     </div>

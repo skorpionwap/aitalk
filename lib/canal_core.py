@@ -2248,7 +2248,10 @@ def delete_doc(c, sid, de, name, confirm_plan=False):
         except OSError:
             pass
         raise
-    os.unlink(temp)
+    # mutăm în coșul intern «.sters» (ignorat de list_docs): ștergerea rămâne recuperabilă
+    cos = os.path.join(d, ".sters")
+    os.makedirs(cos, exist_ok=True)
+    os.replace(temp, os.path.join(cos, f"{time.time_ns()}-{name}"))
     return {"name": name, "planuri_abandonate": len(active)}
 
 

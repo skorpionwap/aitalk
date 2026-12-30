@@ -53,6 +53,8 @@ def bilant(c, sid):
     return {
         "unelte": randuri,
         "erori": erori + esuate,
+        "erori_unelte": erori,
+        "livrari_esuate": esuate,
         "tac_pe_livrari": tacute,
         "caractere_pe_tur": None,  # cer contorul comun din nucleu (C1/C5): declarat neacoperit
         "surse_acoperite": acoperite,

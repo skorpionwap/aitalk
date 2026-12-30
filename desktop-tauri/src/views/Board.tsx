@@ -274,6 +274,7 @@ function candidatiAltModel(snap: Snapshot, autorHandle?: string | null, autorMod
   const cheieAutor = (autorModelExplicit || cheieModel(autorAgent)).trim().toLowerCase();
   return snap.agents.filter((a) => {
     if (autorHandle && a.handle === autorHandle) return false;
+    if (a.status === "oprit" || a.status === "mort" || a.status === "eroare") return false;
     const cm = cheieModel(a);
     if (!cheieAutor) return true;
     return cm !== "" && cm !== cheieAutor;
@@ -289,11 +290,12 @@ const STAMPILA_CLS: Record<string, string> = {
 
 function VerificareCard({ ctx, task, v }: { ctx: ViewProps; task: Task; v: TaskVerificare }) {
   const { snap, sid } = ctx;
-  const autorHandle = v.autor || task.lane || null;
+  const autorHandle = v.autor || null;
   const autorModel = modelAfisat(snap, autorHandle, v.autorModel);
   const verifModel = modelAfisat(snap, v.verificator, v.verificatorModel);
   const candidati = candidatiAltModel(snap, autorHandle, v.autorModel);
   const [ales, setAles] = React.useState<string>(() => candidati[0]?.handle || "");
+  const [trimiteOcupat, setTrimiteOcupat] = React.useState(false);
 
   React.useEffect(() => {
     if (!candidati.some((c) => c.handle === ales)) {
@@ -338,11 +340,20 @@ function VerificareCard({ ctx, task, v }: { ctx: ViewProps; task: Task; v: TaskV
                 ))}
               </select>
               <button type="button" className="btn sm" data-testid={`verificare-trimite-${task.id}`}
-                disabled={!ales}
-                onClick={() => ctx.act(
-                  async () => { await ctx.api.sendTaskVerification(sid, task.id, ales); },
-                  `Trimis spre verificare lui ${ales}.`,
-                )}>Trimite la alt model</button>
+                disabled={!ales || trimiteOcupat}
+                onClick={() => {
+                  setTrimiteOcupat(true);
+                  ctx.act(
+                    async () => {
+                      try { await ctx.api.sendTaskVerification(sid, task.id, ales); }
+                      finally { setTrimiteOcupat(false); }
+                    },
+                    `Trimis spre verificare lui ${ales}.`,
+                  );
+                }}>Trimite la alt model</button>
+              {v.stampila === "confirmat" && (
+                <span style={{ fontSize: 11, color: "var(--dim2)" }}>dovada e confirmată — retrimiterea cere o nouă verificare</span>
+              )}
             </>
           ) : (
             <span className="vb warn">Niciun alt model disponibil</span>

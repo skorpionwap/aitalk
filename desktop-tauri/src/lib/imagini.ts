@@ -49,10 +49,27 @@ export function hidrateazaImagini(radacina: ParentNode = document) {
 
 /** Urmărește pagina și încarcă imaginile apărute (mesaje, documente, planuri); întoarce funcția de oprire. */
 export function pornesteImagini(): () => void {
+  const deScanat = new Set<ParentNode>();
   let programat = false;
-  const rula = () => { programat = false; hidrateazaImagini(); };
-  const obs = new MutationObserver(() => {
-    if (programat) return;
+  const rula = () => {
+    programat = false;
+    const radacini = [...deScanat];
+    deScanat.clear();
+    for (const r of radacini) {
+      if (r instanceof HTMLImageElement) {
+        if (r.dataset.atasImg || r.dataset.imgCale) hidrateazaImagini(r.parentElement || document);
+      } else {
+        hidrateazaImagini(r);
+      }
+    }
+  };
+  const obs = new MutationObserver((mutatii) => {
+    for (const m of mutatii) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) deScanat.add(n as Element);
+      }
+    }
+    if (!deScanat.size || programat) return;
     programat = true;
     (typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f: () => void) => setTimeout(f, 16))(rula);
   });
