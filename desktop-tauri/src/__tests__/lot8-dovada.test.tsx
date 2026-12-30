@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { MockApi } from "../api/mock";
 import type { ViewProps } from "../components/context";
-import { BoardView } from "../views/Board";
+import { SarcinaSertar } from "../views/Board";
 
 /* Lot 8 — dovada muncii: „gata” păstrează rularea + amprenta modificărilor,
  * logul rulării se vede apăsabil și poate fi șters de owner. */
@@ -58,15 +58,13 @@ describe("Lot 8: dovada muncii în tablou", () => {
     expect(h.modificari?.fisiere).toBe(6);
   });
 
-  it("istoricul expandat arată „📄 log”, chip-ul de modificări și deschide logul", async () => {
+  it("istoricul din sertarul sarcinii arată „📄 log”, chip-ul de modificări și deschide logul", async () => {
     let dialog: React.ReactNode = null;
     const ctx = await makeCtx({ openDialog: (el: React.ReactNode) => { dialog = el; } });
     const spyLog = vi.spyOn(ctx.api, "getRunLog").mockResolvedValue("test 1... OK\nOK (3 teste)");
     const spyDel = vi.spyOn(ctx.api, "deleteRunLog").mockResolvedValue(1);
-    render(<BoardView ctx={ctx} />);
-    // deschide istoricul sarcinii A1 („facut” cu runPk) și expandează
-    const tid = screen.getByText("A1").closest(".task") as HTMLElement;
-    fireEvent.click(tid.querySelector(".tt") as HTMLElement);
+    // sarcina A1 („facut” cu runPk)
+    render(<SarcinaSertar ctx={ctx} id="A1" onClose={vi.fn()} />);
     const logBtn = await screen.findByText(/📄 log #7/);
     expect(screen.getByText(/🔖 a1b2c3d · 6 fișiere modificate/)).toBeTruthy();
     fireEvent.click(logBtn);

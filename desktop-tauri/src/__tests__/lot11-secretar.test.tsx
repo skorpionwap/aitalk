@@ -5,7 +5,7 @@ import { MockApi } from "../api/mock";
 import { HttpApi } from "../api/http";
 import type { ViewProps } from "../components/context";
 import { InviteAgentDialog } from "../components/Dialogs";
-import { AcumView } from "../views/Acum";
+import { AgentsView } from "../views/Agents";
 
 /* Lot 11 — secretarul sesiunii: bifă la invitație, ⭐ în echipă, alegere/scoatere owner-only. */
 
@@ -75,11 +75,11 @@ describe("Lot 11: secretarul sesiunii", () => {
       expect.objectContaining({ secretar: true, handle: expect.stringMatching(/^claude(-|$)/) })));
   });
 
-  it("Acum: echipa arată ⭐ secretar pe rândul desemnat", async () => {
+  it("Echipa arată ⭐ secretar pe rândul desemnat", async () => {
     const ctx = await makeCtx();
     const full = await ctx.api.getSnapshot();
     ctx.snap = { ...full, secretar: "claude-acp" };
-    render(<AcumView ctx={ctx} />);
+    render(<AgentsView ctx={ctx} />);
     await waitFor(() => expect(screen.getByText(/⭐ secretar/)).toBeTruthy());
   });
 

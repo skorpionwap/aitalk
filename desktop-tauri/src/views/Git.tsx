@@ -204,6 +204,13 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
   if (!st.git) return <div className="git-gol">Folderul proiectului (<code>{st.folder}</code>) nu e un depozit git.</div>;
 
   const toate = fisiere.length > 0 && alese.length === fisiere.length;
+  /** ‹ / › în capul diff-ului: fișierul vecin din listă, circular */
+  const vecin = (pas: number) => {
+    const i = fisiere.findIndex((f) => f.cale === deschis);
+    if (i < 0) return;
+    setDiff(null);
+    setDeschis(fisiere[(i + pas + fisiere.length) % fisiere.length].cale);
+  };
   return (
     <section className="git" aria-label="Modificări">
       <header className="git-h">
@@ -306,7 +313,19 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
         </div>
         <div className="git-dreapta">
           {deschis && diff
-            ? <><div className="git-dh">{deschis}{diff.taiat && " (tăiat)"}</div><Diff text={diff.diff} /></>
+            ? <><div className="git-dh">
+                <span className="git-dh-cale">{deschis}{diff.taiat && " (tăiat)"}</span>
+                <button className="btn sm" aria-label="Fișierul anterior" title="Fișierul anterior"
+                  disabled={fisiere.length < 2} onClick={() => vecin(-1)}>‹</button>
+                <span className="git-n">{fisiere.findIndex((f) => f.cale === deschis) + 1}/{fisiere.length}</span>
+                <button className="btn sm" aria-label="Fișierul următor" title="Fișierul următor"
+                  disabled={fisiere.length < 2} onClick={() => vecin(1)}>fișier ›</button>
+                <button className="btn sm" title={diff.taiat ? "Copiază partea afișată (diff-ul e tăiat)" : "Copiază diff-ul"}
+                  onClick={() => navigator.clipboard.writeText(diff.diff)
+                    .then(() => ctx.toast("Diff copiat."))
+                    .catch(() => ctx.toast("Nu pot copia automat."))}>
+                  <Icon name="copy" className="s14" />Copiază diff</button>
+              </div><Diff text={diff.diff} /></>
             : <div className="git-gol">Alege un fișier ca să vezi ce s-a schimbat.</div>}
         </div>
       </div>

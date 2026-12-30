@@ -482,13 +482,14 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "Ecrane",
         true,
         &[
-            &view("lucru", "Acum & Echipa", "Alt+1")?,
-            &view("tablou", "Sarcini & Recenzii", "Alt+2")?,
-            &view("documente", "Documente", "Alt+3")?,
-            &view("brainstorm", "Brainstorming", "Alt+4")?,
-            &view("activitate", "Activitate", "Alt+5")?,
-            &view("consum", "Bugete & context", "Alt+6")?,
-            &view("control", "Setări", "Alt+7")?,
+            &view("lucru", "Acum", "Alt+1")?,
+            &view("tablou", "Sarcini", "Alt+2")?,
+            &view("git", "Modificări", "Alt+3")?,
+            &view("documente", "Documente", "Alt+4")?,
+            &view("brainstorm", "Idei", "Alt+5")?,
+            &view("echipa", "Echipa", "Alt+6")?,
+            &view("activitate", "Istoric", "Alt+7")?,
+            &view("control", "Setări", "Alt+8")?,
         ],
     )?;
     let edit = Submenu::with_items(

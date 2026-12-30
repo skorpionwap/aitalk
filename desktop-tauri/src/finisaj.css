@@ -1,0 +1,108 @@
+/* Finisaj UI: aceeași identitate (Ubuntu, accent #e95420, temele light/dark), doar detaliile.
+   Se importă după prototip.css; ca să revii la aspectul dinainte, scoate importul din main.tsx. */
+
+/* ── controale: un singur gabarit, o singură rază ── */
+select:not([multiple]){height:30px;border-radius:8px;background-color:var(--panel);padding-left:10px;cursor:pointer;
+  transition:border-color var(--m-feedback)}
+select:not([multiple]):hover{border-color:var(--line2)!important}
+input[type="checkbox"],input[type="radio"]{accent-color:var(--a);width:15px;height:15px}
+.inp,textarea.inp{border-radius:8px;transition:border-color var(--m-feedback),box-shadow var(--m-feedback)}
+.inp:focus{outline:none;border-color:var(--a);box-shadow:0 0 0 3px var(--a-soft)}
+.btn{line-height:1}
+.btn:disabled{opacity:.5;cursor:default;box-shadow:none;transform:none}
+.btn .ic{width:14px;height:14px;flex:none}
+.kbd{white-space:nowrap}
+.vchip,.vb{white-space:nowrap}
+::selection{background:color-mix(in srgb,var(--a) 24%,transparent)}
+
+/* ── antet: nimic pe două rânduri ── */
+.bar .btn,.bar .tag,.sessbtn,.brand{white-space:nowrap}
+.cauta-pill{white-space:nowrap;flex:0 1 250px;min-width:0}
+.cauta-pill>.ic{flex:none}
+.cauta-pill span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cauta-pill .kbd{flex:none}
+@media (max-width:1500px){.brand b i{display:none}}
+/* fereastră mijlocie: căutarea devine buton și numele proiectului rămâne doar în meniul din stânga,
+   ca butoanele din dreapta să nu iasă din ecran */
+@media (max-width:1320px){
+  .cauta-pill{flex:none;width:34px;min-width:0;padding:0;justify-content:center}
+  .cauta-pill span{display:none!important}
+  .bar>.tag-proiect{display:none}
+}
+@media (max-width:700px){.cauta-pill{width:40px}}
+
+/* ── meniu ── */
+.ritem{transition:background var(--m-feedback),color var(--m-feedback)}
+
+/* ── chat: nume și oră pe primul rând, destinatarul dedesubt ── */
+.chat{container-type:inline-size}
+.chat-h{gap:6px}
+.chat-h .ct{white-space:nowrap;flex:none}
+.chat-h input{text-overflow:ellipsis}
+@container (max-width:420px){.chat-h .ct em{display:none}}
+.m-h{align-items:center;column-gap:7px}
+.m-h time{order:1;margin-left:auto;white-space:nowrap;font-size:11.5px;color:var(--dim2)}
+.m-h .m-dest{font-size:11.5px!important;line-height:1.5}
+@container (max-width:439px){.m-h .m-dest{order:2;flex-basis:100%;margin-bottom:2px}}
+.msg.own .m-h time{margin-left:0;margin-right:auto}
+.msg.own .m-h .m-dest{text-align:right}
+.msg+.msg{margin-top:2px}
+
+/* ── titluri de pagină ── */
+.vhead{min-height:32px;margin-bottom:16px}
+.vhead h1{white-space:nowrap}
+.cote-h{font-size:13.5px;font-weight:600}
+
+/* ── Acum & Echipa ── */
+.lucru-rand{transition:background var(--m-feedback)}
+.atentie .acard{border-radius:var(--r-m)}
+.acard .atxt{font-size:13.5px}
+
+/* ── Sarcini: cod și oră sus, etichetele dedesubt ── */
+.task{transition:border-color var(--m-feedback),box-shadow var(--m-feedback)}
+.task:hover{border-color:var(--line2);box-shadow:0 3px 10px rgba(36,41,43,.08)}
+.task .tt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 5px}
+.task .tt .tid{order:-2}
+.task .tt>small{order:-1;white-space:nowrap}
+.task .tt::after{content:"";flex-basis:100%;order:0;height:0;margin-top:-4px}
+.task .tt>.vb{order:1;white-space:normal}
+.task .ti{line-height:1.4;margin-top:6px}
+.task .ts{line-height:1.35}
+.bcol-h{min-height:28px}
+.bcol-h .lbl{line-height:1.3}
+.dod-bar .btn{white-space:nowrap}
+
+/* ── Bugete & context ── */
+.kpis{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.kpi .kv{font-variant-numeric:tabular-nums}
+.cote-grid{align-items:stretch}
+/* furnizor fără cifre: card discret, ca să se vadă întâi cotele reale */
+.cota-card:not(:has(.cota-rand)){border-style:dashed;background:transparent;color:var(--dim2)}
+.cota-card:not(:has(.cota-rand)) .cota-nume{color:var(--dim)}
+.cota-bara{border-radius:99px;background:var(--panel3)}
+.cota-bara i{border-radius:99px}
+.view[data-v="consum"] table.tbl td{vertical-align:top;padding-top:11px;padding-bottom:11px}
+.view[data-v="consum"] .tbl-wrap td .vchip{white-space:nowrap}
+.view[data-v="consum"] .buget-nota{margin-top:5px;min-width:170px;max-width:220px;font:400 12px/1.4 'Ubuntu',system-ui,sans-serif;color:var(--warn)}
+.view[data-v="consum"] table.tbl th:nth-child(3){width:18%!important}
+.view[data-v="consum"] td.mono{white-space:nowrap}
+.view[data-v="consum"] td.mono .rsv{white-space:normal;max-width:130px}
+.view[data-v="consum"]>p{max-width:760px;line-height:1.55}
+
+/* ── Setări ── */
+.set-pane .pbody>.row{align-items:center;column-gap:8px}
+.set-pane textarea.inp{line-height:1.5;resize:vertical;min-height:84px}
+.set-pane .pbody>.row:last-child{padding-top:12px}
+/* acțiunea care șterge stă separat de cele obișnuite */
+.set-actiuni .btn.bad{margin-left:auto;order:1}
+
+/* ── Documente ── */
+.docpane .docbar{row-gap:7px}
+.docpane .reader h2,.docpane .reader h3{margin-top:22px;margin-bottom:8px}
+.sec-cm-btn .ic{width:13px;height:13px}
+button.sec-cm-btn{display:inline-flex;align-items:center;gap:4px}
+.plan-thread>div:first-child>span{display:inline-flex;align-items:center;gap:6px}
+
+/* ── bara de stare: scurtăturile doar când e loc ── */
+.sbar{white-space:nowrap;overflow:hidden}
+@media (max-width:1560px){.sbar .sb-scurtaturi{display:none}}

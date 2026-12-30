@@ -3,6 +3,7 @@ import type { ViewProps } from "../components/context";
 import type { AgentInstance, Snapshot, Task, TaskVerificare } from "../api/types";
 import { Avatar, Fmt, Icon, ST, VCLS, VL, colorOf, mdClick, progress, numeAfisat } from "../components/ui"
 import { NewTaskDialog } from "../components/Dialogs";
+import { Sertar } from "../components/Sertar";
 import { initials, md, rel } from "../lib/md";
 
 /* 🗂 Tablou & Recenzii — anatomia din prototipul aprobat: .board cu .bcol pe stări,
@@ -15,23 +16,30 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
   const [mode, setMode] = React.useState<"agents" | "state" | "reviews">(
     () => (localStorage.getItem("canal.boardMode") as "agents" | "state" | "reviews") || "state");
   const [open, setOpen] = React.useState<string | null>(null);
+  const [filtru, setFiltru] = React.useState("");
+  const [doarBlocate, setDoarBlocate] = React.useState(false);
   const pr = progress(snap.tasks);
 
+  const fq = filtru.trim().toLowerCase();
+  const vizibile = snap.tasks.filter((t) => (!fq || `${t.id} ${t.title} ${t.lane || ""}`.toLowerCase().includes(fq))
+    && (!doarBlocate || t.state === "blocaj" || t.blockedBy.length > 0));
   const cols = mode === "state"
     ? ["preluata", "in_lucru", "de_verificat", "asteapta_descoperire", "blocaj", "facut"]
-        .filter((st) => (st !== "asteapta_descoperire" && st !== "de_verificat") || snap.tasks.some((t) => t.state === st)).map((st) => ({
+        // „reluat” și „abandonat” n-au coloană fixă: apar doar când există, ca nicio sarcină să nu dispară din vedere
+        .concat(["reluat", "abandonat"])
+        .filter((st) => !["asteapta_descoperire", "de_verificat", "reluat", "abandonat"].includes(st)
+          || vizibile.some((t) => t.state === st)).map((st) => ({
         key: st, title: ST[st].label, bad: st === "blocaj", done: st === "facut",
         av: undefined as string | undefined,
-        items: snap.tasks.filter((t) => t.state === st),
+        items: vizibile.filter((t) => t.state === st),
       }))
     : [...new Set(snap.participants.filter((p) => p.kind !== "owner").map((p) => p.handle)
         .concat(snap.tasks.map((t) => t.lane || "")))]
-        .filter((h) => h && snap.tasks.some((t) => t.lane === h))
+        .filter((h) => h && vizibile.some((t) => t.lane === h))
         .map((h) => ({ key: h, title: h, bad: false, done: false, av: h as string | undefined,
-          items: snap.tasks.filter((t) => t.lane === h) }));
+          items: vizibile.filter((t) => t.lane === h) }));
 
-  const taskReviews = (t: Task) => t.reviewNs
-    .map((n) => snap.reviews.find((r) => r.id === n)).filter(Boolean) as typeof snap.reviews;
+  const taskReviews = (t: Task) => recenziiSarcina(snap, t);
 
   const agentsList = [...new Set(
     snap.participants.filter((p) => p.kind !== "owner").map((p) => p.handle)
@@ -44,7 +52,8 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
     return <span className={`cell ${bad ? "bad" : warn ? "warn" : "ok"}`}>{c.length}</span>;
   };
 
-  const inspectTask = (t: Task) => ctx.setInspector(<TaskInspector ctx={ctx} taskId={t.id} />);
+  const deschide = (t: Task) => ctx.openTask?.(t.id);
+  const comutaIstoric = (t: Task) => setOpen((v) => (v === t.id ? null : t.id));
 
   return (
     <div className="view on" data-v="tablou" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
@@ -53,18 +62,26 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
         <span className="sub"><b>{pr.pct}%</b> gata · {pr.done} făcute · {pr.wip} în lucru · {pr.blk} blocate · {pr.n} total</span>
         <span className="sp" />
         <div className="seg-tabs" role="group" aria-label="Vederea sarcinilor">
-          {([["state", "Kanban pe stări"], ["agents", "Pe agenți"], ["reviews", "Matrice recenzii"]] as const).map(([id, lb]) => (
+          {([["state", "Pe stări"], ["agents", "Pe agenți"], ["reviews", "Recenzii"]] as const).map(([id, lb]) => (
             <button key={id} className={mode === id ? "on" : ""} aria-pressed={mode === id}
               onClick={() => { setMode(id); localStorage.setItem("canal.boardMode", id); }}>{lb}</button>
           ))}
         </div>
+        {mode !== "reviews" && (
+          <>
+            <input className="inp filtru-sarcini" type="search" placeholder="Filtrează sarcinile…" aria-label="Filtrează sarcinile"
+              value={filtru} onChange={(e) => setFiltru(e.target.value)} />
+            <button className={"btn sm" + (doarBlocate ? " pri" : "")} aria-pressed={doarBlocate}
+              onClick={() => setDoarBlocate(!doarBlocate)}>Doar blocate</button>
+          </>
+        )}
         <button className="btn pri" onClick={() => ctx.openDialog(<NewTaskDialog ctx={ctx} />)}>
           <Icon name="plus" className="s14" />Sarcină nouă</button>
       </div>
 
       {snap.dod && (
-        <div className="dod-bar" role="region" aria-label="Definition of Done">
-          <span className="lbl">Definition of Done</span>
+        <div className="dod-bar" role="region" aria-label="Gata înseamnă">
+          <span className="lbl" title="Definition of Done: ce trebuie să fie adevărat ca sesiunea să fie gata">Gata înseamnă:</span>
           <span className={`vchip ${snap.dod.ready ? "ok" : "warn"}`}>{snap.dod.ready ? "GATA" : "în lucru"}</span>
           {snap.dod.checks.map((ch, i) => (
             <span key={i} className={`vchip ${ch.ok ? "ok" : "bad"}`}>
@@ -101,11 +118,11 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
               return (
                 <div key={t.id} role="button" tabIndex={0}
                   className={`task${t.state === "facut" || t.state === "abandonat" ? " dimt" : ""}${isOpen ? " open" : ""}`}
-                  onClick={() => { setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); }}
-                  onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : t.id); if (!isOpen) inspectTask(t); } }}
+                  onClick={() => deschide(t)}
+                  onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter" || e.key === " ") { e.preventDefault(); deschide(t); } }}
                   onContextMenu={(e) => ctx.ctxMenu(e, `${t.id} — ${t.title}`, [
-                    { label: "Deschide în inspector", icon: "search", fn: () => inspectTask(t) },
-                    { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "chd", fn: () => setOpen(isOpen ? null : t.id) },
+                    { label: "Deschide sarcina", icon: "search", fn: () => deschide(t) },
+                    { label: isOpen ? "Restrânge istoricul" : "Expandează istoricul", icon: "chd", fn: () => comutaIstoric(t) },
                     "---",
                     ...["in_lucru", "facut", "blocaj", "preluata"].map((st) => ({
                       label: `Marchează: ${ST[st].label}`,
@@ -143,41 +160,16 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                   {(t.state === "in_lucru" || t.state === "reluat") && (
                     <div className="bar4" title={`${tp}% estimat din istoric`}><i style={{ width: `${tp}%` }} /></div>
                   )}
-                  {isOpen && (
-                    <div className="hist">
-                      {t.history.map((h, i) => (
-                        <span key={i}>{rel(h.at)} <b>{numeAfisat(snap, h.by)}</b> → <b>{h.state}</b>
-                          {h.step && <> [{h.step}]</>}
-                          {h.runExit != null && <> <span className={`vb ${h.runExit === 0 ? "ok" : "bad"}`}>exit {h.runExit}</span></>}
-                          {h.runPk != null && <> <button className="btn" onClick={(e) => {
-                            e.stopPropagation();
-                            ctx.openDialog(<RunLogDialog ctx={ctx} pk={h.runPk!} />);
-                          }}><Icon name="file" className="s14" /><span aria-hidden="true">log #{h.runPk}</span><span className="sr-legacy">{`📄 log #${h.runPk}`}</span></button></>}
-                          {h.modificari && <> <span className="vb" title={`depozit ${h.modificari.depozit} · hash conținut ${h.modificari.hash}`}>
-                            🔖 {h.modificari.commit} · {h.modificari.fisiere} fișiere modificate</span></>}
-                          {h.text && <>: <Fmt text={h.text} /></>}
-                          {h.files && <> · fișiere: {h.files}</>}
-                          {h.testState && <> · teste: {h.testState}</>}
-                          {h.bugs && <> · buguri: {h.bugs}</>}
-                        </span>
-                      ))}
-                      {rv.map((r) => (
-                        <span key={r.id}><span className={`vb ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>{" "}
-                          <b>{numeAfisat(snap, r.by)}</b>: <Fmt text={r.text} /></span>
-                      ))}
-                      <span style={{ display: "flex", gap: 5, marginTop: 4 }}>
-                        <button className="btn" onClick={(e) => { e.stopPropagation(); inspectTask(t); }}>
-                          <Icon name="search" className="s14" />Inspector &amp; acțiuni</button>
-                      </span>
-                    </div>
-                  )}
+                  {isOpen && <IstoricSarcina ctx={ctx} task={t} />}
                 </div>
               );
             })}
             {!c.items.length && <div className="empty" style={{ padding: 12 }}>Gol</div>}
           </div>
         ))}
-        {!cols.length && <div className="empty">Nicio sarcină încă. Adaugă prima cu „+ Sarcină nouă”.</div>}
+        {!cols.length && <div className="empty">{snap.tasks.length
+          ? "Nicio sarcină nu se potrivește filtrului."
+          : "Nicio sarcină încă. Adaugă prima cu „+ Sarcină nouă”."}</div>}
       </div>
 
       {snap.subagents.length > 0 && (
@@ -364,56 +356,167 @@ function VerificareCard({ ctx, task, v }: { ctx: ViewProps; task: Task; v: TaskV
   );
 }
 
-function TaskInspector({ ctx, taskId }: { ctx: ViewProps; taskId: string }) {
+const recenziiSarcina = (snap: Snapshot, t: Task) => t.reviewNs
+  .map((n) => snap.reviews.find((r) => r.id === n)).filter(Boolean) as Snapshot["reviews"];
+
+/** Istoricul unei sarcini (stări, pași, rulări cu log, predări) și recenziile ei. */
+function IstoricSarcina({ ctx, task }: { ctx: ViewProps; task: Task }) {
+  const { snap } = ctx;
+  return (
+    <div className="hist">
+      {task.history.map((h, i) => (
+        <span key={i}>{rel(h.at)} <b>{numeAfisat(snap, h.by)}</b> → <b>{h.state}</b>
+          {h.step && <> [{h.step}]</>}
+          {h.runExit != null && <> <span className={`vb ${h.runExit === 0 ? "ok" : "bad"}`}>exit {h.runExit}</span></>}
+          {h.runPk != null && <> <button className="btn" onClick={(e) => {
+            e.stopPropagation();
+            ctx.openDialog(<RunLogDialog ctx={ctx} pk={h.runPk!} />);
+          }}><Icon name="file" className="s14" /><span aria-hidden="true">log #{h.runPk}</span><span className="sr-legacy">{`📄 log #${h.runPk}`}</span></button></>}
+          {h.modificari && <> <span className="vb" title={`depozit ${h.modificari.depozit} · hash conținut ${h.modificari.hash}`}>
+            🔖 {h.modificari.commit} · {h.modificari.fisiere} fișiere modificate</span></>}
+          {h.text && <>: <Fmt text={h.text} /></>}
+          {h.files && <> · fișiere: {h.files}</>}
+          {h.testState && <> · teste: {h.testState}</>}
+          {h.bugs && <> · buguri: {h.bugs}</>}
+        </span>
+      ))}
+      {recenziiSarcina(snap, task).map((r) => (
+        <span key={r.id}><span className={`vb ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>{" "}
+          <b>{numeAfisat(snap, r.by)}</b>: <Fmt text={r.text} /></span>
+      ))}
+      {!task.history.length && !task.reviewNs.length && <span>Fără istoric.</span>}
+    </div>
+  );
+}
+
+/** Sertarul unei sarcini: stare cu dovadă, importantă, predare, verificare, recenzia owner-ului și istoricul. */
+export function SarcinaSertar({ ctx, id, onClose }: { ctx: ViewProps; id: string; onClose: () => void }) {
   const { snap, sid } = ctx;
   const [note, setNote] = React.useState("");
   const [verdict, setVerdict] = React.useState("ok");
-  const live = snap.tasks.find((t) => t.id === taskId);
-  if (!live) return <div>Sarcina nu mai există. <button className="btn" onClick={() => ctx.setInspector(null)}>✕</button></div>;
+  const [recenzie, setRecenzie] = React.useState("");
+  React.useEffect(() => { setNote(""); setVerdict("ok"); setRecenzie(""); }, [id]);
+  const t = snap.tasks.find((x) => x.id === id);
+  if (!t) {
+    return (
+      <Sertar eticheta={`Sarcina ${id}`} titlu={id} onClose={onClose}>
+        <p className="empty">Sarcina nu mai există.</p>
+      </Sertar>
+    );
+  }
+  const stare = (ST[t.state] || ST.preluata).label;
+  const inchisa = t.state === "facut" || t.state === "abandonat";
+  return (
+    <Sertar eticheta={`Sarcina ${t.id}`} onClose={onClose} titlu={`${t.id} · ${t.title}`}
+      icon={t.lane ? <Avatar handle={t.lane} color={colorOf(snap, t.lane)} /> : undefined}
+      sub={<>{stare}{t.lane ? ` · ${numeAfisat(snap, t.lane)}` : ""}{t.owner ? ` · cerută de ${numeAfisat(snap, t.owner)}` : ""}</>}>
+      <div onClick={mdClick((n) => { onClose(); ctx.jumpMsg(n); }, ctx.toast)} className="sertar-sarcina">
+        {(t.blockedBy.length > 0 || t.dependsOn.length > 0 || t.handoff) && (
+          <p className="note">
+            {t.blockedBy.length > 0 && <span className="vb bad">blocată de {t.blockedBy.join(", ")}</span>}{" "}
+            {t.dependsOn.length > 0 && <>depinde de {t.dependsOn.join(", ")}</>}
+            {t.handoff && <> · predată către {numeAfisat(snap, t.handoff.to)}</>}
+          </p>
+        )}
+        {(t.text || t.history[0]?.text) && (
+          <div className="mdtext" dangerouslySetInnerHTML={{ __html: md(t.text || t.history[0]?.text || "", false, true) }} />
+        )}
+
+        <h3 className="sertar-h">Stare</h3>
+        <div className="row stari" role="group" aria-label="Starea sarcinii">
+          {Object.keys(ST).map((st) => (
+            <button key={st} className={`btn sm${t.state === st ? " pri" : ""}`} aria-pressed={t.state === st}
+              onClick={() => ctx.act(async () => {
+                await ctx.api.setTaskState(sid, t.id, st, note || undefined);
+                setNote("");
+              }, `${t.id} → ${ST[st].label}`)}>{ST[st].label}</button>
+          ))}
+        </div>
+        <textarea className="inp" rows={3} aria-label="Notă sau dovadă"
+          placeholder="Notă / dovadă (pentru „făcut” dovada e cerută de nucleu)…"
+          value={note} onChange={(e) => setNote(e.target.value)} />
+        <div className="row">
+          <button className="btn sm" aria-pressed={t.important}
+            title="O sarcină importantă e gata abia după verificarea altui agent"
+            onClick={() => ctx.act(() => ctx.api.setTaskImportant(sid, t.id, !t.important),
+              t.important ? "Marca de importantă scoasă." : "Sarcină marcată importantă.")}>
+            <Icon name="flag" className="s14" />{t.important ? "Scoate „importantă”" : "Importantă"}</button>
+          {!inchisa && (
+            <button className="btn sm" onClick={() => ctx.openDialog(<PredaDialog ctx={ctx} task={t} />)}>
+              <Icon name="users" className="s14" />Predă altcuiva</button>
+          )}
+        </div>
+
+        {t.verificare && (
+          <>
+            <h3 className="sertar-h">Verificare</h3>
+            <VerificareCard ctx={ctx} task={t} v={t.verificare} />
+          </>
+        )}
+
+        <h3 className="sertar-h">Recenzia ta</h3>
+        <div className="row">
+          <select value={verdict} onChange={(e) => setVerdict(e.target.value)} aria-label="Verdictul recenziei">
+            <option value="ok">✓ ok</option><option value="obiecții">⚠ obiecții</option>
+            <option value="de_corectat">✗ de corectat</option>
+          </select>
+        </div>
+        <textarea className="inp" rows={2} aria-label="Textul recenziei" placeholder="Ce ai observat…"
+          value={recenzie} onChange={(e) => setRecenzie(e.target.value)} />
+        <div className="row">
+          <button className="btn sm pri" onClick={() => ctx.act(async () => {
+            await ctx.api.addReview(sid, t.lane || "", verdict, recenzie, t.id);
+            setRecenzie("");
+          }, "Recenzie adăugată.")}>Adaugă recenzia</button>
+        </div>
+
+        <h3 className="sertar-h">Istoric</h3>
+        <IstoricSarcina ctx={ctx} task={t} />
+      </div>
+    </Sertar>
+  );
+}
+
+/** Predarea unei sarcini: nu pornește nimic singură; anunțul în chat (care poate trezi agentul) e la alegere. */
+function PredaDialog({ ctx, task }: { ctx: ViewProps; task: Task }) {
+  const { snap, sid } = ctx;
+  const tinte = snap.participants.filter((p) => p.handle !== task.lane && p.status !== "eliminat");
+  const [catre, setCatre] = React.useState(tinte[0]?.handle || "");
+  const [nota, setNota] = React.useState("");
+  const [anunta, setAnunta] = React.useState(false);
+  const potAnunta = catre !== "owner";
   return (
     <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <span className="tid">{live.id}</span>
-        <b style={{ flex: 1 }}>{live.title}</b>
-        <button className="btn" onClick={() => ctx.setInspector(null)}>✕</button>
+      <h3>Predă sarcina {task.id}</h3>
+      <p className="ddesc">Trece pe numele celui ales, cu fișa de predare pe tablou: pașii făcuți, fișierele rezervate și ultima rulare.</p>
+      <div className="dbody">
+        <div className="frow2">
+          <label htmlFor="preda-catre">Către</label>
+          <select id="preda-catre" value={catre} onChange={(e) => setCatre(e.target.value)}>
+            {tinte.map((p) => <option key={p.handle} value={p.handle}>{numeAfisat(snap, p.handle)}</option>)}
+          </select>
+        </div>
+        <div className="frow2">
+          <label htmlFor="preda-nota">Notă (opțional)</label>
+          <textarea id="preda-nota" rows={3} value={nota} onChange={(e) => setNota(e.target.value)} />
+        </div>
+        {potAnunta && (
+          <label className="chk">
+            <input type="checkbox" checked={anunta} onChange={(e) => setAnunta(e.target.checked)} />
+            {" "}Anunță-l acum („verifică canalul”; un agent se poate trezi și consumă din abonament)
+          </label>
+        )}
       </div>
-      <div className="insp-card" style={{ marginBottom: 10 }}>
-        <b>{(ST[live.state] || ST.preluata).label}{live.lane ? <> · pista <span style={{ color: colorOf(snap, live.lane) }}>{live.lane}</span></> : null}</b>
-        <span className="mono">
-          {live.dependsOn.length > 0 && <> · depinde de {live.dependsOn.join(", ")}</>}
-          {live.handoff && <> · <Icon name="users" className="s14" /> predată către {live.handoff.to}</>}
-        </span>
-      </div>
-      <div className="row">
-        {Object.keys(ST).map((st) => (
-          <button key={st} className={`btn${live.state === st ? " pri" : ""}`}
-            onClick={() => ctx.act(() => ctx.api.setTaskState(sid, live.id, st, note || undefined),
-              `${live.id} → ${ST[st].label}`)}>{ST[st].icon} {ST[st].label}</button>
-        ))}
-      </div>
-      <div className="row">
-        <textarea rows={3} placeholder="Notă / dovadă (pentru „făcut” dovada e cerută de nucleu)…"
-          style={{ width: "100%", background: "var(--panel2)", border: "1px solid var(--line)", borderRadius: 8, padding: 8 }}
-          value={note} onChange={(e) => setNote(e.target.value)} />
-      </div>
-      <div className="row">
-        <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Recenzie ca owner:</label>
-        <select value={verdict} onChange={(e) => setVerdict(e.target.value)}>
-          <option value="ok">✓ ok</option><option value="obiecții">⚠ obiecții</option>
-          <option value="de_corectat">✗ de corectat</option>
-        </select>
-        <button className="btn pri" onClick={() => ctx.act(async () => {
-          await ctx.api.addReview(sid, live.lane || "", verdict, note, live.id);
-          setNote("");
-        }, "Recenzie adăugată.")}>Adaugă recenzia</button>
-      </div>
-      <div className="lbl" style={{ margin: "14px 0 6px" }}>Istoric</div>
-      <div className="hist">
-        {live.history.map((h, i) => (
-          <span key={i}>{rel(h.at)} <b>{h.by}</b> → <b>{h.state}</b>
-            {h.text && <>: <Fmt text={h.text} /></>}</span>
-        ))}
-        {!live.history.length && <span>Fără istoric.</span>}
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        <button className="btn pri" disabled={!catre} onClick={() => ctx.act(async () => {
+          await ctx.api.handoverTask(sid, task.id, catre, nota.trim() || undefined);
+          ctx.closeDialog();
+          if (anunta && potAnunta) {
+            try { await ctx.api.nudge(sid, catre); }
+            catch (e) { ctx.toast(`Predată către ${catre}, dar notificarea a eșuat: ${(e as Error).message}`); }
+          }
+        }, `${task.id} predată către ${catre}.`)}>Predă sarcina</button>
       </div>
     </div>
   );

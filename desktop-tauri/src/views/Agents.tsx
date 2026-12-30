@@ -1,19 +1,18 @@
 import React from "react";
 import { ButonConfirmat } from "./Confirma";
 import { AnunturiAgent, TerminaleAgent } from "./TerminaleAgent";
-import type { ViewProps } from "../components/context";
-import type { AgentInstance, AgentSessionInfo } from "../api/types";
+import type { CtxMenuItem, ViewProps } from "../components/context";
+import type { AgentInstance, AgentSessionInfo, BilantReport, Participant } from "../api/types";
 import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
-import { Avatar, Icon, STATUS_LABEL, colorOf } from "../components/ui";
-import { InviteAgentDialog, TransferDialog } from "../components/Dialogs";
-import { PermissionCards } from "./Acum";
+import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat } from "../components/ui";
+import { InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog, TransferDialog } from "../components/Dialogs";
+import { Sertar } from "../components/Sertar";
+import { cotePeProvider, fereastraTrecuta } from "../lib/cota";
 import { rel } from "../lib/md";
 
-/* 🤖 Agenți ACP — anatomia din prototipul aprobat: „Instanțe în sesiune” ca .prow,
-   „Aplicații ACP descoperite” ca .acard pe presetări. Sondează, invitat din presetare,
-   autentificare, configurare, sesiuni ACP și oprire rămân exact ca înainte.
-   Chat comun: canalul de așteptare trezește agenții la orice mesaj, @handle e adresare — secțiunile „Prompt direct
-   ACP” și „Rutare / delegare” sunt eliminate (concept scoase din backend prin decizie owner). */
+/* Pagina «Echipa»: fiecare membru pe un rând (agenți porniți de aplicație și participanți din
+   terminal), cu faptele lui; sertarul agentului strânge tot ce ține de el. A doua filă: aplicațiile
+   ACP descoperite. Dedesubt: cota abonamentelor, costul și bilanțul sesiunii. */
 
 const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
   : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
@@ -21,7 +20,7 @@ const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
 const ACTIV_STATUS = new Set(["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"]);
 const TASK_PRIO: Record<string, number> = { in_lucru: 0, blocaj: 1, de_verificat: 2, preluata: 3 };
 
-function trezireText(a: AgentInstance): string {
+export function trezireText(a: AgentInstance): string {
   if (a.preset === "ollama") return "doar la mențiune";
   const t = String(a.trezire || "mereu");
   if (t === "chemat") return "doar când e chemat";
@@ -42,181 +41,575 @@ function cotaText(a: AgentInstance): string {
   return `cotă: ${pct}${f.reset ? ` (reset ${rel(f.reset)})` : ""}`;
 }
 
-export function AgentsView({ ctx, doarAplicatii }: { ctx: ViewProps; doarAplicatii?: boolean }) {
+/** Ferestrele de cotă ale unui agent, cu ora la care se reiau. */
+function CotaAgent({ a }: { a: AgentInstance }) {
+  return (
+    <>
+      {(a.cota?.ferestre || []).map((f) => {
+        const trecut = fereastraTrecuta(f.reset);
+        const pr = trecut ? null : f.procent;
+        const cls = pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
+        const cand = f.reset ? new Date(f.reset) : null;
+        // altă zi decât azi: ora singură ar înșela, arătăm și ziua
+        const resetOra = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
+          + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+        return (
+          <span key={f.id} className={`vb ${cls}`}
+            title={`Fereastră „${f.eticheta}”: ${pr == null ? "?" : Math.round(pr) + "% folosit"}${resetOra ? ` · se reia la ${resetOra}` : ""}. Date de la adaptorul agentului.`}>
+            ⏳ {f.eticheta}: {trecut ? "reînnoită" : pr == null ? "?" : Math.round(pr) + "%"}{!trecut && resetOra ? ` · se reia ${resetOra}` : ""}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+export interface Membru { handle: string; p?: Participant; a?: AgentInstance; stare: string; ton: "ok" | "warn" | "bad" | ""; loc: number; necitite: number }
+
+/** Toți cei din echipă o singură dată: întâi cine te așteaptă, apoi cine lucrează, liberii, opriții. */
+export function echipa(snap: ViewProps["snap"]): Membru[] {
+  const handles = [...new Set([
+    ...snap.participants.filter((p) => p.kind !== "owner").map((p) => p.handle),
+    ...snap.agents.map((a) => a.handle),
+  ])];
+  const cer = new Set([...snap.permissions, ...snap.elicitations].map((x) => x.handle));
+  return handles.map((handle): Membru => {
+    const p = snap.participants.find((x) => x.handle === handle);
+    const a = snap.agents.find((x) => x.handle === handle);
+    let ton: Membru["ton"] = "";
+    let loc = 2;
+    let stare = a ? STATUS_LABEL[a.status] : p?.lastSeen ? `în terminal · văzut ${rel(p.lastSeen)}` : "în terminal";
+    if (p?.status === "eliminat") { stare = "dezactivat"; loc = 3; }
+    else if (a && (a.status === "oprit" || a.status === "mort" || a.status === "eroare")) { loc = 3; ton = a.status === "oprit" ? "" : "bad"; }
+    else if (cer.has(handle) || a?.status.startsWith("asteapta") || a?.status === "autentificare") { loc = 0; ton = "warn"; }
+    else if (a?.turDe || a?.status === "lucreaza") { loc = 1; ton = "ok"; }
+    const necitite = p ? snap.messages.filter((m) => m.n > (p.lastReadN || 0) && m.from !== handle).length : 0;
+    return { handle, p, a, stare, ton, loc, necitite };
+  }).sort((x, y) => x.loc - y.loc);
+}
+
+const textContinuare = (sid: string, handle: string, n: number) =>
+  `Ai ${n} mesaje necitite în canalul sesiunii. Rulează: canal prinde --sesiune ${sid} --de ${handle} — apoi continuă ce ai de făcut.`;
+
+const copiazaContinuarea = (ctx: ViewProps, m: Membru) => navigator.clipboard
+  .writeText(textContinuare(ctx.sid, m.handle, m.necitite))
+  .then(() => ctx.toast("Text copiat — lipește-l în terminalul agentului."))
+  .catch(() => ctx.toast("Nu pot copia automat."));
+
+/** Acțiunile unui membru, aceleași în meniul rândului din tabel și în meniul avatarului de sus. */
+export function actiuniMembru(ctx: ViewProps, m: Membru): (CtxMenuItem | "---")[] {
+  const { snap, sid } = ctx;
+  const { handle, p, a } = m;
+  const dezactivat = p?.status === "eliminat";
+  const viu = !!a && ACTIV_STATUS.has(a.status);
+  return [
+    { label: "Gestionează", icon: "sliders", fn: () => ctx.openAgent?.(handle) },
+    { label: "Notifică să verifice canalul", icon: "bell", fn: () => ctx.act(() => ctx.api.nudge(sid, handle), "Notificat.") },
+    ...(p?.kind === "agent" ? [
+      { icon: "star", label: snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar",
+        fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
+          snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.") },
+      ...(snap.secretar !== handle ? [{ icon: "star", label: "Secretar + restul «chemat»",
+        fn: () => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
+          "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».") }] : []),
+    ] : []),
+    ...(viu ? [{ label: "Anulează turul curent", icon: "stop", fn: () => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.") }] : []),
+    ...(a ? [{ label: "Transferă contextul", icon: "users", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={handle} />) }] : []),
+    ...(p ? [{ icon: dezactivat ? "play" : "pause", label: dezactivat ? "Reactivează" : "Dezactivează", fn: () => ctx.act(
+      () => ctx.api.setParticipantStatus(sid, handle, dezactivat ? "activ" : "eliminat"), "Status actualizat.") }] : []),
+    ...(viu ? [{ label: "Oprește agentul…", icon: "power", danger: true, fn: () => ctx.openAgent?.(handle) }] : []),
+    ...(p ? ["---" as const, { label: "Elimină definitiv", icon: "trash", danger: true,
+      fn: () => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={handle} />) }] : []),
+  ];
+}
+
+export type FilaEchipa = "agenti" | "aplicatii";
+
+export function AgentsView({ ctx, fila = "agenti", onFila }: {
+  ctx: ViewProps; fila?: FilaEchipa; onFila?: (f: FilaEchipa) => void;
+}) {
   const { snap } = ctx;
-  const [selected, setSelected] = React.useState<string | null>(
-    () => new URLSearchParams(location.search).get("agent"));
-  const sel = snap.agents.find((a) => a.handle === selected) || snap.agents[0] || null;
-  const installed = snap.apps.filter((a) => a.installed).length;
+  const [local, setLocal] = React.useState<FilaEchipa>(fila);
+  React.useEffect(() => { setLocal(fila); }, [fila]);
+  const tab = onFila ? fila : local;
+  const alege = (f: FilaEchipa) => { setLocal(f); onFila?.(f); };
+  const membri = echipa(snap);
+  const porniti = snap.agents.filter((a) => ACTIV_STATUS.has(a.status)).length;
+  const externi = membri.filter((m) => !m.a).length;
 
   return (
-    <div className="view on" data-v="agenti">
-      {!doarAplicatii && <>
-      <PermissionCards ctx={ctx} />
-
-      <div className="vhead">
-        <h1><Icon name="bot" className="s20" />Echipa <span style={{ fontSize: 13, fontWeight: 400, color: "var(--dim)", marginLeft: 8 }}>(Agenți ACP)</span></h1>
-        <span className="sub">adaptoare instalate · instanțe active în sesiune</span>
+    <div className="view on pagina lat" data-v="agenti">
+      <div className="cap">
+        <h1>Echipa</h1>
+        <span className="sub">{porniti} porniți de aplicație{externi ? ` · ${externi} din terminal` : ""}</span>
         <span className="sp" />
-        <button className="btn pri" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>
-          <Icon name="plus" className="s14" />Invită agent ACP</button>
-      </div>
-
-      {(snap.consultantUltimContact || snap.participants.some((p) => p.handle === "consilier-web" && p.status !== "eliminat")) && (
-        <div data-testid="consultant-web-contact" className="item" style={{ marginBottom: 8 }}>
-          <div className="itmain">
-            <div className="ithead">
-              <b>🌐 Consilier Web (extensie Chrome)</b>
-              <span className={`vb ${snap.consultantUltimContact ? "ok" : "warn"}`}>
-                ultimul contact: {snap.consultantUltimContact ? rel(snap.consultantUltimContact) : "fără contact recent"}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Instanțe în sesiune ── */}
-      <details className="panel" open>
-        <summary>
-          <span className="lbl">Instanțe în sesiune</span>
-          <span className="cnt">{snap.agents.length} · {snap.agents.filter((a) => ["liber", "lucreaza", "asteapta-permisiune", "asteapta-raspuns"].includes(a.status)).length} activi</span>
-          <Icon name="chd" className="s14 chev" />
-        </summary>
-        <div className="pbody" style={{ paddingTop: 6 }}>
-          {!snap.agents.length && (
-            <div style={{ color: "var(--dim)", fontSize: 14 }}>
-              Niciun agent ACP pornit în sesiunea asta. Invită unul de mai jos — primește invitația tipizată ca prim prompt,
-              cu contractul, rolul și modul alese.</div>
-          )}
-          {snap.agents.map((a) => {
-            const frac = budgetFraction(a);
-            const lvl = budgetLevel(a);
-            const ctxTxt = a.usage.contextUsed != null
-              ? `context ${fmtTok(a.usage.contextUsed)}${a.usage.contextSize ? `/${fmtTok(a.usage.contextSize)}` : ""} tokeni`
-              : "context neraportat";
-            const conectatTxt = ACTIV_STATUS.has(a.status)
-              ? "conectat"
-              : `neconectat (${STATUS_LABEL[a.status] || a.status})`;
-            const contactRaw = a.ultimContact || a.turDe;
-            const contactTxt = contactRaw ? `ultim contact ${rel(contactRaw)}` : "ultim contact: —";
-            const tAct = sarcinaActiva(snap.tasks, a.handle);
-            const sarcinaTxt = tAct ? `sarcină: ${tAct.id} (${tAct.state})` : "sarcină: niciuna";
-            return (
-              <div key={a.handle} className="prow" style={{ cursor: "pointer" }}
-                onClick={() => setSelected(a.handle)}
-                onContextMenu={(e) => ctx.ctxMenu(e, a.handle, [
-                  { label: "Gestionează", icon: "search", fn: () => setSelected(a.handle) },
-                  { label: "Anulează turul curent", icon: "stop", fn: () => ctx.act(() => ctx.api.cancelAgent(ctx.sid, a.handle), "Anulare cerută.") },
-                  { label: "⇄ Transferă contextul", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />) },
-                  "---",
-                  { label: "Oprește agentul…", icon: "power", danger: true, fn: () => setSelected(a.handle) },
-                ])}>
-                <Avatar handle={a.handle} color={colorOf(snap, a.handle)} />
-                <div className="pi" style={{ minWidth: 0 }}>
-                  <div className="pn">
-                    <b style={{ "--c": colorOf(snap, a.handle) } as React.CSSProperties}>{a.handle}</b>
-                    <span>{a.appName}{a.model ? ` · ${a.model}` : ""}{a.role ? ` · ${a.role}` : ""}</span>
-                  </div>
-                  <div className="rsv" data-testid={`gata-de-lucru-${a.handle}`} title="fapte curente (fără stări deduse)">
-                    {conectatTxt} · trezire: {trezireText(a)} · {contactTxt} · {sarcinaTxt} · {ctxTxt} · {cotaText(a)}
-                  </div>
-                  <div className="rsv" title="mod și consum">
-                    acces: {PERMISSION_MODES.find((p) => p.id === a.permissionMode)?.label || a.permissionMode || "Întreabă"}
-                    {a.cwd ? ` · ${a.cwd}` : ""}
-                    {a.usage.costUsd != null ? ` · $${a.usage.costUsd.toFixed(2)}` : ""}
-                    {a.startedAt ? ` · pornit ${rel(a.startedAt)}` : ""}
-                  </div>
-                  {a.task && <div className="ittxt" style={{ fontSize: 13.5, marginTop: 3 }}>{a.task}</div>}
-                  {a.budgetWarning && <div style={{ fontSize: 12.5, color: "var(--warn)", fontWeight: 600, marginTop: 3 }}>⚠ {a.budgetWarning}</div>}
-                </div>
-                <span className="pr">
-                  {frac !== null && (
-                    <span className="bar6" title={`${Math.round(frac * 100)}% din buget`}>
-                      <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
-                        style={{ width: `${Math.min(100, frac * 100)}%` }} />
-                    </span>
-                  )}
-                  <span className={`vchip ${a.status === "eroare" || a.status === "mort" ? "bad"
-                    : a.status.startsWith("asteapta") || a.status === "autentificare" ? "warn"
-                    : a.status === "oprit" ? "" : "ok"}`}>{STATUS_LABEL[a.status]}</span>
-                  <button className="ibtn" title="Configurație" aria-label={`Configurație pentru ${a.handle}`}
-                    onClick={(e) => { e.stopPropagation(); setSelected(a.handle); }}>
-                    <Icon name="sliders" className="s15" />
-                  </button>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </details>
-
-      {sel && <AgentManage ctx={ctx} agent={sel} key={sel.handle} />}
-      </>}
-
-      {/* ── Aplicații ACP descoperite ── */}
-      <details className="panel" open={!doarAplicatii}>
-        <summary>
-          <span className="lbl">Aplicații ACP descoperite ({snap.apps.length})</span>
-          <span className="cnt">{installed} instalate · {snap.apps.length - installed} lipsă</span>
-          <Icon name="chd" className="s14 chev" />
-        </summary>
-        <div className="pbody" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 10, paddingTop: 10 }}>
-          {snap.apps.map((app) => (
-            <div key={app.preset} className="acard" style={{ margin: 0 }}>
-              <div className="acard-h">
-                <b>{app.name}</b>
-                <span className={`vchip ${app.installed ? "ok" : "bad"}`}>{app.installed ? "✔ instalat" : "✗ lipsă din PATH"}</span>
-                {app.version && <span className="note">adaptor {app.version}</span>}
-                <span className="note">{app.probed ? "sondat" : "nesondat"}</span>
-              </div>
-              <div className="atxt" style={{ fontSize: 12.5, color: "var(--dim)" }}>{app.description}</div>
-              <div className="rsv" style={{ marginTop: 6 }}><code className="cmd">{app.command}</code></div>
-              {app.probed ? (
-                <>
-                  <div className="rsv" style={{ marginTop: 6 }}>
-                    {app.models.length
-                      ? app.models.map((m) => (
-                        <span key={m.id} className={`vb${m.current ? " ok" : ""}`} style={{ marginRight: 4 }}
-                          title={m.note || m.id}>{m.label}{m.context ? ` · ${m.context}` : ""}</span>
-                      ))
-                      : "niciun model anunțat — modelul implicit al uneltei"}
-                  </div>
-                  {app.capabilities.length > 0 && (
-                    <div style={{ fontSize: 12.5, color: "var(--dim)", marginTop: 3 }}>
-                      Capabilități: {app.capabilities.join(" · ")}</div>
-                  )}
-                  {app.slashCommands.length > 0 && (
-                    <div style={{ fontSize: 12.5, color: "var(--dim)" }}>
-                      Slash: {app.slashCommands.map((c) => "/" + c.name).join(" ")}</div>
-                  )}
-                  {app.authMethods.length > 0 && (
-                    <div style={{ fontSize: 12.5, color: "var(--dim)" }}>
-                      Autentificare: {app.authMethods.join(", ")}</div>
-                  )}
-                </>
-              ) : (
-                <div style={{ fontSize: 13, color: "var(--dim)", marginTop: 4 }}>
-                  Modele și capabilități necunoscute până la sondare/pornire — nu inventăm liste.</div>
-              )}
-              <div className="acard-act">
-                <button className="btn" disabled={!app.installed}
-                  title="Pornește procesul doar pentru initialize + descoperire; nu se trimite niciun prompt, nu se consumă modelul"
-                  onClick={() => ctx.act(() => ctx.api.connectApp(app.preset),
-                    `Sondare ${app.name} încheiată.`)}><Icon name="search" className="s14" />Sondează</button>
-                <button className="btn pri" disabled={!app.installed}
-                  onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} preset0={app.preset} />)}>
-                  <Icon name="plus" className="s14" />Invită cu {app.name}</button>
-              </div>
-            </div>
+        <div className="seg-tabs" role="tablist" aria-label="Echipa">
+          {([["agenti", "Agenți"], ["aplicatii", "Aplicații"]] as const).map(([id, et]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => alege(id)}>{et}</button>
           ))}
         </div>
-      </details>
+        <button className="btn" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
+          <Icon name="terminal" className="s14" />Invitație pentru terminal</button>
+        <button className="btn pri" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>
+          <Icon name="plus" className="s14" />Invită în echipă</button>
+      </div>
+      {tab === "aplicatii" ? <Aplicatii ctx={ctx} /> : (
+        <>
+          {(snap.consultantUltimContact || snap.participants.some((p) => p.handle === "consilier-web" && p.status !== "eliminat")) && (
+            <div data-testid="consultant-web-contact" className="item">
+              <div className="itmain">
+                <div className="ithead">
+                  <b>🌐 Consilier Web (extensie Chrome)</b>
+                  <span className={`vb ${snap.consultantUltimContact ? "ok" : "warn"}`}>
+                    ultimul contact: {snap.consultantUltimContact ? rel(snap.consultantUltimContact) : "fără contact recent"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+          <Tabel ctx={ctx} membri={membri} />
+          <Cote ctx={ctx} />
+          <Costuri ctx={ctx} />
+          <BilantPanel ctx={ctx} />
+        </>
+      )}
     </div>
   );
 }
 
-export function AgentManage({ ctx, agent, faraOprire }: {
-  ctx: ViewProps; agent: AgentInstance; faraOprire?: boolean;
+function Tabel({ ctx, membri }: { ctx: ViewProps; membri: Membru[] }) {
+  const { snap } = ctx;
+  if (!membri.length) {
+    return <div className="empty">Niciun agent în sesiune. Invită unul — primește invitația tipizată ca prim prompt, cu contractul, rolul și modul alese.</div>;
+  }
+  return (
+    <div className="kard tabel-wrap">
+      <table className="tabel-echipa">
+        <thead><tr><th>Agent</th><th>Stare · sarcină</th><th>Context ocupat</th><th>Buget</th><th>Cost</th><th><span className="sr-only">Acțiuni</span></th></tr></thead>
+        <tbody>
+          {membri.map((m) => <Rand key={m.handle} ctx={ctx} m={m} secretar={snap.secretar === m.handle} />)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Rand({ ctx, m, secretar }: { ctx: ViewProps; m: Membru; secretar: boolean }) {
+  const { snap, sid } = ctx;
+  const { handle, p, a } = m;
+  const tAct = sarcinaActiva(snap.tasks, handle);
+  const contactRaw = a?.ultimContact || a?.turDe || p?.lastSeen;
+  const context = a?.usage.contextUsed != null
+    ? `context ${fmtTok(a.usage.contextUsed)}${a.usage.contextSize ? `/${fmtTok(a.usage.contextSize)}` : ""} tokeni`
+    : "context neraportat";
+  const pctCtx = a?.usage.contextUsed != null && a.usage.contextSize
+    ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
+  const frac = a ? budgetFraction(a) : null;
+  const lvl = a ? budgetLevel(a) : "ok";
+  const ageMin = p?.lastSeen ? (Date.now() - new Date(p.lastSeen).getTime()) / 60000 : 999;
+  return (
+    <tr className={p?.status === "eliminat" ? "dim" : undefined} data-agent={handle}
+      onContextMenu={(e) => ctx.ctxMenu(e, handle, actiuniMembru(ctx, m))}>
+      <td className="c-cine">
+        <button className="cine" title="Deschide agentul" onClick={() => ctx.openAgent?.(handle)}>
+          <Avatar handle={handle} color={colorOf(snap, handle)} />
+          <span>
+            <b style={{ color: colorOf(snap, handle) }}>{numeAfisat(snap, handle)}</b>
+            <small>{a ? [a.appName, a.model].filter(Boolean).join(" · ") : "terminal"}{p?.role ? ` · ${p.role}` : a?.role ? ` · ${a.role}` : ""}</small>
+          </span>
+        </button>
+      </td>
+      <td className="c-stare">
+        <div className="etichete">
+          <span className={"vchip " + m.ton}>{m.stare}</span>
+          {secretar && <span className="vb ok" title="Secretarul sesiunii: răspunde primul la întrebările simple, notează decizii">⭐ secretar</span>}
+          {m.necitite > 0 && <span className="vb warn">{m.necitite} necitite</span>}
+          {a?.turDe && (
+            <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
+              <Icon name="refresh" className="s14" /> tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 40)}` : ""}</span>
+          )}
+          {!a?.turDe && a?.ultimContact && <span className="vb" title={`Ultimul semn: ${a.ultimContact}`}>ultim semn {rel(a.ultimContact)}</span>}
+          {a && <CotaAgent a={a} />}
+          {p?.status !== "eliminat" && m.necitite > 0 && !a && ageMin >= 2 && (
+            <>
+              <span className="vb" title="Client fără hook activ sau inactiv — folosește canal_sync / canal asteapta">⏳ așteaptă sync</span>
+              <button className="btn sm" title="Copiază textul de lipit în terminalul agentului, ca să continue"
+                onClick={() => copiazaContinuarea(ctx, m)}><Icon name="copy" className="s14" /> copiază continuarea</button>
+            </>
+          )}
+        </div>
+        {a ? (
+          <div className="rsv" data-testid={`gata-de-lucru-${handle}`} title="fapte curente (fără stări deduse)">
+            {ACTIV_STATUS.has(a.status) ? "conectat" : `neconectat (${STATUS_LABEL[a.status] || a.status})`}
+            {" · "}trezire: {trezireText(a)} · {contactRaw ? `ultim contact ${rel(contactRaw)}` : "ultim contact: —"}
+            {" · "}sarcină: {tAct ? `${tAct.id} (${tAct.state})` : "niciuna"} · {context} · {cotaText(a)}
+          </div>
+        ) : (
+          <div className="rsv">{tAct ? `sarcină: ${tAct.id} — ${tAct.title}` : "fără sarcină în lucru"}</div>
+        )}
+        {a && (
+          <div className="rsv" title="mod și consum">
+            acces: {PERMISSION_MODES.find((x) => x.id === a.permissionMode)?.label || a.permissionMode || "Întreabă"}
+            {a.cwd ? ` · ${a.cwd}` : ""}{a.startedAt ? ` · pornit ${rel(a.startedAt)}` : ""}
+          </div>
+        )}
+        {a?.task && <div className="rsv sarcina-agent">{a.task}</div>}
+      </td>
+      <td className="c-ctx" data-et="Context">
+        {pctCtx != null ? (
+          <>
+            <div className="bara"><i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : undefined} style={{ width: `${Math.min(100, pctCtx)}%` }} /></div>
+            <small>{pctCtx}% · tokeni în context acum</small>
+          </>
+        ) : <small>{a ? "context neraportat încă" : "—"}</small>}
+      </td>
+      <td className="c-buget" data-et="Buget">
+        {frac !== null ? (
+          <span className={`vchip ${lvl === "ok" ? "ok" : lvl === "atentie" ? "warn" : "bad"}`} title={a?.budgetWarning || undefined}>
+            {Math.round(frac * 100)}% din buget
+            {/* cu avertisment de la nucleu, explicația stă o singură dată, dedesubt */}
+            {!a?.budgetWarning && lvl === "atentie" && " — pragul de 80% depășit"}
+            {!a?.budgetWarning && lvl === "depasit" && " — buget depășit (100%+)"}
+          </span>
+        ) : <small>—</small>}
+        {a?.budgetWarning && <div className="rsv buget-nota">⚠ {a.budgetWarning}</div>}
+      </td>
+      <td className="c-cost mono" data-et="Cost">{a?.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</td>
+      <td className="c-act">
+        {a && (a.status === "oprit" || a.status === "mort" || a.status === "eroare") && p?.status !== "eliminat" && (
+          <button className="btn sm pri" title="Pornește agentul cu alegerile salvate și îi redă contextul canalului"
+            onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, handle),
+              "Agentul se repornește și își reia conversația; dacă nu poate, pornește una nouă și te anunță în chat.")}>
+            <Icon name="refresh" className="s14" />Repornește</button>
+        )}
+        <button className="btn ghost sm" title="Notifică să verifice canalul" aria-label={`Notifică ${handle}`}
+          onClick={() => ctx.act(() => ctx.api.nudge(sid, handle), "Notificat.")}><Icon name="bell" className="s14" /></button>
+        <button className="btn sm" aria-label={`Configurație pentru ${handle}`} onClick={() => ctx.openAgent?.(handle)}>Gestionează</button>
+        {a && ACTIV_STATUS.has(a.status) && (
+          <ButonConfirmat className="btn sm ghost bad" ariaLabel={`Oprește ${handle}`} title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
+            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>Oprește</ButonConfirmat>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** Cota abonamentelor, pe furnizor. */
+function Cote({ ctx }: { ctx: ViewProps }) {
+  const cote = cotePeProvider(ctx.snap.agents);
+  if (!cote.length) return null;
+  return (
+    <section className="cote" aria-label="Cota abonamentelor">
+      <h2 className="cote-h">Cota abonamentelor</h2>
+      <div className="cote-grid">
+        {cote.map((p) => (
+          <div className="cota-card" key={p.preset}>
+            <div className="cota-nume">{p.nume}{p.agenti.length > 0 && <span className="cnt"> · {p.agenti.join(", ")}</span>}</div>
+            {p.ferestre.map((f) => {
+              const trecut = f.stare === "reinnoita";
+              const cand = f.reset ? new Date(f.reset) : null;
+              const candTxt = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
+                + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+              const pr = f.procent;
+              const cls = trecut || pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
+              return (
+                <div className="cota-rand" key={f.id}>
+                  <div className="cota-sus"><span>{f.eticheta}</span>
+                    <b className={cls}>{trecut ? "reînnoită" : pr == null ? "?" : Math.round(pr) + "%"}</b></div>
+                  {!trecut && pr != null && <div className="cota-bara"><i className={cls} style={{ width: Math.min(100, pr) + "%" }} /></div>}
+                  <div className="cota-jos">
+                    {trecut ? "Fereastra s-a reînnoit; valoarea nouă apare după următorul răspuns al agentului."
+                      : candTxt ? `se reia ${candTxt}` : ""}
+                    {" · "}văzut {rel(f.vazutLa)}{f.de ? ` de la ${f.de}` : ""}
+                  </div>
+                </div>
+              );
+            })}
+            {p.mesaj && <div className="cota-msg">{p.mesaj}</div>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Costuri({ ctx }: { ctx: ViewProps }) {
+  const { agents } = ctx.snap;
+  const total = agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
+  const peste80 = agents.filter((a) => (budgetFraction(a) ?? 0) >= 0.8).length;
+  return (
+    <p className="nota-cost">
+      <b>Cost total raportat: ${total.toFixed(2)}</b> (cumulat în sesiune) · {peste80} peste pragul de 80%.
+      Tokenii afișați sunt ocuparea curentă a ferestrei de context, așa cum o raportează agentul,
+      nu consum cumulat. Procentul de buget e calculat de nucleu din ocuparea curentă raportată la
+      bugetul din contract. Avertizare automată la 80% și 100% — oprirea rămâne decizia ta.
+    </p>
+  );
+}
+
+/** C5 (#204, #214, #220) — «Bilanț»: unelte, erori, tăceri, surse acoperite/neacoperite. */
+function BilantPanel({ ctx }: { ctx: ViewProps }) {
+  const [data, setData] = React.useState<BilantReport | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const incarca = () => {
+    if (typeof ctx.api.getBilant !== "function") return;
+    setBusy(true); setErr("");
+    ctx.api.getBilant(ctx.sid)
+      .then((r) => setData(r))
+      .catch((e) => setErr((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section data-testid="bilant-panel" aria-label="Bilanț sesiune" className="bilant">
+      <div className="pg-sec">
+        <h2>Bilanț sesiune (unelte &amp; livrări)</h2>
+        <button type="button" className="btn sm" data-testid="bilant-incarca" disabled={busy} onClick={incarca}>
+          {busy ? "Se încarcă…" : data ? "↻ Actualizează bilanț" : "Încarcă bilanț"}
+        </button>
+      </div>
+      {err && <div className="vb bad" role="alert">{err}</div>}
+      {data && (
+        <div className="kard">
+          <div className="etichete">
+            <span><b>Erori:</b> {data.erori}
+              {(data.eroriUnelte != null || data.livrariEsuate != null) && (
+                <span className="note"> (unelte: {data.eroriUnelte ?? 0}, livrări eșuate: {data.livrariEsuate ?? 0})</span>
+              )}
+            </span>
+            <span><b>Tăceri din livrări:</b> {data.tacPeLivrari != null ? `${Math.round(data.tacPeLivrari * 100)}%` : "—"}</span>
+            <span><b>Caractere/tur:</b> {data.caracterePeTur != null ? Math.round(data.caracterePeTur) : "—"}</span>
+          </div>
+          {data.unelte.length > 0 && (
+            <div className="etichete">
+              {data.unelte.map((u) => (
+                <span key={u.nume} className="vb">
+                  <code className="cmd">{u.nume}</code>: {u.apeluri}
+                  {u.rarePrinDesign ? " · rare prin design" : ""}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="note">
+            <b>Surse acoperite:</b> {data.surseAcoperite.length ? data.surseAcoperite.join(", ") : "niciuna"}
+            {data.neacoperit.length > 0 && <> · <b>Neacoperit:</b> {data.neacoperit.join(", ")}</>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Aplicatii({ ctx }: { ctx: ViewProps }) {
+  const { snap } = ctx;
+  const installed = snap.apps.filter((a) => a.installed).length;
+  return (
+    <section aria-label="Aplicații ACP">
+      <div className="pg-sec">
+        <h2>Aplicații ACP descoperite ({snap.apps.length})</h2>
+        <span className="note">{installed} instalate · {snap.apps.length - installed} lipsă</span>
+      </div>
+      <div className="aplicatii">
+        {snap.apps.map((app) => (
+          <div key={app.preset} className="acard">
+            <div className="acard-h">
+              <b>{app.name}</b>
+              <span className={`vchip ${app.installed ? "ok" : "bad"}`}>{app.installed ? "✔ instalat" : "✗ lipsă din PATH"}</span>
+              {app.version && <span className="note">adaptor {app.version}</span>}
+              <span className="note">{app.probed ? "sondat" : "nesondat"}</span>
+            </div>
+            <div className="atxt note">{app.description}</div>
+            <div className="rsv"><code className="cmd">{app.command}</code></div>
+            {app.probed ? (
+              <>
+                <div className="rsv">
+                  {app.models.length
+                    ? app.models.map((m) => (
+                      <span key={m.id} className={`vb${m.current ? " ok" : ""}`} style={{ marginRight: 4 }}
+                        title={m.note || m.id}>{m.label}{m.context ? ` · ${m.context}` : ""}</span>
+                    ))
+                    : "niciun model anunțat — modelul implicit al uneltei"}
+                </div>
+                {app.capabilities.length > 0 && <div className="note">Capabilități: {app.capabilities.join(" · ")}</div>}
+                {app.slashCommands.length > 0 && <div className="note">Slash: {app.slashCommands.map((c) => "/" + c.name).join(" ")}</div>}
+                {app.authMethods.length > 0 && <div className="note">Autentificare: {app.authMethods.join(", ")}</div>}
+              </>
+            ) : (
+              <div className="note">Modele și capabilități necunoscute până la sondare/pornire — nu inventăm liste.</div>
+            )}
+            <div className="acard-act">
+              <button className="btn" disabled={!app.installed}
+                title="Pornește procesul doar pentru initialize + descoperire; nu se trimite niciun prompt, nu se consumă modelul"
+                onClick={() => ctx.act(() => ctx.api.connectApp(app.preset), `Sondare ${app.name} încheiată.`)}>
+                <Icon name="search" className="s14" />Sondează</button>
+              <button className="btn pri" disabled={!app.installed}
+                onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} preset0={app.preset} />)}>
+                <Icon name="plus" className="s14" />Invită cu {app.name}</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export type FilaAgent = "acum" | "config" | "sesiuni" | "terminale";
+const FILE_AGENT: [FilaAgent, string][] = [["acum", "Acum"], ["config", "Configurare"], ["sesiuni", "Sesiuni"], ["terminale", "Terminale"]];
+
+/** Sertarul agentului: tot ce ține de el, pe file. */
+export function AgentSertar({ ctx, handle, onClose }: { ctx: ViewProps; handle: string; onClose: () => void }) {
+  const { snap } = ctx;
+  const m = echipa(snap).find((x) => x.handle === handle);
+  const [fila, setFila] = React.useState<FilaAgent>("acum");
+  React.useEffect(() => { setFila("acum"); }, [handle]);
+  if (!m) return null;
+  const { a, p } = m;
+  return (
+    <Sertar eticheta={`Detalii ${handle}`} onClose={onClose} titlu={numeAfisat(snap, handle)}
+      icon={<Avatar handle={handle} color={colorOf(snap, handle)} />}
+      sub={<>{a ? [a.appName, a.model].filter(Boolean).join(" · ") : "participant din terminal"}{p?.role ? ` · ${p.role}` : ""}{" "}
+        <span className={"vchip " + m.ton}>{m.stare}</span></>}>
+      {a ? (
+        <>
+          <div className="seg-tabs" role="tablist" aria-label="Agent">
+            {FILE_AGENT.map(([id, et]) => (
+              <button key={id} role="tab" aria-selected={fila === id} className={fila === id ? "on" : ""}
+                onClick={() => setFila(id)}>{et}</button>
+            ))}
+          </div>
+          {fila === "acum" && <AgentAcum ctx={ctx} m={m} />}
+          <AgentManage ctx={ctx} agent={a} fila={fila} key={a.handle} />
+          {fila === "acum" && <AgentFinal ctx={ctx} m={m} />}
+        </>
+      ) : (
+        <>
+          <AgentAcum ctx={ctx} m={m} />
+          <div className="note">Agent pornit din terminal: nu are setări care pot fi schimbate de aici.</div>
+          <AgentFinal ctx={ctx} m={m} />
+        </>
+      )}
+    </Sertar>
+  );
+}
+
+/** Capul filei «Acum»: acțiunile dese, contextul, sarcinile. */
+function AgentAcum({ ctx, m }: { ctx: ViewProps; m: Membru }) {
+  const { snap, sid } = ctx;
+  const { handle, a } = m;
+  const viu = !!a && ACTIV_STATUS.has(a.status);
+  const oprit = !!a && (a.status === "oprit" || a.status === "mort" || a.status === "eroare");
+  const dezactivat = m.p?.status === "eliminat";
+  const pctCtx = a?.usage.contextUsed != null && a.usage.contextSize
+    ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
+  const frac = a ? budgetFraction(a) : null;
+  return (
+    <>
+      <div className="etichete actiuni">
+        <button className="btn sm" title="Notifică să verifice canalul"
+          onClick={() => ctx.act(() => ctx.api.nudge(sid, handle), "Notificat.")}><Icon name="bell" className="s14" />Notifică</button>
+        {!a && m.necitite > 0 && !dezactivat && (
+          <button className="btn sm" title="Text de lipit în terminalul agentului, ca să continue"
+            onClick={() => copiazaContinuarea(ctx, m)}><Icon name="copy" className="s14" />Copiază continuarea</button>
+        )}
+        {viu && (
+          <button className="btn sm" title="session/cancel pe turul curent"
+            onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.")}><Icon name="stop" className="s14" />Anulează turul</button>
+        )}
+        {oprit && a.status !== "autentificare" && (
+          <button className="btn sm pri" title="Pornește agentul cu alegerile salvate și îi redă contextul canalului"
+            onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, handle),
+              "Agentul se repornește și își reia conversația; dacă nu poate, pornește una nouă și te anunță în chat.")}>
+            <Icon name="refresh" className="s14" />Repornește</button>
+        )}
+        {a && <button className="btn sm" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={handle} />)}>⇄ Transferă contextul</button>}
+      </div>
+
+      {a && (
+        <section className="kard">
+          <div className="kard-rand"><span>Context ocupat</span><span className="mono">{a.usage.contextUsed != null
+            ? `${fmtTok(a.usage.contextUsed)}${a.usage.contextSize ? ` / ${fmtTok(a.usage.contextSize)}` : ""}` : "neraportat"}</span></div>
+          {pctCtx != null && <div className="bara"><i style={{ width: `${Math.min(100, pctCtx)}%` }} /></div>}
+          {frac !== null && (
+            <>
+              <div className="kard-rand"><span>Buget sesiune</span><b>{Math.round(frac * 100)}%</b></div>
+              <div className="bara"><i className={frac >= 1 ? "bad" : frac >= 0.8 ? "warn" : ""} style={{ width: `${Math.min(100, frac * 100)}%` }} /></div>
+            </>
+          )}
+          <div className="kard-rand"><span>Cost</span><span className="mono">{a.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</span></div>
+          {a.budgetWarning && <div className="note rau">⚠ {a.budgetWarning}</div>}
+          <div className="etichete"><CotaAgent a={a} /></div>
+          {(a.turDe || a.ultimContact) && (
+            <div className="etichete">
+              {a.turDe && <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
+                <Icon name="refresh" className="s14" /> tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 50)}` : ""}</span>}
+              {!a.turDe && a.ultimContact && <span className="vb" title={`Ultimul semn: ${a.ultimContact}`}>ultim semn {rel(a.ultimContact)}</span>}
+            </div>
+          )}
+        </section>
+      )}
+      {m.necitite > 0 && <div className="note">{m.necitite} mesaje necitite</div>}
+
+      <h3 className="sertar-h">Sarcini</h3>
+      {snap.tasks.filter((t) => t.lane === handle).map((t) => (
+        <button key={t.id} className="sertar-linie" onClick={() => ctx.goTab("tablou")}>
+          <span className="vb">{t.id}</span><span className="t">{t.title}</span>
+          <span className="note">{(ST[t.state] || ST.preluata).label}</span>
+        </button>
+      ))}
+      {!snap.tasks.some((t) => t.lane === handle) && <div className="note">Nicio sarcină.</div>}
+    </>
+  );
+}
+
+/** Josul filei «Acum»: rolul în echipă și oprirea. */
+function AgentFinal({ ctx, m }: { ctx: ViewProps; m: Membru }) {
+  const { snap, sid } = ctx;
+  const { handle, p, a } = m;
+  const viu = !!a && ACTIV_STATUS.has(a.status);
+  const dezactivat = p?.status === "eliminat";
+  return (
+    <>
+      {p?.kind === "agent" && (
+        <>
+          <h3 className="sertar-h">Rol în echipă</h3>
+          <div className="etichete">
+            <button className="btn sm" onClick={() => ctx.act(
+              () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
+              snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
+              <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
+            {snap.secretar !== handle && (
+              <button className="btn sm" title="Desemnează secretar și trece ceilalți agenți ACP pe «doar când e chemat»"
+                onClick={() => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
+                  "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».")}>
+                <Icon name="star" className="s14" />Secretar + restul «chemat»</button>
+            )}
+          </div>
+        </>
+      )}
+      <h3 className="sertar-h">Oprire</h3>
+      <div className="etichete">
+        {viu && (
+          <ButonConfirmat className="btn sm bad" title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
+            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
+            <Icon name="power" className="s14" />Oprește</ButonConfirmat>
+        )}
+        {p && (
+          <>
+            <button className="btn sm" onClick={() => ctx.act(
+              () => ctx.api.setParticipantStatus(sid, handle, dezactivat ? "activ" : "eliminat"), "Status actualizat.")}>
+              <Icon name={dezactivat ? "play" : "pause"} className="s14" />{dezactivat ? "Reactivează" : "Dezactivează"}</button>
+            <button className="btn sm bad" title="Elimină definitiv din sesiune (mesajele rămân)"
+              onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={handle} />)}>
+              <Icon name="trash" className="s14" />Elimină definitiv</button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function AgentManage({ ctx, agent, fila = "config" }: {
+  ctx: ViewProps; agent: AgentInstance; fila?: FilaAgent;
 }) {
   const { snap, sid } = ctx;
   const [slash, setSlash] = React.useState("");
@@ -254,56 +647,139 @@ export function AgentManage({ ctx, agent, faraOprire }: {
     authMethods: agent.authMethods?.length ? agent.authMethods : detail?.authMethods,
     capabilities: agent.capabilities?.length ? agent.capabilities : detail?.capabilities };
 
+  const autentificare = a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
+    <div className="acard elic">
+      <div className="acard-h"><b><Icon name="lock" className="s14" /> Autentificare necesară</b></div>
+      <div className="atxt note">Login-ul e al uneltei; niciun secret nu trece prin canal/API. Metodele de tip terminal se rulează manual.</div>
+      <div className="acard-act">
+        {a.authMethods!.map((m) => (
+          <button key={m.id} className="btn pri" disabled={m.type === "terminal"}
+            title={m.type === "terminal" ? "Metodă terminal — ruleaz-o manual în unealtă" : ""}
+            onClick={() => ctx.act(() => ctx.api.authenticateAgent(sid, a.handle, m.id), "Autentificare pornită.")}>
+            {m.name}{m.type === "terminal" ? " (terminal)" : ""}</button>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (fila === "terminale") {
+    return (
+      <>
+        <TerminaleAgent ctx={ctx} handle={a.handle} initial={detail?.terminals ?? []} />
+        {detail && !detail.terminals?.length && <div className="note">Agentul n-a cerut niciun terminal.</div>}
+      </>
+    );
+  }
+
+  if (fila === "sesiuni") {
+    return (
+      <div>
+        <h3 className="sertar-h">Sesiunile ACP ale agentului (mapate pe sesiunea de canal)</h3>
+        {(sessions || []).map((s) => (
+          <div key={s.acpSessionId} className="kard">
+            <div className="etichete">
+              <code className="cmd">{s.acpSessionId.slice(0, 16)}…</code>
+              {s.active && <span className="vb ok">activă</span>}
+              <span className="vb">{s.source}</span>
+              {s.title && <span>{s.title}</span>}
+              <time className="note">{rel(s.updatedAt)}</time>
+            </div>
+            <div className="etichete">
+              <button className="btn sm" title="session/load — istoricul se reia ca evenimente"
+                onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "incarca", s.acpSessionId), "Încărcare cerută.")}>Încarcă</button>
+              <button className="btn sm" title="session/resume — fără reluarea istoricului"
+                onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "reia", s.acpSessionId), "Reluare cerută.")}>Reia</button>
+              <button className="btn sm" title="session/fork"
+                onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "bifurca", s.acpSessionId), "Bifurcare cerută.")}>Bifurcă</button>
+              <button className="btn sm" title="session/close"
+                onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "inchide", s.acpSessionId), "Închidere cerută.")}>Închide</button>
+            </div>
+          </div>
+        ))}
+        {sessions && !sessions.length && <div className="note">Nicio sesiune ACP raportată.</div>}
+        <button className="btn sm" onClick={() => ctx.act(
+          () => ctx.api.agentSessionAction(sid, a.handle, "noua"), "Sesiune ACP nouă cerută.")}>
+          + Sesiune ACP nouă</button>
+      </div>
+    );
+  }
+
+  if (fila === "acum") {
+    return (
+      <div>
+        {a.detalii && <div className="vb warn detalii">⚠ {a.detalii}</div>}
+        {autentificare}
+        {a.plan.length > 0 && (
+          <>
+            <h3 className="sertar-h">Planul agentului</h3>
+            {a.plan.map((s, i) => (
+              <div key={i} className={s.status === "completed" ? "note" : undefined}>
+                {s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐"} {s.text}
+              </div>
+            ))}
+          </>
+        )}
+        {a.thought && <div className="gand">💭 {a.thought}</div>}
+        <AnunturiAgent events={a.events ?? []} />
+        {a.toolCalls.length > 0 && (
+          <>
+            <h3 className="sertar-h">Tool calls recente</h3>
+            {a.toolCalls.slice(-8).map((tc) => (
+              <div key={tc.id} className="toolcall">
+                <span className={`vb ${tc.status === "completed" ? "ok" : tc.status === "failed" ? "bad" : "warn"}`}>
+                  {tc.status === "completed" ? "✔" : tc.status === "failed" ? "✖" : "⏳"}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <b>{tc.title}</b> <span className="note">{tc.kind}</span>
+                  {tc.location && <> · <code className="cmd">{tc.location}</code></>}
+                  {tc.diff && (
+                    <div className="diff-preview">
+                      <b>{tc.diff.path}</b> <span style={{ color: "var(--ok)" }}>+{tc.diff.added}</span>{" "}
+                      <span style={{ color: "var(--bad)" }}>-{tc.diff.removed}</span>
+                      {"\n"}{tc.diff.preview}
+                    </div>
+                  )}
+                </div>
+                <time className="note">{rel(tc.at)}</time>
+              </div>
+            ))}
+          </>
+        )}
+        {(a.events?.length || 0) > 0 && (
+          <>
+            <h3 className="sertar-h">Evenimente recente ale agentului</h3>
+            {a.events!.slice(0, 8).map((ev) => (
+              <div key={ev.id} className="note">
+                <span className="vb">{ev.type}</span> {ev.text} <time>{rel(ev.at)}</time>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <details className="panel" open style={{ marginBottom: 12 }}>
-      <summary>
-        <span className="lbl"><Icon name="sliders" className="s14" />Gestionare — {a.handle}</span>
-        <span className={`vchip ${a.status === "eroare" || a.status === "mort" ? "bad"
-          : a.status.startsWith("asteapta") || a.status === "autentificare" ? "warn"
-          : a.status === "oprit" ? "" : "ok"}`}>{STATUS_LABEL[a.status]}</span>
-        <Icon name="chd" className="s14 chev" />
-      </summary>
-      <div className="pbody">
-        <div className="acard-act" style={{ marginTop: 0 }}>
-          {!faraOprire && <button className="btn" title="session/cancel pe turul curent"
-            onClick={() => ctx.act(() => ctx.api.cancelAgent(sid, a.handle), "Anulare cerută.")}><Icon name="stop" className="s14" /> Anulează turul</button>}
-          <button className="btn" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={a.handle} />)}>⇄ Transfer</button>
-          {!faraOprire && <ButonConfirmat className="btn bad" title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
-            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}><Icon name="power" className="s14" /> Oprește</ButonConfirmat>}
-        </div>
+    <div>
+      <div className="etichete">
+        <span className="vb">{a.appName}</span>
+        {a.model && <span className="vb">model {a.model}</span>}
+        {a.acpSessionId && <span className="vb" title={a.acpSessionId}>sesiune ACP {a.acpSessionId.slice(0, 12)}…</span>}
+        {(a.capabilities || []).map((c) => <span key={c} className="vb">{c}</span>)}
+      </div>
+      {a.detalii && <div className="vb warn detalii">⚠ {a.detalii}</div>}
+      {autentificare}
 
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
-          <span className="vb">{a.appName}</span>
-          {a.model && <span className="vb">model {a.model}</span>}
-          {a.acpSessionId && <span className="vb" title={a.acpSessionId}>sesiune ACP {a.acpSessionId.slice(0, 12)}…</span>}
-          {(a.capabilities || []).map((c) => <span key={c} className="vb">{c}</span>)}
+      {/* Lot 6: când se trezește agentul — schimbabil live, efectiv de la următorul mesaj */}
+      {a.preset === "ollama" ? (
+        <div className="etichete">
+          <button className="btn sm" title="Scoate modelul din memoria plăcii video; agentul rămâne pornit și îl reîncarcă la următoarea întrebare"
+            onClick={() => ctx.act(() => ctx.api.slashAgent(sid, a.handle, "elibereaza"), "Modelul se scoate din memorie.")}>
+            <Icon name="trash" className="s14" />Eliberează memoria</button>
+          <span className="note">se trezește când e chemat (@{a.handle}); ca secretar, și la mesajele tale către toți</span>
         </div>
-        {a.detalii && (
-          <div className="vb warn" style={{ whiteSpace: "normal", marginBottom: 8 }}>
-            ⚠ {a.detalii}
-          </div>
-        )}
-
-        {/* Lot 7: fapte de activitate — doar ce se măsoară, fără interpretare */}
-        {(a.turDe || a.ultimContact) && (
-          <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-            {a.turDe && <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
-              <Icon name="refresh" className="s14" /> tur în curs · {rel(a.turDe)}{a.unealta ? ` · ${a.unealta.slice(0, 50)}` : ""}</span>}
-            {!a.turDe && a.ultimContact && <span className="vb" title={`Ultimul semn: ${a.ultimContact}`}>ultim semn {rel(a.ultimContact)}</span>}
-          </div>
-        )}
-        {/* Lot 6: când se trezește agentul — schimbabil live, efectiv de la următorul mesaj */}
-        {a.preset === "ollama" ? (
-          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-            <button className="btn" title="Scoate modelul din memoria plăcii video; agentul rămâne pornit și îl reîncarcă la următoarea întrebare"
-              onClick={() => ctx.act(() => ctx.api.slashAgent(sid, a.handle, "elibereaza"), "Modelul se scoate din memorie.")}>
-              <Icon name="trash" className="s14" />Eliberează memoria</button>
-            <span style={{ fontSize: 12.5, color: "var(--dim)" }}>se trezește când e chemat (@{a.handle}); ca secretar, și la mesajele tale către toți</span>
-          </div>
-        ) : (
-        <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12.5, color: "var(--dim)" }}>Trezire:</span>
-          <select value={a.trezire ?? "mereu"} style={{ padding: "3px 8px", fontSize: 12.5 }}
+      ) : (
+        <label className="camp">Trezire:
+          <select value={a.trezire ?? "mereu"}
             onChange={(e) => ctx.act(async () => {
               await ctx.api.setAgentTrezire(sid, a.handle, e.target.value as NonNullable<AgentInstance["trezire"]>);
             }, e.target.value === "chemat"
@@ -315,305 +791,200 @@ export function AgentManage({ ctx, agent, faraOprire }: {
             <option value="chemat">doar când e chemat (verificator)</option>
             <option value="dirijat">dirijat (restul grupat)</option>
           </select>
-        </div>
-        )}
+        </label>
+      )}
 
-        {(a.status === "mort" || a.status === "eroare" || a.status === "oprit") && (() => {
-          const modelOpt = a.configOptions.find((o) => o.id === "model" || /model/i.test(o.label));
-          const presetApp = snap.apps.find((x) => x.preset === editPreset);
-          const modelChoices = editPreset === a.preset && modelOpt?.options.length
-            ? modelOpt.options
-            : (presetApp?.models || []).map((m) => ({ value: m.id, label: m.label }));
-          const modelUrmator = a.configDorita?.model || a.model || "(implicit)";
-          const modUrmator = a.configDorita?.modAcp || a.currentAcpMode;
-          const salveazaEdit = async () => {
-            await ctx.api.editAgent(sid, a.handle, {
-              preset: editPreset,
-              model: editModel,
-              modAcp: editPreset === a.preset && editModAcp ? editModAcp : undefined,
-              rol: editRol,
-              cwd: editCwd.trim(),
-              modPermisiune: editPerm,
-              trezire: editTrezire,
-            });
-            setEditOpen(false);
-          };
-          return (
-            <div style={{ marginTop: 8 }}>
-              <div className="rsv" data-testid={`la-repornire-${a.handle}`} style={{ marginBottom: 6 }}>
-                La repornire: {a.preset} · model {modelUrmator}
-                {modUrmator ? ` · mod ${modUrmator}` : ""}
-                {a.trezire ? ` · trezire ${a.trezire}` : ""}
-              </div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <button className="btn pri"
-                  title="Pornește agentul cu alegerile salvate și îi redă contextul canalului"
-                  onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
-                    "Agentul se repornește cu configurația salvată; dacă nu poate relua, pornește o conversație nouă și te anunță în chat.")}>
-                  <Icon name="refresh" className="s14" /> Repornește</button>
-                <button className="btn"
-                  title="Modifică modelul, presetarea sau setările care se aplică la următoarea repornire"
-                  onClick={() => {
-                    if (!editOpen) {
-                      setEditPreset(a.preset);
-                      setEditModel(a.configDorita?.model || a.model || "");
-                      setEditModAcp(a.configDorita?.modAcp || a.currentAcpMode || "");
-                      setEditRol(a.role || "");
-                      setEditCwd(a.cwd || "");
-                      setEditPerm(a.permissionMode || "intreaba");
-                      setEditTrezire(a.trezire || "mereu");
-                    }
-                    setEditOpen(!editOpen);
-                  }}>Editează</button>
-              </div>
-              {editOpen && (
-                <div className="acard" style={{ marginTop: 8 }}>
-                  <div className="acard-h"><b>Configurație pentru repornire — {a.handle}</b></div>
-                  <div className="dbody" style={{ padding: "6px 0" }}>
-                    <div className="frow2">
-                      <label htmlFor={`edit-preset-${a.handle}`}>Aplicație (la repornire)</label>
-                      <select id={`edit-preset-${a.handle}`} value={editPreset}
-                        onChange={(e) => {
-                          const p = e.target.value as AgentInstance["preset"];
-                          setEditPreset(p);
-                          if (p !== a.preset) {
-                            const pa = snap.apps.find((x) => x.preset === p);
-                            setEditModel(pa?.models.find((m) => m.current)?.id || pa?.models[0]?.id || "");
-                            setEditModAcp("");
-                          }
-                        }}>
-                        {snap.apps.map((app) => (
-                          <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
-                            {app.name}{app.installed ? "" : " (neinstalat)"}
-                          </option>
-                        ))}
+      {(a.status === "mort" || a.status === "eroare" || a.status === "oprit") && (() => {
+        const modelOpt = a.configOptions.find((o) => o.id === "model" || /model/i.test(o.label));
+        const presetApp = snap.apps.find((x) => x.preset === editPreset);
+        const modelChoices = editPreset === a.preset && modelOpt?.options.length
+          ? modelOpt.options
+          : (presetApp?.models || []).map((m) => ({ value: m.id, label: m.label }));
+        const modelUrmator = a.configDorita?.model || a.model || "(implicit)";
+        const modUrmator = a.configDorita?.modAcp || a.currentAcpMode;
+        const salveazaEdit = async () => {
+          await ctx.api.editAgent(sid, a.handle, {
+            preset: editPreset,
+            model: editModel,
+            modAcp: editPreset === a.preset && editModAcp ? editModAcp : undefined,
+            rol: editRol,
+            cwd: editCwd.trim(),
+            modPermisiune: editPerm,
+            trezire: editTrezire,
+          });
+          setEditOpen(false);
+        };
+        return (
+          <div>
+            <div className="rsv" data-testid={`la-repornire-${a.handle}`}>
+              La repornire: {a.preset} · model {modelUrmator}
+              {modUrmator ? ` · mod ${modUrmator}` : ""}
+              {a.trezire ? ` · trezire ${a.trezire}` : ""}
+            </div>
+            <div className="etichete">
+              <button className="btn pri sm"
+                title="Pornește agentul cu alegerile salvate și îi redă contextul canalului"
+                onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
+                  "Agentul se repornește cu configurația salvată; dacă nu poate relua, pornește o conversație nouă și te anunță în chat.")}>
+                <Icon name="refresh" className="s14" /> Repornește</button>
+              <button className="btn sm"
+                title="Modifică modelul, presetarea sau setările care se aplică la următoarea repornire"
+                onClick={() => {
+                  if (!editOpen) {
+                    setEditPreset(a.preset);
+                    setEditModel(a.configDorita?.model || a.model || "");
+                    setEditModAcp(a.configDorita?.modAcp || a.currentAcpMode || "");
+                    setEditRol(a.role || "");
+                    setEditCwd(a.cwd || "");
+                    setEditPerm(a.permissionMode || "intreaba");
+                    setEditTrezire(a.trezire || "mereu");
+                  }
+                  setEditOpen(!editOpen);
+                }}>Editează</button>
+            </div>
+            {editOpen && (
+              <div className="acard">
+                <div className="acard-h"><b>Configurație pentru repornire — {a.handle}</b></div>
+                <div className="dbody">
+                  <div className="frow2">
+                    <label htmlFor={`edit-preset-${a.handle}`}>Aplicație (la repornire)</label>
+                    <select id={`edit-preset-${a.handle}`} value={editPreset}
+                      onChange={(e) => {
+                        const p = e.target.value as AgentInstance["preset"];
+                        setEditPreset(p);
+                        if (p !== a.preset) {
+                          const pa = snap.apps.find((x) => x.preset === p);
+                          setEditModel(pa?.models.find((m) => m.current)?.id || pa?.models[0]?.id || "");
+                          setEditModAcp("");
+                        }
+                      }}>
+                      {snap.apps.map((app) => (
+                        <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
+                          {app.name}{app.installed ? "" : " (neinstalat)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="frow2">
+                    <label htmlFor={`edit-model-${a.handle}`}>Model (la repornire)</label>
+                    {modelChoices.length > 0 ? (
+                      <select id={`edit-model-${a.handle}`} value={editModel}
+                        onChange={(e) => setEditModel(e.target.value)}>
+                        <option value="">(implicit al uneltei)</option>
+                        {editModel && !modelChoices.some((o) => o.value === editModel) && (
+                          <option value={editModel}>{editModel}</option>
+                        )}
+                        {modelChoices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </select>
-                    </div>
-                    <div className="frow2">
-                      <label htmlFor={`edit-model-${a.handle}`}>Model (la repornire)</label>
-                      {modelChoices.length > 0 ? (
-                        <select id={`edit-model-${a.handle}`} value={editModel}
-                          onChange={(e) => setEditModel(e.target.value)}>
-                          <option value="">(implicit al uneltei)</option>
-                          {editModel && !modelChoices.some((o) => o.value === editModel) && (
-                            <option value={editModel}>{editModel}</option>
-                          )}
-                          {modelChoices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                      ) : (
-                        <input id={`edit-model-${a.handle}`} value={editModel}
-                          placeholder="model implicit al uneltei"
-                          onChange={(e) => setEditModel(e.target.value)} />
-                      )}
-                    </div>
-                    {editPreset === a.preset && (a.acpModes?.length || 0) > 0 && (
-                      <div className="frow2">
-                        <label htmlFor={`edit-mod-${a.handle}`}>Mod ACP</label>
-                        <select id={`edit-mod-${a.handle}`} value={editModAcp}
-                          onChange={(e) => setEditModAcp(e.target.value)}>
-                          <option value="">(neschimbat)</option>
-                          {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
-                      </div>
+                    ) : (
+                      <input id={`edit-model-${a.handle}`} value={editModel}
+                        placeholder="model implicit al uneltei"
+                        onChange={(e) => setEditModel(e.target.value)} />
                     )}
+                  </div>
+                  {editPreset === a.preset && (a.acpModes?.length || 0) > 0 && (
                     <div className="frow2">
-                      <label htmlFor={`edit-rol-${a.handle}`}>Rol</label>
-                      <input id={`edit-rol-${a.handle}`} value={editRol} onChange={(e) => setEditRol(e.target.value)} />
-                    </div>
-                    <div className="frow2">
-                      <label htmlFor={`edit-cwd-${a.handle}`}>Folder</label>
-                      <input id={`edit-cwd-${a.handle}`} value={editCwd} onChange={(e) => setEditCwd(e.target.value)} />
-                    </div>
-                    <div className="frow2">
-                      <label htmlFor={`edit-perm-${a.handle}`}>Acces</label>
-                      <select id={`edit-perm-${a.handle}`} value={editPerm}
-                        onChange={(e) => setEditPerm(e.target.value as NonNullable<AgentInstance["permissionMode"]>)}>
-                        {PERMISSION_MODES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                      <label htmlFor={`edit-mod-${a.handle}`}>Mod ACP</label>
+                      <select id={`edit-mod-${a.handle}`} value={editModAcp}
+                        onChange={(e) => setEditModAcp(e.target.value)}>
+                        <option value="">(neschimbat)</option>
+                        {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                       </select>
-                    </div>
-                    <div className="frow2">
-                      <label htmlFor={`edit-trezire-${a.handle}`}>Trezire</label>
-                      <select id={`edit-trezire-${a.handle}`} value={editTrezire}
-                        onChange={(e) => setEditTrezire(e.target.value as NonNullable<AgentInstance["trezire"]>)}>
-                        <option value="mereu">la orice mesaj</option>
-                        <option value="chemat">doar când e chemat</option>
-                        <option value="dirijat">dirijat (restul grupat)</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="acard-act">
-                    <button className="btn" onClick={() => ctx.act(salveazaEdit, "Configurație salvată pentru repornire.")}>Salvează</button>
-                    <button className="btn pri" onClick={() => ctx.act(async () => {
-                      await salveazaEdit();
-                      await ctx.api.restartAgentContinue(sid, a.handle);
-                    }, "Configurație salvată; agentul se repornește…")}>Salvează și repornește</button>
-                    <button className="btn ghost" onClick={() => setEditOpen(false)}>Anulează</button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {a.status === "autentificare" && (a.authMethods?.length || 0) > 0 && (
-          <div className="acard elic">
-            <div className="acard-h"><b><Icon name="lock" className="s14" /> Autentificare necesară</b></div>
-            <div className="atxt" style={{ fontSize: 13.5, color: "var(--dim)" }}>
-              Login-ul e al uneltei; niciun secret nu trece prin canal/API. Metodele de tip terminal se rulează manual.</div>
-            <div className="acard-act">
-              {a.authMethods!.map((m) => (
-                <button key={m.id} className="btn pri" disabled={m.type === "terminal"}
-                  title={m.type === "terminal" ? "Metodă terminal — ruleaz-o manual în unealtă" : ""}
-                  onClick={() => ctx.act(() => ctx.api.authenticateAgent(sid, a.handle, m.id), "Autentificare pornită.")}>
-                  {m.name}{m.type === "terminal" ? " (terminal)" : ""}</button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
-            {a.configOptions.map((opt) => (
-              <label key={opt.id} style={{ fontSize: 13.5, color: "var(--dim)", display: "flex", gap: 6, alignItems: "center", textTransform: "none", letterSpacing: 0 }}>
-                {opt.label}:
-                {opt.type === "boolean" ? (
-                  <input type="checkbox" checked={opt.value === true} onChange={(e) => ctx.act(
-                    () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
-                    `${opt.label} → ${e.target.checked ? "da" : "nu"}`)} />
-                ) : (
-                  <select value={String(opt.value)} onChange={(e) => ctx.act(
-                    () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
-                    `${opt.label} → ${e.target.value}`)}>
-                    {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
-                      <optgroup key={g} label={g}>
-                        {opt.options.filter((o) => o.group === g).map((o) => (
-                          <option key={o.value} value={o.value}>{o.label}</option>))}
-                      </optgroup>
-                    ) : opt.options.filter((o) => !o.group).map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>)))}
-                  </select>
-                )}
-              </label>
-            ))}
-            {(a.acpModes?.length || 0) > 0 && (
-              <label style={{ fontSize: 13.5, color: "var(--dim)", display: "flex", gap: 6, alignItems: "center", textTransform: "none", letterSpacing: 0 }}>
-                Mod ACP:
-                <select value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
-                  () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}`)}>
-                  {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
-
-        <div className="row">
-          <label style={{ fontSize: 13.5, color: "var(--dim)" }}>Comandă slash:</label>
-          <input className="inp" placeholder="/compact, /review …" value={slash}
-            onChange={(e) => setSlash(e.target.value)} style={{ flex: 1, minWidth: 160 }}
-            list={`slash-${a.handle}`} />
-          <datalist id={`slash-${a.handle}`}>
-            {a.slashCommands.map((c) => <option key={c.name} value={"/" + c.name}>{c.description}</option>)}
-          </datalist>
-          <button className="btn" disabled={!slash.trim()} onClick={() => {
-            const m = slash.trim().replace(/^\//, "").match(/^(\S+)\s*(.*)$/);
-            if (!m) return;
-            ctx.act(async () => { await ctx.api.slashAgent(sid, a.handle, m[1], m[2]); setSlash(""); },
-              `/${m[1]} trimisă.`);
-          }}>Rulează</button>
-          {a.slashCommands.length > 0 && (
-            <span style={{ fontSize: 12.5, color: "var(--dim)" }}>
-              anunțate: {a.slashCommands.map((c) => "/" + c.name).join(" ")}</span>
-          )}
-        </div>
-
-        {sessions && sessions.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>
-              Sesiunile ACP ale agentului (mapate pe sesiunea de canal)</div>
-            {sessions.map((s) => (
-              <div key={s.acpSessionId} className="item" style={{ padding: "6px 10px" }}>
-                <div className="itmain">
-                  <div className="ithead">
-                    <code className="cmd">{s.acpSessionId.slice(0, 16)}…</code>
-                    {s.active && <span className="vb ok">activă</span>}
-                    <span className="vb">{s.source}</span>
-                    {s.title && <span>{s.title}</span>}
-                    <time>{rel(s.updatedAt)}</time>
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 4 }}>
-                  <button className="btn" title="session/load — istoricul se reia ca evenimente"
-                    onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "incarca", s.acpSessionId), "Încărcare cerută.")}>Încarcă</button>
-                  <button className="btn" title="session/resume — fără reluarea istoricului"
-                    onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "reia", s.acpSessionId), "Reluare cerută.")}>Reia</button>
-                  <button className="btn" title="session/fork"
-                    onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "bifurca", s.acpSessionId), "Bifurcare cerută.")}>Bifurcă</button>
-                  <button className="btn" title="session/close"
-                    onClick={() => ctx.act(() => ctx.api.agentSessionAction(sid, a.handle, "inchide", s.acpSessionId), "Închidere cerută.")}>Închide</button>
-                </div>
-              </div>
-            ))}
-            <button className="btn" onClick={() => ctx.act(
-              () => ctx.api.agentSessionAction(sid, a.handle, "noua"), "Sesiune ACP nouă cerută.")}>
-              + Sesiune ACP nouă</button>
-          </div>
-        )}
-
-        {a.plan.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>Planul agentului</div>
-            {a.plan.map((s, i) => (
-              <div key={i} style={{ fontSize: 14, color: s.status === "completed" ? "var(--dim)" : "var(--txt)" }}>
-                {s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐"} {s.text}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {a.thought && (
-          <div style={{ marginBottom: 10, fontSize: 13.5, color: "var(--dim)", fontStyle: "italic" }}>
-            💭 {a.thought}</div>
-        )}
-
-        <AnunturiAgent events={a.events ?? []} />
-        <TerminaleAgent ctx={ctx} handle={a.handle} initial={detail?.terminals ?? []} />
-
-        {a.toolCalls.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>Tool calls recente</div>
-            {a.toolCalls.slice(-8).map((tc) => (
-              <div key={tc.id} className="toolcall">
-                <span className={`vb ${tc.status === "completed" ? "ok" : tc.status === "failed" ? "bad" : "warn"}`}>
-                  {tc.status === "completed" ? "✔" : tc.status === "failed" ? "✖" : "⏳"}</span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <b>{tc.title}</b> <span style={{ color: "var(--dim)" }}>{tc.kind}</span>
-                  {tc.location && <> · <code className="cmd">{tc.location}</code></>}
-                  {tc.diff && (
-                    <div className="diff-preview">
-                      <b>{tc.diff.path}</b> <span style={{ color: "var(--ok)" }}>+{tc.diff.added}</span>{" "}
-                      <span style={{ color: "var(--bad)" }}>-{tc.diff.removed}</span>
-                      {"\n"}{tc.diff.preview}
                     </div>
                   )}
+                  <div className="frow2">
+                    <label htmlFor={`edit-rol-${a.handle}`}>Rol</label>
+                    <input id={`edit-rol-${a.handle}`} value={editRol} onChange={(e) => setEditRol(e.target.value)} />
+                  </div>
+                  <div className="frow2">
+                    <label htmlFor={`edit-cwd-${a.handle}`}>Folder</label>
+                    <input id={`edit-cwd-${a.handle}`} value={editCwd} onChange={(e) => setEditCwd(e.target.value)} />
+                  </div>
+                  <div className="frow2">
+                    <label htmlFor={`edit-perm-${a.handle}`}>Acces</label>
+                    <select id={`edit-perm-${a.handle}`} value={editPerm}
+                      onChange={(e) => setEditPerm(e.target.value as NonNullable<AgentInstance["permissionMode"]>)}>
+                      {PERMISSION_MODES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="frow2">
+                    <label htmlFor={`edit-trezire-${a.handle}`}>Trezire</label>
+                    <select id={`edit-trezire-${a.handle}`} value={editTrezire}
+                      onChange={(e) => setEditTrezire(e.target.value as NonNullable<AgentInstance["trezire"]>)}>
+                      <option value="mereu">la orice mesaj</option>
+                      <option value="chemat">doar când e chemat</option>
+                      <option value="dirijat">dirijat (restul grupat)</option>
+                    </select>
+                  </div>
                 </div>
-                <time style={{ fontSize: 12, color: "var(--dim2)" }}>{rel(tc.at)}</time>
+                <div className="acard-act">
+                  <button className="btn" onClick={() => ctx.act(salveazaEdit, "Configurație salvată pentru repornire.")}>Salvează</button>
+                  <button className="btn pri" onClick={() => ctx.act(async () => {
+                    await salveazaEdit();
+                    await ctx.api.restartAgentContinue(sid, a.handle);
+                  }, "Configurație salvată; agentul se repornește…")}>Salvează și repornește</button>
+                  <button className="btn ghost" onClick={() => setEditOpen(false)}>Anulează</button>
+                </div>
               </div>
-            ))}
+            )}
           </div>
-        )}
+        );
+      })()}
 
-        {(a.events?.length || 0) > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <div className="lbl" style={{ marginBottom: 4 }}>Evenimente recente ale agentului</div>
-            {a.events!.slice(0, 8).map((ev) => (
-              <div key={ev.id} style={{ fontSize: 13, color: "var(--dim)", padding: "2px 0" }}>
-                <span className="vb">{ev.type}</span> {ev.text} <time style={{ color: "var(--dim2)" }}>{rel(ev.at)}</time>
-              </div>
-            ))}
-          </div>
-        )}
+      {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (
+        <div className="campuri">
+          {a.configOptions.map((opt) => (
+            <label key={opt.id} className="camp">
+              {opt.label}:
+              {opt.type === "boolean" ? (
+                <input type="checkbox" checked={opt.value === true} onChange={(e) => ctx.act(
+                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
+                  `${opt.label} → ${e.target.checked ? "da" : "nu"}`)} />
+              ) : (
+                <select value={String(opt.value)} onChange={(e) => ctx.act(
+                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
+                  `${opt.label} → ${e.target.value}`)}>
+                  {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
+                    <optgroup key={g} label={g}>
+                      {opt.options.filter((o) => o.group === g).map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>))}
+                    </optgroup>
+                  ) : opt.options.filter((o) => !o.group).map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>)))}
+                </select>
+              )}
+            </label>
+          ))}
+          {(a.acpModes?.length || 0) > 0 && (
+            <label className="camp">
+              Mod ACP:
+              <select value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
+                () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}`)}>
+                {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+
+      <div className="row">
+        <label className="note">Comandă slash:</label>
+        <input className="inp" placeholder="/compact, /review …" value={slash}
+          onChange={(e) => setSlash(e.target.value)} style={{ flex: 1, minWidth: 160 }}
+          list={`slash-${a.handle}`} />
+        <datalist id={`slash-${a.handle}`}>
+          {a.slashCommands.map((c) => <option key={c.name} value={"/" + c.name}>{c.description}</option>)}
+        </datalist>
+        <button className="btn" disabled={!slash.trim()} onClick={() => {
+          const m = slash.trim().replace(/^\//, "").match(/^(\S+)\s*(.*)$/);
+          if (!m) return;
+          ctx.act(async () => { await ctx.api.slashAgent(sid, a.handle, m[1], m[2]); setSlash(""); },
+            `/${m[1]} trimisă.`);
+        }}>Rulează</button>
       </div>
-    </details>
+      {a.slashCommands.length > 0 && (
+        <div className="note">anunțate: {a.slashCommands.map((c) => "/" + c.name).join(" ")}</div>
+      )}
+    </div>
   );
 }

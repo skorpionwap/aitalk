@@ -1458,10 +1458,13 @@ def handover(c, sid, de, task, catre, text=None, functii=None, stare_teste=None,
         t = next((x for x in tasks if x["task"] == task), None)
         if not t:
             raise CanalError(f"sarcina {task} nu există")
-        ultima = latest_run_for(c, sid, de=de) or latest_run_for(c, sid)
+        # owner-ul predă în numele responsabilului: fișierele și rularea din fișa de predare sunt ale acestuia,
+        # nu ale owner-ului și nici ultima rulare din sesiune (poate fi a altcuiva)
+        sursa = t["pista"] if de == "owner" else de
+        ultima = (latest_run_for(c, sid, de=sursa) if sursa else None) or (None if de == "owner" else latest_run_for(c, sid))
         cache = {
             "pasi_terminati": [{"pas": p.get("pas"), "text": p.get("text"), "ts": p.get("ts")} for p in t.get("pasi", [])],
-            "fisiere_rezervate": [r["path"] for r in reservations(c, sid) if r["handle"] == de],
+            "fisiere_rezervate": [r["path"] for r in reservations(c, sid) if r["handle"] == sursa],
             "ultima_rulare": ultima,
         }
         schema = {

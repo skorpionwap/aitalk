@@ -8,7 +8,7 @@ import { AgentsView } from "../views/Agents";
 import { DocsView } from "../views/Docs";
 import { BoardView } from "../views/Board";
 import { BrainstormView } from "../views/Brainstorm";
-import { ActivitateView, ConsumView, SetariView } from "../views/Rest";
+import { ActivitateView, SetariView } from "../views/Rest";
 import { pendingAttention, progress, unresolvedReviews } from "../components/ui";
 import { md, fmt, setMentionNames } from "../lib/md";
 import App from "../App";
@@ -113,30 +113,37 @@ describe("chat la paritate web", () => {
 });
 
 describe("Acum", () => {
-  it("goalbox, atenție cu Proceed/acorduri, echipă live, progres", async () => {
+  it("scop, rândul de decizii cu Proceed/acorduri, progres", async () => {
     const ctx = await makeCtx();
-    render(<AcumView ctx={ctx} />);
+    const { container } = render(<AcumView ctx={ctx} />);
     expect(screen.getByText("Scopul sesiunii")).toBeTruthy();
     expect(screen.getByText(/Cere atenția ta/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Proceed" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Aprobă acord" })).toBeTruthy();
-    expect(screen.getByText(/Echipă live/)).toBeTruthy();
     expect(screen.getByText(/Progres plan/)).toBeTruthy();
     expect(screen.getByText(/Rulează acum/)).toBeTruthy();
     expect(screen.getByText(/Subagenți activi/)).toBeTruthy();
-    // permisiune + elicitation inline, nu modal
-    expect(screen.getByRole("button", { name: "Permite o dată" })).toBeTruthy();
-    expect(screen.getAllByText(/elicitation/).length).toBe(2); // form + url
+    // un card pe rând: trecem prin tot rândul și strângem acțiunile fiecăruia
+    const actiuni = new Set<string>();
+    let elicitari = 0;
+    const total = Number(container.querySelector(".coada-poz")!.textContent!.split(" din ")[1]);
+    for (let i = 0; i < total; i++) {
+      const card = container.querySelector(".coada-card")!;
+      card.querySelectorAll("button").forEach((b) => actiuni.add((b.textContent || "").trim()));
+      elicitari += card.querySelectorAll(".vchip.aub").length;
+      fireEvent.click(screen.getByRole("button", { name: /Următoarea/ }));
+    }
+    expect([...actiuni]).toEqual(expect.arrayContaining(["Permite o dată", "Proceed", "Aprobă acord"]));
+    expect(elicitari).toBe(2); // formular + url, inline în card
   });
 });
 
 describe("Agenți ACP", () => {
-  it("aplicații/modele, nesondat cinstit, instanțe în sesiune (prompt direct și rutare eliminate din backend)", async () => {
+  it("echipa într-un tabel; aplicații/modele în fila lor, nesondat cinstit", async () => {
     const ctx = await makeCtx();
-    render(<AgentsView ctx={ctx} />);
+    const { container } = render(<AgentsView ctx={ctx} />);
+    expect(container.querySelectorAll(".tabel-echipa tbody tr").length).toBeGreaterThanOrEqual(ctx.snap.agents.length);
+    fireEvent.click(screen.getByRole("tab", { name: "Aplicații" }));
     expect(screen.getByText(/Aplicații ACP descoperite/)).toBeTruthy();
     expect(screen.getAllByText(/Modele și capabilități necunoscute/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Instanțe în sesiune/)).toBeTruthy();
     expect(screen.getAllByText(/Sondează/).length).toBeGreaterThan(0);
   });
   it("invitarea pornește agentul în mock", async () => {
@@ -169,12 +176,12 @@ describe("Tablou", () => {
   it("procent, DoD, coloane, matrice", async () => {
     const ctx = await makeCtx();
     render(<BoardView ctx={ctx} />);
-    expect(screen.getByText(/Definition of Done/)).toBeTruthy();
+    expect(screen.getByText(/Gata înseamnă/)).toBeTruthy();
     expect(screen.getByText("Pe agenți")).toBeTruthy();
-    expect(screen.getByText("Kanban pe stări")).toBeTruthy();
-    fireEvent.click(screen.getByText("Matrice recenzii"));
+    expect(screen.getByText("Pe stări")).toBeTruthy();
+    fireEvent.click(screen.getByText("Recenzii"));
     expect(screen.getByText(/Matrice & Recenzii încrucișate/)).toBeTruthy();
-    fireEvent.click(screen.getByText("Kanban pe stări"));
+    fireEvent.click(screen.getByText("Pe stări"));
     await waitFor(() => expect(screen.getByText("în lucru", { selector: ".bcol-h .lbl" })).toBeTruthy());
   });
 });
@@ -201,8 +208,8 @@ describe("Activitate / Consum / Setări", () => {
   });
   it("consum cu praguri 80/100%", async () => {
     const ctx = await makeCtx();
-    render(<ConsumView ctx={ctx} />);
-    expect(screen.getByText(/Bugete & context/)).toBeTruthy();
+    render(<AgentsView ctx={ctx} />);
+    expect(screen.getByRole("heading", { name: "Echipa" })).toBeTruthy();
     expect(screen.getAllByText(/87% din buget/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/pragul de 80% depășit/).length).toBeGreaterThan(0);
   });
@@ -221,14 +228,15 @@ describe("Activitate / Consum / Setări", () => {
 });
 
 describe("shell desktop", () => {
-  it("header web, tab-uri, status bar, temă deschisă implicită", async () => {
+  it("antet, meniu cu toate paginile, temă deschisă implicită", async () => {
     sessionStorage.setItem("canal-mock", "1");
-    render(<App />);
+    const { container } = render(<App />);
     await waitFor(() => expect(screen.getByText("AITalk")).toBeTruthy());
-    expect(screen.getByText("⚡ Acum & Echipa")).toBeTruthy();
-    expect(screen.queryByText("⚡ Acum")).toBeNull();
-    expect(screen.getByText("🧠 Idei (Brainstorming)")).toBeTruthy();
-    expect(screen.getAllByText(/agenți activi/).length).toBeGreaterThan(0);
+    expect([...container.querySelectorAll(".rail .ritem[data-v] .rtxt")].map((x) => x.textContent))
+      .toEqual(["Acum", "Sarcini", "Modificări", "Documente", "Idei", "Echipa", "Istoric"]);
+    expect(screen.getByRole("button", { name: "Setări" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: /Echipa: \d+ agenți activi/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /De decis: \d+/ })).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByText(/Date mock de demonstrație/)).toBeTruthy();
   });

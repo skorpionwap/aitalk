@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { LucruView } from "../views/Lucru";
+import { AcumView } from "../views/Acum";
 import { MockApi } from "../api/mock";
 import { HttpApi } from "../api/http";
 import type { ViewProps } from "../components/context";
@@ -51,7 +51,7 @@ const SUMMARY: AbsenceSummary = {
   livrariEsuate: [{ n: 192, handle: "codex", motiv: "cota", reiaDupa: "2027-01-27T22:35:00+02:00" }],
 };
 
-describe("T3 — Cardul «De când ai plecat» (Lucru.tsx)", () => {
+describe("T3 — Cardul «De când ai plecat» (Acum.tsx)", () => {
   it("apare după o absență peste prag, arată toate cele 5 categorii, sare la sursă și nu revine după închidere", async () => {
     const getAbsenceSummary = vi.fn().mockResolvedValue(SUMMARY);
     const jumpMsg = vi.fn();
@@ -63,7 +63,7 @@ describe("T3 — Cardul «De când ai plecat» (Lucru.tsx)", () => {
     localStorage.setItem(`canal.absentaUltim.${ctx.sid}`, acumO_Ora);
 
     const { unmount } = render(
-      <LucruView ctx={ctx} mod="flux" onMod={vi.fn()} agent={null} onAgent={vi.fn()} />
+      <AcumView ctx={ctx} />
     );
 
     const card = await screen.findByTestId("de-cand-ai-plecat");
@@ -94,7 +94,7 @@ describe("T3 — Cardul «De când ai plecat» (Lucru.tsx)", () => {
 
     unmount();
     getAbsenceSummary.mockClear();
-    render(<LucruView ctx={ctx} mod="flux" onMod={vi.fn()} agent={null} onAgent={vi.fn()} />);
+    render(<AcumView ctx={ctx} />);
     expect(screen.queryByTestId("de-cand-ai-plecat")).toBeNull();
     expect(getAbsenceSummary).not.toHaveBeenCalled();
   });
@@ -105,7 +105,7 @@ describe("T3 — Cardul «De când ai plecat» (Lucru.tsx)", () => {
     localStorage.setItem("canal.absentaPragMin", "30");
     localStorage.setItem(`canal.absentaUltim.${ctx.sid}`, new Date(Date.now() - 5 * 60_000).toISOString());
 
-    render(<LucruView ctx={ctx} mod="flux" onMod={vi.fn()} agent={null} onAgent={vi.fn()} />);
+    render(<AcumView ctx={ctx} />);
     expect(screen.queryByTestId("de-cand-ai-plecat")).toBeNull();
     expect(getAbsenceSummary).not.toHaveBeenCalled();
   });

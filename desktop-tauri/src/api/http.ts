@@ -420,7 +420,8 @@ export class HttpApi implements CanalApi {
       brainstorm = {
         id: num(b.id), title: str(b.titlu), problem: str(b.problema),
         constraints: str(b.constrangeri), criteria: str(b.criterii), phase: str(b.faza),
-        threshold: typeof b.prag === "number" ? b.prag : undefined,
+        threshold: b.prag ? str(b.prag) : undefined,
+        level: b.nivel ? str(b.nivel) : undefined,
         anonymous: Boolean(b.anonim),
         depuneri: b.depuneri ? {
           depus: Array.isArray((b.depuneri as Json).depus) ? arr((b.depuneri as Json).depus).map((x) => str(x)) : null,
@@ -1136,6 +1137,10 @@ export class HttpApi implements CanalApi {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(taskId)}/stare`,
       { de: "owner", stare: state, text: text ?? "" });
   }
+  async handoverTask(s: string, taskId: string, to: string, note?: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(taskId)}/predare`,
+      { de: "owner", catre: to, text: note || undefined });
+  }
   async addReview(s: string, about: string, verdict: string, text: string, task?: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/recenzii`,
       { de: "owner", despre: about, verdict, text, task: task || undefined });
@@ -1325,14 +1330,16 @@ export class HttpApi implements CanalApi {
   async brainstormAdvance(s: string, brainstormId: number, phase: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/faza`, { de: "owner", la: phase });
   }
-  async brainstormAddItem(s: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void> {
+  async brainstormAddItem(s: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string, parents?: number[]): Promise<void> {
     const routes: Record<string, string> = {
       propunere: "propuneri", contraargument: "contraargumente", steelman: "steelman",
       hibrid: "hibrizi", sinteza: "sinteza", raport_minoritar: "minoritate",
       experiment: "experiment", premortem: "premortem", pozitie_schimbata: "pozitie",
     };
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/${routes[type] ?? "propuneri"}`,
-      { de: "owner", text, tinta: target ?? null, dovada: evidence ?? "" });
+      { de: "owner", text, tinta: target ?? null, dovada: evidence ?? "",
+        ...(type === "hibrid" ? { parinti: parents ?? [] } : {}),
+        ...(type === "sinteza" ? { castigator: target ?? null } : {}) });
   }
   async brainstormAuto(s: string, brainstormId: number, auto: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/auto`,
@@ -1344,9 +1351,9 @@ export class HttpApi implements CanalApi {
   async brainstormMerge(s: string, from: number, into: number): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${from}/unifica`, { de: "owner", in: into });
   }
-  async brainstormDecide(s: string, brainstormId: number, decision: string, reason = ""): Promise<void> {
+  async brainstormDecide(s: string, brainstormId: number, decision: string, reason = "", faraContraargument = false): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/decide`,
-      { de: "owner", decizie: decision, motiv: reason });
+      { de: "owner", decizie: decision, motiv: reason, fara_contraargument: faraContraargument });
   }
   async brainstormAsistentCere(s: string, bid: number, agent: string, ce: "harta" | "decizie"): Promise<number> {
     const d = (await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${bid}/asistent`, { de: "owner", agent, ce })) as Json;

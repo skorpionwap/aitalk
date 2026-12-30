@@ -74,7 +74,7 @@ describe("Lot 4: atentieVechi nu lasă întrebările vechi să dispară", () => 
     expect(att.questions.map((q) => q.n)).not.toContain(12);
     expect(att.blocks.map((b) => b.n)).toContain(31);
   });
-  it("Acum randează cardul întrebării vechi și îl ascunde la ✕", async () => {
+  it("Acum are întrebarea veche în rând și «Mai târziu» o pune deoparte", async () => {
     const api = new (await import("../api/mock")).MockApi();
     const full = await api.getSnapshot();
     const snap = { ...full, atentieVechi: vechi } as Snapshot;
@@ -91,9 +91,11 @@ describe("Lot 4: atentieVechi nu lasă întrebările vechi să dispară", () => 
     };
     const view = render(<AcumView ctx={ctx} />);
     await waitFor(() => expect(screen.getByText(/Întrebare veche fără răspuns/)).toBeTruthy());
-    // ✕-ul CORECT: cel din cardul întrebării vechi, nu primul „Ascunde” din ecran
-    const card = screen.getByText(/Întrebare veche fără răspuns/).closest(".acard");
-    fireEvent.click(card!.querySelector('button[title="Ascunde"]')!);
+    // dacă nu e cardul curent, stă în lista de sub el: clic o aduce sus
+    const linie = screen.getByText(/Întrebare veche fără răspuns/).closest(".coada-linie");
+    if (linie) fireEvent.click(linie);
+    expect(screen.getByText(/Întrebare veche fără răspuns/).closest(".coada-card")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Mai târziu/ }));
     // setDismissed e apelat cu noul set; re-randăm cu starea respectată (ca în App)
     expect(vi.mocked(ctx.setDismissed).mock.calls.length).toBeGreaterThan(0);
     ctx.dismissed = vi.mocked(ctx.setDismissed).mock.calls[0][0] as Set<string>;

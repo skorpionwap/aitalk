@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MockApi } from "../api/mock";
 import type { ViewProps } from "../components/context";
-import { AgentsView } from "../views/Agents";
+import { AgentSertar, AgentsView } from "../views/Agents";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => ({ mock: false })),
@@ -85,9 +85,10 @@ describe("P8: «Gata de lucru» pe fiecare agent (doar fapte)", () => {
     expect(txt).toMatch(/cotă:\s*neraportată/i);
   });
 
-  it("modul «dirijat» se poate alege din rândul agentului", async () => {
+  it("modul «dirijat» se poate alege din sertarul agentului", async () => {
     const ctx = await makeCtx();
-    render(<AgentsView ctx={ctx} />);
+    render(<AgentSertar ctx={ctx} handle={ctx.snap.agents[0].handle} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Configurare" }));
     expect(screen.getAllByRole("option", { name: /dirijat/i }).length).toBeGreaterThan(0);
   });
 });

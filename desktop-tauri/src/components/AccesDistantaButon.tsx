@@ -2,6 +2,7 @@ import React from "react";
 import type { CanalApi } from "../api/types";
 import { IN_REMOTE } from "../api/port";
 import { useAccesDistanta } from "./AccesDistanta";
+import { Icon } from "./ui";
 
 /* Butonul din antet (în locul vechiului «Telefon»): pornește și oprește accesul la distanță prin Tailscale.
  * Detaliile (portal la boot, notificări) sunt în Setări → Acces la distanță. */
@@ -13,7 +14,7 @@ export function AccesDistantaButon({ api, remote = IN_REMOTE }: { api: CanalApi;
   React.useEffect(() => {
     if (!deschis) return;
     const inchide = (e: MouseEvent) => { if (!radacina.current?.contains(e.target as Node)) setDeschis(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setDeschis(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setDeschis(false); } };
     document.addEventListener("mousedown", inchide);
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", esc); };
@@ -22,10 +23,13 @@ export function AccesDistantaButon({ api, remote = IN_REMOTE }: { api: CanalApi;
   const stare = st ? (st.activ ? "pornit" : "oprit") : "";
   return (
     <span className="overflow-wrap" ref={radacina}>
-      <button className="tag" aria-expanded={deschis} title="Acces la AITalk de pe alte dispozitive, prin Tailscale"
+      <button className={"tag acces-buton" + (st?.activ ? " pornit" : "")} aria-expanded={deschis}
+        title={`Acces la distanță${stare ? ": " + stare : ""} — AITalk de pe alte dispozitive, prin Tailscale`}
         aria-label={"Acces la distanță" + (stare ? ": " + stare : "")}
         onClick={() => setDeschis(!deschis)}>
-        Acces la distanță{stare ? ": " + stare : ""}
+        {/* pe ferestre mai înguste rămâne doar iconița; starea se vede din culoare și din tooltip */}
+        <Icon name="phone" className="s14" />
+        <span>Acces la distanță{stare ? ": " + stare : ""}</span>
       </button>
       {deschis && (
         <div className="sesmenu on" role="dialog" aria-label="Acces la distanță"

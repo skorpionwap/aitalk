@@ -26,6 +26,10 @@ export const SPRITE: Record<string, string> = {
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.6 0-3.1-.4-4.4-1.2L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
   pl: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></g>',
   pr: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14.5 4v16"/></g>',
+  // așezarea panourilor: doar chat, chat + lucru, doar lucru
+  vchat: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6.5 8.5h11M6.5 12h8M6.5 15.5h10" stroke-linecap="round"/></g>',
+  vboth: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/><path d="M5.5 8.5h2M5.5 12h2" stroke-linecap="round"/></g>',
+  vwork: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></g>',
   search: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16 16"/></g>',
   sun: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></g>',
   moon: '<path d="M21 13.2A8.5 8.5 0 1 1 10.8 3a7 7 0 0 0 10.2 10.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
@@ -183,6 +187,8 @@ export function pendingAttention(snap: Snapshot, dismissed: Set<string>) {
   const allB = pool.filter((m) => !isOwner(snap, m.from) && !answered.has(m.n) && m.type === "blocaj" && keep(attKey("msg", m.n)));
   const allR = unresolvedReviews(snap).filter((r) => (!r.task || !doneTasks.has(r.task)) && keep(attKey("rev", r.id)));
   const blkTasks = snap.tasks.filter((t) => t.state === "blocaj" && keep(attKey("blk", t.id + "@" + (t.at || ""))));
+  const questions = allQ.slice(-8).reverse(), blocks = allB.slice(-6).reverse();
+  const durRev = allR.slice(-6).reverse();
   const liveSet = new Set([
     ...snap.plans.filter((p) => p.status === "in_revizie" || p.status === "modificari_cerute").map((p) => attKey("plan", p.doc + "@" + p.version)),
     ...snap.approvals.filter((a) => a.status === "in_asteptare").map((a) => attKey("ap", a.id)),
@@ -192,13 +198,12 @@ export function pendingAttention(snap: Snapshot, dismissed: Set<string>) {
     ...snap.tasks.filter((t) => t.state === "blocaj").map((t) => attKey("blk", t.id + "@" + (t.at || ""))),
   ]);
   const hiddenCount = [...dismissed].filter((k) => liveSet.has(k)).length;
-  const questions = allQ.slice(-8).reverse(), blocks = allB.slice(-6).reverse();
-  const durRev = allR.slice(-6).reverse();
+  // «Curăță tot» amână doar elementele efectiv vizibile acum, nu și cele ascunse după trunchiere
   const allKeys = [
     ...plansPending.map((p) => attKey("plan", p.doc + "@" + p.version)),
-    ...allQ.map((m) => attKey("msg", m.n)),
-    ...allB.map((m) => attKey("msg", m.n)),
-    ...allR.map((r) => attKey("rev", r.id)),
+    ...questions.map((m) => attKey("msg", m.n)),
+    ...blocks.map((m) => attKey("msg", m.n)),
+    ...durRev.map((r) => attKey("rev", r.id)),
     ...blkTasks.map((t) => attKey("blk", t.id + "@" + (t.at || ""))),
   ];
   return {

@@ -77,8 +77,8 @@ describe("#13 punctul «live»", () => {
     mock();
     vi.spyOn(MockApi.prototype, "subscribe").mockImplementation((_s, _c, onStatus) => { onStatus?.(false); return () => {}; });
     const { container } = render(<App />);
-    await waitFor(() => expect(container.querySelector(".sbar .live.off")).toBeTruthy());
-    expect(container.querySelector(".sbar .live")!.textContent).toMatch(/reconectez/);
+    await waitFor(() => expect(container.querySelector(".bar .live.off")).toBeTruthy());
+    expect(container.querySelector(".bar .live")!.textContent).toMatch(/reconectez/);
   });
 });
 

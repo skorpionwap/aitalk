@@ -5,6 +5,7 @@ import { PHASES_BRAINSTORM } from "../api/types";
 import { Avatar, Icon, colorOf, mdClick } from "../components/ui";
 import { md, rel } from "../lib/md";
 import { AsistentBs } from "./AsistentBs";
+import { NewTaskDialog } from "../components/Dialogs";
 
 /* 🧠 Brainstorming — un singur rând fix (#96, după brainstorming #3): titlu · fază cu puncte de
    progres · depuneri · buton de avansare. Problema, constrângerile, criteriile și contorul stau în
@@ -32,9 +33,52 @@ const CONTOR: Record<string, (n: number) => string> = {
   familii: (n) => (n === 1 ? "familie" : "familii"),
 };
 
-/** În runda oarbă owner-ul depune doar propuneri; după dezvăluire, orice tip de element. */
+/** În runda oarbă owner-ul depune doar propuneri; după dezvăluire, orice alt tip de element
+ *  (nucleul nu mai primește propuneri noi după dezvăluire). */
+const inRundaOarba = (faza: string) => faza === "incadrare" || faza === "generare";
 const tipuriDupăFaza = (faza: string): string[] =>
-  faza === "generare" ? ["propunere"] : Object.keys(TYPE_LABEL);
+  inRundaOarba(faza) ? ["propunere"] : Object.keys(TYPE_LABEL).filter((t) => t !== "propunere");
+
+/** Ce urmează după fiecare fază, spus lângă fazele brainstormingului. */
+const URMEAZA: Record<string, string> = {
+  incadrare: "se deschide runda oarbă: fiecare depune fără să-i vadă pe ceilalți",
+  generare: "toate propunerile sigilate se dezvăluie deodată",
+  cartografiere: "începe atacul: contraargumente și apărări",
+  atac: "ideile se pot combina în variante hibride",
+  polenizare: "un participant care nu e autor scrie sinteza",
+  sinteza: "decizi tu și închizi",
+  decizie: "decizia intră în memoria proiectului",
+};
+
+const citesteCiorna = (cheie: string): string => {
+  try { return localStorage.getItem(cheie) || ""; } catch { return ""; }
+};
+
+/** Text care nu se pierde la schimbarea paginii sau la repornire: se ține în localStorage, pe cheie. */
+function useCiorna(cheie: string): [string, (v: string) => void] {
+  const [stare, setStare] = React.useState(() => ({ cheie, v: citesteCiorna(cheie) }));
+  const v = stare.cheie === cheie ? stare.v : citesteCiorna(cheie);
+  const scrie = React.useCallback((nou: string) => {
+    setStare({ cheie, v: nou });
+    try {
+      if (nou) localStorage.setItem(cheie, nou); else localStorage.removeItem(cheie);
+    } catch { /* stocarea nu e disponibilă: ciorna ține doar cât pagina */ }
+  }, [cheie]);
+  return [v, scrie];
+}
+
+/** Elementul în lucru din formularul «Adaugă». */
+interface ElementNou { tip: string; text: string; tinta: string; parinti: string; dovada: string }
+const ELEMENT_GOL: ElementNou = { tip: "", text: "", tinta: "", parinti: "", dovada: "" };
+
+function citesteElement(brut: string): ElementNou {
+  if (!brut) return ELEMENT_GOL;
+  try { return { ...ELEMENT_GOL, ...(JSON.parse(brut) as Partial<ElementNou>) }; }
+  catch { return ELEMENT_GOL; }
+}
+
+/** «#1, #2» → [1, 2] */
+const numere = (text: string): number[] => [...new Set((text.match(/\d+/g) || []).map(Number))];
 
 const primaLinie = (text: string): string =>
   (text.trim().split("\n")[0] || "").replace(/[*_`#>]+/g, " ").replace(/\s+/g, " ").trim();
@@ -89,11 +133,17 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const [problem, setProblem] = React.useState("");
   const [constraints, setConstraints] = React.useState("");
   const [criteria, setCriteria] = React.useState("");
-  const [itemType, setItemType] = React.useState("propunere");
-  const [itemText, setItemText] = React.useState("");
-  const [itemTarget, setItemTarget] = React.useState("");
-  const [evidence, setEvidence] = React.useState("");
-  const [decision, setDecision] = React.useState("");
+  const cheieElement = `canal.bs.element.${sid}.${bs?.id ?? 0}`;
+  const [elementBrut, scrieElement] = useCiorna(cheieElement);
+  const element = citesteElement(elementBrut);
+  const schimbaElement = (p: Partial<ElementNou>) => scrieElement(JSON.stringify({ ...element, ...p }));
+  const [decision, setDecision] = useCiorna(`canal.bs.decizie.${sid}.${bs?.id ?? 0}`);
+  const [faraContra, setFaraContra] = React.useState(false);
+  const [confirmaInchidere, setConfirmaInchidere] = React.useState(false);
+  const radacina = React.useRef<HTMLDivElement>(null);
+  const lipit = React.useRef<HTMLDivElement>(null);
+  const ideeCurenta = React.useRef(-1);
+  const comenzi = React.useRef<{ avanseaza: () => void; pas: (d: number) => void }>({ avanseaza: () => {}, pas: () => {} });
   const [problemaTot, setProblemaTot] = React.useState(false);
   const [autor, setAutor] = React.useState("");
   const [tip, setTip] = React.useState("");
@@ -105,8 +155,43 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     () => localStorage.getItem(cheieProblema(sid)) !== "0");
   const [nou, setNou] = React.useState(false);
   const menuRef = React.useRef<HTMLDetailsElement>(null);
-  // «Brainstorming nou» ține doar pentru brainstormingul închis pe care l-ai avut în față când ai apăsat
-  React.useEffect(() => { setNou(false); }, [sid, bs?.id]);
+  // «Brainstorming nou» ține doar pentru brainstormingul pe care l-ai avut în față când ai apăsat
+  React.useEffect(() => {
+    setNou(false); setFaraContra(false); setConfirmaInchidere(false); ideeCurenta.current = -1;
+    // un element început și netrimis își redeschide formularul
+    setFormular(!!citesteElement(citesteCiorna(cheieElement)).text);
+  }, [sid, bs?.id, cheieElement]);
+
+  React.useEffect(() => {
+    if (!confirmaInchidere) return;
+    const t = window.setTimeout(() => setConfirmaInchidere(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [confirmaInchidere]);
+
+  // Shift+→ avansează, J / K merg la ideea următoare / anterioară — doar cu pagina în față
+  React.useEffect(() => {
+    const tasta = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const el = radacina.current;
+      if (!el || el.closest('[style*="display: none"]')) return;
+      const corp = document.body.classList;
+      if (corp.contains("work-hidden") || (corp.contains("telefon") && !corp.contains("mp-lucru"))) return;
+      const tinta = e.target as HTMLElement | null;
+      if (tinta?.closest?.("input,textarea,select,[contenteditable='true']")) return;
+      if (document.querySelector(".dlgscrim,.ctxmenu,.sertar,.sesmenu,.fly-proiecte")) return;
+      if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); comenzi.current.avanseaza(); }
+      else if (!e.shiftKey && e.key.toLowerCase() === "j") comenzi.current.pas(1);
+      else if (!e.shiftKey && e.key.toLowerCase() === "k") comenzi.current.pas(-1);
+    };
+    window.addEventListener("keydown", tasta);
+    return () => window.removeEventListener("keydown", tasta);
+  }, []);
+
+  // săriturile din pagină lasă loc barei lipite de sus, oricât de înaltă ar fi
+  React.useLayoutEffect(() => {
+    const h = lipit.current?.offsetHeight;
+    if (h) radacina.current?.style.setProperty("--bs-lipit", `${h + 10}px`);
+  });
 
   // meniul «···» din rândul fix se închide la clic în afara lui
   React.useEffect(() => {
@@ -121,10 +206,10 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", esc, true); };
   }, []);
 
-  // decizia se deschide singură abia când se ajunge la sinteză
+  // decizia se deschide singură abia când se ajunge la sinteză (nu la fiecare refresh SSE)
   React.useEffect(() => {
     if (bs && (bs.phase === "sinteza" || bs.phase === "decizie")) setDecizieDeschisa(true);
-  }, [bs?.phase, bs]);
+  }, [bs?.id, bs?.phase]);
 
   // a doua confirmare la avansare expiră dacă owner-ul nu o dă
   React.useEffect(() => {
@@ -133,9 +218,12 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     return () => window.clearTimeout(t);
   }, [confirmaAvans]);
 
-  if (!bs || bs.phase === "inchis" && nou) {
+  if (!bs || nou) {
     return (
-      <div className="view on" data-v="brainstorm">
+      <div className="view on" data-v="brainstorm" ref={radacina}>
+        {bs && (
+          <button className="btn ghost sm" onClick={() => setNou(false)}>‹ Înapoi la «{bs.title}»</button>
+        )}
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="bulb" className="s14" />Brainstorming nou</span><Icon name="chd" className="s14 chev" /></summary>
           <div className="pbody">
@@ -152,8 +240,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             </div>
             <div className="row">
               <button className="btn pri" disabled={!title.trim()} onClick={() => ctx.act(
-                () => ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria),
-                "Brainstorming pornit — faza de încadrare.")}>🧠 Pornește brainstormingul</button>
+                async () => {
+                  await ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria);
+                  setTitle(""); setProblem(""); setConstraints(""); setCriteria("");
+                },
+                "Brainstorming pornit — faza de încadrare.")}><Icon name="bulb" />Pornește brainstormingul</button>
             </div>
             {snap.brainstorms.length > 0 && (
               <div className="bs-anterioare">
@@ -257,6 +348,90 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const contor = (Object.entries(bs.counter || {}) as [string, unknown][])
     .filter(([k, v]) => CONTOR[k] && typeof v === "number" && v > 0);
 
+  const dezvaluit = !inRundaOarba(bs.phase) && !inchis;
+  const tipuriNoi = tipuriDupăFaza(bs.phase);
+  const tipElement = tipuriNoi.includes(element.tip) ? element.tip : tipuriNoi[0];
+  const cereTinta = tipElement === "contraargument" || tipElement === "steelman" || tipElement === "sinteza";
+  const tintaElement = cereTinta ? numere(element.tinta)[0] : undefined;
+  const parintiElement = tipElement === "hibrid" ? numere(element.parinti) : undefined;
+  const lipsesteLaElement = !element.text.trim() ? "Scrie textul întâi."
+    : tipElement === "contraargument" && tintaElement == null ? "Alege ținta (#id)."
+    : tipElement === "sinteza" && tintaElement == null && revealed.some((i) => i.type === "propunere") ? "Alege ideea câștigătoare (#id)."
+    : parintiElement && parintiElement.length < 2 ? "Un hibrid are cel puțin doi părinți (#1, #2)."
+    : tipElement === "raport_minoritar" && !element.dovada.trim() ? "Raportul minoritar cere dovada care te-ar convinge."
+    : "";
+
+  const cuContra = revealed.some((i) => i.type === "contraargument");
+  const cuMinoritar = revealed.some((i) => i.type === "raport_minoritar");
+  const minimal = bs.level === "minimal";
+  const fazaDecizie = minimal ? !inRundaOarba(bs.phase) : bs.phase === "sinteza" || bs.phase === "decizie";
+  const piedicaDecizie = !fazaDecizie
+    ? (minimal ? "Închiderea cu decizie se poate după dezvăluire." : "Închiderea cu decizie se poate după sinteză.")
+    : cuContra && !cuMinoritar ? "A existat dezacord: adaugă întâi un raport minoritar."
+    : !cuContra && minimal ? "Lipsește contraargumentul (obligatoriu la nivel minimal)."
+    : !cuContra && !faraContra ? "Lipsește contraargumentul: adaugă unul sau bifează că nimeni n-a găsit."
+    : "";
+
+  const laVedere = (el: Element | null, bloc: ScrollLogicalPosition = "start") => {
+    requestAnimationFrame(() => (el as HTMLElement | null)?.scrollIntoView?.({ block: bloc, behavior: "smooth" }));
+  };
+  const sari = (id: string) => {
+    if (id === "bs-problema") { schimbaProblema(true, true); return; }
+    if (id === "bs-decizie") setDecizieDeschisa(true);
+    const el = radacina.current?.querySelector("#" + id) ?? null;
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    laVedere(el);
+  };
+  const mergiLaIdee = (id: number) => {
+    const panou = radacina.current?.querySelector("#bs-propuneri");
+    if (panou instanceof HTMLDetailsElement) panou.open = true;
+    setDeschise((prev) => new Set(prev).add(id));
+    requestAnimationFrame(() => {
+      const el = radacina.current?.querySelector(`.bs-row[data-id="${id}"]`) as HTMLElement | null;
+      if (!el) return;
+      radacina.current?.querySelectorAll(".bs-row.hl").forEach((x) => x.classList.remove("hl"));
+      el.classList.add("hl");
+      el.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    });
+  };
+  const pasIdee = (d: number) => {
+    const n = vizibile.length;
+    if (!n) return;
+    const urmator = ideeCurenta.current < 0 ? (d > 0 ? 0 : n - 1) : (ideeCurenta.current + d + n) % n;
+    ideeCurenta.current = urmator;
+    mergiLaIdee(vizibile[urmator].id);
+  };
+  comenzi.current = { avanseaza: () => { if (!inchis) avanseaza(); }, pas: pasIdee };
+
+  const incepeElement = (p: Partial<ElementNou>) => {
+    schimbaElement(p);
+    setFormular(true);
+    const panou = radacina.current?.querySelector("#bs-propuneri");
+    if (panou instanceof HTMLDetailsElement) panou.open = true;
+    requestAnimationFrame(() => {
+      const camp = radacina.current?.querySelector(".bs-formular textarea") as HTMLTextAreaElement | null;
+      camp?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      camp?.focus({ preventScroll: true });
+    });
+  };
+  const parintiDeCombinat = (id: number) =>
+    [...new Set([...(element.tip === "hibrid" ? numere(element.parinti) : []), id])].map((n) => "#" + n).join(", ");
+  const alegeDecizie = (i: BrainstormItem) => {
+    const randNou = `Alegem ideea #${i.id} (${i.author}): ${primaLinie(i.text)}`;
+    setDecision(decision.trim() ? `${decision.trim()}\n${randNou}` : randNou);
+    sari("bs-decizie");
+  };
+  const discuta = (i: BrainstormItem) => {
+    window.dispatchEvent(new CustomEvent("canal-compose", {
+      detail: { text: `Despre ideea #${i.id} din «${bs.title}»: „${primaLinie(i.text)}” — ` },
+    }));
+  };
+  const notifica = () => {
+    const cine = dep?.lipsesc ?? [];
+    ctx.act(async () => { await Promise.all(cine.map((h) => ctx.api.nudge(sid, h))); },
+      `Notificare trimisă: ${cine.join(", ")}.`);
+  };
+
   const rand = (i: BrainstormItem, copil: boolean, drum: Set<number>): React.ReactNode => {
     const open = deschise.has(i.id);
     // răspunsurile stau sub ținta lor la orice adâncime; la filtru, un răspuns care nu trece
@@ -281,7 +456,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         {open && (
           <div className="bs-row-body">
             <div className="bs-meta">
-              {t != null && <span>→ #{t}</span>}
+              {t != null && <button className="bs-salt" title={`Sari la #${t}`} onClick={() => mergiLaIdee(t)}>→ #{t}</button>}
               {i.parents?.length ? <span>genealogie: din {i.parents.map((p) => "#" + p).join(" + ")}</span> : null}
               {i.family && <span>{i.family}</span>}
               {i.at && <time>{rel(i.at)}</time>}
@@ -292,14 +467,25 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
                 Dovadă care m-ar convinge: {i.convictionEvidence}
               </div>
             )}
-            {i.type === "propunere" && !inchis && (
-              <div className="acard-act">
-                <span className="note">genealogie: {i.family ? i.family : i.parents?.length ? "din " + i.parents.map((p) => "#" + p).join(" + ") : "rădăcină"}</span>
-                <button className="btn ghost bs-dr"
-                  onClick={() => ctx.openDialog(<CounterArgumentDialog ctx={ctx} bsId={bs.id} target={i.id} />)}>
-                  Atacă constructiv</button>
-              </div>
-            )}
+            <div className="acard-act bs-act">
+              {i.type === "propunere" && !inchis && (
+                <>
+                  <span className="note">genealogie: {i.family ? i.family : i.parents?.length ? "din " + i.parents.map((p) => "#" + p).join(" + ") : "rădăcină"}</span>
+                  <button className="btn ghost bs-dr"
+                    onClick={() => ctx.openDialog(<CounterArgumentDialog ctx={ctx} bsId={bs.id} target={i.id} />)}>
+                    Atacă constructiv</button>
+                </>
+              )}
+              {dezvaluit && i.type === "propunere" && (
+                <button className="btn ghost sm" onClick={() => incepeElement({ tip: "steelman", tinta: `#${i.id}` })}>Steelman</button>
+              )}
+              {dezvaluit && (
+                <button className="btn ghost sm" title="Începe un hibrid cu această idee ca părinte"
+                  onClick={() => incepeElement({ tip: "hibrid", parinti: parintiDeCombinat(i.id) })}>Combină</button>
+              )}
+              <button className="btn ghost sm" onClick={() => discuta(i)}>Discută în chat</button>
+              {dezvaluit && <button className="btn ghost sm" onClick={() => alegeDecizie(i)}>Alege ca decizie</button>}
+            </div>
           </div>
         )}
         {atas.map((a) => rand(a, true, new Set(drum).add(i.id)))}
@@ -312,8 +498,9 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
 
   return (
     <div className="view on" data-v="brainstorm" onClick={mdClick(ctx.jumpMsg, ctx.toast)}
-      style={{ overflow: "visible" }}>
-      {/* ── rândul fix: singurul care nu derulează ── */}
+      style={{ overflow: "visible" }} ref={radacina}>
+      {/* ── partea fixă: rândul cu avansarea, fazele și săriturile rămân sus la derulare ── */}
+      <div className="bs-lipit" ref={lipit}>
       <div className="bs-bar" role="region" aria-label="Brainstorming">
         <h1><Icon name="bulb" className="s20" />Idei</h1>
         <b className="bs-bar-title" title={bs.title}>{bs.title}</b>
@@ -329,24 +516,45 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           onClick={() => schimbaProblema(!problemaDeschisa, true)}>
           <Icon name="file" />
         </button>
-        {laGenerare && (
+        {laGenerare && !!dep?.lipsesc?.length && (
+          <button className="btn sm" title={`Trimite o notificare: ${lipsescNume}`} onClick={notifica}>
+            Notifică pe cei care lipsesc
+          </button>
+        )}
+        {!inchis && (
           <details className="bs-menu" ref={menuRef}>
             <summary title="Mai multe opțiuni" aria-label="Mai multe opțiuni"><Icon name="dots" /></summary>
             <div className="bs-menu-body">
-              <label className="bs-meniu-label" title="Când au depus toți participanții, propunerile se dezvăluie singure">
-                <input type="checkbox" checked={Boolean(bs.auto)}
-                  onChange={(e) => ctx.act(() => ctx.api.brainstormAuto(sid, bs.id, e.target.checked),
-                    e.target.checked ? "Dezvăluire automată pornită." : "Dezvăluire automată oprită.")} />
-                dezvăluire automată
-              </label>
+              {laGenerare && (
+                <label className="bs-meniu-label" title="Când au depus toți participanții, propunerile se dezvăluie singure">
+                  <input type="checkbox" checked={Boolean(bs.auto)}
+                    onChange={(e) => ctx.act(() => ctx.api.brainstormAuto(sid, bs.id, e.target.checked),
+                      e.target.checked ? "Dezvăluire automată pornită." : "Dezvăluire automată oprită.")} />
+                  dezvăluire automată
+                </label>
+              )}
+              {bs.threshold && <span className="bs-meniu-nota">prag de sigilare: {bs.threshold}</span>}
+              <button className="bs-meniu-rand" onClick={() => setNou(true)}>Brainstorming nou…</button>
+              <button className="bs-meniu-rand bad" title="Contribuțiile rămân consultabile; nimic nu intră în memorie"
+                onClick={() => {
+                  if (!confirmaInchidere) { setConfirmaInchidere(true); return; }
+                  setConfirmaInchidere(false);
+                  if (menuRef.current) menuRef.current.open = false;
+                  ctx.act(() => ctx.api.brainstormAbandon(sid, bs.id, "închis de owner"), `#${bs.id} închis fără decizie.`);
+                }}>
+                {confirmaInchidere ? "Sigur? Apasă din nou" : "Închide fără decizie"}
+              </button>
             </div>
           </details>
         )}
+        {!inchis && !inRundaOarba(bs.phase) && pas?.actiune !== "decide" && (
+          <button className="btn" onClick={() => sari("bs-decizie")}>Decid acum</button>
+        )}
         {inchis ? (
-          <button className="btn pri" onClick={() => setNou(true)}><span>🧠 Brainstorming nou</span></button>
+          <button className="btn pri" onClick={() => setNou(true)}><Icon name="bulb" /><span>Brainstorming nou</span></button>
         ) : pas ? (
           <button className={"btn pri" + (confirmaAvans ? " confirming" : "")}
-            title={depuneriIncomplete ? "Nu au depus toți participanții: prima apăsare doar întreabă" : "Fazele se succed strict"}
+            title={depuneriIncomplete ? "Nu au depus toți participanții: prima apăsare doar întreabă (Shift + →)" : "Fazele se succed strict (Shift + →)"}
             onClick={avanseaza}>
             <span>{confirmaAvans
               ? `Nu au depus toți (${lipsescNume || `${dep?.depuse} din ${dep?.asteptate}`}). Avansezi oricum?`
@@ -355,12 +563,26 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         ) : null}
       </div>
 
-      <ol className="stepper" aria-label="Fazele brainstormingului">
-        {PHASES_BRAINSTORM.map((ph, i) => (
-          <li key={ph} aria-current={i === phaseIdx ? "step" : undefined}
-            className={"step-p" + (i < phaseIdx ? " done" : i === phaseIdx ? " cur" : "")}>{ph}</li>
-        ))}
-      </ol>
+      <div className="bs-faze">
+        <ol className="stepper" aria-label="Fazele brainstormingului">
+          {PHASES_BRAINSTORM.map((ph, i) => (
+            <li key={ph} aria-current={i === phaseIdx ? "step" : undefined}
+              className={"step-p" + (i < phaseIdx ? " done" : i === phaseIdx ? " cur" : "")}>{ph}</li>
+          ))}
+        </ol>
+        {URMEAZA[bs.phase] && <span className="bs-urmeaza">Urmează: {URMEAZA[bs.phase]}</span>}
+      </div>
+      <nav className="bs-sarituri" aria-label="Sari în pagină">
+        <button onClick={() => sari("bs-problema")}>Problema</button>
+        <button onClick={() => sari("bs-propuneri")}>Propuneri ({principal.length})</button>
+        <button onClick={() => sari("bs-sinteza")}>Sinteză</button>
+        {(bs.predictions.length > 0 || bs.calibration.length > 0) && <button onClick={() => sari("bs-predictii")}>Predicții</button>}
+        {!inchis && <button onClick={() => sari("bs-decizie")}>Decizie</button>}
+        <span className="bs-sp" />
+        <button title="Ideea anterioară (K)" disabled={!vizibile.length} onClick={() => pasIdee(-1)}>‹ ideea</button>
+        <button title="Ideea următoare (J)" disabled={!vizibile.length} onClick={() => pasIdee(1)}>ideea ›</button>
+      </nav>
+      </div>
 
       {altele.length > 0 && !inchis && (
         <div className="bs-dubla" role="alert">
@@ -383,6 +605,11 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       {bs.decision && (
         <div className="atxt bs-decizie" role="status">
           <Icon name="check" className="s14" />Decizie: {bs.decision}
+          <button className="btn sm" onClick={() => ctx.openDialog(
+            <NewTaskDialog ctx={ctx} presetId={`B${bs.id}`} presetTitle={primaLinie(bs.decision!).slice(0, 80)}
+              presetText={`Din brainstormingul #${bs.id} «${bs.title}».\nDecizie: ${bs.decision}`} />)}>
+            Fă sarcină din decizie
+          </button>
         </div>
       )}
 
@@ -421,7 +648,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           </div>
           <div className="bs-chips">
             {bs.anonymous && <span className="vb warn">anonim</span>}
-            {bs.threshold != null && <span className="vb">prag sigilare {bs.threshold}</span>}
+            {bs.threshold && <span className="vb">prag sigilare {bs.threshold}</span>}
             {contor.map(([k, v]) => <span key={k} className="vb">{v as number} {CONTOR[k](v as number)}</span>)}
           </div>
         </div>
@@ -453,7 +680,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       )}
 
       {/* ── propuneri & itemi: rânduri compacte, cu filtre ── */}
-      <details className="panel" open>
+      <details className="panel" id="bs-propuneri" open>
         <summary className="bs-trunch">
           <span className="lbl"><Icon name="bulb" className="s14" />Propuneri &amp; itemi ({revealed.length})</span>
           <span className="cnt" title={families.length > 0 ? `familii: ${families.join(", ")}` : "fără familii încă"}>{families.length > 0 ? `familii: ${families.join(", ")}` : "fără familii încă"}</span>
@@ -486,31 +713,39 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
             <details className="panel bs-formular" open>
               <summary>
                 <span className="lbl"><Icon name="plus" className="s14" />Element nou</span>
-                <span className="cnt">{laGenerare ? "în runda oarbă se depun doar propuneri" : "orice tip de element"}</span>
+                <span className="cnt">{inRundaOarba(bs.phase) ? "în runda oarbă se depun doar propuneri" : "propunerile noi intră în runda următoare"}</span>
               </summary>
               <div className="pbody">
                 <div className="row">
-                  <select aria-label="Tipul elementului" value={itemType} onChange={(e) => setItemType(e.target.value)}>
-                    {tipuriDupăFaza(bs.phase).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
+                  <select aria-label="Tipul elementului" value={tipElement} onChange={(e) => schimbaElement({ tip: e.target.value })}>
+                    {tipuriNoi.map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
                   </select>
-                  {["contraargument", "steelman"].includes(itemType) && (
-                    <input className="inp bs-tinta" placeholder="ținta #id" value={itemTarget}
-                      onChange={(e) => setItemTarget(e.target.value)} />
+                  {cereTinta && (
+                    <input className="inp bs-tinta" aria-label="Ținta" value={element.tinta}
+                      placeholder={tipElement === "sinteza" ? "câștigătoarea #id" : "ținta #id"}
+                      onChange={(e) => schimbaElement({ tinta: e.target.value })} />
+                  )}
+                  {tipElement === "hibrid" && (
+                    <input className="inp bs-tinta" aria-label="Părinții hibridului" placeholder="părinți #1, #2"
+                      value={element.parinti} onChange={(e) => schimbaElement({ parinti: e.target.value })} />
                   )}
                 </div>
                 <div className="row">
                   <textarea className="bs-ta" rows={3} placeholder="Textul elementului…"
-                    value={itemText} onChange={(e) => setItemText(e.target.value)} />
+                    value={element.text} onChange={(e) => schimbaElement({ text: e.target.value })} />
                 </div>
                 <div className="row">
-                  <input className="inp bs-grow" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)" value={evidence} onChange={(e) => setEvidence(e.target.value)} />
-                  <button className="btn pri" disabled={!itemText.trim()} onClick={() => ctx.act(async () => {
-                    await ctx.api.brainstormAddItem(sid, bs.id, itemType, itemText.trim(),
-                      itemTarget ? +itemTarget.replace("#", "") : undefined, evidence || undefined);
-                    setItemText(""); setEvidence(""); setFormular(false);
+                  <input className="inp bs-grow" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)"
+                    value={element.dovada} onChange={(e) => schimbaElement({ dovada: e.target.value })} />
+                  <button className="btn pri" disabled={!!lipsesteLaElement} title={lipsesteLaElement} onClick={() => ctx.act(async () => {
+                    const argumente = [sid, bs.id, tipElement, element.text.trim(), tintaElement, element.dovada || undefined] as const;
+                    if (parintiElement) await ctx.api.brainstormAddItem(...argumente, parintiElement);
+                    else await ctx.api.brainstormAddItem(...argumente);
+                    scrieElement(""); setFormular(false);
                   }, "Item adăugat.")}>Adaugă</button>
-                  <button className="btn ghost" onClick={() => setFormular(false)}>Anulează</button>
+                  <button className="btn ghost" onClick={() => { scrieElement(""); setFormular(false); }}>Anulează</button>
                 </div>
+                {!!element.text.trim() && !!lipsesteLaElement && <div className="bs-note">{lipsesteLaElement}</div>}
               </div>
             </details>
           )}
@@ -525,7 +760,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
       </details>
 
       {/* ── sinteza de ne-autor ── */}
-      <details className="panel">
+      <details className="panel" id="bs-sinteza">
         <summary>
           <span className="lbl"><Icon name="chat" className="s14" />Sinteză de ne-autor</span>
           <span className="cnt">{synthesis.length ? `${synthesis.length} sinteze` : "încă nimic"}</span>
@@ -547,7 +782,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
 
       {/* ── predicții & calibrare (doar cu date) ── */}
       {(bs.predictions.length > 0 || bs.calibration.length > 0) && (
-        <details className="panel" open>
+        <details className="panel" id="bs-predictii" open>
           <summary>
             <span className="lbl">Predicții &amp; calibrare</span>
             <span className="cnt">{bs.predictions.length} deschise</span>
@@ -601,11 +836,26 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               <textarea className="bs-ta" rows={3} placeholder="Decizia + motivul…"
                 value={decision} onChange={(e) => setDecision(e.target.value)} />
             </div>
-            <button className="btn pri" disabled={!decision.trim()}
-              onClick={() => ctx.act(async () => {
-                await ctx.api.brainstormDecide(sid, bs.id, decision.trim());
-                setDecision("");
-              }, "Decizie înregistrată în memorie.")}>⚖ Decide și închide</button>
+            {!cuContra && !minimal && fazaDecizie && (
+              <label className="bs-meniu-label">
+                <input type="checkbox" checked={faraContra} onChange={(e) => setFaraContra(e.target.checked)} />
+                Declar că nimeni n-a găsit un contraargument
+              </label>
+            )}
+            {piedicaDecizie && <div className="bs-note" role="note">{piedicaDecizie}</div>}
+            <div className="row">
+              {fazaDecizie && cuContra && !cuMinoritar && (
+                <button className="btn" onClick={() => incepeElement({ tip: "raport_minoritar" })}>Scrie raportul minoritar</button>
+              )}
+              <span className="bs-note">Ciorna se păstrează până închizi.</span>
+              <span className="bs-sp" />
+              <button className="btn pri" disabled={!decision.trim() || !!piedicaDecizie}
+                onClick={() => ctx.act(async () => {
+                  if (cuContra) await ctx.api.brainstormDecide(sid, bs.id, decision.trim());
+                  else await ctx.api.brainstormDecide(sid, bs.id, decision.trim(), "", true);
+                  setDecision("");
+                }, "Decizie înregistrată în memorie.")}>⚖ Decide și închide</button>
+            </div>
           </div>
         </details>
       )}

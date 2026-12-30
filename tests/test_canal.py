@@ -155,6 +155,25 @@ class Core(unittest.TestCase):
         self.assertEqual(tasks[0]["pista"], "B")
         self.assertEqual([h["stare"] for h in tasks[0]["istoric"]], ["preluata", "nota", "→ B"])
 
+    def test_predare_de_catre_owner_ia_fisele_responsabilului(self):
+        core.add_task(self.c, self.sid, "A", "T7", "owner-ul o mută")
+        core.reserve(self.c, self.sid, "A", ["lib/al_lui_a.py"])
+        core.reserve(self.c, self.sid, "B", ["lib/al_lui_b.py"])
+        core.run_end(self.c, core.run_start(self.c, self.sid, "A", "teste-a", "true"), 0, 1.0)
+        core.run_end(self.c, core.run_start(self.c, self.sid, "B", "teste-b", "false"), 1, 1.0)
+        r = core.handover(self.c, self.sid, "owner", "T7", "B")
+        self.assertEqual(r["cache"]["fisiere_rezervate"], ["lib/al_lui_a.py"])
+        self.assertEqual(r["cache"]["ultima_rulare"]["nume"], "teste-a")
+        tasks, _ = core.derive(core.board_events(self.c, self.sid))
+        self.assertEqual(tasks[0]["pista"], "B")
+
+    def test_predare_de_catre_owner_nu_imprumuta_rularea_altcuiva(self):
+        core.add_task(self.c, self.sid, "A", "T7", "fără nicio rulare a lui A")
+        core.run_end(self.c, core.run_start(self.c, self.sid, "B", "teste-b", "true"), 0, 1.0)
+        r = core.handover(self.c, self.sid, "owner", "T7", "B")
+        self.assertIsNone(r["cache"]["ultima_rulare"])
+        self.assertIsNone(r["schema"]["stare_teste"])
+
     def test_ack_structurat(self):
         m = core.post(self.c, self.sid, "A", "propun X")
         core.ack(self.c, self.sid, "B", m["n"], "de acord")

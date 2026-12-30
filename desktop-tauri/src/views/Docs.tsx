@@ -1,7 +1,7 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { DocComment, PlanComment, PlanDetail } from "../api/types";
-import { Avatar, Fmt, Icon, colorOf, mdClick } from "../components/ui";
+import { Avatar, Fmt, Icon, SPRITE, colorOf, mdClick } from "../components/ui";
 import {
   NewDocDialog, ProceedByDocDialog, ProceedDialog, RequestChangesDialog, ResolveCommentDialog, SelectionCommentDialog,
 } from "../components/Dialogs";
@@ -25,7 +25,7 @@ function planStatusPill(st: string) {
   if (st === "modificari_cerute") return <span className="vb warn">🔄 Modificări cerute</span>;
   if (st === "inlocuit") return <span className="vb">Versiune anterioară</span>;
   if (st === "abandonat") return <span className="vb bad">Abandonat</span>;
-  return <span className="vb new">📋 În revizie</span>;
+  return <span className="vb new"><Icon name="file" className="s14" />În revizie</span>;
 }
 
 function docCommentToAny(c: DocComment): AnyComment {
@@ -222,14 +222,14 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                 onClick={() => ctx.act(async () => {
                   await ctx.api.deleteDocComment(sid, docName!, cm.id);
                   if (docName) load(docName);
-                }, "Comentariu șters.")}>🗑 Șterge</button>
+                }, "Comentariu șters.")}><Icon name="trash" className="s14" />Șterge</button>
             : (!isRes
               ? <button className="btn sm ok" onClick={() => ctx.openDialog(
-                  <ResolveCommentDialog ctx={ctx} commentId={cm.id} onDone={() => docName && load(docName, planVer)} />)}>✓ Rezolvă</button>
+                  <ResolveCommentDialog ctx={ctx} commentId={cm.id} onDone={() => docName && load(docName, planVer)} />)}><Icon name="check" className="s14" />Rezolvă</button>
               : <button className="btn sm" onClick={() => ctx.act(async () => {
                   await ctx.api.resolvePlanComment(sid, cm.id, undefined, true);
                   if (docName) load(docName, planVer);
-                })}>↻ Redeschide</button>)}
+                })}><Icon name="refresh" className="s14" />Redeschide</button>)}
         </div>
       </div>
     );
@@ -242,7 +242,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     return (
       <div key={boxKey} className="plan-thread">
         <div style={{ fontSize: 12, fontWeight: 700, color: "var(--dim)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span>💬 Review — {title}</span>
+          <span><Icon name="chat" className="s14" />Review — {title}</span>
           {!open && <button className="btn sm" onClick={() => setOpenBoxes(new Set(openBoxes).add(boxKey))}>+ Adaugă comentariu</button>}
         </div>
         {list.map(commentCard)}
@@ -315,15 +315,25 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
     return html;
   }, [src, isMd, allCms]);
 
+  const arataCard = (card: HTMLElement) => {
+    card.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    card.style.outline = "2px solid var(--a)";
+    window.setTimeout(() => { card.style.outline = ""; }, 1800);
+  };
+  const cmCurent = React.useRef(-1);
+  React.useEffect(() => { cmCurent.current = -1; }, [docName, planVer]);
+  const urmatorulComentariu = () => {
+    const carduri = [...(readerRef.current?.querySelectorAll<HTMLElement>("[data-cmcard]") || [])];
+    if (!carduri.length) return ctx.toast("Comentariile încă se încarcă.");
+    cmCurent.current = (cmCurent.current + 1) % carduri.length;
+    arataCard(carduri[cmCurent.current]);
+  };
+
   const onReaderClick = (e: React.MouseEvent) => {
     const mark = (e.target as HTMLElement).closest<HTMLElement>("mark.plan-hl");
     if (mark?.dataset.cmid) {
       const card = readerRef.current?.querySelector(`[data-cmcard="${mark.dataset.cmid}"]`) as HTMLElement | null;
-      if (card) {
-        card.scrollIntoView({ behavior: "smooth", block: "center" });
-        card.style.outline = "2px solid var(--a)";
-        window.setTimeout(() => { card.style.outline = ""; }, 1800);
-      }
+      if (card) arataCard(card);
       return;
     }
     mdClick(ctx.jumpMsg, ctx.toast)(e);
@@ -443,6 +453,10 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                 await ctx.api.submitPlan(sid, docName); load(docName);
               }, "Document marcat ca Plan și pus în faza planificare.")}>Trimite ca Plan</button>}
               <span className="sp" />
+              {allCms.length > 0 && (
+                <button className="btn sm" title="Sari la comentariul următor din document" onClick={urmatorulComentariu}>
+                  Următorul comentariu</button>
+              )}
               {!isPlanDoc && (
                 <>
                   <button className="btn sm" onClick={() => toggleBox(genBoxKey)}>
@@ -573,7 +587,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
             window.dispatchEvent(new CustomEvent("canal-compose", {
               detail: { text: `Despre: „${q}” — ce părere au ceilalți?` },
             }));
-            ctx.toast("Citatz în composer");
+            ctx.toast("Citat în compozitor.");
           }}><Icon name="bot" className="s14" />Întreabă agenții</button>
         </div>
       ), document.body)}
@@ -612,7 +626,8 @@ function ReaderBody({ html, sections, showThreads, verKey, commentsBySec, openBo
         const boxKey = `${docName}:${verKey}:${anchor}`;
         const btn = document.createElement("button");
         btn.className = "sec-cm-btn" + (list.length ? " has" : "");
-        btn.textContent = list.length ? `💬 ${list.length}` : "💬 Comentează";
+        btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${SPRITE.chat}</svg>`;
+        btn.append(list.length ? String(list.length) : "Comentează");
         btn.title = `Comentează pe secțiunea „${h.dataset.stitle || ""}”`;
         btn.onclick = () => toggleBox(boxKey);
         h.classList.add("sec-hd");

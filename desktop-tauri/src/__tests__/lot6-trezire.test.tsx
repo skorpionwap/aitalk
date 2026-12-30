@@ -5,7 +5,7 @@ import { MockApi } from "../api/mock";
 import { HttpApi, mapAgent } from "../api/http";
 import type { ViewProps } from "../components/context";
 import { InviteAgentDialog } from "../components/Dialogs";
-import { AgentsView } from "../views/Agents";
+import { AgentSertar } from "../views/Agents";
 
 /* Lot 6 — trezire per agent: alegerea la invitație + schimbare live din cardul agentului.
  * Contract: `trezire: "mereu" | "chemat"`, POST …/acp/agenti/{handle}/trezire. */
@@ -88,7 +88,8 @@ describe("Lot 6: trezire per agent în interfață", () => {
   it("cardul agentului: schimbarea selectului apelează setAgentTrezire", async () => {
     const ctx = await makeCtx();
     const spy = vi.spyOn(ctx.api, "setAgentTrezire").mockResolvedValue(undefined);
-    render(<AgentsView ctx={ctx} />);
+    render(<AgentSertar ctx={ctx} handle="claude-acp" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Configurare" }));
     const sel = await waitFor(() => {
       const s2 = [...document.querySelectorAll("select")].find(
         (s3) => [...s3.options].some((o) => o.value === "chemat"));

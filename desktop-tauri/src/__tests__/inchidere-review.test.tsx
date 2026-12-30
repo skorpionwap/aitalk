@@ -9,7 +9,7 @@ import { budgetFraction, type AgentInstance } from "../api/types";
 import type { ViewProps } from "../components/context";
 import { FolderPicker } from "../components/Dialogs";
 import { DocsView } from "../views/Docs";
-import { ConsumView } from "../views/Rest";
+import { AgentsView } from "../views/Agents";
 
 /* Închiderea review-ului extern 181f5092, partea desktop (echipa B):
  * pct. 17-25 + FolderPicker (review orar) + de=owner pe rasfoieste. */
@@ -107,10 +107,10 @@ describe("pct. 23: id-uri întregi și semantica usage", () => {
     expect(urls[1]).toContain("/elicitari/7/raspunde");
   });
 
-  it("ConsumView etichetează contextul curent, nu «consum» cumulat", async () => {
+  it("pagina Echipa etichetează contextul curent, nu «consum» cumulat", async () => {
     const ctx = await makeCtx();
-    render(<ConsumView ctx={ctx} />);
-    expect(screen.getByText(/Bugete & context/)).toBeTruthy();
+    render(<AgentsView ctx={ctx} />);
+    expect(screen.getByRole("columnheader", { name: "Context ocupat" })).toBeTruthy();
     expect(screen.getAllByText(/tokeni în context acum/).length).toBeGreaterThan(0);
     expect(screen.getByText(/ocuparea curentă a ferestrei de context/)).toBeTruthy();
     expect(screen.queryByText(/^consum \d/)).toBeNull();

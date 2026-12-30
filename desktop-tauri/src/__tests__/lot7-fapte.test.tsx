@@ -4,7 +4,6 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { MockApi } from "../api/mock";
 import { mapAgent } from "../api/http";
 import type { ViewProps } from "../components/context";
-import { AcumView } from "../views/Acum";
 import { AgentsView } from "../views/Agents";
 
 /* Lot 7 — rândul de fapte per agent: tur în curs, unealta curentă, ultimul semn.
@@ -59,12 +58,6 @@ describe("Lot 7: fapte de activitate per agent", () => {
     const b = mapAgent({ handle: "h", preset: "claude" });
     expect(b.turDe).toBeUndefined();
     expect(b.unealta).toBeUndefined();
-  });
-
-  it("Acum: echipa live arată „tur în curs” pentru agentul activ", async () => {
-    const ctx = await makeCtx();
-    render(<AcumView ctx={ctx} />);
-    await waitFor(() => expect(screen.getAllByText(/tur în curs/).length).toBeGreaterThanOrEqual(1));
   });
 
   it("AgentsView: cardul agentului arată faptele", async () => {

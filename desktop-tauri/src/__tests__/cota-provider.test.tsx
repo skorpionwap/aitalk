@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { MockApi } from "../api/mock";
 import type { AgentInstance } from "../api/types";
 import { cotePeProvider, fereastraTrecuta } from "../lib/cota";
-import { ConsumView } from "../views/Rest";
+import { AgentsView } from "../views/Agents";
 import type { ViewProps } from "../components/context";
 
 const acum = Date.parse("2026-12-22T13:00:00Z");
@@ -34,10 +34,10 @@ describe("cota pe provider", () => {
     expect(m([ag({ preset: "codex", status: "autentificare" })]).codex).toMatch(/cere autentificare/);
   });
 
-  it("pagina Bugete & context arată cardurile providerilor", async () => {
+  it("pagina Echipa arată cardurile providerilor", async () => {
     const api = new MockApi();
     const snap = await api.getSnapshot();
-    render(<ConsumView ctx={{ snap, api, sid: snap.session.id } as unknown as ViewProps} />);
+    render(<AgentsView ctx={{ snap, api, sid: snap.session.id } as unknown as ViewProps} />);
     expect(screen.getByText("Cota abonamentelor")).toBeTruthy();
     for (const n of ["Claude", "GPT (Codex)", "zcode", "Antigravity"]) expect(screen.getAllByText(new RegExp("^" + n.replace(/[()]/g, "\\$&"))).length).toBeGreaterThan(0);
   });

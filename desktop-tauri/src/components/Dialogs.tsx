@@ -537,11 +537,13 @@ export function AddMemoryDialog({ ctx }: { ctx: ViewProps }) {
   );
 }
 
-export function NewTaskDialog({ ctx }: { ctx: ViewProps }) {
-  const [id, setId] = React.useState("");
-  const [title, setTitle] = React.useState("");
+export function NewTaskDialog({ ctx, presetId = "", presetTitle = "", presetText = "" }: {
+  ctx: ViewProps; presetId?: string; presetTitle?: string; presetText?: string;
+}) {
+  const [id, setId] = React.useState(presetId);
+  const [title, setTitle] = React.useState(presetTitle);
   const [lane, setLane] = React.useState(ctx.snap.participants[0]?.handle || "owner");
-  const [text, setText] = React.useState("");
+  const [text, setText] = React.useState(presetText);
   const [deps, setDeps] = React.useState("");
   return (
     <div>

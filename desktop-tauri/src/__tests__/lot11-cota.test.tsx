@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { MockApi } from "../api/mock";
 import { mapAgent } from "../api/http";
 import type { ViewProps } from "../components/context";
-import { AcumView } from "../views/Acum";
+import { AgentsView } from "../views/Agents";
 
 /* Lot 11+ — cota contului pe rândul echipei: ferestre cu procent și ora de reset,
  * date de la adaptorul Claude (zcode/opencode nu o anunță — fără chip). */
@@ -61,9 +61,9 @@ describe("Lot 11+: cota contului în echipa live", () => {
     expect(b.cota).toBeUndefined();
   });
 
-  it("Acum: chip-ul cotei arată procentul rotunjit și ora locală de reset", async () => {
+  it("Echipa: chip-ul cotei arată procentul rotunjit și ora locală de reset", async () => {
     const ctx = await makeCtx();
-    render(<AcumView ctx={ctx} />);
+    render(<AgentsView ctx={ctx} />);
     await waitFor(() => expect(screen.getByText(/Fereastra de 5 ore \(Pro\): 62%/)).toBeTruthy());
   });
 });

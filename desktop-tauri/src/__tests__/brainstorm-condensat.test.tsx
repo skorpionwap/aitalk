@@ -4,7 +4,8 @@ import { MockApi } from "../api/mock";
 import type { ViewProps } from "../components/context";
 import type { Snapshot } from "../api/types";
 import { BrainstormView } from "../views/Brainstorm";
-import { ConsumView, SetariView } from "../views/Rest";
+import { SetariView } from "../views/Rest";
+import { AgentsView } from "../views/Agents";
 
 /* L2 (#96): Brainstorming cu un singur rând fix și reparațiile mici din Rest.tsx. */
 
@@ -254,10 +255,12 @@ describe("Brainstorming: un singur rând fix (#96)", () => {
     render(<BrainstormView ctx={ctx} />);
     expect(screen.queryByLabelText("Tipul elementului")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Adaugă/ }));
-    expect(screen.getByLabelText("Tipul elementului").querySelectorAll("option").length).toBe(9);
+    // după dezvăluire nucleul nu mai primește propuneri, deci «propunere» nu se mai oferă
+    expect(screen.getByLabelText("Tipul elementului").querySelectorAll("option").length).toBe(8);
+    fireEvent.change(screen.getByLabelText("Tipul elementului"), { target: { value: "experiment" } });
     fireEvent.change(screen.getByPlaceholderText("Textul elementului…"), { target: { value: "Experiment nou" } });
     fireEvent.click(screen.getByRole("button", { name: "Adaugă" }));
-    await waitFor(() => expect(adauga).toHaveBeenCalledWith(ctx.sid, 5, "propunere", "Experiment nou", undefined, undefined));
+    await waitFor(() => expect(adauga).toHaveBeenCalledWith(ctx.sid, 5, "experiment", "Experiment nou", undefined, undefined));
     await waitFor(() => expect(screen.queryByLabelText("Tipul elementului")).toBeNull());
   });
 
@@ -303,12 +306,12 @@ describe("Rest.tsx: reparații mici (#99)", () => {
 
   it("nota de la Context nu mai spune că valorile sunt demo și nu mai folosește jargon intern", async () => {
     const ctx = await makeCtx();
-    const { container } = render(<ConsumView ctx={ctx} />);
+    const { container } = render(<AgentsView ctx={ctx} />);
     expect(container.textContent).not.toMatch(/valori demo/i);
     expect(container.textContent).not.toMatch(/usage_update/);
     expect(container.textContent).toMatch(/ocuparea curentă a ferestrei de context/);
     // nota nu mai are asterisc, deci nici antetul coloanei
-    expect(screen.getByText("Cost azi")).toBeTruthy();
-    expect(screen.queryByText("Cost azi*")).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Cost" })).toBeTruthy();
+    expect(screen.queryByText("Cost*")).toBeNull();
   });
 });

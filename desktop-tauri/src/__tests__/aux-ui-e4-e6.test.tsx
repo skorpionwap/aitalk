@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { AgentsView } from "../views/Agents";
 import { Chat } from "../views/Chat";
-import { ConsumView } from "../views/Rest";
 import { MockApi } from "../api/mock";
 import { HttpApi } from "../api/http";
 import type { ViewProps } from "../components/context";
@@ -101,7 +100,7 @@ describe("C5 UI — Vedere «Bilanț» în Bugete & context (Rest.tsx)", () => {
     };
     const getBilant = vi.fn().mockResolvedValue(report);
     const ctx = await makeCtx(undefined, { getBilant });
-    render(<ConsumView ctx={ctx} />);
+    render(<AgentsView ctx={ctx} />);
 
     fireEvent.click(screen.getByTestId("bilant-incarca"));
     await waitFor(() => expect(getBilant).toHaveBeenCalledWith(ctx.sid));

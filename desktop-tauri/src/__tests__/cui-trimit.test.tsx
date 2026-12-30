@@ -63,8 +63,9 @@ describe("T2 — Control unic «Destinatar» cu popover (Chat.tsx)", () => {
     // La clic pe buton se deschide popover-ul cu context și motive
     fireEvent.click(btn);
     const pop = await screen.findByTestId("destinatar-popover");
+    // previzualizarea livrării vine asincron: popover-ul se poate deschide înaintea ei
+    await waitFor(() => expect(pop.textContent).toContain("42k/200k"));
     expect(pop.textContent).toContain("claude-acp");
-    expect(pop.textContent).toContain("42k/200k");
     expect(pop.textContent).toContain("doar chemat");
 
     // Fără bifare: trimite către toți fără «doar»

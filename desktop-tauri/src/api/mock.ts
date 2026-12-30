@@ -450,7 +450,7 @@ function initialSnapshot(): Snapshot {
       problem: "Cât de densă poate fi aplicația nativă înainte să ascundă ce contează (permisiuni, blocaje, decizii)?",
       constraints: "Identitate web obligatorie; un singur utilizator (owner-ul); agenți mulți.",
       criteria: "Permisiunile vizibile mereu; starea nu se pierde; paritate cu web-ul.",
-      phase: "atac", threshold: 3, anonymous: false,
+      phase: "atac", threshold: "mare", level: "complet", anonymous: false,
       counter: { propuneri: 4, autori_propuneri: 4, contraargumente: 2, hibrizi: 1, rapoarte_minoritare: 1, familii: 3 },
       items: [
         { id: 1, author: "muse", type: "propunere", family: "densitate-cu-ierarhie", sealed: false, at: now(90),
@@ -1065,6 +1065,14 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
+  async handoverTask(_sid: string, taskId: string, to: string, note?: string): Promise<void> {
+    const t = this.snap.tasks.find((x) => x.id === taskId);
+    if (t) {
+      t.lane = to; t.handoff = { to }; t.at = now(0);
+      t.history.push({ at: now(0), by: "owner", state: `→ ${to}`, text: note });
+    }
+    this.emit();
+  }
   async addReview(_sid: string, about: string, verdict: string, text: string, task?: string): Promise<void> {
     const id = Math.max(0, ...this.snap.reviews.map((r) => r.id)) + 1;
     this.snap.reviews.push({ id, by: "owner", about, verdict, text, task, at: now(0), resolved: verdict === "ok" });
@@ -1308,11 +1316,11 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
-  async brainstormAddItem(_sid: string, _id: number, type: string, text: string, target?: number, evidence?: string): Promise<void> {
+  async brainstormAddItem(_sid: string, _id: number, type: string, text: string, target?: number, evidence?: string, parents?: number[]): Promise<void> {
     const bs = this.snap.brainstorm;
     if (bs) bs.items.push({
       id: Math.max(0, ...bs.items.map((i) => i.id)) + 1, author: "owner", type, text,
-      target, convictionEvidence: evidence, sealed: false, at: now(0),
+      target, parents, convictionEvidence: evidence, sealed: false, at: now(0),
     });
     this.emit();
   }

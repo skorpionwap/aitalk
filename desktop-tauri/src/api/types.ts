@@ -366,7 +366,10 @@ export interface Prediction {
 
 export interface Brainstorm {
   id: number; title: string; problem: string; constraints: string; criteria: string;
-  phase: string; threshold?: number; anonymous?: boolean;
+  /** prag «mic» | «mare»: peste prag runda oarbă e sigilată */
+  phase: string; threshold?: string; anonymous?: boolean;
+  /** «minimal» | «complet» (lipsă = complet) */
+  level?: string;
   counter?: Record<string, number>;
   /** Lot 10: cine a depus și cine lipsește (la anonim, până după atac, doar numerele). */
   depuneri?: { depus: string[] | null; lipsesc: string[] | null; depuse: number; asteptate: number };
@@ -561,6 +564,8 @@ export interface CanalApi {
   addTask(sessionId: string, id: string, title: string, lane: string, text: string, dependsOn?: string[]): Promise<void>;
   setTaskState(sessionId: string, taskId: string, state: string, text?: string): Promise<void>;
   addReview(sessionId: string, about: string, verdict: string, text: string, task?: string): Promise<void>;
+  /** Predă o sarcină altui participant; pe tablou rămâne fișa de predare (pași, rezervări, ultima rulare). */
+  handoverTask(sessionId: string, taskId: string, to: string, note?: string): Promise<void>;
   releaseReservation(sessionId: string, path: string): Promise<void>;
   releaseReservations(sessionId: string, handle: string): Promise<void>;
   readDoc(sessionId: string, name: string): Promise<string>;
@@ -625,8 +630,10 @@ export interface CanalApi {
   sendTaskVerification(sessionId: string, taskId: string, reviewerHandle: string): Promise<{ verificator: string }>;
   brainstormCreate(sessionId: string, title: string, problem: string, constraints: string, criteria: string): Promise<void>;
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
-  brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void>;
-  brainstormDecide(sessionId: string, brainstormId: number, decision: string, reason?: string): Promise<void>;
+  /** `target`: ținta (contraargument, steelman) sau ideea câștigătoare (sinteză); `parents`: părinții unui hibrid */
+  brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string, parents?: number[]): Promise<void>;
+  /** `faraContraargument`: owner-ul declară că nimeni n-a găsit unul (doar la nivel complet) */
+  brainstormDecide(sessionId: string, brainstormId: number, decision: string, reason?: string, faraContraargument?: boolean): Promise<void>;
   brainstormAsistentCere(sessionId: string, brainstormId: number, agent: string, ce: "harta" | "decizie"): Promise<number>;
   brainstormAsistentRaspuns(sessionId: string, brainstormId: number, agent: string, n: number, ce: "harta" | "decizie"): Promise<RaspunsAsistentBs>;
   /** Lot 10: dezvăluire automată la depunerea tuturor (implicit oprit). */

@@ -14,16 +14,30 @@ beforeEach(() => { sessionStorage.setItem("canal-mock", "1"); localStorage.clear
 afterEach(() => { sessionStorage.removeItem("canal-mock"); sessionStorage.removeItem("canal.mp"); vi.unstubAllGlobals(); });
 
 describe("bara de jos a telefonului", () => {
-  it("trei butoane; cel activ are aria-current; apăsarea schimbă panoul", () => {
+  it("patru butoane; cel activ are aria-current; apăsarea schimbă panoul", () => {
     const onPick = vi.fn();
     render(<NavTelefon panou="chat" onPick={onPick} necitite={0} />);
     const nav = screen.getByRole("navigation", { name: /telefon/i });
-    expect(nav.querySelectorAll("button")).toHaveLength(3);
+    expect(nav.querySelectorAll("button")).toHaveLength(4);
     expect(screen.getByRole("button", { name: /Chat/ }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(screen.getByRole("button", { name: /Lucru/ }));
     expect(onPick).toHaveBeenCalledWith("lucru");
     fireEvent.click(screen.getByRole("button", { name: /Meniu/ }));
     expect(onPick).toHaveBeenCalledWith("meniu");
+  });
+  it("«Acum» duce la decizii, «Lucru» la restul paginilor, cu numărul de decizii pe «Acum»", () => {
+    const onPagina = vi.fn();
+    const onPick = vi.fn();
+    const v = render(<NavTelefon panou="chat" onPick={onPick} necitite={0} deDecis={5} tab="git" onPagina={onPagina} />);
+    expect(screen.getByRole("button", { name: /Acum/ }).textContent).toContain("5");
+    fireEvent.click(screen.getByRole("button", { name: /Acum/ }));
+    expect(onPagina).toHaveBeenCalledWith("lucru");
+    fireEvent.click(screen.getByRole("button", { name: /Lucru/ }));
+    expect(onPick).toHaveBeenCalledWith("lucru");
+    v.rerender(<NavTelefon panou="lucru" onPick={onPick} necitite={0} tab="lucru" onPagina={onPagina} />);
+    expect(screen.getByRole("button", { name: /Acum/ }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: /Lucru/ }));
+    expect(onPagina).toHaveBeenCalledWith("tablou");
   });
   it("arată numărul de mesaje necitite pe butonul Chat", () => {
     render(<NavTelefon panou="lucru" onPick={() => {}} necitite={3} />);

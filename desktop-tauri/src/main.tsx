@@ -5,6 +5,8 @@ import { inregistreazaSw } from "./lib/pwa";
 import "./styles.css";
 import App from "./App";
 import "./prototip.css";
+import "./finisaj.css";
+import "./redesign.css";
 
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };

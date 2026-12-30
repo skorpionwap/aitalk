@@ -1,9 +1,8 @@
 import { AccesDistanta } from "../components/AccesDistanta";
 import React from "react";
 import { ButonConfirmat } from "./Confirma";
-import { cotePeProvider } from "../lib/cota";
 import type { ViewProps } from "../components/context";
-import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, BilantReport, MemoryItem, MemoryState } from "../api/types";
+import { SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, MemoryItem, MemoryState } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, ProiecteManageDialog, SkillDialog,
@@ -71,179 +70,6 @@ export function ActivitateView({ ctx }: { ctx: ViewProps }) {
       </table>
       {!shown.length && <div className="empty">Nicio activitate.</div>}
     </div>
-  );
-}
-
-const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
-  : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
-
-export function ConsumView({ ctx }: { ctx: ViewProps }) {
-  const { snap } = ctx;
-  const totalCost = snap.agents.reduce((s, a) => s + (a.usage.costUsd || 0), 0);
-  const peste80 = snap.agents.filter((a) => (budgetFraction(a) ?? 0) >= 0.8).length;
-  const activi = snap.agents.filter((x) => !["oprit", "mort", "eroare"].includes(x.status)).length;
-  const cote = cotePeProvider(snap.agents);
-  return (
-    <div className="view on" data-v="consum">
-      <div className="vhead">
-        <h1><Icon name="pie" className="s20" />Bugete &amp; context</h1>
-        <span className="sub">ocuparea curentă a contextului, cote și cost cumulat</span>
-      </div>
-      <div className="kpis">
-        <div className="kpi"><span className="kl">Cost total raportat</span><b className="kv">${totalCost.toFixed(2)}</b><span className="ks">cumulat în sesiune</span></div>
-        <div className="kpi"><span className="kl">Agenți ACP activi</span><b className="kv">{activi}</b><span className="ks">{peste80} peste pragul de 80%</span></div>
-      </div>
-      <section className="cote" aria-label="Cota abonamentelor">
-        <h2 className="cote-h">Cota abonamentelor</h2>
-        <div className="cote-grid">
-          {cote.map((p) => (
-            <div className="cota-card" key={p.preset}>
-              <div className="cota-nume">{p.nume}{p.agenti.length > 0 && <span className="cnt"> · {p.agenti.join(", ")}</span>}</div>
-              {p.ferestre.map((f) => {
-                const trecut = f.stare === "reinnoita";
-                const cand = f.reset ? new Date(f.reset) : null;
-                const cand_txt = cand ? (cand.toDateString() === new Date().toDateString() ? "" : cand.toLocaleDateString("ro-RO", { weekday: "short" }) + " ")
-                  + cand.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-                const pr = f.procent;
-                const cls = trecut || pr == null ? "" : pr >= 95 ? "bad" : pr >= 80 ? "warn" : "ok";
-                return (
-                  <div className="cota-rand" key={f.id}>
-                    <div className="cota-sus"><span>{f.eticheta}</span>
-                      <b className={cls}>{trecut ? "reînnoită" : pr == null ? "?" : Math.round(pr) + "%"}</b></div>
-                    {!trecut && pr != null && <div className="cota-bara"><i className={cls} style={{ width: Math.min(100, pr) + "%" }} /></div>}
-                    <div className="cota-jos">
-                      {trecut ? "Fereastra s-a reînnoit; valoarea nouă apare după următorul răspuns al agentului."
-                        : cand_txt ? `se reia ${cand_txt}` : ""}
-                      {" · "}văzut {rel(f.vazutLa)}{f.de ? ` de la ${f.de}` : ""}
-                    </div>
-                  </div>
-                );
-              })}
-              {p.mesaj && <div className="cota-msg">{p.mesaj}</div>}
-            </div>
-          ))}
-        </div>
-      </section>
-      <div className="tbl-wrap">
-      <table className="tbl">
-        <thead><tr><th>Agent</th><th>Context curent</th><th style={{ width: "26%" }}>Umplere context</th>
-          <th>Buget sesiune</th><th style={{ textAlign: "right" }}>Cost azi</th><th style={{ textAlign: "right" }}>Acțiuni</th></tr></thead>
-        <tbody>
-          {snap.agents.map((a) => {
-            const frac = budgetFraction(a);
-            const lvl = budgetLevel(a);
-            const used = a.usage.contextUsed;
-            return (
-              <tr key={a.handle}>
-                <td>
-                  <b style={{ color: colorOf(snap, a.handle) }}>{a.handle}</b>
-                  <div className="rsv">{a.appName}{a.model ? ` · ${a.model}` : ""}</div>
-                </td>
-                <td className="mono">
-                  {used != null
-                    ? <><b>{fmtTok(used)}</b>{a.usage.contextSize ? ` / ${fmtTok(a.usage.contextSize)}` : ""}<div className="rsv">tokeni în context acum</div></>
-                    : <>context neraportat încă</>}
-                </td>
-                <td>
-                  {used != null && a.usage.contextSize ? (
-                    <>
-                      <div className="bar6" style={{ width: "100%" }}>
-                        <i className={lvl === "depasit" ? "bad" : lvl === "atentie" ? "warn" : ""}
-                          style={{ width: `${Math.min(100, (used / a.usage.contextSize) * 100)}%` }} />
-                      </div>
-                      <div className="rsv">{Math.round((used / a.usage.contextSize) * 100)}% ocupat</div>
-                    </>
-                  ) : <div className="rsv">—</div>}
-                </td>
-                <td>
-                  {frac !== null ? (
-                    <span className={`vchip ${lvl === "ok" ? "ok" : lvl === "atentie" ? "warn" : "bad"}`}
-                      title={a.budgetWarning || undefined}>
-                      {Math.round(frac * 100)}% din buget
-                      {lvl === "atentie" && " — pragul de 80% depășit"}
-                      {lvl === "depasit" && " — buget depășit (100%+)"}
-                    </span>
-                  ) : (
-                    <span className="rsv">Fără procent — nucleul nu a raportat unul.</span>
-                  )}
-                  {a.budgetWarning && <div className="rsv" style={{ color: "var(--warn)" }}>⚠ {a.budgetWarning}</div>}
-                </td>
-                <td className="mono" style={{ textAlign: "right" }}>
-                  {a.usage.costUsd != null ? `$${a.usage.costUsd.toFixed(2)}` : "—"}</td>
-                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                  <button className="btn sm" onClick={() => ctx.openAgent ? ctx.openAgent(a.handle) : ctx.goTab("agenti")}>Gestionează</button>{" "}
-                  <ButonConfirmat className="btn sm bad" onConfirm={() => ctx.act(
-                    () => ctx.api.stopAgent(ctx.sid, a.handle), `«${a.handle}» oprit (procesul s-a încheiat).`)}>Oprește</ButonConfirmat>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      </div>
-      <p style={{ fontSize: 12, color: "var(--dim2)", margin: "10px 2px" }}>
-        Tokenii afișați sunt ocuparea curentă a ferestrei de context, așa cum o raportează agentul,
-        nu consum cumulat; costul, unde e raportat, e cumulat. Procentul de buget e calculat de nucleu
-        din ocuparea curentă raportată la bugetul din contract. Avertizare automată la 80% și 100% —
-        oprirea rămâne decizia ta.</p>
-      {!snap.agents.length && (
-        <div className="empty">Niciun agent ACP în sesiune — contextul și costul apar aici din usage_update-urile agenților.</div>
-      )}
-      <BilantPanel ctx={ctx} />
-    </div>
-  );
-}
-
-/** C5 (#204, #214, #220) — vederea «Bilanț» în Bugete & context: unelte, erori, tăceri, surse acoperite/neacoperite. */
-function BilantPanel({ ctx }: { ctx: ViewProps }) {
-  const [data, setData] = React.useState<BilantReport | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [err, setErr] = React.useState("");
-  const incarca = () => {
-    if (typeof ctx.api.getBilant !== "function") return;
-    setBusy(true); setErr("");
-    ctx.api.getBilant(ctx.sid)
-      .then((r) => setData(r))
-      .catch((e) => setErr((e as Error).message))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <section data-testid="bilant-panel" aria-label="Bilanț sesiune" style={{ marginTop: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <h2 className="cote-h" style={{ margin: 0 }}>Bilanț sesiune (unelte &amp; livrări)</h2>
-        <button type="button" className="btn sm" data-testid="bilant-incarca" disabled={busy} onClick={incarca}>
-          {busy ? "Se încarcă…" : data ? "↻ Actualizează bilanț" : "Încarcă bilanț"}
-        </button>
-      </div>
-      {err && <div className="vb bad" role="alert">{err}</div>}
-      {data && (
-        <div className="acard" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12.5 }}>
-            <span><b>Erori:</b> {data.erori}
-              {(data.eroriUnelte != null || data.livrariEsuate != null) && (
-                <span style={{ color: "var(--dim)" }}> (unelte: {data.eroriUnelte ?? 0}, livrări eșuate: {data.livrariEsuate ?? 0})</span>
-              )}
-            </span>
-            <span><b>Tăceri din livrări:</b> {data.tacPeLivrari != null ? `${Math.round(data.tacPeLivrari * 100)}%` : "—"}</span>
-            <span><b>Caractere/tur:</b> {data.caracterePeTur != null ? Math.round(data.caracterePeTur) : "—"}</span>
-          </div>
-          {data.unelte.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-              {data.unelte.map((u) => (
-                <span key={u.nume} className="vb">
-                  <code className="cmd">{u.nume}</code>: {u.apeluri}
-                  {u.rarePrinDesign ? " · rare prin design" : ""}
-                </span>
-              ))}
-            </div>
-          )}
-          <div style={{ fontSize: 12, color: "var(--dim)" }}>
-            <b>Surse acoperite:</b> {data.surseAcoperite.length ? data.surseAcoperite.join(", ") : "niciuna"}
-            {data.neacoperit.length > 0 && <> · <b>Neacoperit:</b> {data.neacoperit.join(", ")}</>}
-          </div>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -351,17 +177,17 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
                   () => ctx.api.updateSession(sid, { playbook: pb }), "Playbook aplicat.")}>Aplică mod</button>
               </div>
             )}
-            <div className="row">
+            <div className="row set-actiuni">
               <button className={`btn ${snap.freeze ? "bad" : "warn"}`}
                 onClick={() => ctx.openDialog(<FreezeDialog ctx={ctx} />)}>
-                {snap.freeze ? "▶ Deblochează build-urile" : "⏸ Îngheață build-urile"}</button>
+                <Icon name={snap.freeze ? "play" : "pause"} />{snap.freeze ? "Deblochează build-urile" : "Îngheață build-urile"}</button>
               <button className="btn" onClick={() => schimbaInchiderea(!snap.session.closed)}>
-                {snap.session.closed ? "🔓 Redeschide sesiunea" : "🔒 Închide sesiunea"}</button>
+                <Icon name={snap.session.closed ? "refresh" : "lock"} />{snap.session.closed ? "Redeschide sesiunea" : "Închide sesiunea"}</button>
               <button className="btn bad" onClick={() => ctx.openDialog(
                 <DeleteSessionDialog ctx={ctx} sid={sid} name={snap.session.name} onDeleted={onSessionDeleted} />)}>
-                🗑 Șterge sesiunea</button>
+                <Icon name="trash" />Șterge sesiunea</button>
               <button className="btn" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
-                ✉ Generator invitație agent</button>
+                <Icon name="send" />Generator invitație agent</button>
             </div>
             {refuzInchidere && !snap.session.closed && (
               <div className="row" role="alert">

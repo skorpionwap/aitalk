@@ -5,7 +5,7 @@ import type { ViewProps } from "../components/context";
 import { ButonConfirmat } from "../views/Confirma";
 import { BoardView } from "../views/Board";
 import { AcumView } from "../views/Acum";
-import { ConsumView } from "../views/Rest";
+import { AgentsView } from "../views/Agents";
 
 async function makeCtx(): Promise<ViewProps> {
   const api = new MockApi();
@@ -34,11 +34,11 @@ describe("review vederi: confirmare în două apăsări", () => {
     expect(f).toHaveBeenCalledTimes(1);
   });
 
-  it("Consum: «Oprește» nu oprește agentul din prima apăsare", async () => {
+  it("Echipa: «Oprește» nu oprește agentul din prima apăsare", async () => {
     const ctx = await makeCtx();
     const stop = vi.spyOn(ctx.api, "stopAgent").mockResolvedValue(undefined as never);
-    render(<ConsumView ctx={ctx} />);
-    const btn = screen.getAllByRole("button", { name: "Oprește" })[0];
+    render(<AgentsView ctx={ctx} />);
+    const btn = screen.getAllByRole("button", { name: /^Oprește\b/ })[0];
     fireEvent.click(btn);
     expect(stop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Sigur?" }));
@@ -47,12 +47,13 @@ describe("review vederi: confirmare în două apăsări", () => {
 });
 
 describe("review vederi: tastatură și accesibilitate", () => {
-  it("Board: cardul cu role=button se deschide și cu Space (nu doar Enter)", async () => {
-    const { container } = render(<BoardView ctx={await makeCtx()} />);
+  it("Board: cardul cu role=button deschide sarcina și cu Space (nu doar Enter)", async () => {
+    const openTask = vi.fn();
+    const { container } = render(<BoardView ctx={{ ...await makeCtx(), openTask }} />);
     const card = container.querySelector<HTMLElement>('.task[role="button"]')!;
-    expect(card.classList.contains("open")).toBe(false);
     fireEvent.keyDown(card, { key: " " });
-    expect(container.querySelector('.task[role="button"].open')).toBeTruthy();
+    fireEvent.keyDown(card, { key: "Enter" });
+    expect(openTask).toHaveBeenCalledTimes(2);
   });
 
   it("Acum: «Curăță tot» nu folosește pictograma coșului, iar «↺» are aria-label", async () => {
