@@ -893,6 +893,7 @@ def tool_participanti(c, a):
                 dorita = {}
             d.update({"status_ag": ag["status"],
                       "lucreaza_acum": bool(ag.get("tur_de")) and bool(ag.get("supervizor_viu")),
+                      "fara_cota": acp._agent_fara_cota(c, sid, h),
                       "ultim_contact": ag.get("ultim_contact") or None,
                       "model": dorita.get("model") or None,
                       "trezire": ag.get("trezire") or ""})

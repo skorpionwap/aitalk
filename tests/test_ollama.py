@@ -106,8 +106,16 @@ class FaraUnealtaFaraPretentii(unittest.TestCase):
         import canal_ollama as o
         self.assertTrue(o.PRETINDE.search("Decizie notată: ștergem tot."))
         self.assertTrue(o.PRETINDE.search("Am notat că nu facem push."))
+        self.assertTrue(o.PRETINDE.search("Notat. Voi valida tot."))
+        self.assertFalse(o.PRETINDE.search("Nu am trimis nimic."))
         self.assertFalse(o.PRETINDE.search("`git stash` pune deoparte modificările."))
         self.assertFalse(o.PRETINDE.search("Voi nota deciziile și voi face rezumate."))
+        self.assertEqual(o.curata_raspuns("x</think>Salut"), "Salut")
+        self.assertEqual(o.curata_raspuns("Text util.</think>[[tac]]"), "Text util.")
+        self.assertEqual(o.curata_raspuns("<think>gând</think>\nRăspuns."), "Răspuns.")
+        self.assertEqual(o.curata_tac_rezidual("Bună! [[tac]]"), "Bună!")
+        self.assertEqual(o.curata_tac_rezidual("[[tac]]"), "[[tac]]")
+        self.assertEqual(o.curata_tac_rezidual(" [[tac]]\n[[tac]] "), "[[tac]]\n[[tac]]")
         unelte_ = [{"function": {"name": "noteaza_in_memorie"}}]
         self.assertEqual(o.apel_scris('noteaza_in_memorie(titlu="a", text="b, c")', unelte_)["arguments"],
                          {"titlu": "a", "text": "b, c"})
@@ -135,9 +143,50 @@ class Trezire(unittest.TestCase):
         texte = [r["text"] for r in sup._pentru_local(sup._livrari_in_asteptare())]
         self.assertIn("care e scopul?", texte)
         self.assertNotIn("mă apuc de teste", texte)
-        prompt, _ = sup._prompt_local(sup._livrari_in_asteptare())
-        self.assertIn("mă apuc de teste", prompt)  # o vede în istoric
+        randuri = sup._livrari_in_asteptare()
+        prompt, _ = sup._prompt_local(randuri)
+        context = sup._context_local(randuri)
+        self.assertIn("mă apuc de teste", context)  # contextul echipei stă separat, în system
+        self.assertNotIn("mă apuc de teste", prompt)  # nu sufocă mesajul curent al owner-ului
+        self.assertNotIn("[[tac]]", prompt)  # întrebare/conversație: fără comandă de tăcere
         sup._close_thread_db()
+
+    def test_backlog_pornire_omite_difuzari_dar_pastreaza_directe(self):
+        c = core.connect()
+        self.addCleanup(c.close)
+        sid = core.new_session(c, "bg", "scop", sid="backlog-local-test")
+        acp.start_agent(c, sid, "owner", "local", preset="ollama", spawn=False)
+        core.set_secretar(c, sid, "local")
+        m_dif = core.post(c, sid, "owner", "anunț vechi pentru toți")["n"]
+        m_dir = core.post(c, sid, "owner", "@local salut direct", catre="local")["n"]
+        m_priv = core.post(c, sid, "owner", "privat pentru local", catre="local", privat=True)["n"]
+        sup = acp.Supervisor(sid, "local")
+        self.addCleanup(sup._close_thread_db)
+        omise = sup._curata_backlog_pornire_local()
+        self.assertEqual(omise, 1)
+        stari = {r["message_n"]: r["status"] for r in c.execute(
+            "SELECT message_n, status FROM message_deliveries WHERE session=? AND handle='local'", (sid,))}
+        self.assertEqual(stari[m_dif], "livrat")
+        self.assertEqual(stari[m_dir], "agent_oprit")
+        self.assertEqual(stari[m_priv], "agent_oprit")
+
+    def test_prompt_local_conversa_natural_si_secretar_fara_colegi(self):
+        c = core.connect()
+        self.addCleanup(c.close)
+        sid = core.new_session(c, "pr", "scop", sid="prompt-local-test")
+        acp.start_agent(c, sid, "owner", "local", preset="ollama", spawn=False)
+        core.set_secretar(c, sid, "local")
+        sup = acp.Supervisor(sid, "local")
+        self.addCleanup(sup._close_thread_db)
+        rand = lambda txt: [{"message_n": 999, "de": "owner", "catre": "toți", "tip": "info",
+                             "text": txt, "privat": 0, "raspuns_la": None}]
+        for txt in ("buna", "am inteles", "cred ca esti virusat :))))"):
+            p, _ = sup._prompt_local(rand(txt))
+            self.assertNotIn("[[tac]]", p, txt)
+            self.assertEqual(p, txt)
+        p_cod, _ = sup._prompt_local(rand("adaugă un buton roșu"))
+        self.assertNotIn("[[tac]]", p_cod)
+        self.assertIn("nu există colegi disponibili", p_cod)
 
 
 class Conversatie(unittest.TestCase):
@@ -151,15 +200,19 @@ class Conversatie(unittest.TestCase):
         core.post(c, sid, "local", "răspuns stricat de demult")
         core.post(c, sid, "local", "🖥 Asistentul local `local` e gata.", sistem=True)
         core.post(c, sid, "owner", "vreau un buton roșu")
-        core.post(c, sid, "local", "Notat: roșu.")
+        core.post(c, sid, "local", "gând intern</think>Notat: roșu. [[tac]]")
+        core.post(c, sid, "owner", "⚠️ anunț intern", sistem=True)
         core.post(c, sid, "alt", "x" * 3000)
+        core.post(c, sid, "owner", "primul rând")
+        core.post(c, sid, "owner", "al doilea rând")
         core.post(c, sid, "owner", "ce culoare?")
         sup = acp.Supervisor(sid, "local")
         self.addCleanup(sup._close_thread_db)
         randuri = sup._livrari_in_asteptare()
         ture = sup._conversatie_local([r for r in randuri if r["text"] == "ce culoare?"])
         self.assertEqual(ture, [{"rol": "user", "text": "vreau un buton roșu"},
-                                {"rol": "assistant", "text": "Notat: roșu."}])
+                                {"rol": "assistant", "text": "Notat: roșu."},
+                                {"rol": "user", "text": "primul rând\nal doilea rând"}])
 
 
 class Unelte(unittest.TestCase):
@@ -237,8 +290,140 @@ class Unelte(unittest.TestCase):
         self.assertFalse(acp.e_decizie("cine să răspundă?"))
         self.assertEqual(sup._drepturi_local(rand("owner", "@local pune pe tablou"))["nivel"], "tot")
         nume = lambda nivel: {u["function"]["name"] for u in unelte.schemele(self.c, self.sid, "local", nivel)}
-        self.assertEqual(nume("citire"), {"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"})
+        self.assertEqual(nume("citire"), {
+            "cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git",
+            "git_log", "citeste_document", "listeaza_memorie", "listeaza_planuri", "citeste_plan",
+        })
         self.assertNotIn("trimite_agentului", nume("memorie"))
+
+
+class UnelteSecretarNoi(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="canal-sec-proj-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.c = core.connect()
+        self.addCleanup(self.c.close)
+        self.sid = core.new_session(self.c, "sec", "scop",
+                                    sid=f"sec-{self._testMethodName[:35]}", project_dir=self.dir)
+        acp.start_agent(self.c, self.sid, "owner", "local", preset="ollama", spawn=False)
+        acp.start_agent(self.c, self.sid, "owner", "dev1", preset="claude", model="sonnet-x",
+                        rol="developer", spawn=False)
+        self.c.execute("UPDATE acp_agents SET status='activ', pid=? WHERE session=?", (os.getpid(), self.sid))
+
+    def fa(self, nume, args=None):
+        return unelte.executa(self.c, self.sid, "local", nume, args or {}, lambda *_: True)
+
+    def test_cine_ce_face_arata_model_real_rol_cota_si_facute(self):
+        from unittest import mock
+        core.add_task(self.c, self.sid, "dev1", "t-1", "Fix radio", pista="dev1")
+        core.set_state(self.c, self.sid, "dev1", "t-1", "facut", text="ok")
+        m_n = core.post(self.c, self.sid, "owner", "test")["n"]
+        self.c.execute("INSERT OR REPLACE INTO message_deliveries(session,message_n,handle,status,motiv,ts,actualizat) "
+                       "VALUES(?,?,?,'esuat','cota',?,?)", (self.sid, m_n, "dev1", core.now(), core.now()))
+        with mock.patch.object(acp, "_pid_alive", lambda *a: True):
+            r = self.fa("cine_ce_face")
+        self.assertIn("model: sonnet-x", r)
+        self.assertIn("fără cotă", r)
+        self.assertIn("rol: developer", r)
+        self.assertIn("t-1 (facut, dev1)", r)
+        import canal_mcp as mcp
+        part = mcp.tool_participanti(self.c, {"sesiune": self.sid, "handle": "local"})["participanti"]
+        dev1 = next(x for x in part if x["handle"] == "dev1")
+        self.assertTrue(dev1["fara_cota"])
+
+    def test_cauta_in_proiect_exclude_build_si_avertizeaza_la_plafon(self):
+        from unittest import mock
+        os.makedirs(os.path.join(self.dir, "build"), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, ".gradle"), exist_ok=True)
+        os.makedirs(os.path.join(self.dir, "src"), exist_ok=True)
+        with open(os.path.join(self.dir, "build", "gen.kt"), "w") as f:
+            f.write("tinta_cautata\n")
+        with open(os.path.join(self.dir, ".gradle", "cache.txt"), "w") as f:
+            f.write("tinta_cautata\n")
+        with open(os.path.join(self.dir, "src", "real.kt"), "w") as f:
+            f.write("tinta_cautata\n")
+        r = self.fa("cauta_in_proiect", {"text": "tinta_cautata"})
+        self.assertIn("src/real.kt:1", r)
+        self.assertNotIn("build/", r)
+        self.assertNotIn(".gradle/", r)
+        with open(os.path.join(self.dir, "src", "alt.kt"), "w") as f:
+            f.write("nimic\n")
+        with mock.patch.object(unelte, "MAX_FISIERE_CAUTARE", 1):
+            r_lim = self.fa("cauta_in_proiect", {"text": "inexistent_xyz"})
+        self.assertIn("Căutare incompletă", r_lim)
+        self.assertIn("glob", r_lim)
+
+    def test_documente_memorie_planuri_si_git_log(self):
+        import canal_plan
+        import subprocess
+        core.save_doc(self.c, self.sid, "raport.md", "linia 1\nlinia 2\n")
+        self.assertIn("linia 2", self.fa("citeste_document", {"nume": "raport.md"}))
+        with self.assertRaises(core.CanalError):
+            self.fa("citeste_document", {"nume": "../secret.txt"})
+        canal_next.add_memory(self.c, "decizie", "Push", "Nu facem push fără acord.", source_session=self.sid)
+        self.assertIn("Nu facem push", self.fa("listeaza_memorie", {"cuvinte": "push"}))
+        canal_plan.submit_plan(self.c, self.sid, "dev1", doc_name="plan-a.md",
+                               title="Plan A", content="# Plan A\n- [P-1] Pas 1\n")
+        self.assertIn("plan-a.md", self.fa("listeaza_planuri"))
+        self.assertIn("Pas 1", self.fa("citeste_plan", {"doc": "plan-a.md"}))
+        subprocess.run(["git", "-C", self.dir, "init", "-q"], check=True)
+        with open(os.path.join(self.dir, "README.md"), "w") as f:
+            f.write("salut\n")
+        subprocess.run(["git", "-C", self.dir, "-c", "user.email=t@t", "-c", "user.name=t", "add", "."], check=True)
+        subprocess.run(["git", "-C", self.dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init test"], check=True)
+        self.assertIn("init test", self.fa("git_log", {"linii": "5"}))
+
+    def test_trimite_agentului_pastreaza_motivul_delegarii(self):
+        r = self.fa("trimite_agentului", {"agent": "dev1", "mesaj": "verifică fix-ul", "motiv": "a doua părere"})
+        self.assertIn("dev1", r)
+        ultim = core.messages(self.c, self.sid, last=1)[0]["text"]
+        self.assertIn("(a doua părere)", ultim)
+        self.assertNotIn("(cerut de owner)", ultim)
+
+    def test_trimite_agentului_refuza_recenzia_catre_autor(self):
+        core.add_task(self.c, self.sid, "dev1", "BOOT-3", "Fix radio", pista="dev1")
+        acp.start_agent(self.c, self.sid, "owner", "rev2", preset="zcode", model="glm-x", spawn=False)
+        r = self.fa("trimite_agentului", {"agent": "dev1", "mesaj": "Recenzie încrucișată pe BOOT-3",
+                                          "motiv": "delegare secretar"})
+        self.assertIn("autorul sarcinii BOOT-3", r)
+        self.assertIn("rev2", r)
+
+    def test_adaptor_ollama_pune_context_in_system_si_curata_raspuns(self):
+        import canal_ollama as o
+        from unittest import mock
+        a = o.Adaptor()
+        a.model = "qwen3-coder:30b"
+        trimise = []
+        a.trimite = lambda ob: trimise.append((ob.get("params") or {}).get("update") or ob)
+        canal = {"sid": self.sid, "handle": "local", "nivel": "citire", "cerere": "buna",
+                 "secretar": True, "context": "Stare: implementare · echipa: ok",
+                 "conversatie": [{"rol": "user", "text": "salut"},
+                                 {"rol": "assistant", "text": "x</think>Bună [[tac]]"}],
+                 "data": core.DATA, "db": acp._db_path(self.c), "text_liber": False}
+        capturat = {}
+        class FakeResp:
+            def __init__(self):
+                self._linii = [
+                    json.dumps({"message": {"content": "răspuns</think>Salut! [[tac]]"}}).encode() + b"\n",
+                    json.dumps({"done": True, "prompt_eval_count": 10, "eval_count": 4}).encode() + b"\n",
+                ]
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def __iter__(self): return iter(self._linii)
+        def fake_http(cale, date=None, timeout=10):
+            capturat["date"] = date
+            return FakeResp()
+        with mock.patch.object(o, "_http", fake_http):
+            a.genereaza("s", "buna", canal)
+        msgs = capturat["date"]["messages"]
+        self.assertEqual(msgs[0]["role"], "system")
+        self.assertIn("secretarul", msgs[0]["content"])
+        self.assertIn("Stare: implementare", msgs[0]["content"])
+        self.assertEqual(msgs[1], {"role": "user", "content": "salut"})
+        self.assertEqual(msgs[2], {"role": "assistant", "content": "Bună"})
+        self.assertEqual(msgs[3], {"role": "user", "content": "buna"})
+        iesire = "".join(u["content"]["text"] for u in trimise if u.get("sessionUpdate") == "agent_message_chunk")
+        self.assertEqual(iesire, "Salut!")
 
 
 if __name__ == "__main__":

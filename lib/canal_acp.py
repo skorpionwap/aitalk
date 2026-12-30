@@ -68,7 +68,7 @@ PRESETS = {
     "zcode": {"comanda": ["zcode-agent", "acp"],
               "descriere": "ZCode prin puntea terță zcode-agent (neoficială, nu de la Z.ai); alternativă: --comanda \"zcode-acp-server\""},
     "ollama": {"comanda": ["python3", os.path.join(HERE, "canal_ollama.py")],
-               "descriere": "Model local din Ollama: doar răspunde în text, fără unelte"},
+               "descriere": "Model local din Ollama: conversație și unelte locale de citire/secretariat"},
 }
 # Aliasuri acceptate la --preset / MCP; numele canonic se păstrează în bază.
 PRESET_ALIASES = {"agy": "antigravity"}
@@ -4192,9 +4192,65 @@ class Supervisor:
                 "owner). Nu pomeni conținutul lor în chatul comun, pe tablou, în memorie sau în documente.")
         return "\n".join(linii), adresat_mie
 
-    # — asistentul local (Ollama): fără unelte, deci alt prompt și altă trezire —
+    # — asistentul local (Ollama): context separat în system și reguli proprii de trezire —
     def _e_local(self):
         return (getattr(self, "agent", None) or {}).get("preset") == "ollama"
+
+    @staticmethod
+    def _e_cerere_lucru(text):
+        """Mesaj de tip comandă/modificare pentru echipă (unde agentul local fără delegabili tace)."""
+        t = core._fara_diacritice(text or "").strip()
+        return bool(re.search(
+            r"\b(repara|adauga|modifica|refa|implementeaza|scrie|creeaza|ruleaza|build|"
+            r"compileaza|comite|sterge|refactorizeaza|muta|inlocuieste|vreau sa adaug|"
+            r"vreau sa modific|vreau sa repar|trebuie sa (adaugam|reparam|modificam|facem|verificam))\b",
+            t))
+
+    @staticmethod
+    def _taie_cuvant(text, limita=450):
+        t = " ".join(redacteaza(text).split())
+        if len(t) <= limita:
+            return t
+        taiat = t[:limita].rsplit(" ", 1)[0]
+        return (taiat if taiat else t[:limita]) + "…"
+
+    @staticmethod
+    def _curata_text_local(text):
+        t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S | re.I)
+        if "</think>" in t:
+            inainte, dupa = t.rsplit("</think>", 1)
+            t = dupa if dupa.replace(TACERE, "").strip() else inainte
+        return t.replace(TACERE, "").strip()
+
+    def _curata_backlog_pornire_local(self):
+        """La pornirea agentului local, mesajele vechi de difuzare (agent_oprit) nu mai declanșează
+        rafale retroactive: rămân vizibile în contextul de fundal. Cererile directe (@handle / privat)
+        sau răspunsurile la el rămân livrabile."""
+        c = self.db()
+        randuri = c.execute(
+            "SELECT d.message_n, m.de, m.catre, m.text, m.privat, m.raspuns_la "
+            "FROM message_deliveries d JOIN messages m "
+            "ON m.session=d.session AND m.n=d.message_n "
+            "WHERE d.session=? AND d.handle=? AND d.status='agent_oprit'",
+            (self.sid, self.handle)).fetchall()
+        omise = 0
+        for r in randuri:
+            if r["privat"]:
+                continue
+            parinte = c.execute("SELECT de FROM messages WHERE session=? AND n=?",
+                                (self.sid, r["raspuns_la"])).fetchone() if r["raspuns_la"] else None
+            if parinte and parinte["de"] == self.handle:
+                continue
+            adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
+            if adr == "echipa":
+                c.execute("UPDATE message_deliveries SET status='livrat', "
+                          "detalii='omis la pornire: mesaj de difuzare vechi (vizibil în context)', "
+                          "actualizat=? WHERE session=? AND handle=? AND message_n=?",
+                          (core.now(), self.sid, self.handle, r["message_n"]))
+                omise += 1
+        if omise:
+            core.bump(c)
+        return omise
 
     def _pentru_local(self, randuri):
         """Ce îl trezește: mențiune, destinatar ori răspuns la el și, dacă e secretar,
@@ -4217,70 +4273,115 @@ class Supervisor:
                       "AND handle=? AND message_n=?", (core.now(), self.sid, self.handle, r["message_n"]))
         return ale_lui
 
-    def _prompt_local(self, randuri):
-        """Scurt și complet: starea, ultimele mesaje publice și ce are de răspuns."""
+    def _context_local(self, randuri):
+        """Starea sesiunii și ultimele mesaje publice ale echipei, puse separat ca fundal
+        în mesajul de sistem (nu lipite la fiecare mesaj `user`)."""
         c = self.db()
         noi = {r["message_n"] for r in randuri}
-        # ce au scris ceilalți: context, cu buget propriu, ca mesajele lor lungi să nu împingă conversația afară
         istoric, loc = [], 3500
-        for m in reversed(core.messages(c, self.sid, last=40)):
-            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"] or m["de"] in ("owner", self.handle):
+        rows = c.execute(
+            "SELECT n, de, catre, text FROM messages "
+            "WHERE session=? AND privat=0 AND sistem=0 ORDER BY n DESC LIMIT 40",
+            (self.sid,)).fetchall()
+        for m in rows:
+            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"] or m["de"] == self.handle:
                 continue  # anunțul de secretariat l-ar face să-și repete rolul în fiecare răspuns
-            linie = f"{m['de']}: {redacteaza(m['text'])[:300]}"
+            dest = f" → {m['catre']}" if m["de"] == "owner" and m["catre"] and m["catre"] != core.CATRE_TOȚI else ""
+            linie = f"- {m['de']}{dest}: {self._taie_cuvant(m['text'], 450)}"
             loc -= len(linie)
-            if loc < 0 or len(istoric) >= 8:
+            if loc < 0 or len(istoric) >= 6:
                 break
             istoric.append(linie)
         linii = [core.antet_stare(c, self.sid, self.handle)]
         if istoric:
-            linii += ["", "Ce au scris recent ceilalți din echipă (doar context):", *reversed(istoric)]
-        # cererea stă separat, nu ca încă un rând de jurnal: altfel modelul mic imită jurnalul în loc să acționeze
+            linii += ["",
+                      "Context recent din echipă (DOAR fundal — nu îl rezuma automat; folosește-l numai "
+                      "când owner-ul întreabă despre proiect, sarcini sau ce au scris agenții. Înainte să "
+                      "spui că nu ai găsit un detaliu, verifică cu cauta / cine_ce_face / citeste_fisier):",
+                      *reversed(istoric)]
+        return "\n".join(linii)
+
+    def _colegi_treziti_acum(self, r):
+        """Există alți agenți porniți care primesc deja acest mesaj prin difuzare?"""
+        c = self.db()
+        prev = previzualizare_livrare(
+            c, self.sid, r["catre"], r["text"],
+            tip=r["tip"] if "tip" in r.keys() else "info",
+            de=r["de"],
+            raspuns_la=r["raspuns_la"] if "raspuns_la" in r.keys() else None)
+        return [x["handle"] for x in prev if x["handle"] != self.handle and x["acum"]]
+
+    def _prompt_local(self, randuri):
+        """Scurt și concentrat pe cererea curentă (contextul echipei merge separat în `_context_local`)."""
+        c = self.db()
+        secretar = core.get_secretar(c, self.sid) == self.handle
+        linii = []
         for r in randuri:
             text = redacteaza(r["text"])
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
             if r["de"] == "owner" and adr == "echipa" and e_decizie(r["text"]):
-                linii += ["", f"Owner-ul a scris către toată echipa o regulă sau o decizie:\n«{text}»", "",
+                linii += [f"Owner-ul a scris către toată echipa o regulă sau o decizie:\n«{text}»", "",
                           "Apelează unealta noteaza_in_memorie, cu un titlu scurt și decizia."]
             elif r["de"] == "owner" and adr == "echipa" and e_intrebare(r["text"]):
-                linii += ["", f"Owner-ul a întrebat, în canal:\n«{text}»", "",
-                          "Răspunde-i tu direct, în română, în 1–3 propoziții, folosind și discuția de până acum; "
-                          "nu explica ce fel de mesaj e."]
+                linii += [text]
             elif r["de"] == "owner" and adr == "echipa":
                 dr = self._drepturi_local(r)
                 deleg = dr.get("delegabili") or []
                 if deleg:
-                    linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                    linii += [f"Owner-ul a scris către toată echipa:\n«{text}»", "",
                               "Ești secretarul sesiunii. Răspunde tu direct în română, în 1–3 propoziții, "
                               "folosind uneltele de citire dacă e nevoie. Dacă owner-ul cere o treabă în proiect "
                               "pentru alt agent, verifică echipa (cine_ce_face) și deleagă cu trimite_agentului "
                               f"unuia dintre agenții disponibili ({', '.join(deleg)}). Nu modifica cod tu însuți."]
+                elif self._e_cerere_lucru(r["text"]) and self._colegi_treziti_acum(r):
+                    linii += [f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                              "Nu ai dreptul să modifici cod și ceilalți agenți porniți primesc deja mesajul. "
+                              f"Dacă nu e nevoie de răspuns din partea ta, răspunde doar cu {TACERE}, fără niciun alt text; "
+                              "altfel răspunde scurt și onest că nu poți modifica cod."]
+                elif secretar and self._e_cerere_lucru(r["text"]):
+                    linii += [f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                              "Acum nu există colegi disponibili pentru delegare (sunt opriți sau fără cotă). "
+                              "Răspunde scurt și onest că nu poți modifica cod și spune ce agent ar trebui pornit."]
                 else:
-                    # un singur prompt nu poate și clasifica, și conversa: modelul mic ar descrie mesajul
-                    linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
-                              "Răspunde-i tu direct, în română, ca într-o conversație, în 1–3 propoziții; nu explica "
-                              "ce fel de mesaj e. Dacă cere sau anunță o treabă de făcut în proiect (de exemplu «vreau să "
-                              "adaug…», «repară…», «refă…»), nu te apuca de ea și nu spune că o faci: tu doar "
-                              f"răspunzi în text. Scrie exact {TACERE}."]
+                    linii += [text]
+            elif r["de"] == "owner":
+                linii += [text]
             else:
-                cine = "Owner-ul îți cere" if r["de"] == "owner" else f"Agentul {r['de']} îți scrie"
-                linii += ["", f"{cine}:\n«{text}»"]
+                linii += [f"Agentul {r['de']} îți scrie:\n«{text}»"]
         return "\n".join(linii), True
 
     def _conversatie_local(self, randuri):
-        """Discuția owner-ului cu acest agent, ca ture de chat, de la ultima lui pornire: istoricul
-        nu mai concurează cu mesajele lungi ale altora, iar răspunsurile vechi, stricate, nu-l mai otrăvesc."""
+        """Discuția owner-ului cu acest agent, ca ture de chat curate, de la ultima lui pornire:
+        fără mesaje sistem, fără jetoane reziduale și cu alternanță strictă user/assistant."""
         c = self.db()
         noi = {r["message_n"] for r in randuri}
         ultim = c.execute("SELECT max(n) FROM messages WHERE session=? AND de=? AND text LIKE '🖥 Asistentul local%'",
                           (self.sid, self.handle)).fetchone()[0] or 0
+        rows = c.execute(
+            "SELECT n, de, text FROM messages "
+            "WHERE session=? AND n>? AND privat=0 AND sistem=0 ORDER BY n",
+            (self.sid, ultim)).fetchall()
         ture = []
-        for m in core.messages(c, self.sid, after=ultim, last=0):
-            if m["n"] in noi or m["privat"] or core.SARCINILE_SECRETARULUI in m["text"]:
+        for m in rows:
+            if m["n"] in noi or core.SARCINILE_SECRETARULUI in m["text"]:
+                continue
+            if m["text"].startswith(("⚠️ ", "👋 ", "ℹ ")):
                 continue
             if m["de"] == "owner":
-                ture.append({"rol": "user", "text": redacteaza(m["text"])[:600]})
+                rol = "user"
             elif m["de"] == self.handle:
-                ture.append({"rol": "assistant", "text": redacteaza(m["text"])[:600]})
+                rol = "assistant"
+            else:
+                continue
+            txt = self._curata_text_local(redacteaza(m["text"])[:600])
+            if not txt:
+                continue
+            if ture and ture[-1]["rol"] == rol:
+                ture[-1]["text"] += "\n" + txt
+            else:
+                ture.append({"rol": rol, "text": txt})
+        while ture and ture[0]["rol"] == "assistant":
+            ture.pop(0)
         return ture[-12:]
 
     def _drepturi_local(self, r):
@@ -4370,6 +4471,9 @@ class Supervisor:
             bloc = {"type": "text", "text": atasamente.curata(prompt)}
             if self._e_local():
                 bloc["_meta"] = {"canal": {**self._drepturi_local(randuri[0]),
+                                           "secretar": core.get_secretar(self.db(), self.sid) == self.handle,
+                                           "context": "" if randuri[0]["privat"] else atasamente.curata(
+                                               self._context_local(randuri)),
                                            "conversatie": [] if randuri[0]["privat"] else atasamente.curata_in(
                                                self._conversatie_local(randuri))}}
                 self._destinatari_local = {r["de"] for r in randuri if r["de"] != "owner"}
@@ -4822,7 +4926,8 @@ class Supervisor:
                           "MCP ale canalului dă-l explicit ca `handle`. Vorbești în chatul canalului; "
                           + lege + " Confirmă scurt că ești în canal și ce ai înțeles din sarcină, apoi lucrează.")
             if self._e_local():
-                # un model mic nu primește invitația lungă și nu consumă un tur la pornire
+                # un model local nu primește invitația lungă MCP și nu mai re-redă difuzări vechi de la oprire
+                self._curata_backlog_pornire_local()
                 self._post(f"🖥 Asistentul local `{self.handle}` e gata. Întreabă-l cu @{self.handle}.")
             else:
                 self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")

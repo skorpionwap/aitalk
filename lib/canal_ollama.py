@@ -32,11 +32,69 @@ SISTEM = (
     "când ultima cerere o cere; cele de citire le poți înlănțui, dar cea care scrie e una singură. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva. "
     "Imagini: poți arăta o imagine existentă din proiect cu ![descriere](cale/relativa.png) (png, jpeg, gif, webp); nu inventa căi.")
 
-# un model mic mai «confirmă» fapte pe care nu le-a făcut: fără unealtă apelată, nu trec
-PRETINDE = re.compile(r"\b(am notat|decizie notată|am pus pe tablou|am creat|am adăugat|am trimis|"
-                      r"voi trimite)\b|^\s*[📌📋➡]", re.I)
+TACERE = "[[tac]]"
+_TACERE_RE = re.compile(r"\[\[tac\]\]")
+SISTEM = (
+    "Ești asistentul local al unei echipe de agenți software, pe calculatorul owner-ului. Răspunzi în "
+    "română, natural, scurt și la obiect (de obicei 1–3 propoziții). Răspunzi STRICT la ultimul mesaj "
+    "al owner-ului: la saluturi, glume, confirmări sau întrebări generale (comenzi, noțiuni, limbaj, "
+    "programare) răspunzi firesc din ce știi și nu repeți starea proiectului ori mesajele echipei dacă "
+    "nu ți se cere. Nu repeta ce ai spus deja în replicile tale anterioare. Despre proiect spui doar "
+    "ce scrie în context sau ce afli cu uneltele de citire — nu inventa fapte, cifre sau căi. Înainte "
+    "să spui că nu ai găsit ceva, verifică cu uneltele de citire (cine_ce_face, cauta, citeste_fisier, "
+    "cauta_in_proiect, diff_git, git_log, citeste_document, listeaza_memorie, listeaza_planuri, "
+    "citeste_plan). Nu poți rula comenzi sau modifica fișiere. În memoria proiectului notezi doar "
+    "reguli sau decizii durabile cerute explicit, nu rezultate de teste sau progres. Folosește o "
+    "unealtă numai când ultima cerere o cere; cele de citire le poți înlănțui, dar cea care scrie e "
+    "una singură. Dacă nu apelezi o unealtă, nu spune că ai notat, creat sau trimis ceva. Nu adăuga "
+    "niciodată marcaje interne precum [[tac]] sau </think> la un răspuns normal. "
+    "Imagini: poți arăta o imagine existentă din proiect cu ![descriere](cale/relativa.png) (png, jpeg, gif, webp); nu inventa căi.")
+SISTEM_SECRETAR = (
+    "Ești secretarul (dispecerul) sesiunii: răspunzi primul la întrebările owner-ului citind singur "
+    "starea echipei, fișierele, documentele, memoria, planurile și diff-ul. La alegeri tehnice explici "
+    "pe scurt și simplu opțiunile (ce alege, ce câștigă/riscă, ce recomandă echipa). Înainte să delegi "
+    "cu trimite_agentului, verifică echipa cu cine_ce_face: nu delega unui agent oprit sau fără cotă, "
+    "iar pentru recenzie încrucișată sau a doua părere alege un alt model decât autorul. În mesajul "
+    "delegat include scopul, fișierul și criteriul de «gata». Nu modifica cod și nu declanșa alarme inutil.")
+
+# un model local mai «confirmă» fapte pe care nu le-a făcut: fără unealtă apelată, nu trec
+PRETINDE = re.compile(
+    r"(?<!\bnu )\b(am notat|decizie notată|am pus pe tablou|am creat|am adăugat|am trimis|"
+    r"voi trimite)\b|^\s*(?:notat[\.,!: ]|[📌📋➡])",
+    re.I)
 NIMIC = ("N-am făcut nimic: nu am folosit nicio unealtă. Spune-mi mai direct, de exemplu "
          "«@{h} notează că …» sau «@{h} pune pe tablou: …».")
+
+
+def curata_raspuns(text):
+    """Elimină blocuri <think>...</think> sau eticheta reziduală </think> emisă în content."""
+    t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S | re.I)
+    if "</think>" in t:
+        inainte, dupa = t.rsplit("</think>", 1)
+        # Dacă textul real e înainte de un </think> orfan (caz real #659: «...text</think>[[tac]]»),
+        # păstrăm partea utilă fără etichetă în loc să ștergem întregul răspuns.
+        t = dupa if dupa.replace(TACERE, "").strip() else inainte
+    return t.strip()
+
+
+def curata_tac_rezidual(text):
+    """Curăță jetonul [[tac]] doar când apare lipit de text real (tăcerea pură rămâne [[tac]])."""
+    t = text or ""
+    if re.fullmatch(r"\s*(?:\[\[tac\]\]\s*)+", t):
+        return t.strip()
+    if TACERE not in t:
+        return t
+    return re.sub(r"[ \t]{2,}", " ", _TACERE_RE.sub("", t)).strip()
+
+
+def _op_float(cheie, implicit=None):
+    brut = os.environ.get(cheie, "").strip()
+    if not brut:
+        return implicit
+    try:
+        return float(brut)
+    except ValueError:
+        return implicit
 
 def apel_scris(text, unelte):
     """Modelul scrie uneori apelul ca text, «nume(cheie="v")». Se ia în seamă doar dacă
@@ -209,12 +267,35 @@ class Adaptor:
     def genereaza(self, sesiune, text, canal=None):
         if not self.model:
             raise RuntimeError("Ollama nu răspunde sau nu are niciun model instalat")
+        sistem = SISTEM
+        if canal and canal.get("secretar"):
+            sistem += "\n\n" + SISTEM_SECRETAR
+        if canal and canal.get("context"):
+            sistem += "\n\n" + canal["context"]
+        optiuni = {"num_ctx": context(self.gandire)}
+        temp = _op_float("CANAL_OLLAMA_TEMPERATURE")
+        if temp is not None:
+            optiuni["temperature"] = temp
+        rep = _op_float("CANAL_OLLAMA_REPEAT_PENALTY", 1.08)
+        if rep is not None:
+            optiuni["repeat_penalty"] = rep
         date = {"model": self.model, "stream": True, "think": bool(self.gandire),
-                "options": {"num_ctx": context(self.gandire)},
-                "messages": [{"role": "system", "content": SISTEM},
+                "options": optiuni,
+                "messages": [{"role": "system", "content": sistem},
                              {"role": "user", "content": text}]}
         if canal and canal.get("conversatie"):
-            date["messages"][1:1] = [{"role": t["rol"], "content": t["text"]} for t in canal["conversatie"]]
+            istoric = []
+            for t in canal["conversatie"]:
+                txt = curata_tac_rezidual(curata_raspuns(t.get("text") or ""))
+                if not txt:
+                    continue
+                if istoric and istoric[-1]["role"] == t["rol"]:
+                    istoric[-1]["content"] += "\n" + txt
+                else:
+                    istoric.append({"role": t["rol"], "content": txt})
+            while istoric and istoric[0]["role"] == "assistant":
+                istoric.pop(0)
+            date["messages"][1:1] = istoric
         if canal:
             import canal_core as core
             import canal_unelte_local as unelte
@@ -264,7 +345,7 @@ class Adaptor:
                 return "cancelled"
             spus, apeluri, tokeni = rezultat
             total += tokeni
-        raspuns = "".join(spus)
+        raspuns = curata_tac_rezidual(curata_raspuns("".join(spus)))
         if raspuns.strip():
             self.bucata(sesiune, NIMIC.format(h=canal["handle"])
                         if PRETINDE.search(raspuns) and not canal.get("text_liber") and not pasi else raspuns)

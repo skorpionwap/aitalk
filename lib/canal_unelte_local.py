@@ -2,28 +2,34 @@
 confirmarea o scrie tot programul, după ce fapta chiar s-a făcut."""
 
 import fnmatch
+import json
 import os
 import subprocess
 
 import canal_acp as acp
 import canal_core as core
 import canal_next as urmator
+import canal_plan as planuri
 
 
-def _f(nume, descriere, optionale=(), **campuri):
+def _f(_nume, _descriere, _optionale=(), **campuri):
     props = {k: (v if isinstance(v, dict) else {"type": "string", "description": v}) for k, v in campuri.items()}
-    return {"type": "function", "function": {"name": nume, "description": descriere, "parameters": {
-        "type": "object", "properties": props, "required": [k for k in props if k not in optionale]}}}
+    return {"type": "function", "function": {"name": _nume, "description": _descriere, "parameters": {
+        "type": "object", "properties": props, "required": [k for k in props if k not in _optionale]}}}
 
 
 # unelte fără efect: se pot înlănțui în același tur
-CITIRE = frozenset({"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"})
+CITIRE = frozenset({
+    "cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git", "git_log",
+    "citeste_document", "listeaza_memorie", "listeaza_planuri", "citeste_plan",
+})
 
-MAX_LINII, MAX_OCTETI, MAX_REZULTATE, MAX_DIFF = 200, 20_000, 30, 20_000
+MAX_LINII, MAX_OCTETI, MAX_REZULTATE, MAX_DIFF, MAX_FISIERE_CAUTARE = 200, 20_000, 30, 20_000, 20_000
 # nume (sau părți de cale) pe care nu le citim niciodată; rezultatul ajunge în canal, deci e public
 EXCLUSE_NUME = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
                 "*.p12", "*.pfx", ".netrc", ".npmrc", "credentials*", "secrets*")
-EXCLUSE_DIRURI = (".git", "node_modules", "target")
+EXCLUSE_DIRURI = (".git", "node_modules", "target", "build", ".gradle", "out", "dist",
+                  "__pycache__", ".venv", "graphify-out")
 NEPERMIS = "Nu pot citi «{}»: nu există în proiect sau e exclus din motive de siguranță."
 
 
@@ -118,7 +124,7 @@ def _cauta_in_proiect(c, sid, text, glob):
     if not text:
         raise core.CanalError("Spune-mi ce text să caut.")
     glob = (glob or "").strip()
-    cautat, gasite, mai, vazute = text.lower(), [], False, 0
+    cautat, gasite, mai, vazute, taiat_fisiere = text.lower(), [], False, 0, False
     for director, dirs, fisiere in os.walk(radacina, followlinks=False):
         dirs[:] = sorted(d for d in dirs if not _exclus(d))
         for nume in sorted(fisiere):
@@ -132,7 +138,8 @@ def _cauta_in_proiect(c, sid, text, glob):
                     or not os.path.isfile(real):
                 continue
             vazute += 1
-            if vazute > 20000:
+            if vazute > MAX_FISIERE_CAUTARE:
+                taiat_fisiere = True
                 break
             try:
                 if os.path.getsize(real) > 2_000_000 or _binar(real):
@@ -148,12 +155,16 @@ def _cauta_in_proiect(c, sid, text, glob):
                 continue
             if mai:
                 break
-        if mai or vazute > 20000:
+        if mai or taiat_fisiere:
             break
+    avert = (f"\n… căutare oprită după {MAX_FISIERE_CAUTARE} fișiere parcurse; "
+             "restrânge cu glob (de ex. *.kt sau *.py)." if taiat_fisiere else "")
     if not gasite:
+        if taiat_fisiere:
+            return f"Căutare incompletă pentru «{text}»: m-am oprit după {MAX_FISIERE_CAUTARE} fișiere." + avert
         return f"N-am găsit «{text}» în proiect."
     capat = f"\n… alte rezultate există; afișez doar primele {MAX_REZULTATE}. Restrânge căutarea." if mai else ""
-    return _public(f"Am găsit «{text}» în:\n" + "\n".join(gasite)) + capat
+    return _public(f"Am găsit «{text}» în:\n" + "\n".join(gasite)) + capat + avert
 
 
 def _git(radacina, *argumente):
@@ -194,6 +205,82 @@ def _diff_git(c, sid, cale):
     return _public(diff) + (f"\n… trunchiat la {MAX_DIFF // 1000} KB; cere diff pe o cale anume." if taiat else "")
 
 
+def _git_log(c, sid, linii):
+    radacina = _radacina(c, sid)
+    n = _int(linii, 10, 30)
+    try:
+        cod, iesire = _git(radacina, "log", f"-n{n}", "--oneline", "--no-color")
+    except (OSError, subprocess.SubprocessError):
+        return "Nu pot rula git acum."
+    if cod != 0:
+        return "Folderul proiectului nu are încă commit-uri sau nu e un depozit git."
+    return _public(iesire.strip()) if iesire.strip() else "Niciun commit."
+
+
+def _citeste_document(sid, nume, de_la, linii):
+    d = core.docs_dir(sid)
+    curat = os.path.basename((nume or "").strip())
+    if not curat or curat.startswith(".tmp.") or "\x00" in curat:
+        raise core.CanalError("Spune-mi numele documentului de citit.")
+    real = os.path.realpath(os.path.join(d, curat))
+    if not _in(os.path.realpath(d), real) or not os.path.isfile(real) or _binar(real):
+        raise core.CanalError(f"Documentul «{curat}» nu există în sesiune.")
+    start, n = _int(de_la, 1), _int(linii, MAX_LINII, MAX_LINII)
+    iesire, octeti, ultima, mai = [], 0, start - 1, False
+    with open(real, encoding="utf-8", errors="replace") as f:
+        for nr, linie in enumerate(f, 1):
+            if nr < start:
+                continue
+            if len(iesire) >= n or octeti + len(linie.encode()) > MAX_OCTETI:
+                mai = True
+                break
+            iesire.append(linie.rstrip("\n"))
+            octeti += len(linie.encode()) + 1
+            ultima = nr
+    if not iesire:
+        return f"Documentul «{curat}» nu are linii de la linia {start}."
+    capat = (f"\n… trunchiat: am afișat liniile {start}–{ultima}; continuă cu de_la_linia={ultima + 1}."
+             if mai else "")
+    return f"Document {curat} (liniile {start}–{ultima}):\n" + _public("\n".join(iesire)) + capat
+
+
+def _listeaza_memorie(c, sid, cuvinte=""):
+    intrari = [m for m in urmator.list_memory(c, sid=sid) if (m.get("stare") or "activa") == "activa"]
+    termeni = core._fara_diacritice(cuvinte).split()
+    if termeni:
+        intrari = [m for m in intrari if all(
+            t in core._fara_diacritice(f"{m.get('title', '')} {m.get('text', '')} {m.get('kind', '')}")
+            for t in termeni)]
+    if not intrari:
+        return f"Nicio intrare activă în memoria proiectului{f' pentru «{cuvinte}»' if cuvinte else ''}."
+    linii = [f"- [{m['kind']}] {m['title']}: {' '.join((m['text'] or '').split())[:220]}"
+             for m in intrari[:20]]
+    capat = f"\n… afișez primele 20 din {len(intrari)}." if len(intrari) > 20 else ""
+    return _public("Memoria proiectului:\n" + "\n".join(linii)) + capat
+
+
+def _listeaza_planuri(c, sid):
+    lista = planuri.list_plans(c, sid)
+    if not lista:
+        return "Nu există planuri în această sesiune."
+    linii = [f"- {p['doc_name']} (v{p['version']}, {p['status']}, comentarii deschise: "
+             f"{p.get('open_comments', 0)}): {p['title']}" for p in lista[:20]]
+    return _public("Planurile sesiunii:\n" + "\n".join(linii))
+
+
+def _citeste_plan(c, sid, doc, versiune=None):
+    ver = _int(versiune, 0) if versiune not in (None, "") else None
+    det = planuri.get_plan(c, sid, doc, version=ver or None)
+    pl = det["plan"]
+    continut = pl.get("content") or ""
+    taiat = len(continut.encode()) > MAX_OCTETI
+    continut = continut.encode()[:MAX_OCTETI].decode("utf-8", "ignore")
+    antet = (f"Plan {pl['doc_name']} v{pl['version']} ({pl['status']}) — {pl['title']} · "
+             f"comentarii deschise: {pl.get('open_comments', 0)}\n\n")
+    capat = f"\n… trunchiat la {MAX_OCTETI // 1000} KB." if taiat else ""
+    return _public(antet + continut) + capat
+
+
 def _ceilalti(c, sid, eu):
     return [r["handle"] for r in c.execute(
         "SELECT handle FROM participants WHERE session=? AND kind!='owner' AND status!='eliminat' AND handle!=?",
@@ -207,14 +294,23 @@ def schemele(c, sid, eu, nivel, memorie=True, delegabili=None):
     secretarul de serviciu (piesa 3): la «memorie» îi poate delega doar pe aceia
     (condiția #301/#303/#304: cei pe `mereu`/`dirijat` sunt deja treziți de difuzare)."""
     unelte = [
-        _f("cine_ce_face", "Arată agenții, sarcinile deschise și fișierele rezervate"),
+        _f("cine_ce_face", "Arată agenții (stare, model real, cotă, capabilități), sarcinile deschise/recente și fișierele rezervate"),
         _f("cauta", "Caută în mesajele și documentele sesiunii", cuvinte="unul-două cuvinte"),
         _f("citeste_fisier", "Citește un fișier text din proiect (max 200 linii)", ("de_la_linia", "linii"),
            cale="calea relativă la proiect", de_la_linia="prima linie, implicit 1", linii="câte linii, max 200"),
         _f("cauta_in_proiect", "Caută un text în fișierele proiectului", ("glob",),
-           text="textul căutat", glob="filtru de nume, de ex. *.py"),
+           text="textul căutat", glob="filtru de nume, de ex. *.py sau *.kt"),
         _f("diff_git", "Arată modificările necomise din proiect (doar citire)", ("cale",),
            cale="un singur fișier, opțional"),
+        _f("git_log", "Arată ultimele commit-uri din proiect (doar citire)", ("linii",),
+           linii="câte commit-uri, implicit 10, max 30"),
+        _f("citeste_document", "Citește un document al sesiunii (max 200 linii)", ("de_la_linia", "linii"),
+           nume="numele documentului", de_la_linia="prima linie, implicit 1", linii="câte linii, max 200"),
+        _f("listeaza_memorie", "Afișează sau caută în memoria proiectului", ("cuvinte",),
+           cuvinte="filtru opțional"),
+        _f("listeaza_planuri", "Listează planurile sesiunii (versiune, stare, comentarii deschise)"),
+        _f("citeste_plan", "Citește conținutul unui plan din sesiune", ("versiune",),
+           doc="numele documentului de plan", versiune="opțional, implicit ultima versiune"),
     ]
     if nivel == "citire":
         return unelte
@@ -228,10 +324,12 @@ def schemele(c, sid, eu, nivel, memorie=True, delegabili=None):
         if delegabili:
             delegabili_validi = [h for h in delegabili if h in _ceilalti(c, sid, eu)]
             if delegabili_validi:
-                unelte.append(_f("trimite_agentului", "Trimite o treabă unui singur agent care nu a fost "
-                                 "trezit de difuzare", ("agent",),
+                unelte.append(_f("trimite_agentului", "Trimite o treabă, o recenzie încrucișată sau a doua părere "
+                                 "unui singur agent care nu a fost trezit de difuzare (verifică întâi cu cine_ce_face "
+                                 "cine e pornit, are cotă și nu e autorul la recenzie)", ("agent", "motiv"),
                                  agent={"type": "string", "enum": delegabili_validi},
-                                 mesaj="ce are de făcut"))
+                                 mesaj="ce are de făcut (scop, fișier, criteriu de gata)",
+                                 motiv={"type": "string", "enum": ["cerut de owner", "delegare secretar", "a doua părere"]}))
         return unelte
     agenti = _ceilalti(c, sid, eu)
     if delegabili is not None:
@@ -241,29 +339,58 @@ def schemele(c, sid, eu, nivel, memorie=True, delegabili=None):
     unelte.append(_f("schimba_sarcina", "Schimbă starea unei sarcini existente", id="id-ul sarcinii",
                      stare={"type": "string", "enum": list(core.STARI)}))
     if agenti:
-        unelte.append(_f("trimite_agentului", "Trimite o treabă unui singur agent",
-                         agent={"type": "string", "enum": agenti}, mesaj="ce are de făcut"))
+        unelte.append(_f("trimite_agentului", "Trimite o treabă, o recenzie încrucișată sau a doua părere "
+                         "unui singur agent (verifică întâi cu cine_ce_face cine e pornit, are cotă și nu e "
+                         "autorul la recenzie)", ("motiv",),
+                         agent={"type": "string", "enum": agenti},
+                         mesaj="ce are de făcut (scop, fișier, criteriu de gata)",
+                         motiv={"type": "string", "enum": ["cerut de owner", "delegare secretar", "a doua părere"]}))
     return unelte
+
+
+def _model_agent(a):
+    try:
+        dorita = json.loads(a.get("config_dorita_json") or "{}")
+    except (TypeError, ValueError):
+        dorita = {}
+    return dorita.get("model") or a.get("model") or a.get("preset") or "?"
 
 
 def _cine_ce_face(c, sid, eu):
     agenti = {a["handle"]: a for a in acp.agenti_cu_activitate(c, sid)}
+    participanti = {p["handle"]: p for p in core.participants(c, sid)}
     tasks, _ = core.derive(core.board_events(c, sid))
     deschise = [t for t in tasks if t["stare"] not in ("facut", "abandonat")]
+    facute = [t for t in tasks if t["stare"] == "facut"][-5:]
     linii = ["Echipa:"]
     for h in _ceilalti(c, sid, eu):
         a = agenti.get(h)
+        p = participanti.get(h)
+        fara_cota = acp._agent_fara_cota(c, sid, h)
         stare = "" if not a else (" · lucrează acum" if a.get("tur_de") and a["supervizor_viu"]
                                   else " · pornit" if a["supervizor_viu"] else " · oprit")
+        if fara_cota:
+            stare += " · fără cotă"
         ale = ", ".join(t["task"] for t in deschise if t["pista"] == h)
         detaliu = ""
         if a:
-            detaliu = f" · model: {a.get('model') or a.get('preset') or '?'}"
+            detaliu = f" · model: {_model_agent(a)}"
             if a.get("trezire"):
                 detaliu += f" · trezire: {a['trezire']}"
+        if p and p.get("role"):
+            detaliu += f" · rol: {p['role']}"
+        try:
+            caps = core.capabilitati(c, sid, h)
+            if isinstance(caps, dict) and caps.get("fisiere") is False:
+                detaliu += " · fără fișiere"
+        except core.CanalError:
+            pass
         linii.append(f"- {h}{stare}{detaliu} · sarcini: {ale or 'niciuna'}")
     linii.append("Sarcini deschise:" if deschise else "Nu e nicio sarcină deschisă.")
     linii += [f"- {t['task']} ({t['stare']}, {t['pista']}): {t['titlu']}" for t in deschise[:15]]
+    if facute:
+        linii.append("Ultimele sarcini finalizate (autor/pistă):")
+        linii += [f"- {t['task']} (facut, {t['pista']}): {t['titlu']}" for t in facute]
     rezervari = core.reservations(c, sid)
     if rezervari:
         linii.append("Fișiere rezervate:")
@@ -312,6 +439,16 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None, nivel="tot", delegabili=No
         return _cauta_in_proiect(c, sid, a.get("text"), a.get("glob"))
     if nume == "diff_git":
         return _diff_git(c, sid, a.get("cale"))
+    if nume == "git_log":
+        return _git_log(c, sid, a.get("linii"))
+    if nume == "citeste_document":
+        return _citeste_document(sid, a.get("nume"), a.get("de_la_linia"), a.get("linii"))
+    if nume == "listeaza_memorie":
+        return _listeaza_memorie(c, sid, a.get("cuvinte", ""))
+    if nume == "listeaza_planuri":
+        return _listeaza_planuri(c, sid)
+    if nume == "citeste_plan":
+        return _citeste_plan(c, sid, a.get("doc", ""), a.get("versiune"))
     if nume == "noteaza_in_memorie":
         if cerere is not None and not acp.cere_memorie(cerere):  # apărare în adâncime: unealta nu fusese oferită
             return "Nu am notat nimic: nu mi-ai cerut să rețin."
@@ -345,7 +482,18 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None, nivel="tot", delegabili=No
         if delegabili is not None and agent not in delegabili:
             return (f"Nu am trimis nimic: {agent} e deja trezit de difuzare. "
                     f"Pot delega doar: {', '.join(delegabili) or 'nimănui'}")
-        r = acp.post_in_canal(c, sid, eu, f"@{agent} (cerut de owner) {a['mesaj']}", catre=agent, doar={agent})
+        motiv = a.get("motiv") or "cerut de owner"
+        if motiv not in ("cerut de owner", "delegare secretar", "a doua părere"):
+            motiv = "cerut de owner"
+        context_recenzie = f"{a['mesaj']} {cerere or ''}".lower()
+        if "recenzi" in context_recenzie or motiv == "a doua părere":
+            tasks, _ = core.derive(core.board_events(c, sid))
+            for t in tasks:
+                if t["pista"] == agent and t["task"].lower() in context_recenzie:
+                    altii = [h for h in _ceilalti(c, sid, eu) if h != agent and (delegabili is None or h in delegabili)]
+                    return (f"Nu am trimis recenzia lui {agent}: e autorul sarcinii {t['task']}. "
+                            f"Alege un alt model ({', '.join(altii) or 'niciun alt agent disponibil'}).")
+        r = acp.post_in_canal(c, sid, eu, f"@{agent} ({motiv}) {a['mesaj']}", catre=agent, doar={agent})
         oprit = any(x["status"] == "agent_oprit" for x in r.get("livrari", []))
         return f"➡ I-am trimis lui {agent} (#{r['n']})." + (" E oprit: primește mesajul la pornire." if oprit else "")
     return f"Nu am unealta «{nume}»."
