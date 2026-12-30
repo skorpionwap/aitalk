@@ -5,6 +5,7 @@ import { PHASES_BRAINSTORM } from "../api/types";
 import { Avatar, Icon, colorOf, mdClick } from "../components/ui";
 import { md, rel } from "../lib/md";
 import { AsistentBs } from "./AsistentBs";
+import { BrainstormDecizieModal } from "./BrainstormDecizieModal";
 import { NewTaskDialog } from "../components/Dialogs";
 
 /* 🧠 Brainstorming — un singur rând fix (#96, după brainstorming #3): titlu · fază cu puncte de
@@ -133,6 +134,9 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const [problem, setProblem] = React.useState("");
   const [constraints, setConstraints] = React.useState("");
   const [criteria, setCriteria] = React.useState("");
+  const [level, setLevel] = React.useState<"complet" | "minimal">("complet");
+  const [threshold, setThreshold] = React.useState<"mare" | "mic">("mare");
+  const [anonymous, setAnonymous] = React.useState(false);
   const cheieElement = `canal.bs.element.${sid}.${bs?.id ?? 0}`;
   const [elementBrut, scrieElement] = useCiorna(cheieElement);
   const element = citesteElement(elementBrut);
@@ -238,13 +242,48 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               <input className="inp bs-grow" placeholder="Constrângeri" value={constraints} onChange={(e) => setConstraints(e.target.value)} />
               <input className="inp bs-grow" placeholder="Criterii de decizie" value={criteria} onChange={(e) => setCriteria(e.target.value)} />
             </div>
+            <fieldset className="bs-tipuri" aria-label="Tipul brainstormingului">
+              <legend className="lbl">Tip</legend>
+              <label className={"bs-tip" + (level === "complet" ? " on" : "")}>
+                <input type="radio" name="bs-nivel" value="complet" checked={level === "complet"}
+                  onChange={() => setLevel("complet")} />
+                <span>
+                  <b>Complet</b>
+                  <small>Toate fazele: încadrare → generare oarbă → cartografiere → atac → polenizare → sinteză → decizie.</small>
+                </span>
+              </label>
+              <label className={"bs-tip" + (level === "minimal" ? " on" : "")}>
+                <input type="radio" name="bs-nivel" value="minimal" checked={level === "minimal"}
+                  onChange={() => setLevel("minimal")} />
+                <span>
+                  <b>Minimal</b>
+                  <small>Rapid: rundă oarbă sigilată → cartografiere → contraargument obligatoriu → decizie.</small>
+                </span>
+              </label>
+            </fieldset>
+            <div className="row bs-opts">
+              <label className="camp">
+                <span>Prag:</span>
+                <select className="inp" aria-label="Pragul brainstormingului" value={threshold}
+                  onChange={(e) => setThreshold(e.target.value === "mic" ? "mic" : "mare")}>
+                  <option value="mare">Mare (runda oarbă sigilată)</option>
+                  <option value="mic">Mic (propuneri vizibile direct)</option>
+                </select>
+              </label>
+              <label className="chk">
+                <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} />
+                Anonim temporar (ascunde autorii până după atac)
+              </label>
+            </div>
             <div className="row">
               <button className="btn pri" disabled={!title.trim()} onClick={() => ctx.act(
                 async () => {
-                  await ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria);
+                  await ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria,
+                    { level, threshold, anonymous });
                   setTitle(""); setProblem(""); setConstraints(""); setCriteria("");
+                  setLevel("complet"); setThreshold("mare"); setAnonymous(false);
                 },
-                "Brainstorming pornit — faza de încadrare.")}><Icon name="bulb" />Pornește brainstormingul</button>
+                `Brainstorming ${level} pornit — faza de încadrare.`)}><Icon name="bulb" />Pornește brainstormingul</button>
             </div>
             {snap.brainstorms.length > 0 && (
               <div className="bs-anterioare">
@@ -847,6 +886,12 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               {fazaDecizie && cuContra && !cuMinoritar && (
                 <button className="btn" onClick={() => incepeElement({ tip: "raport_minoritar" })}>Scrie raportul minoritar</button>
               )}
+              <button className="btn" onClick={() => ctx.openDialog(
+                <BrainstormDecizieModal ctx={ctx} bs={bs} initialDecision={decision}
+                  cuContra={cuContra} piedicaDecizie={piedicaDecizie}
+                  onDecisionChange={setDecision} />, true)}>
+                <Icon name="bulb" className="s14" />Ecran de decizie &amp; sinteză
+              </button>
               <span className="bs-note">Ciorna se păstrează până închizi.</span>
               <span className="bs-sp" />
               <button className="btn pri" disabled={!decision.trim() || !!piedicaDecizie}

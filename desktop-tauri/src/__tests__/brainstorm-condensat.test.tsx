@@ -285,6 +285,55 @@ describe("Brainstorming: un singur rând fix (#96)", () => {
     expect(screen.getByRole("button", { name: /Brainstorming nou/ })).toBeTruthy();
     expect(container.querySelector("#bs-decizie")).toBeNull();
   });
+
+  it("la crearea unui brainstorming se pot alege tipul (complet/minimal), pragul și modul anonim", async () => {
+    const ctx = await makeCtx((s) => { s.brainstorm = null; });
+    const creeaza = vi.spyOn(ctx.api, "brainstormCreate").mockResolvedValue(undefined);
+    render(<BrainstormView ctx={ctx} />);
+    fireEvent.change(screen.getByPlaceholderText("Titlu"), { target: { value: "Decizie rapidă" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Minimal/ }));
+    fireEvent.change(screen.getByLabelText("Pragul brainstormingului"), { target: { value: "mic" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Anonim temporar/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Pornește brainstormingul/ }));
+    await waitFor(() => expect(creeaza).toHaveBeenCalledWith(
+      ctx.sid, "Decizie rapidă", "", "", "", { level: "minimal", threshold: "mic", anonymous: true },
+    ));
+  });
+
+  it("modalul de decizie & sinteză generează secțiuni, acceptă răspunsuri la întrebări și trimite agentului ales pentru plan", async () => {
+    const ctx = await makeCtx((s) => { s.brainstorm!.phase = "decizie"; });
+    const cere = vi.spyOn(ctx.api, "brainstormAsistentCere").mockResolvedValue(42);
+    const rasp = vi.spyOn(ctx.api, "brainstormAsistentRaspuns").mockResolvedValue({
+      stare: "gata",
+      necunoscute: [],
+      decizie: "Mergem pe varianta A.",
+      motiv: "E mai simplă (#1).",
+      alegeri: "1. Păstrăm compatibilitatea",
+      intrebari: "Care e termenul țintă?",
+      minoritate: "niciun dezacord",
+    });
+    const post = vi.spyOn(ctx.api, "postMessage").mockResolvedValue(undefined);
+    const openDialog = vi.fn();
+    ctx.openDialog = openDialog;
+    render(<BrainstormView ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: /Ecran de decizie & sinteză/ }));
+    expect(openDialog).toHaveBeenCalledTimes(1);
+    const modalNode = openDialog.mock.calls[0][0] as React.ReactElement;
+    render(modalNode);
+    fireEvent.click(screen.getByRole("button", { name: /Generează sinteza/ }));
+    await waitFor(() => expect(cere).toHaveBeenCalled(), { timeout: 4000 });
+    await waitFor(() => expect(rasp).toHaveBeenCalled(), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByText(/Care e termenul țintă\?/)).toBeTruthy(), { timeout: 4000 });
+    fireEvent.change(screen.getByPlaceholderText("Răspunsul tău…"), { target: { value: "Până vineri" } });
+    fireEvent.change(screen.getByPlaceholderText(/Alte observații/), { target: { value: "Fără migrări" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trimite pentru plan" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toContain("Mergem pe varianta A.");
+    expect(post.mock.calls[0][1]).toContain("Care e termenul țintă?");
+    expect(post.mock.calls[0][1]).toContain("Până vineri");
+    expect(post.mock.calls[0][1]).toContain("Fără migrări");
+    expect(post.mock.calls[0][2]).toBe("propunere");
+  });
 });
 
 describe("Rest.tsx: reparații mici (#99)", () => {

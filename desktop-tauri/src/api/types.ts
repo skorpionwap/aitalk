@@ -489,7 +489,7 @@ export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" 
 /** Asistentul din dezbatere (harta ideilor după sens, proiect de decizie). */
 export type RaspunsAsistentBs =
   | { stare: "asteapta" | "tacut" } | { stare: "eroare"; detalii: string }
-  | { stare: "gata"; necunoscute: number[]; text?: string; decizie?: string; motiv?: string; minoritate?: string };
+  | { stare: "gata"; necunoscute: number[]; text?: string; decizie?: string; motiv?: string; alegeri?: string; intrebari?: string; minoritate?: string };
 
 /** Contractul unic folosit de componente. Două implementări: HTTP real și mock. */
 export interface CanalApi {
@@ -628,7 +628,8 @@ export interface CanalApi {
   /** V5: contractul de verificare și trimiterea sarcinii la alt model. */
   getTaskVerification(sessionId: string, taskId: string): Promise<TaskVerificare | null>;
   sendTaskVerification(sessionId: string, taskId: string, reviewerHandle: string): Promise<{ verificator: string }>;
-  brainstormCreate(sessionId: string, title: string, problem: string, constraints: string, criteria: string): Promise<void>;
+  brainstormCreate(sessionId: string, title: string, problem: string, constraints: string, criteria: string,
+    opts?: { level?: "minimal" | "complet"; threshold?: "mic" | "mare"; anonymous?: boolean }): Promise<void>;
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
   /** `target`: ținta (contraargument, steelman) sau ideea câștigătoare (sinteză); `parents`: părinții unui hibrid */
   brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string, parents?: number[]): Promise<void>;

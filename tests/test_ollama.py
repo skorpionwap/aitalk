@@ -372,6 +372,12 @@ class UnelteSecretarNoi(unittest.TestCase):
         subprocess.run(["git", "-C", self.dir, "-c", "user.email=t@t", "-c", "user.name=t", "add", "."], check=True)
         subprocess.run(["git", "-C", self.dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init test"], check=True)
         self.assertIn("init test", self.fa("git_log", {"linii": "5"}))
+        # Regresie: noile unelte de citire trebuie permise și la nivelurile «citire» și «memorie»
+        for nivel in ("citire", "memorie"):
+            r_pl = unelte.executa(self.c, self.sid, "local", "listeaza_planuri", {}, lambda *_: False, nivel=nivel)
+            self.assertIn("plan-a.md", r_pl, nivel)
+            r_log = unelte.executa(self.c, self.sid, "local", "git_log", {"linii": "5"}, lambda *_: False, nivel=nivel)
+            self.assertIn("init test", r_log, nivel)
 
     def test_trimite_agentului_pastreaza_motivul_delegarii(self):
         r = self.fa("trimite_agentului", {"agent": "dev1", "mesaj": "verifică fix-ul", "motiv": "a doua părere"})

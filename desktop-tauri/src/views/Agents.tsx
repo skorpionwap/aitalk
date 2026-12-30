@@ -207,6 +207,7 @@ function Rand({ ctx, m, secretar }: { ctx: ViewProps; m: Membru; secretar: boole
   const frac = a ? budgetFraction(a) : null;
   const lvl = a ? budgetLevel(a) : "ok";
   const ageMin = p?.lastSeen ? (Date.now() - new Date(p.lastSeen).getTime()) / 60000 : 999;
+  const rolText = [a ? [a.appName, a.model].filter(Boolean).join(" · ") : "terminal", p?.role || a?.role || ""].filter(Boolean).join(" · ");
   return (
     <tr className={p?.status === "eliminat" ? "dim" : undefined} data-agent={handle}
       onContextMenu={(e) => ctx.ctxMenu(e, handle, actiuniMembru(ctx, m))}>
@@ -215,7 +216,7 @@ function Rand({ ctx, m, secretar }: { ctx: ViewProps; m: Membru; secretar: boole
           <Avatar handle={handle} color={colorOf(snap, handle)} />
           <span>
             <b style={{ color: colorOf(snap, handle) }}>{numeAfisat(snap, handle)}</b>
-            <small>{a ? [a.appName, a.model].filter(Boolean).join(" · ") : "terminal"}{p?.role ? ` · ${p.role}` : a?.role ? ` · ${a.role}` : ""}</small>
+            <small title={rolText}>{rolText}</small>
           </span>
         </button>
       </td>
@@ -931,41 +932,52 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
         );
       })()}
 
-      {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (
-        <div className="campuri">
-          {a.configOptions.map((opt) => (
-            <label key={opt.id} className="camp">
-              {opt.label}:
-              {opt.type === "boolean" ? (
-                <input type="checkbox" checked={opt.value === true} onChange={(e) => ctx.act(
-                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
-                  `${opt.label} → ${e.target.checked ? "da" : "nu"}`)} />
-              ) : (
-                <select value={String(opt.value)} onChange={(e) => ctx.act(
-                  () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
-                  `${opt.label} → ${e.target.value}`)}>
-                  {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
-                    <optgroup key={g} label={g}>
-                      {opt.options.filter((o) => o.group === g).map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>))}
-                    </optgroup>
-                  ) : opt.options.filter((o) => !o.group).map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>)))}
+      {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (() => {
+        const oprit = a.status === "oprit" || a.status === "mort" || a.status === "eroare";
+        const lucreaza = a.status === "lucreaza" || Boolean(a.turDe);
+        const notaTur = lucreaza ? " (se aplică la următorul tur)" : "";
+        return (
+          <div className="campuri">
+            {oprit && (
+              <div className="note">Agent oprit — opțiunile live sunt dezactivate; folosește «Editează» de mai sus pentru următoarea pornire.</div>
+            )}
+            {lucreaza && (
+              <div className="note">Agentul lucrează acum — schimbările se pun în coadă și se aplică începând cu următorul tur.</div>
+            )}
+            {a.configOptions.map((opt) => (
+              <label key={opt.id} className="camp">
+                {opt.label}:
+                {opt.type === "boolean" ? (
+                  <input type="checkbox" disabled={oprit} checked={opt.value === true} onChange={(e) => ctx.act(
+                    () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
+                    `${opt.label} → ${e.target.checked ? "da" : "nu"}${notaTur}`)} />
+                ) : (
+                  <select disabled={oprit} value={String(opt.value)} onChange={(e) => ctx.act(
+                    () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
+                    `${opt.label} → ${e.target.value}${notaTur}`)}>
+                    {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
+                      <optgroup key={g} label={g}>
+                        {opt.options.filter((o) => o.group === g).map((o) => (
+                          <option key={o.value} value={o.value}>{o.label}</option>))}
+                      </optgroup>
+                    ) : opt.options.filter((o) => !o.group).map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>)))}
+                  </select>
+                )}
+              </label>
+            ))}
+            {(a.acpModes?.length || 0) > 0 && (
+              <label className="camp">
+                Mod ACP:
+                <select disabled={oprit} value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
+                  () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}${notaTur}`)}>
+                  {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
-              )}
-            </label>
-          ))}
-          {(a.acpModes?.length || 0) > 0 && (
-            <label className="camp">
-              Mod ACP:
-              <select value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
-                () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}`)}>
-                {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
+              </label>
+            )}
+          </div>
+        );
+      })()}
 
       <div className="row">
         <label className="note">Comandă slash:</label>

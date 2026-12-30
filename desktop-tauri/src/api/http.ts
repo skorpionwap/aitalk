@@ -1323,9 +1323,11 @@ export class HttpApi implements CanalApi {
       { de: "owner", verificator: reviewerHandle })) as Json;
     return { verificator: str(r?.verificator, reviewerHandle) };
   }
-  async brainstormCreate(s: string, title: string, problem: string, constraints: string, criteria: string): Promise<void> {
+  async brainstormCreate(s: string, title: string, problem: string, constraints: string, criteria: string,
+    opts?: { level?: "minimal" | "complet"; threshold?: "mic" | "mare"; anonymous?: boolean }): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming`,
-      { de: "owner", titlu: title, problema: problem, constrangeri: constraints, criterii: criteria });
+      { de: "owner", titlu: title, problema: problem, constrangeri: constraints, criterii: criteria,
+        nivel: opts?.level ?? "complet", prag: opts?.threshold ?? "mare", anonim: Boolean(opts?.anonymous) });
   }
   async brainstormAdvance(s: string, brainstormId: number, phase: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/faza`, { de: "owner", la: phase });
@@ -1366,7 +1368,10 @@ export class HttpApi implements CanalApi {
     if (stare !== "gata") return { stare: stare === "tacut" ? "tacut" : "asteapta" };
     return { stare, necunoscute: arr(d.necunoscute).map((x) => Number(x)),
       text: d.text ? str(d.text) : undefined, decizie: d.decizie ? str(d.decizie) : undefined,
-      motiv: d.motiv ? str(d.motiv) : undefined, minoritate: d.minoritate ? str(d.minoritate) : undefined };
+      motiv: d.motiv ? str(d.motiv) : undefined,
+      alegeri: d.alegeri ? str(d.alegeri) : undefined,
+      intrebari: d.intrebari ? str(d.intrebari) : undefined,
+      minoritate: d.minoritate ? str(d.minoritate) : undefined };
   }
   async setFreeze(reason: string | null): Promise<void> {
     await postJson("/api/v1/inghetare", { de: "owner", motiv: reason ?? "" });

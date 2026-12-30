@@ -1295,9 +1295,11 @@ export class MockApi implements CanalApi {
     this.emit();
     return { verificator: reviewerHandle };
   }
-  async brainstormCreate(_sid: string, title: string, problem: string, constraints: string, criteria: string): Promise<void> {
+  async brainstormCreate(_sid: string, title: string, problem: string, constraints: string, criteria: string,
+    opts?: { level?: "minimal" | "complet"; threshold?: "mic" | "mare"; anonymous?: boolean }): Promise<void> {
     this.snap.brainstorm = {
       id: 6, title, problem, constraints, criteria, phase: "incadrare",
+      level: opts?.level ?? "complet", threshold: opts?.threshold ?? "mare", anonymous: Boolean(opts?.anonymous),
       items: [], predictions: [], calibration: [],
     };
     this.emit();

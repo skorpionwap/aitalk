@@ -37,7 +37,8 @@ export function coadaDecizii(snap: Snapshot, dismissed: Set<string>): { coada: D
     ...snap.permissions.map((p): Decizie => ({ fel: "permisiune", cheie: attKey("perm", p.id), at: p.at, cine: p.handle, titlu: p.title, p })),
     ...snap.elicitations.map((el): Decizie => ({ fel: "formular", cheie: attKey("elic", el.id), at: el.at, cine: el.handle, titlu: linia(el.message), el })),
     ...snap.agents.filter((a) => a.status === "autentificare").map((agent): Decizie => ({
-      fel: "autentificare", cheie: attKey("auth", agent.handle), at: agent.ultimContact || agent.startedAt || "", cine: agent.handle,
+      fel: "autentificare", cheie: attKey("auth", `${agent.handle}@${agent.startedAt || agent.ultimContact || ""}`),
+      at: agent.ultimContact || agent.startedAt || "", cine: agent.handle,
       titlu: `${agent.handle} cere autentificare în ${agent.appName}`, agent,
     })),
   ];

@@ -282,10 +282,12 @@ function Coada({ ctx }: { ctx: ViewProps }) {
         const b = el.querySelector<HTMLButtonElement>(sel);
         if (!b || b.disabled) return;
         e.preventDefault();
-        // cardul e derulat în afara ecranului: întâi îl arătăm, decizia vine la a doua apăsare
+        // cardul e derulat în afara ecranului (sus sau jos): întâi îl arătăm, decizia vine la a doua apăsare
         const r = el.getBoundingClientRect();
-        const sus = el.closest(".workbody")?.getBoundingClientRect().top ?? 0;
-        if (r.height && r.bottom < sus + 40) { el.scrollIntoView?.({ block: "center" }); return; }
+        const zona = el.closest(".workbody")?.getBoundingClientRect();
+        const sus = zona?.top ?? 0;
+        const jos = zona?.bottom ?? window.innerHeight;
+        if (r.height && (r.bottom < sus + 40 || r.top > jos - 40)) { el.scrollIntoView?.({ block: "center" }); return; }
         b.click();
       };
       if (k === "a" || k === "r" || k === "l") apasa(`[data-tasta="${k}"]`);
@@ -307,7 +309,7 @@ function Coada({ ctx }: { ctx: ViewProps }) {
         <span className="sp" />
         {att.allKeys.length > 0 && (
           <button className="btn ghost sm" title="Amână toate elementele afișate acum (permisiunile, formularele și acordurile rămân; se pot amâna individual cu L)"
-            onClick={() => amana(att.allKeys, "Am curățat rândul de decizii.")}><Icon name="check" className="s14" /> Curăță tot</button>
+            onClick={() => amana(att.allKeys, "Elementele non-blocante au fost amânate (permisiunile, formularele și acordurile rămân).")}><Icon name="check" className="s14" /> Curăță tot</button>
         )}
         {amanate > 0 && (
           <button className="btn ghost sm" title="Arată din nou ce ai amânat sau curățat"

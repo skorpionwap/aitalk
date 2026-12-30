@@ -50,10 +50,12 @@ def _cerere(bs, linii, omise, ce):
             "Citează doar numere de idei care apar mai sus. Nu inventa idei noi.")
     else:
         sarcina = (
-            "Scrie un PROIECT de decizie pentru owner, doar din ce s-a spus mai sus. Owner-ul îl corectează și "
-            "decide el. Răspunde în română, exact în forma:\n"
-            "DECIZIE: <1–3 propoziții>\n"
+            "Scrie un PROIECT de decizie pentru owner, în limbaj natural și clar, doar din ce s-a spus mai sus. "
+            "Owner-ul îl corectează și decide el. Răspunde în română, exact în forma:\n"
+            "DECIZIE: <1–3 propoziții clare>\n"
             "MOTIV: <de ce, cu numerele ideilor sau obiecțiilor pe care se sprijină>\n"
+            "ALEGERI: <1–4 opțiuni sau trade-off-uri pe care le are owner-ul, câte o linie per alegere, sau «niciuna»>\n"
+            "INTREBARI: <1–5 întrebări concrete la care să răspundă owner-ul, câte o linie, sau «niciuna»>\n"
             "MINORITATE: <dezacordul rămas și dovada care l-ar răsturna, sau «niciun dezacord»>\n"
             "Citează doar numere care apar mai sus. Nu inventa argumente.")
     return "\n".join(["🧠 " + ("Harta ideilor, după sens." if ce == "harta" else "Proiect de decizie."), *cap, "",
@@ -73,10 +75,13 @@ def cere(c, sid, bid, agent, ce):
 
 def _sectiuni(text):
     gasite = {}
-    for nume in ("DECIZIE", "MOTIV", "MINORITATE"):
-        m = re.search(rf"^\W*{nume}\s*:\s*(.*?)(?=^\W*(?:DECIZIE|MOTIV|MINORITATE)\s*:|\Z)", text, re.S | re.M | re.I)
+    nume_sect = ("DECIZIE", "MOTIV", "ALEGERI", "INTREBARI", "ÎNTREBĂRI", "MINORITATE")
+    stop = "|".join(nume_sect)
+    for nume in nume_sect:
+        m = re.search(rf"^\W*{nume}\s*:\s*(.*?)(?=^\W*(?:{stop})\s*:|\Z)", text, re.S | re.M | re.I)
         if m:
-            gasite[nume.lower()] = m.group(1).strip()
+            cheie = "intrebari" if nume in ("INTREBARI", "ÎNTREBĂRI") else nume.lower()
+            gasite[cheie] = m.group(1).strip()
     return gasite
 
 
@@ -92,5 +97,6 @@ def raspuns(c, sid, bid, agent, dupa, ce):
     else:
         parti = _sectiuni(text)
         out.update({"decizie": parti.get("decizie") or text.strip(), "motiv": parti.get("motiv", ""),
+                    "alegeri": parti.get("alegeri", ""), "intrebari": parti.get("intrebari", ""),
                     "minoritate": parti.get("minoritate", "")})
     return out

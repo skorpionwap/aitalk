@@ -420,7 +420,7 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None, nivel="tot", delegabili=No
     [delegabili] vine din canal_acp la difuzare (secretar de serviciu, piesa 3):
     lista agenților pe care difuzarea NU îi trezește — trimite_agentului refuză altcineva."""
     a = {k: str(v).strip() for k, v in (a or {}).items() if v not in (None, "")}
-    citire = {"cine_ce_face", "cauta", "citeste_fisier", "cauta_in_proiect", "diff_git"}
+    citire = CITIRE
     memorie = citire | {"noteaza_in_memorie", "trimite_agentului"}
     if nivel == "citire" and nume not in citire:
         return f"Nu am voie să rulez «{nume}» la nivel «citire»."

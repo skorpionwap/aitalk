@@ -464,8 +464,8 @@ export function SarcinaSertar({ ctx, id, onClose }: { ctx: ViewProps; id: string
         <textarea className="inp" rows={2} aria-label="Textul recenziei" placeholder="Ce ai observat…"
           value={recenzie} onChange={(e) => setRecenzie(e.target.value)} />
         <div className="row">
-          <button className="btn sm pri" onClick={() => ctx.act(async () => {
-            await ctx.api.addReview(sid, t.lane || "", verdict, recenzie, t.id);
+          <button className="btn sm pri" disabled={!recenzie.trim() || !t.lane} onClick={() => ctx.act(async () => {
+            await ctx.api.addReview(sid, t.lane || "", verdict, recenzie.trim(), t.id);
             setRecenzie("");
           }, "Recenzie adăugată.")}>Adaugă recenzia</button>
         </div>
@@ -481,7 +481,9 @@ export function SarcinaSertar({ ctx, id, onClose }: { ctx: ViewProps; id: string
 function PredaDialog({ ctx, task }: { ctx: ViewProps; task: Task }) {
   const { snap, sid } = ctx;
   const tinte = snap.participants.filter((p) => p.handle !== task.lane && p.status !== "eliminat");
-  const [catre, setCatre] = React.useState(tinte[0]?.handle || "");
+  const [catre, setCatre] = React.useState(
+    () => tinte.find((p) => p.kind !== "owner")?.handle || tinte[0]?.handle || ""
+  );
   const [nota, setNota] = React.useState("");
   const [anunta, setAnunta] = React.useState(false);
   const potAnunta = catre !== "owner";

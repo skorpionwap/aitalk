@@ -13,15 +13,31 @@ export function Sertar({ titlu, sub, icon, eticheta, onClose, children }: {
   React.useEffect(() => {
     const inapoi = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    // capturare: Esc închide întâi ce e deasupra (dialog, meniu, paletă, flyout), apoi sertarul
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || document.querySelector(".dlgscrim.on, .ctxmenu.on, .sesmenu.on, .overflow-menu.on, .palette.on, .fly-proiecte, .chat-meniu")) return;
-      e.stopPropagation();
-      inchide.current();
+    // capturare: Esc închide întâi ce e deasupra (dialog, meniu, paletă, flyout), apoi sertarul;
+    // Tab / Shift+Tab rămân în sertar (modalitate reală pentru tastatură și screen reader).
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector(".dlgscrim.on, .ctxmenu.on, .sesmenu.on, .overflow-menu.on, .palette.on, .fly-proiecte, .chat-meniu")) return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        inchide.current();
+        return;
+      }
+      if (e.key === "Tab" && ref.current) {
+        const foc = [...ref.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )].filter((x) => x.offsetParent !== null);
+        if (!foc.length) return;
+        const prim = foc[0], ultim = foc[foc.length - 1];
+        if (e.shiftKey && (document.activeElement === prim || document.activeElement === ref.current)) {
+          e.preventDefault(); ultim.focus();
+        } else if (!e.shiftKey && document.activeElement === ultim) {
+          e.preventDefault(); prim.focus();
+        }
+      }
     };
-    window.addEventListener("keydown", esc, true);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", esc, true);
+      window.removeEventListener("keydown", onKey, true);
       if (inapoi?.isConnected) inapoi.focus();
     };
   }, []);

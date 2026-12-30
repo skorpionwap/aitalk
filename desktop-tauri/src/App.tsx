@@ -847,14 +847,14 @@ export default function App() {
         e.preventDefault();
         goTab(ORDINE_ALT[+e.key - 1]);
       } else if (!typing && !mod && !e.altKey && !e.repeat && e.key.toLowerCase() === "d"
-        && !dialog && !cmdk && !ctxMenuState && !overflow && !sesMenu) {
+        && !dialog && !cmdk && !ctxMenuState && !overflow && !sesMenu && !flyProiecte && !agentAles && !sarcina?.deschis) {
         e.preventDefault();
         laDeciziiRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goTab, setLayoutPersist, openDock, dialog, ctxMenuState, overflow, cmdk, sesMenu]);
+  }, [goTab, setLayoutPersist, openDock, dialog, ctxMenuState, overflow, cmdk, sesMenu, flyProiecte, agentAles, sarcina?.deschis]);
 
   const onSplitterDown = (e: React.MouseEvent) => {
     e.preventDefault();
