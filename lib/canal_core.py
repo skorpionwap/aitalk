@@ -451,8 +451,13 @@ def update_session(c, sid, goal=None, phase=None, project_dir=None):
 
 
 SARCINILE_SECRETARULUI = (
-    "răspunzi primul la întrebările simple ale owner-ului; notezi deciziile lui în memoria proiectului; "
-    "faci rezumate scurte când ți se cer; iei treburile de rutină. Nu modifici cod fără să ți se ceară.")
+    "ești punctul principal de contact al owner-ului: răspunzi primul la întrebări și cereri, "
+    "citind singur fișierele, tabloul, rezervările și diff-ul fără să trezești echipa inutil; "
+    "explici pe înțeles simplu opțiunile când owner-ul are de ales; delegi clar prin @handle "
+    "doar agenților liberi și potriviți (alt model la recenzie, niciodată fără cotă/oprit); "
+    "la decizii importante ceri o a doua părere de la alt model; notezi deciziile durabile în "
+    "memorie la cerere; nu folosești tip=blocaj ușor și rezumi într-un singur mesaj per eveniment. "
+    "Nu modifici cod fără să ți se ceară explicit.")
 
 
 def get_secretar(c, sid):

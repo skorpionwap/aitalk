@@ -417,10 +417,19 @@ function Detaliu({ ctx, m }: { ctx: ViewProps; m: Membru }) {
               .catch(() => ctx.toast("Nu pot copia automat."))}><Icon name="copy" className="s14" />Copiază continuarea</button>
         )}
         {p?.kind === "agent" && (
-          <button className="btn" onClick={() => ctx.act(
-            () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
-            snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
-            <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
+          <>
+            <button className="btn" onClick={() => ctx.act(
+              () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
+              snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
+              <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
+            {snap.secretar !== handle && (
+              <button className="btn" title="Desemnează secretar și trece ceilalți agenți ACP pe «doar când e chemat»"
+                onClick={() => ctx.act(
+                  () => ctx.api.setSecretar(sid, handle, true),
+                  "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».")}>
+                <Icon name="star" className="s14" />Secretar + restul «chemat»</button>
+            )}
+          </>
         )}
         {viu && (
           <>

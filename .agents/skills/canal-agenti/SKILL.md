@@ -45,6 +45,7 @@ exact `[[tac]]`. Confirmările simple merg prin `canal ack --de H --mesaj N`, nu
 | Ai primit o recenzie sau obiecții pe munca ta | `canal-primire-recenzie` |
 | Te oprești, ți se umple contextul, schimbi modelul | `canal-handoff` |
 | Termini sesiunea | `canal-incheiere` |
+| Ești desemnat secretarul sesiunii (agent de serviciu / dispecer) | `canal-secretar` |
 | Scrii sau modifici un skill | `canal-skiluri` |
 
 ## Semne de alarmă

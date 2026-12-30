@@ -173,6 +173,8 @@ export interface DeliveryPreviewItem {
   acum: boolean;
   motiv?: string;
   context?: string;
+  secretar?: boolean;
+  avertisment?: string;
 }
 
 export interface MessageDelivery {
@@ -441,6 +443,8 @@ export interface InviteRequest {
   trezire?: Trezire;
   /** Lot 11: marchează agentul invitat ca secretar al sesiunii (unul singur). */
   secretar?: boolean;
+  /** Mod dispecer: trece ceilalți agenți ACP pe «chemat» la desemnarea secretarului. */
+  treceCeilaltiChemat?: boolean;
   preset: Preset; model: string; handle: string;
   role: string; cwd?: string; task: string;
 }
@@ -587,7 +591,7 @@ export interface CanalApi {
   getOwnerNume(): Promise<string>;
   setOwnerNume(nume: string): Promise<string>;
   /** Lot 11: alege/scoate secretarul sesiunii (owner-only; handle gol scoate). */
-  setSecretar(sessionId: string, handle: string): Promise<void>;
+  setSecretar(sessionId: string, handle: string, treceCeilaltiChemat?: boolean): Promise<void>;
   /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
   /** Lot 12: repornește un agent oprit/căzut și îi redă contextul canalului. */

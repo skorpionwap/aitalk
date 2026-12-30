@@ -267,11 +267,18 @@ export function AcumView({ ctx, parte }: { ctx: ViewProps; parte?: "atentie" | "
             <div key={x.p.handle} className="prow"
               onContextMenu={(e) => ctx.ctxMenu(e, x.p.handle, [
                 { label: "Notifică să verifice canalul", icon: "bell", fn: () => ctx.act(() => ctx.api.nudge(sid, x.p.handle), "Notificat.") },
-                ...(x.p.kind === "agent" ? [{
-                  icon: "star", label: snap.secretar === x.p.handle ? "Scoate secretarul" : "Fă-l secretar",
-                  fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
-                    snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
-                }] : []),
+                ...(x.p.kind === "agent" ? [
+                  {
+                    icon: "star", label: snap.secretar === x.p.handle ? "Scoate secretarul" : "Fă-l secretar",
+                    fn: () => ctx.act(() => ctx.api.setSecretar(sid, snap.secretar === x.p.handle ? "" : x.p.handle),
+                      snap.secretar === x.p.handle ? "Secretarul a fost scos." : "Secretar desemnat."),
+                  },
+                  ...(snap.secretar !== x.p.handle ? [{
+                    icon: "star", label: "Secretar + restul «chemat»",
+                    fn: () => ctx.act(() => ctx.api.setSecretar(sid, x.p.handle, true),
+                      "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat»."),
+                  }] : []),
+                ] : []),
                 { icon: x.status === "eliminat" ? "play" : "pause", label: x.status === "eliminat" ? "Reactivează" : "Dezactivează", fn: () => ctx.act(
                   () => ctx.api.setParticipantStatus(sid, x.p.handle, x.status === "eliminat" ? "activ" : "eliminat"), "Status actualizat.") },
                 "---",

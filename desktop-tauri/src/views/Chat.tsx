@@ -1046,19 +1046,31 @@ export const Chat = React.forwardRef<ChatHandle, {
               <span style={{ color: "var(--dim2)" }}>Cui trimit:</span>
               {preview.map((it) => {
                 const on = previewEfectiv(it);
+                const eSec = Boolean(it.secretar || snap.secretar === it.handle);
                 return (
                   <button key={it.handle} type="button" data-testid={`cui-trimit-${it.handle}`}
                     aria-pressed={on}
                     className={`chip${on ? " on" : ""}`}
-                    title={[it.motiv, it.context].filter(Boolean).join(" · ") || undefined}
+                    title={[it.motiv, it.avertisment, it.context].filter(Boolean).join(" · ") || undefined}
                     style={{ fontSize: 11.5, padding: "2px 7px", opacity: on ? 1 : 0.55 }}
                     onClick={() => toggleCuiTrimit(it)}>
-                    {numeAfisat(snap, it.handle)}
+                    {eSec ? "⭐ " : ""}{numeAfisat(snap, it.handle)}
                     {it.context && <span style={{ marginLeft: 4, opacity: 0.75 }}>{it.context}</span>}
                     {it.motiv && !on && <span style={{ marginLeft: 4, opacity: 0.75 }}>({it.motiv})</span>}
+                    {it.avertisment && on && <span style={{ marginLeft: 4, opacity: 0.85 }}>⚠</span>}
                   </button>
                 );
               })}
+              {(() => {
+                const secIndisp = preview.find((it) => (it.secretar || snap.secretar === it.handle)
+                  && (Boolean(it.avertisment) || (!previewEfectiv(it) && it.motiv && /(oprit|fără cotă)/i.test(it.motiv))));
+                const msg = secIndisp ? (secIndisp.avertisment || secIndisp.motiv) : null;
+                return msg ? (
+                  <span data-testid="avertisment-secretar" className="vb warn" style={{ fontSize: 11.5 }}>
+                    ⚠ {msg}
+                  </span>
+                ) : null;
+              })()}
             </div>
           )}
         </div>

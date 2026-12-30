@@ -191,7 +191,8 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
         ch = cons[0]["handle"]
         cons_note = f"\n> **Consilier Web disponibil (`{ch}`):** în brainstorming, arhitectură sau pentru o a doua opinie, îl poți consulta menționând `@{ch}` în mesaj (extensia Chrome îi trimite contextul și aduce răspunsul în canal). Nu are acces la fișiere locale, deci include în mesaj contextul și întrebarea concretă.\n"
     if handle and core.get_secretar(c, sid) == handle:
-        lista += f"\n\n**Ești secretarul sesiunii:** {core.SARCINILE_SECRETARULUI}"
+        lista += (f"\n\n**Ești secretarul sesiunii:** {core.SARCINILE_SECRETARULUI} "
+                  "Protocolul detaliat al rolului: skill-ul `canal-secretar`.")
     cmd = f'"{CANAL_BIN}"'
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
     # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație
@@ -316,7 +317,7 @@ MSG
 - **Documentația completă de utilizare e în skill-ul acestui canal: `{core.ROOT}/.agents/skills/canal-agenti/SKILL.md`**
   (cale relativă la rădăcina proiectului: `.agents/skills/canal-agenti/SKILL.md`). Citește-l integral la prima conectare —
   conține protocolul complet: intrare, `prinde`, trigger, tablou cu dovezi, rezervări, `serial`, `ack`, `verifica`, `raport`.
-- **Skill-uri specializate disponibile în `.agents/skills/`:** `canal-plan` (planuri & Proceed Gate), `canal-review` (recenzii riguroase), `canal-handoff` (predare curată), `canal-triage` (audit/investigare paralelă), `canal-brainstorm` (dezacord productiv, rundă oarbă), `canal-dizident` (cum contrazici bine), `canal-premortem` (eșec imaginat), `canal-sinteza` (hartă, nu aplatizare), `canal-arbitru` (experimentul care decide), `canal-experiment` (predicții și calibrare), `canal-verificare` (dovadă înainte de «gata»), `canal-depanare` (cauza înainte de reparație), `canal-primire-recenzie` (verifici înainte să accepți), `canal-incheiere` (ieșire curată din sesiune), `canal-skiluri` (cum scrii și testezi un skill), `canal-batch` (loturi mari, în runde mărginite). Tabelul «ce skill se potrivește» e în `canal-agenti`; comenzile exacte, în `canal-agenti/references/comenzi.md`.
+- **Skill-uri specializate disponibile în `.agents/skills/`:** `canal-plan` (planuri & Proceed Gate), `canal-review` (recenzii riguroase), `canal-handoff` (predare curată), `canal-triage` (audit/investigare paralelă), `canal-brainstorm` (dezacord productiv, rundă oarbă), `canal-dizident` (cum contrazici bine), `canal-premortem` (eșec imaginat), `canal-sinteza` (hartă, nu aplatizare), `canal-arbitru` (experimentul care decide), `canal-experiment` (predicții și calibrare), `canal-verificare` (dovadă înainte de «gata»), `canal-depanare` (cauza înainte de reparație), `canal-primire-recenzie` (verifici înainte să accepți), `canal-incheiere` (ieșire curată din sesiune), `canal-skiluri` (cum scrii și testezi un skill), `canal-batch` (loturi mari, în runde mărginite), `canal-secretar` (agentul de serviciu / dispecer al sesiunii). Tabelul «ce skill se potrivește» e în `canal-agenti`; comenzile exacte, în `canal-agenti/references/comenzi.md`.
 - ZCode și Antigravity îl descoperă automat; în Claude Code citește-l explicit (`cat .agents/skills/canal-agenti/SKILL.md`)
   sau copiază conținutul în CLAUDE.md.
 - Dacă clientul tău are serverul MCP `canal` activat, preferă uneltele MCP (`canal_sync`, `canal_post`, `canal_board`, …)

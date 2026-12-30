@@ -934,6 +934,7 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
   const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
   const [trezire, setTrezire] = React.useState<Trezire>("mereu");
   const [secretar, setSecretar] = React.useState(false);
+  const [treceCeilaltiChemat, setTreceCeilaltiChemat] = React.useState(false);
   const [probing, setProbing] = React.useState(false);
   // modelul local: fără unelte, deci fără «Acces»; trezirea are regula lui
   const local = preset === "ollama";
@@ -1057,8 +1058,22 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
             <input type="checkbox" checked={secretar} onChange={(e) => setSecretar(e.target.checked)} />
             secretar</label>
           <span style={{ fontSize: 12.5, color: "var(--dim2)" }}>
-            răspunde primul la întrebările simple, notează deciziile tale (un singur secretar per sesiune)</span>
+            răspunde primul, citește fișierele, explică deciziile și deleagă țintit (un singur secretar per sesiune)</span>
         </div>
+        {secretar && (
+          <div className="frow2" style={{ paddingLeft: 18 }}>
+            <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input type="checkbox" checked={treceCeilaltiChemat}
+                onChange={(e) => setTreceCeilaltiChemat(e.target.checked)} />
+              Trece ceilalți agenți pe «doar când e chemat»</label>
+            <span style={{ fontSize: 12, color: "var(--dim2)" }}>
+              mod dispecer: mesajele tale către toți trezesc doar secretarul (poți chema oricând alt agent cu @handle).
+              {!local && permMode === "deplin" && (
+                <> Pentru limită reală ca secretarul să nu editeze cod, lasă-l pe Acces: «Întreabă».</>
+              )}
+            </span>
+          </div>
+        )}
         <div className="frow2">
           <label>Sarcina inițială</label>
           <textarea rows={3} placeholder="Sarcina e primul prompt al agentului…"
@@ -1075,6 +1090,7 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
             await ctx.api.inviteAgent(ctx.sid, {
               preset, model, handle: handle.trim(), role: role.trim(),
               cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire, secretar,
+              treceCeilaltiChemat: secretar && treceCeilaltiChemat,
             });
             ctx.closeDialog();
             if (ctx.openAgent) ctx.openAgent(handle.trim()); else ctx.goTab("agenti");

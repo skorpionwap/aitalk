@@ -309,6 +309,40 @@ class P3UnelteMcpLipsa(unittest.TestCase):
             f.write(continut)
         return cale
 
+    def test_participanti_vedere_completa_pentru_delegare(self):
+        # piesa 3 (secretar-dispecer): pentru fiecare agent vedem starea reală, modelul,
+        # sarcinile deschise, rezervările și capabilitățile — ca secretarul să delege informat
+        core.add_task(self.c, self.sid, "owner", "D9", "Delegat lui altul", pista="altul")
+        core.reserve(self.c, self.sid, "altul", ["f.py"], "lucru")
+        core.join(self.c, self.sid, "consilier-web",
+                  capabilitati={"depune": False, "fisiere": False, "shell": False})
+        r = self._apeleaza(canal_mcp.tool_participanti)
+        p = {x["handle"]: x for x in r["participanti"]}
+        pa = p["altul"]
+        self.assertEqual(pa["sarcini_deschise"], ["D9 — Delegat lui altul"])
+        self.assertEqual(pa["rezervari"], ["f.py"])
+        self.assertTrue(pa["capabilitati"]["depune"])
+        self.assertFalse(p["consilier-web"]["capabilitati"]["depune"])
+
+    def test_participanti_cu_agent_acp_real(self):
+        # claude (#314): cu un agent ACP în sesiune, tool_participanti nu trebuie să cadă
+        # (redacteaza e în canal_acp, nu în core) și trebuie să expună starea + modelul
+        import canal_acp as acp
+        acp.ensure_schema(self.c)  # coloanele migrate trezire există doar după asta
+        self.c.execute(
+            "INSERT INTO acp_agents(session,handle,preset,status,pid,trezire,config_dorita_json,ts,actualizat) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (self.sid, "agent-acp", "claude", "activ", os.getpid(), "mereu",
+             '{"model": "claude-sonnet"}', core.now(), core.now()))
+        core.join(self.c, self.sid, "agent-acp")
+        r = self._apeleaza(canal_mcp.tool_participanti)
+        p = {x["handle"]: x for x in r["participanti"]}["agent-acp"]
+        # subiectul fix-ului: fără crash (redacteaza din acp) + câmpurile expuse;
+        # status_ag depinde de _pid_alive (în test pid-ul e al procesului de test)
+        self.assertIn(p["status_ag"], ("activ", "pornire", "mort"))
+        self.assertEqual(p["model"], "claude-sonnet")
+        self.assertEqual(p["trezire"], "mereu")
+
     def test_cli_post_cu_atasament(self):
         env = dict(os.environ, CANAL_DATA=core.DATA)
         env.pop("CANAL_DB", None)

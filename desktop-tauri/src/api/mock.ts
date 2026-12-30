@@ -614,20 +614,26 @@ export class MockApi implements CanalApi {
   }
   async previewDelivery(_sid: string, catre: string, text: string, _tip = "info", _de = "owner") {
     return this.snap.agents
-      .filter((a) => a.status !== "oprit" && a.status !== "mort" && a.status !== "eroare")
+      .filter((a) => a.status !== "mort")
       .map((a) => {
-        const mentionat = text.toLowerCase().includes("@" + a.handle.toLowerCase());
-        const direct = catre === a.handle;
-        const acum = direct || mentionat || (catre === "toți" && a.trezire !== "chemat");
+        const eSec = this.snap.secretar === a.handle;
         const u = a.usage;
         const context = u.contextUsed != null
           ? `${Math.round(u.contextUsed / 1000)}k${u.contextSize ? "/" + Math.round(u.contextSize / 1000) + "k" : ""}`
           : undefined;
+        if (a.status === "oprit" || a.status === "eroare") {
+          return { handle: a.handle, acum: false, motiv: eSec ? "secretar oprit" : "oprit", context, ...(eSec ? { secretar: true } : {}) };
+        }
+        const mentionat = text.toLowerCase().includes("@" + a.handle.toLowerCase());
+        const direct = catre === a.handle;
+        const acum = direct || mentionat || (catre === "toți" && (a.trezire !== "chemat" || eSec));
         return {
           handle: a.handle,
           acum,
-          motiv: direct ? "destinatar" : mentionat ? "menționat" : a.trezire === "chemat" ? "doar chemat" : "chat comun",
+          motiv: eSec && catre === "toți" && !direct && !mentionat ? "secretar"
+            : direct ? "destinatar" : mentionat ? "menționat" : a.trezire === "chemat" ? "doar chemat" : "chat comun",
           context,
+          ...(eSec ? { secretar: true } : {}),
         };
       });
   }
@@ -754,7 +760,14 @@ export class MockApi implements CanalApi {
       plan: [], toolCalls: [], usage: {},
     };
     this.snap.agents.push(agent);
-    if (req.secretar === true) this.snap.secretar = req.handle;
+    if (req.secretar === true) {
+      this.snap.secretar = req.handle;
+      if (req.treceCeilaltiChemat) {
+        for (const x of this.snap.agents) {
+          if (x.handle !== req.handle && x.preset !== "ollama") x.trezire = "chemat";
+        }
+      }
+    }
     if (!this.snap.participants.some((p) => p.handle === req.handle)) {
       this.snap.participants.push({
         handle: req.handle, kind: "agent", role: req.role, status: "activ",
@@ -873,8 +886,13 @@ export class MockApi implements CanalApi {
     if (a) a.trezire = trezire;
     this.emit();
   }
-  async setSecretar(_sid: string, handle: string): Promise<void> {
+  async setSecretar(_sid: string, handle: string, treceCeilaltiChemat = false): Promise<void> {
     this.snap.secretar = handle || "";
+    if (handle && treceCeilaltiChemat) {
+      for (const x of this.snap.agents) {
+        if (x.handle !== handle && x.preset !== "ollama") x.trezire = "chemat";
+      }
+    }
     this.emit();
   }
   async setTaskImportant(_sid: string, task: string, activ: boolean): Promise<void> {

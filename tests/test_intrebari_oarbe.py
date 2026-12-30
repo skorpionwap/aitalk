@@ -117,5 +117,63 @@ class IntrebareaOarba(unittest.TestCase):
         self.assertTrue(any("CLI-shell" in x for x in r["neacoperit"]))
 
 
+class DelegareDeSecretarLaDifuzare(unittest.TestCase):
+    """Piesa 3 finală (#301/#304): la difuzarea owner-ului către «toți», Ollama-secretar
+    poate delega DOAR agenților pe care difuzarea nu-i trezește deja (`chemat`), niciodată
+    celor pe `mereu`; la mesaj direct către secretar, oricine activ e legitim."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self._old_data = core.DATA
+        core.DATA = os.path.join(td.name, "date")
+        os.makedirs(core.DATA)
+        self.c = core.connect(os.path.join(core.DATA, "canal.db"))
+        self.addCleanup(self.c.close)
+        self.sid = core.new_session(self.c, "T4 delegare", "Secretarul dispecerizează")
+        import canal_acp as acp
+        for h in ("secret", "chemat-ag", "mereu-ag"):
+            acp.start_agent(self.c, self.sid, "owner", h, preset="ollama", spawn=False)
+            core.join(self.c, self.sid, h)
+        self.c.execute("UPDATE acp_agents SET status='activ', pid=? WHERE session=? AND handle=?",
+                       (os.getpid(), self.sid, "secret"))
+        self.c.execute("UPDATE acp_agents SET status='activ', pid=?, trezire='chemat' "
+                       "WHERE session=? AND handle=?", (os.getpid(), self.sid, "chemat-ag"))
+        self.c.execute("UPDATE acp_agents SET status='activ', pid=?, trezire='mereu' "
+                       "WHERE session=? AND handle=?", (os.getpid(), self.sid, "mereu-ag"))
+
+    def tearDown(self):
+        self.c.close()
+        core.DATA = self._old_data
+
+    def _executa(self, agent, delegabili):
+        import canal_unelte_local as unelte
+        return unelte.executa(self.c, self.sid, "secret", "trimite_agentului",
+                              {"agent": agent, "mesaj": "uită-te, te rog"},
+                              lambda *_: True, delegabili=delegabili)
+
+    def _schemele(self, delegabili):
+        import canal_unelte_local as unelte
+        return unelte.schemele(self.c, self.sid, "secret", "memorie", delegabili=delegabili)
+
+    def test_schemele_la_difuzare_ofera_doar_netreziti(self):
+        unelte = self._schemele(["chemat-ag"])
+        trim = next(u for u in unelte if u["function"]["name"] == "trimite_agentului")
+        enum = trim["function"]["parameters"]["properties"]["agent"]["enum"]
+        self.assertEqual(enum, ["chemat-ag"])
+        gol = self._schemele([])
+        self.assertNotIn("trimite_agentului", [u["function"]["name"] for u in gol])
+
+    def test_difuzare_refuza_trezitul_si_permite_chematul(self):
+        r = self._executa("mereu-ag", delegabili=["chemat-ag"])
+        self.assertIn("deja trezit", r)  # mesajul: «e deja trezit de difuzare»
+        r = self._executa("chemat-ag", delegabili=["chemat-ag"])
+        self.assertIn("I-am trimis", r)
+
+    def test_mesaj_direct_oricine_activ_e_legitim(self):
+        r = self._executa("mereu-ag", delegabili=None)
+        self.assertIn("I-am trimis", r)
+
+
 if __name__ == "__main__":
     unittest.main()

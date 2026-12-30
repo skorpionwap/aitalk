@@ -340,7 +340,11 @@ def handle(c, method, path, query, body, port=8766):
             return 201, plan_mod.send_doc_review(c, sid, doc, _cere_de(d, "review-ul"), d.get("nota"))
     if rest == ["secretar"] and method == "POST":
         _cere_owner(d, "alegerea secretarului")
-        return 200, {"secretar": core.set_secretar(c, sid, d.get("handle"))}
+        sec = core.set_secretar(c, sid, d.get("handle"))
+        out = {"secretar": sec}
+        if sec and _bool(d.get("trece_ceilalti_chemat")):
+            out["trecuti_pe_chemat"] = acp.trece_ceilalti_pe_chemat(c, sid, "owner", sec)
+        return 200, out
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         # întâi se validează TOT (tipuri, fază, folder): o intrare greșită nu lasă efecte parțiale
@@ -700,6 +704,8 @@ def _acp(c, sid, rest, method, q, d):
             mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"))
         if _bool(d.get("secretar")):
             core.set_secretar(c, sid, d.get("pe"))
+            if _bool(d.get("trece_ceilalti_chemat")):
+                acp.trece_ceilalti_pe_chemat(c, sid, "owner", d.get("pe"))
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))

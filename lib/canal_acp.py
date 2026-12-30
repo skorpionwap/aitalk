@@ -2258,11 +2258,73 @@ def _termen_amanare_expirat(c, sid, handle, amanare_max_min):
         return False
 
 
+def _agent_fara_cota(c, sid, handle):
+    """True dacă ultima livrare încheiată a agentului e eșuată pe cotă (și încă neresetată/neexpirată)."""
+    r = c.execute(
+        "SELECT status, motiv, reia_dupa FROM message_deliveries "
+        "WHERE session=? AND handle=? AND status IN ('esuat','livrat') "
+        "ORDER BY message_n DESC LIMIT 1",
+        (sid, handle)).fetchone()
+    if not r or r["status"] != "esuat" or r["motiv"] != "cota":
+        return False
+    if r["reia_dupa"]:
+        try:
+            t = datetime.datetime.fromisoformat(r["reia_dupa"].replace("Z", "+00:00"))
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=datetime.timezone.utc)
+            if datetime.datetime.now(datetime.timezone.utc) >= t.astimezone(datetime.timezone.utc):
+                return False
+        except ValueError:
+            pass
+    return True
+
+
+def secretar_indisponibil(c, sid):
+    """Întoarce (handle_secretar, motiv) dacă sesiunea are un secretar ACP oprit sau fără cotă,
+    altfel (None, None)."""
+    ensure_schema(c)
+    sec = core.get_secretar(c, sid)
+    if not sec:
+        return None, None
+    rand = c.execute("SELECT status, pid FROM acp_agents WHERE session=? AND handle=?",
+                     (sid, sec)).fetchone()
+    if not rand:
+        return None, None
+    if not (rand["status"] in ("activ", "pornire", "autentificare_necesara") and core._pid_viu(rand["pid"])):
+        return sec, "oprit"
+    if _agent_fara_cota(c, sid, sec):
+        return sec, "fără cotă"
+    return None, None
+
+
+def trece_ceilalti_pe_chemat(c, sid, de, secretar):
+    """Trece toți ceilalți agenți ACP (non-eliminați, diferiți de secretar și non-Ollama)
+    pe trezire='chemat', pentru modul de lucru «prin secretar». Doar owner."""
+    ensure_schema(c)
+    if gandire._actor(c, sid, de) != "owner":
+        raise core.CanalError("trecerea echipei pe «doar chemat» o face doar owner-ul")
+    secretar = (secretar or "").strip()
+    trecuti = []
+    for a in list_agents(c, sid):
+        h = a["handle"]
+        if h == secretar or a.get("preset") == "ollama":
+            continue
+        part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                         (sid, h)).fetchone()
+        if part and part["status"] == "eliminat":
+            continue
+        if (a.get("trezire") or "mereu") != "chemat":
+            set_trezire(c, sid, "owner", h, "chemat")
+            trecuti.append(h)
+    return trecuti
+
+
 def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_la=None):
     """T2: previzualizare cui i se livrează imediat un mesaj și cu ce context (fără a posta)."""
     ensure_schema(c)
     catre = catre or core.CATRE_TOȚI
     tip = tip or "info"
+    sec = core.get_secretar(c, sid)
     out = []
     for a in list_agents(c, sid):
         h = a["handle"]
@@ -2271,6 +2333,7 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
         part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, h)).fetchone()
         if part and part["status"] == "eliminat":
             continue
+        e_sec = (h == sec)
         consum = a.get("consum") or {}
         used, size = consum.get("used"), consum.get("size")
         ctx_str = ""
@@ -2278,23 +2341,39 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
             ctx_str = f"{round(used / 1000)}k" + (f"/{round(size / 1000)}k" if isinstance(size, (int, float)) and size else "")
         # același test de «viu» ca la livrarea reală din core.post, ca previzualizarea să nu promită altceva
         rand = c.execute("SELECT status, pid FROM acp_agents WHERE session=? AND handle=?", (sid, h)).fetchone()
+        extra = {"secretar": True} if e_sec else {}
         if not (rand["status"] in ("activ", "pornire", "autentificare_necesara") and core._pid_viu(rand["pid"])):
-            out.append({"handle": h, "acum": False, "motiv": "oprit", "context": ctx_str})
+            out.append({"handle": h, "acum": False, "motiv": "secretar oprit" if e_sec else "oprit",
+                        "context": ctx_str, **extra})
             continue
+        if _agent_fara_cota(c, sid, h):
+            extra["avertisment"] = "secretar fără cotă" if e_sec else "fără cotă"
         rand_sim = {"de": de, "catre": catre, "tip": tip, "text": text or "", "raspuns_la": raspuns_la, "privat": False}
         tr = a.get("trezire") or "mereu"
+        adr = adresare_mesaj(c, sid, {"catre": catre, "text": text or ""}, h)
         if catre != core.CATRE_TOȚI and catre != h and h not in mentiuni(text or "", [h]):
-            out.append({"handle": h, "acum": False, "motiv": "adresat altcuiva", "context": ctx_str})
+            out.append({"handle": h, "acum": False, "motiv": "adresat altcuiva", "context": ctx_str, **extra})
             continue
-        if tr == "mereu":
-            m = "destinatar" if catre == h else ("menționat" if h in mentiuni(text or "", [h]) else "chat comun")
-            out.append({"handle": h, "acum": True, "motiv": m, "context": ctx_str})
+        if a.get("preset") == "ollama":
+            ok = ((de == "owner" and (adr == "tie" or (e_sec and adr == "echipa")))
+                  or (de != "owner" and h in mentiuni(text or "", [h])))
+            m = ("secretar" if (ok and e_sec and adr == "echipa") else ("chemat" if ok else "doar chemat"))
+            out.append({"handle": h, "acum": ok, "motiv": m, "context": ctx_str, **extra})
+        elif tr == "mereu":
+            m = ("secretar" if (e_sec and de == "owner" and adr == "echipa")
+                 else ("destinatar" if catre == h else ("menționat" if h in mentiuni(text or "", [h]) else "chat comun")))
+            out.append({"handle": h, "acum": True, "motiv": m, "context": ctx_str, **extra})
         elif tr == "chemat":
-            ok = (tip == "blocaj" or adresare_mesaj(c, sid, {"catre": catre, "text": text or ""}, h) == "tie")
-            out.append({"handle": h, "acum": ok, "motiv": "chemat" if ok else "doar chemat", "context": ctx_str})
+            sec_owner = (e_sec and de == "owner" and adr == "echipa")
+            ok = (tip == "blocaj" or adr == "tie" or sec_owner)
+            m = "secretar" if sec_owner else ("chemat" if ok else "doar chemat")
+            out.append({"handle": h, "acum": ok, "motiv": m, "context": ctx_str, **extra})
         else:  # dirijat
             m = motiv_trezire(c, sid, h, rand_sim)
-            out.append({"handle": h, "acum": m is not None, "motiv": m or "grupat la termen", "context": ctx_str})
+            if m and e_sec and de == "owner" and adr == "echipa":
+                m = "secretar"
+            out.append({"handle": h, "acum": m is not None, "motiv": m or "grupat la termen",
+                        "context": ctx_str, **extra})
     return out
 
 
@@ -2316,6 +2395,19 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
                   idempotency_key=idempotency_key, privat=privat, doar=doar)
     if avertisment:
         r["avertisment"] = avertisment
+    # Avertizare dacă owner scrie către toți fără mențiune explicită, dar secretarul desemnat e indisponibil
+    if (de == "owner" and not privat and doar is None and not r.get("duplicat")
+            and (catre or core.CATRE_TOȚI) == core.CATRE_TOȚI):
+        participanti = [p["handle"] for p in core.participants(c, sid) if p.get("status") != "eliminat"]
+        if not mentiuni(text or "", participanti):
+            sec, motiv = secretar_indisponibil(c, sid)
+            if sec:
+                av_sec = (f"⚠ Secretarul «{sec}» e {motiv} — mesajul #{r['n']} e în așteptare la el "
+                          "(i se va livra la repornire/reluare); poți chema alt agent cu @handle.")
+                r["avertisment_secretar"] = av_sec
+                if not r.get("avertisment"):
+                    r["avertisment"] = av_sec
+                core.post(c, sid, "owner", av_sec, sistem=True)
     # compatibilitate pentru clienții vechi care citeau rulat_catre: acum e
     # lista agenților cu livrare în așteptare (supervizor viu), nu doar cel menționat
     r["rulat_catre"] = [l["handle"] for l in r.get("livrari", [])
@@ -3961,8 +4053,10 @@ class Supervisor:
 
     def _e_chemat(self):
         """Printre mesajele în așteptare (toate, nu doar lotul) e vreunul pentru mine:
-        mențiune, destinatar, răspuns la un mesaj al meu sau un blocaj (nu poate aștepta)."""
+        mențiune, destinatar, răspuns la un mesaj al meu, blocaj sau (ca secretar)
+        mesaj al owner-ului către echipă."""
         c = self.db()
+        secretar = core.get_secretar(c, self.sid) == self.handle
         randuri = c.execute(
             "SELECT m.de, m.catre, m.tip, m.text, m.privat, m.raspuns_la, p.de AS autor_parinte "
             "FROM message_deliveries d "
@@ -3970,8 +4064,12 @@ class Supervisor:
             "LEFT JOIN messages p ON p.session=m.session AND p.n=m.raspuns_la "
             "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit')",
             (self.sid, self.handle)).fetchall()
-        return any(r["tip"] == "blocaj" or r["autor_parinte"] == self.handle or adresare_mesaj(
-            c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle) == "tie" for r in randuri)
+        for r in randuri:
+            adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
+            if (r["tip"] == "blocaj" or r["autor_parinte"] == self.handle or adr == "tie"
+                    or (secretar and r["de"] == "owner" and adr == "echipa")):
+                return True
+        return False
 
     def _trebuie_trezit_dirijat(self, amanare_max_min=30):
         """T1: în modul «dirijat», trezește dacă vreun mesaj în așteptare are motiv_trezire
@@ -4074,12 +4172,21 @@ class Supervisor:
                           "Răspunde-i tu direct, în română, în 1–3 propoziții, folosind și discuția de până acum; "
                           "nu explica ce fel de mesaj e."]
             elif r["de"] == "owner" and adr == "echipa":
-                # un singur prompt nu poate și clasifica, și conversa: modelul mic ar descrie mesajul
-                linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
-                          "Răspunde-i tu direct, în română, ca într-o conversație, în 1–3 propoziții; nu explica "
-                          "ce fel de mesaj e. Dacă cere sau anunță o treabă de făcut în proiect (de exemplu «vreau să "
-                          "adaug…», «repară…», «refă…»), nu te apuca de ea și nu spune că o faci: tu doar "
-                          f"răspunzi în text. Scrie exact {TACERE}."]
+                dr = self._drepturi_local(r)
+                deleg = dr.get("delegabili") or []
+                if deleg:
+                    linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                              "Ești secretarul sesiunii. Răspunde tu direct în română, în 1–3 propoziții, "
+                              "folosind uneltele de citire dacă e nevoie. Dacă owner-ul cere o treabă în proiect "
+                              "pentru alt agent, verifică echipa (cine_ce_face) și deleagă cu trimite_agentului "
+                              f"unuia dintre agenții disponibili ({', '.join(deleg)}). Nu modifica cod tu însuți."]
+                else:
+                    # un singur prompt nu poate și clasifica, și conversa: modelul mic ar descrie mesajul
+                    linii += ["", f"Owner-ul a scris către toată echipa:\n«{text}»", "",
+                              "Răspunde-i tu direct, în română, ca într-o conversație, în 1–3 propoziții; nu explica "
+                              "ce fel de mesaj e. Dacă cere sau anunță o treabă de făcut în proiect (de exemplu «vreau să "
+                              "adaug…», «repară…», «refă…»), nu te apuca de ea și nu spune că o faci: tu doar "
+                              f"răspunzi în text. Scrie exact {TACERE}."]
             else:
                 cine = "Owner-ul îți cere" if r["de"] == "owner" else f"Agentul {r['de']} îți scrie"
                 linii += ["", f"{cine}:\n«{text}»"]
@@ -4106,11 +4213,28 @@ class Supervisor:
         """Ce unelte primește pentru cererea asta. Scrie ceva doar la cererea owner-ului."""
         c = self.db()
         nivel = "citire"
+        delegabili = None  # None = toți ceilalți (la mesaj adresat direct asistentului)
         privat = "privat" in r.keys() and bool(r["privat"])
         if r["de"] == "owner" and core.SARCINILE_SECRETARULUI not in r["text"] and not privat:
             adr = adresare_mesaj(c, self.sid, {"catre": r["catre"], "text": r["text"]}, self.handle)
-            nivel = ("memorie" if e_decizie(r["text"]) else "citire") if adr == "echipa" else "tot"
-        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "memorie": cere_memorie(r["text"]), "cerere": r["text"], "text_liber": privat,
+            if adr == "echipa":
+                if core.get_secretar(c, self.sid) == self.handle:
+                    prev = previzualizare_livrare(
+                        c, self.sid, r["catre"], r["text"],
+                        tip=r["tip"] if "tip" in r.keys() else "info",
+                        de=r["de"],
+                        raspuns_la=r["raspuns_la"] if "raspuns_la" in r.keys() else None)
+                    delegabili = [x["handle"] for x in prev
+                                  if x["handle"] != self.handle and not x["acum"]
+                                  and not x.get("avertisment")
+                                  and x.get("motiv") not in ("oprit", "secretar oprit", "fără cotă", "secretar fără cotă")]
+                    nivel = "tot" if delegabili else ("memorie" if e_decizie(r["text"]) else "citire")
+                else:
+                    nivel = "memorie" if e_decizie(r["text"]) else "citire"
+            else:
+                nivel = "tot"
+        return {"sid": self.sid, "handle": self.handle, "nivel": nivel, "memorie": cere_memorie(r["text"]),
+                "delegabili": delegabili, "cerere": r["text"], "text_liber": privat,
                 "data": core.DATA, "db": _db_path(c)}
 
     def _livreaza_mesaje(self):

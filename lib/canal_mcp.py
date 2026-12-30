@@ -263,7 +263,9 @@ TOOLS = [
                                                      "fir": _num("numărul unui mesaj: rădăcina și răspunsurile")},
                      "additionalProperties": False}},
     {"name": "canal_participanti",
-     "description": "Cine e în sesiune: participanții cu tipul, rolul și starea lor (inclusiv cei eliminați, ca să știi cine nu mai vorbește).",
+     "description": "Vederea completă a echipei pentru delegare: pentru fiecare participant — starea reală a "
+                    "agentului (lucrează acum / pornit / oprit / mort), modelul, modul de trezire, unealta curentă, "
+                    "sarcinile deschise de pe pista lui, rezervările lui și contractul de capabilități.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP}, "additionalProperties": False}},
     {"name": "canal_rezervari",
      "description": "Rezervările active din sesiune, ale TUTUROR (nu doar ale tale — ale tale sunt și în canal_sync): cale, de cine, scop.",
@@ -852,10 +854,48 @@ def tool_memorie(c, a):
 
 
 def tool_participanti(c, a):
+    """Piesa 3 (secretar-dispecer): vederea completă a echipei pentru delegare informată —
+    pentru fiecare participant: starea reală a agentului ACP (lucrează acum / oprit / mort),
+    modelul, modul de trezire, unealta curentă, sarcinile deschise de pe pista lui,
+    rezervările lui și contractul de capabilități."""
     sid = resolve_sid(c, a)
     _handle(c, a, sid)
-    return {"sesiune": sid, "participanti": [
-        {k: p[k] for k in ("handle", "kind", "role", "status")} for p in core.participants(c, sid)]}
+    sarcini, _ = core.derive(core.board_events(c, sid))
+    deschise = {}
+    for t in sarcini:
+        if t["stare"] not in ("facut", "abandonat"):
+            deschise.setdefault(t["pista"], []).append(f"{t['task']} — {t['titlu']}")
+    rezervari = {}
+    for r_ in core.reservations(c, sid):
+        rezervari.setdefault(r_["handle"], []).append(r_["path"])
+    import canal_acp as acp
+    agenti = {ag["handle"]: ag for ag in acp.agenti_cu_activitate(c, sid)}
+    out = []
+    for p in core.participants(c, sid):
+        h = p["handle"]
+        caps = None
+        try:
+            caps = core.capabilitati(c, sid, h)
+        except core.CanalError:
+            pass
+        d = {k: p[k] for k in ("handle", "kind", "role", "status")}
+        d["capabilitati"] = caps
+        d["sarcini_deschise"] = deschise.get(h, [])
+        d["rezervari"] = rezervari.get(h, [])
+        ag = agenti.get(h)
+        if ag:
+            try:
+                dorita = json.loads(ag.get("config_dorita_json") or "{}")
+            except (TypeError, ValueError):
+                dorita = {}
+            d.update({"status_ag": ag["status"],
+                      "lucreaza_acum": bool(ag.get("tur_de")) and bool(ag.get("supervizor_viu")),
+                      "unealta": acp.redacteaza(ag.get("unealta") or "") or None,
+                      "ultim_contact": ag.get("ultim_contact") or None,
+                      "model": dorita.get("model") or None,
+                      "trezire": ag.get("trezire") or ""})
+        out.append(d)
+    return {"sesiune": sid, "participanti": out}
 
 
 def tool_rezervari(c, a):

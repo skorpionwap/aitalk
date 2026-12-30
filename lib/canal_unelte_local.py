@@ -200,9 +200,12 @@ def _ceilalti(c, sid, eu):
         (sid, eu))]
 
 
-def schemele(c, sid, eu, nivel, memorie=True):
+def schemele(c, sid, eu, nivel, memorie=True, delegabili=None):
     """nivel: «citire» (cererea nu vine de la owner), «memorie» (mesaj al owner-ului
-    către toți: restul echipei îl primește și ea) sau «tot»."""
+    către toți: restul echipei îl primește și ea) sau «tot».
+    [delegabili] e lista agenților pe care difuzarea NU îi trezește — doar pentru
+    secretarul de serviciu (piesa 3): la «memorie» îi poate delega doar pe aceia
+    (condiția #301/#303/#304: cei pe `mereu`/`dirijat` sunt deja treziți de difuzare)."""
     unelte = [
         _f("cine_ce_face", "Arată agenții, sarcinile deschise și fișierele rezervate"),
         _f("cauta", "Caută în mesajele și documentele sesiunii", cuvinte="unul-două cuvinte"),
@@ -220,8 +223,19 @@ def schemele(c, sid, eu, nivel, memorie=True):
                          "când owner-ul cere explicit să se rețină. NU pentru rezultate de teste, progres, stare "
                          "curentă sau fapte de moment", titlu="titlu scurt", text="regula sau decizia, o propoziție"))
     if nivel == "memorie":
+        # secretar de serviciu la difuzare: poate delega DOAR agenților pe care difuzarea
+        # nu îi trezește (condiția #301/#303/#304); fără delegabili sau listă goală → nimic
+        if delegabili:
+            delegabili_validi = [h for h in delegabili if h in _ceilalti(c, sid, eu)]
+            if delegabili_validi:
+                unelte.append(_f("trimite_agentului", "Trimite o treabă unui singur agent care nu a fost "
+                                 "trezit de difuzare", ("agent",),
+                                 agent={"type": "string", "enum": delegabili_validi},
+                                 mesaj="ce are de făcut"))
         return unelte
     agenti = _ceilalti(c, sid, eu)
+    if delegabili is not None:
+        agenti = [h for h in agenti if h in delegabili]
     unelte.append(_f("creeaza_sarcina", "Adaugă o sarcină pe tablou", ("agent",),
                      titlu="titlul sarcinii", agent=f"cine o face, dacă owner-ul a spus: {', '.join(agenti) or '—'}"))
     unelte.append(_f("schimba_sarcina", "Schimbă starea unei sarcini existente", id="id-ul sarcinii",
@@ -233,7 +247,7 @@ def schemele(c, sid, eu, nivel, memorie=True):
 
 
 def _cine_ce_face(c, sid, eu):
-    agenti = {a["handle"]: a for a in acp.list_agents(c, sid)}
+    agenti = {a["handle"]: a for a in acp.agenti_cu_activitate(c, sid)}
     tasks, _ = core.derive(core.board_events(c, sid))
     deschise = [t for t in tasks if t["stare"] not in ("facut", "abandonat")]
     linii = ["Echipa:"]
@@ -242,7 +256,14 @@ def _cine_ce_face(c, sid, eu):
         stare = "" if not a else (" · lucrează acum" if a.get("tur_de") and a["supervizor_viu"]
                                   else " · pornit" if a["supervizor_viu"] else " · oprit")
         ale = ", ".join(t["task"] for t in deschise if t["pista"] == h)
-        linii.append(f"- {h}{stare} · sarcini: {ale or 'niciuna'}")
+        detaliu = ""
+        if a:
+            detaliu = f" · model: {a.get('model') or a.get('preset') or '?'}"
+            if a.get("trezire"):
+                detaliu += f" · trezire: {a['trezire']}"
+            if a.get("unealta"):
+                detaliu += f" · rulează: {a['unealta'][:80]}"
+        linii.append(f"- {h}{stare}{detaliu} · sarcini: {ale or 'niciuna'}")
     linii.append("Sarcini deschise:" if deschise else "Nu e nicio sarcină deschisă.")
     linii += [f"- {t['task']} ({t['stare']}, {t['pista']}): {t['titlu']}" for t in deschise[:15]]
     rezervari = core.reservations(c, sid)
@@ -269,8 +290,10 @@ def _cauta(c, sid, eu, cuvinte):
     return "\n".join([f"Am găsit pentru «{cuvinte}»:", *linii[:10]]) if linii else f"N-am găsit nimic pentru «{cuvinte}»."
 
 
-def executa(c, sid, eu, nume, a, aproba, cerere=None):
-    """Întoarce textul de pus în chat. [aproba](titlu, date) cere acordul owner-ului."""
+def executa(c, sid, eu, nume, a, aproba, cerere=None, nivel="tot", delegabili=None):
+    """Întoarce textul de pus în chat. [aproba](titlu, date) cere acordul owner-ului.
+    [delegabili] vine din canal_acp la difuzare (secretar de serviciu, piesa 3):
+    lista agenților pe care difuzarea NU îi trezește — trimite_agentului refuză altcineva."""
     a = {k: str(v).strip() for k, v in (a or {}).items() if v not in (None, "")}
     if nume == "cine_ce_face":
         return _cine_ce_face(c, sid, eu)
@@ -312,6 +335,9 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None):
         agent = a.get("agent")
         if agent not in _ceilalti(c, sid, eu) or not a.get("mesaj"):
             return "Nu am trimis nimic: spune-mi cărui agent și ce are de făcut."
+        if delegabili is not None and agent not in delegabili:
+            return (f"Nu am trimis nimic: {agent} e deja trezit de difuzare. "
+                    f"Pot delega doar: {', '.join(delegabili) or 'nimănui'}")
         r = acp.post_in_canal(c, sid, eu, f"@{agent} (cerut de owner) {a['mesaj']}", catre=agent, doar={agent})
         oprit = any(x["status"] == "agent_oprit" for x in r.get("livrari", []))
         return f"➡ I-am trimis lui {agent} (#{r['n']})." + (" E oprit: primește mesajul la pornire." if oprit else "")

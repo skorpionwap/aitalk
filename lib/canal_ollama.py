@@ -135,7 +135,9 @@ class Adaptor:
             c = core.connect(canal["db"])
             try:
                 text = unelte.executa(c, canal["sid"], canal["handle"], nume, argumente,
-                                      lambda titlu, date: self.aproba(sesiune, titlu, date), canal.get("cerere"))
+                                      lambda titlu, date: self.aproba(sesiune, titlu, date),
+                                      canal.get("cerere"), nivel=canal.get("nivel") or "tot",
+                                      delegabili=canal.get("delegabili"))
             finally:
                 c.close()
         except core.CanalError as e:
@@ -220,7 +222,8 @@ class Adaptor:
             c = core.connect(canal["db"])
             try:
                 date["tools"] = unelte.schemele(c, canal["sid"], canal["handle"], canal["nivel"],
-                                                canal.get("memorie", True))
+                                                canal.get("memorie", True),
+                                                delegabili=canal.get("delegabili"))
             finally:
                 c.close()
             citire = unelte.CITIRE

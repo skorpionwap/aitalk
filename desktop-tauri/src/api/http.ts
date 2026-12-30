@@ -729,6 +729,8 @@ export class HttpApi implements CanalApi {
       acum: Boolean(x.acum),
       motiv: x.motiv ? str(x.motiv) : undefined,
       context: x.context ? str(x.context) : undefined,
+      ...(x.secretar ? { secretar: true } : {}),
+      ...(x.avertisment ? { avertisment: str(x.avertisment) } : {}),
     }));
   }
   async getAbsenceSummary(s: string, sinceIso: string): Promise<AbsenceSummary | null> {
@@ -843,6 +845,7 @@ export class HttpApi implements CanalApi {
       mod_permisiune: req.permissionMode ?? "deplin",
       trezire: req.trezire ?? "mereu",
       secretar: req.secretar === true,
+      ...(req.treceCeilaltiChemat ? { trece_ceilalti_chemat: true } : {}),
     });
   }
   /** „Conectare” = sondare explicită (initialize, fără prompt, fără consum de model). */
@@ -966,8 +969,11 @@ export class HttpApi implements CanalApi {
     await postJson(this.agentPath(s, handle, "trezire"), { de: "owner", trezire });
   }
   /** Lot 11: secretarul sesiunii (handle gol scoate). */
-  async setSecretar(s: string, handle: string): Promise<void> {
-    await postJson(`/api/v1/sesiuni/${enc(s)}/secretar`, { de: "owner", handle: handle || "" });
+  async setSecretar(s: string, handle: string, treceCeilaltiChemat = false): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/secretar`, {
+      de: "owner", handle: handle || "",
+      ...(treceCeilaltiChemat ? { trece_ceilalti_chemat: true } : {}),
+    });
   }
   async setTaskImportant(s: string, task: string, activ: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/important`,
