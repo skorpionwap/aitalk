@@ -68,6 +68,16 @@ class ImagineAgent(Baza):
         for mime, brut in (("image/jpeg", JPG), ("image/gif", GIF), ("image/webp", WEBP)):
             self.assertTrue(atas.salveaza_imagine(self.c, self.sid, "ag1", mime, base64.b64encode(brut).decode(), "i"), mime)
 
+    def test_salveaza_refuza_secret_in_continut(self):
+        b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
+        with self.assertRaises(core.CanalError):
+            atas.salveaza(self.c, self.sid, "owner", [
+                {"name": "chei.txt", "mime": "text/plain",
+                 "data": b64(b"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n")}])
+        marc = atas.salveaza(self.c, self.sid, "owner", [
+            {"name": "jurnal.txt", "mime": "text/plain", "data": b64("raport normal, fără secrete\n".encode())}])
+        self.assertEqual(len(marc), 1)
+
     def test_numele_nu_sparge_marcajul(self):
         m = atas.salveaza_imagine(self.c, self.sid, "ag1", "image/png", base64.b64encode(PNG).decode(), "a](http://x)\n[b.png")
         self.assertNotIn("](http", m)

@@ -71,8 +71,24 @@ export interface AgentInstance {
   authMethods?: { id: string; name: string; type?: string }[];
   acpModes?: { id: string; name: string }[];
   currentAcpMode?: string;
+  /** R8: configurația persistentă care se aplică la «Repornește» și detalii (ex. motiv refuz model). */
+  configDorita?: { model?: string; config?: Record<string, string | boolean>; modAcp?: string };
+  detalii?: string;
   events?: AgentEvent[];
   terminals?: AgentTerminal[];
+}
+
+export interface EditAgentPatch {
+  model?: string;
+  config?: Record<string, string | boolean>;
+  modAcp?: string;
+  preset?: Preset;
+  comanda?: string;
+  cwd?: string;
+  rol?: string;
+  sarcina?: string;
+  modPermisiune?: PermissionMode;
+  trezire?: Trezire;
 }
 
 export interface SessionInfo {
@@ -119,6 +135,54 @@ export interface Participant {
 
 export type MessageType = "propunere" | "întrebare" | "decizie" | "info" | "blocaj";
 
+export interface BlindQuestionDetail {
+  id: number;
+  text: string;
+  stare: string;
+  termenMin: number;
+  raspunsuri: { de: string; text: string }[];
+  lipsesc: string[];
+}
+
+export interface BilantToolRow {
+  nume: string;
+  apeluri: number;
+  rarePrinDesign?: boolean;
+}
+
+export interface BilantReport {
+  unelte: BilantToolRow[];
+  erori: number;
+  tacPeLivrari: number | null;
+  caracterePeTur: number | null;
+  surseAcoperite: string[];
+  neacoperit: string[];
+}
+
+export interface AbsenceSummary {
+  deLa: string;
+  decizii: { n: number; de: string; text: string; at?: string }[];
+  sarciniTerminate: { id: string; titlu: string; pista?: string; dovada?: string }[];
+  blocaje: { n?: number; task?: string; de: string; text: string }[];
+  permisiuni: { id: number; handle: string; titlu: string; stare?: string }[];
+  livrariEsuate: { n: number; handle: string; motiv?: string; reiaDupa?: string }[];
+}
+
+export interface DeliveryPreviewItem {
+  handle: string;
+  acum: boolean;
+  motiv?: string;
+  context?: string;
+}
+
+export interface MessageDelivery {
+  handle: string;
+  status: string;
+  motiv?: string;
+  reiaDupa?: string;
+  rezultat?: string;
+}
+
 export interface Message {
   n: number; from: string; to: string; type: MessageType | string;
   text: string; at: string; replyTo?: number;
@@ -127,6 +191,8 @@ export interface Message {
   privat?: boolean;
   /** doar pe elementele din `atentieVechi`: întrebarea e adresată owner-ului (nu se caută „@owner” în text — e tăiat). */
   pentruOwner?: boolean;
+  /** L2/L4: starea livrării acestui mesaj per agent ACP. */
+  livrari?: MessageDelivery[];
 }
 
 /** Întrebări/blocaje fără răspuns MAI VECHI decât fereastra de istoric (Lot 4) —
@@ -148,11 +214,30 @@ export interface TaskHistory {
   modificari?: { commit: string; hash: string; fisiere: number; depozit: string };
 }
 
+export type StampilaVerificare = "confirmat" | "infirmat" | "neverificabil" | "expirat";
+
+export interface TaskVerificare {
+  livrabil: string;
+  dovadaCeruta: string;
+  preluatDe?: string | null;
+  autor?: string | null;
+  autorModel?: string;
+  verificator?: string | null;
+  verificatorModel?: string;
+  fisiere: string[];
+  comanda: string;
+  stampila?: StampilaVerificare | null;
+  runPk?: number;
+  commit?: string;
+}
+
 export interface Task {
   id: string; title: string; owner?: string; lane?: string; state: string;
   text?: string; at?: string;
   /** Lot 12: sarcină importantă — „facut” abia după verificarea altui agent. */
   important?: boolean;
+  /** V1–V5: contractul de verificare între modele (absent pe sarcinile nemarcate). */
+  verificare?: TaskVerificare | null;
   dependsOn: string[]; blockedBy: string[];
   handoff?: { to: string };
   reviewNs: number[];
@@ -203,7 +288,12 @@ export interface PlanDetail {
   parsedTasks: { task: string; title?: string }[];
 }
 
-export interface MemoryItem { id: number; kind: string; title: string; text: string; author: string; at: string }
+export type MemoryState = "activa" | "arhivata" | "de_reverificat";
+export interface MemoryItem {
+  id: number; kind: string; title: string; text: string; author: string; at: string;
+  stare?: MemoryState;
+  ancora?: string;
+}
 
 /** Lot 9 — sesiune ștearsă: rămân documentele + rezumatul (fără AI) în arhivă. */
 export interface ArhivaEntry {
@@ -319,6 +409,8 @@ export interface Snapshot {
   ownerNume?: string;
   /** Lot 11: handle-ul secretarului (răspunde primul la întrebări simple, notează decizii). */
   secretar?: string;
+  /** P5: timestamp-ul ultimului ping de la extensia Chrome Consilier Web. */
+  consultantUltimContact?: string;
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
   routingRules: RoutingRule[];
   freeze: string | null; runningNow: string | null;
@@ -353,7 +445,7 @@ export interface InviteRequest {
   role: string; cwd?: string; task: string;
 }
 
-export type Trezire = "mereu" | "chemat";
+export type Trezire = "mereu" | "chemat" | "dirijat";
 
 export interface FolderEntry { name: string; path: string; isGit: boolean }
 export interface FolderListing { path: string; parent: string; dirs: FolderEntry[] }
@@ -402,7 +494,16 @@ export interface CanalApi {
   archiveSession(sessionId: string, undo?: boolean): Promise<void>;
   updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string; forteaza?: boolean }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
-  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[]): Promise<void>;
+  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string, privat?: boolean, atasamente?: Atasament[], doar?: string[]): Promise<void>;
+  /** T2 (#189, #51): previzualizare cui i se livrează mesajul (POST, textul în corp). */
+  previewDelivery(sessionId: string, catre: string, text: string, tip?: string, de?: string): Promise<DeliveryPreviewItem[]>;
+  /** T3 (#192, #51): rezumat «De când ai plecat» (GET /api/v1/sesiuni/{sid}/absenta?de_la=…). */
+  getAbsenceSummary(sessionId: string, sinceIso: string): Promise<AbsenceSummary | null>;
+  /** T4 (#191, #51): întrebare oarbă într-un singur pas. */
+  createBlindQuestion(sessionId: string, text: string, termenMin?: number): Promise<{ id: number }>;
+  getBlindQuestion(sessionId: string, id: number): Promise<BlindQuestionDetail | null>;
+  /** C5 (#204, #51): bilanțul uneltelor și contextului sesiunii. */
+  getBilant(sessionId: string): Promise<BilantReport | null>;
   atasament(sessionId: string, id: number): Promise<AtasamentCitit>;
   /** Imagine din proiectul sesiunii, pentru `![alt](cale)` din mesaje și documente. */
   imagineProiect(sessionId: string, cale: string): Promise<AtasamentCitit>;
@@ -457,6 +558,8 @@ export interface CanalApi {
   releaseReservations(sessionId: string, handle: string): Promise<void>;
   readDoc(sessionId: string, name: string): Promise<string>;
   saveDoc(sessionId: string, name: string, text: string, announce?: boolean, from?: string): Promise<string>;
+  /** R6 (#203): șterge documentul activ + comentariile; pentru plan în revizie cere confirmPlan=true. */
+  deleteDoc(sessionId: string, name: string, confirmPlan?: boolean): Promise<{ deleted: string; abandonedPlans?: number }>;
   planDetail(sessionId: string, doc: string, version?: number): Promise<PlanDetail>;
   submitPlan(sessionId: string, doc: string): Promise<void>;
   planComment(sessionId: string, doc: string, version: number, anchor: string, title: string, text: string, quote?: string, from?: string): Promise<void>;
@@ -489,6 +592,8 @@ export interface CanalApi {
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
   /** Lot 12: repornește un agent oprit/căzut și îi redă contextul canalului. */
   restartAgentContinue(sessionId: string, handle: string): Promise<void>;
+  /** R8 (#120): editează alegerile persistente ale unui agent ACP oprit, aplicate la «Repornește». */
+  editAgent(sessionId: string, handle: string, patch: EditAgentPatch): Promise<void>;
   /** Lot 10: invitația scurtă implicit; completa=true pune toate comenzile și regulile. */
   invitationText(sessionId: string, handle: string, role: string, withState?: boolean,
     takeFrom?: string, completa?: boolean): Promise<string>;
@@ -502,6 +607,14 @@ export interface CanalApi {
   messagesBefore(sessionId: string, before: number, limita?: number): Promise<Message[]>;
   addMemory(sessionId: string, kind: string, title: string, text: string): Promise<void>;
   deleteMemory(sessionId: string, id: number): Promise<void>;
+  /** C4 (#205): arhivare în lot (reversibilă) și verificare ancore la cererea owner-ului. */
+  archiveMemory(sessionId: string, ids: number[]): Promise<{ arhivate: number }>;
+  verifyMemoryAnchors(sessionId: string): Promise<{ verificate: number; de_reverificat: number[] }>;
+  /** L2/L4: reia livrarea eșuată a unui mesaj (sau a cozii eșuate) pentru un agent. */
+  retryDelivery(sessionId: string, handle: string, messageN?: number): Promise<{ reluate: number }>;
+  /** V5: contractul de verificare și trimiterea sarcinii la alt model. */
+  getTaskVerification(sessionId: string, taskId: string): Promise<TaskVerificare | null>;
+  sendTaskVerification(sessionId: string, taskId: string, reviewerHandle: string): Promise<{ verificator: string }>;
   brainstormCreate(sessionId: string, title: string, problem: string, constraints: string, criteria: string): Promise<void>;
   brainstormAdvance(sessionId: string, brainstormId: number, phase: string): Promise<void>;
   brainstormAddItem(sessionId: string, brainstormId: number, type: string, text: string, target?: number, evidence?: string): Promise<void>;

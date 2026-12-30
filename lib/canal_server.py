@@ -82,9 +82,13 @@ def _docs_sig(sid, fresh=False):
 
 
 def state(c, sid, cm, cb, cr, cv=None, dsig=None):
-    # instantaneul complet din canal_api: câmpurile vechi neschimbate (panoul web),
+    # instantaneul complet din canal_api: câmpurile vechi neschimbate (extensia Chrome),
     # plus extinderile v1 (agenți ACP, permisiuni, elicitation, brainstorming, consum…)
-    return api.snapshot(c, sid, cm, cb, cr, cv, dsig)
+    st = api.snapshot(c, sid, cm, cb, cr, cv, dsig)
+    uc = core.consultant_ultim_contact(c, sid)
+    if uc and isinstance(st, dict) and not st.get("consultant_ultim_contact"):
+        st["consultant_ultim_contact"] = uc
+    return st
 
 
 def wait_state(c, sid, cm, cb, cr, timeout, cv=None):
@@ -146,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
     #      iar fixarea e vizibilă în data/ (doctorul o arată).
     ORIGINURI_TAURI = ("tauri://localhost", "http://tauri.localhost",
                        "https://tauri.localhost")
-    RUTE_EXTENSIE = ("/api/sessions", "/api/state", "/api/join", "/api/post")
+    RUTE_EXTENSIE = ("/api/sessions", "/api/state", "/api/join", "/api/post", "/api/v1/consultant/ping")
     _EXT_ID_RE = re.compile(r"^chrome-extension://([A-Za-z0-9_-]{8,64})$")
     _ext_lock = threading.Lock()
     _ext_fixata = ("", "")  # (DATA, id) cache în proces; fișierul e adevărul
@@ -415,6 +419,12 @@ class Handler(BaseHTTPRequestHandler):
                                                  port=self.port)
                     except api._RutaNecunoscuta:
                         return self._json(404, {"error": "necunoscut"})
+                    if (cod == 200 and isinstance(obiect, dict)
+                            and u.path.endswith("/stare") and not obiect.get("consultant_ultim_contact")):
+                        sid_st = (obiect.get("session") or {}).get("id")
+                        uc = core.consultant_ultim_contact(c, sid_st)
+                        if uc:
+                            obiect["consultant_ultim_contact"] = uc
                     return self._json(cod, obiect)
                 if u.path == "/api/docs":
                     return self._json(200, core.list_docs(core.resolve_session(c, q.get("s"))))
@@ -507,6 +517,16 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             c = core.connect()
+            if cale == "/api/v1/consultant/ping":
+                try:
+                    sid_p = (d.get("s") or d.get("session") or "").strip() or None
+                    if sid_p:
+                        sid_p = core.resolve_session(c, sid_p)
+                    ts = core.ping_consultant(c, sid=sid_p, handle=d.get("handle") or "consilier-web")
+                finally:
+                    c.close()
+                _notify()
+                return self._json(200, {"ok": True, "consultant_ultim_contact": ts})
             if cale.startswith("/api/v1/"):
                 try:
                     u = urllib.parse.urlsplit(self.path)
@@ -613,7 +633,8 @@ class Handler(BaseHTTPRequestHandler):
                                          (sid, h_join)).fetchone()
                     if existent and existent["status"] == "eliminat":
                         raise core.CanalError(f"handle-ul «{h_join}» a fost eliminat — reactivarea o face owner-ul")
-                    r = {"handle": core.join(c, sid, h_join, role=d.get("role") or "")}
+                    r = {"handle": core.join(c, sid, h_join, role=d.get("role") or "",
+                                             capabilitati=d.get("capabilitati"))}
                 elif cale == "/api/leave":
                     de_leave = _de_explicit(d)
                     if de_leave not in ("owner", d.get("handle")):
@@ -726,6 +747,7 @@ def main():
     plan_mod.ensure_schema(c)
     next_mod.ensure_schema(c)
     acp.ensure_schema(c)
+    acp.curata_evenimente_livrare(c)  # L3: traseele vechi (30 de zile sau meta «retentie_livrari_zile»)
     c.close()  # creează baza și tabelele dacă lipsesc
     try:
         httpd = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)

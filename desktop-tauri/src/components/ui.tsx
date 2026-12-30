@@ -114,6 +114,7 @@ export function mdClick(onJump: (n: number) => void, toast: (m: string) => void)
 export const ST: Record<string, { icon: string; label: string }> = {
   preluata: { icon: "☐", label: "preluată" },
   in_lucru: { icon: "◐", label: "în lucru" },
+  de_verificat: { icon: "🔎", label: "de verificat" },
   asteapta_descoperire: { icon: "🔍", label: "așteaptă descoperire" },
   facut: { icon: "✔", label: "făcut" },
   blocaj: { icon: "⛔", label: "blocat" },

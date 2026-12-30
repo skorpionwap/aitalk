@@ -16,7 +16,7 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
 - **Rendererul markdown e portat 1:1** din web (`src/lib/md.ts`): mențiuni,
   `#n` clicabile, cod cu 📋, tabele, checkbox-uri, ancore de secțiune.
 - **Aceleași date**: instantaneul complet din API-ul local v1
-  (`GET /api/v1/sesiuni/{s}/stare`) e același obiect pe care web-ul îl consumă
+  (`GET /api/v1/sesiuni/{s}/stare`) e același obiect pe care panoul web scos îl consuma
   din `/api/state`, cu câmpurile ACP adiționale. Adaptorul HTTP
   (`src/api/http.ts`) mapează tot: culori participanți, istoric sarcini, DoD,
   subagenți, rulări active, setări, reguli.
@@ -176,22 +176,16 @@ funcțională completă cu panoul web, plus ACP și finisaj desktop.*
 - Mock realist complet (`src/api/mock.ts`) acoperă toate ecranele cu date
   românești pentru capturi/teste; banner vizibil când datele sunt mock.
 
-## Datorie asumată: dualitatea web ↔ desktop
+## Datorie închisă: dualitatea web ↔ desktop
 
-Există două interfețe complete peste același nucleu: panoul web
-(`lib/ui/index.html`, un singur fișier) și aplicația nativă Tauri
-(`desktop-tauri/`, React). Asta e o **datorie asumată explicit**, nu un
-accident: web-ul rămâne calea fără instalare (browser, extensie, alt
-calculator din rețea), desktop-ul e aplicația de lucru zilnic cu meniuri
-native, notificări și ACP complet. Costul asumat: fiecare funcționalitate
-de UI se implementează și se verifică de două ori, iar paritatea se poate
-rupe tăcut între ele (ex. documentul ăsta a pretins greșit că web-ul n-are
-Ctrl+K, corectat la închiderea review-ului 181f5092). Mitigarea curentă e
-mecanică, nu disciplină: CSS și renderer markdown portate 1:1, același
-instantaneu API, aceleași persistențe localStorage, checklist-ul de mai sus
-revizuit la fiecare schimbare de UI. Ieșirea din datorie (o singură
-interfață) e o decizie de produs a owner-ului, nu o reparație de review;
-până atunci nu se rescrie web UI-ul ca să „scape" de dualitate.
+Datoria a fost închisă pe 21 decembrie 2026 (commitul `293206c`): panoul web
+(`lib/ui/index.html`) a fost scos, iar aplicația desktop (`desktop-tauri/`,
+React) e singura interfață — inclusiv de la distanță, prin aceeași aplicație
+publicată de Tailscale (`docs/acces-la-distanta.md`). Rutele legacy
+(`/api/state`, `/api/post`, `/api/join`, `/api/sessions`) rămân în server doar
+pentru extensia Chrome «Consilier Web», nu ca a doua interfață. Checklist-ul
+de mai sus rămâne înregistrare istorică a parității din 18 decembrie 2026;
+nu se mai întreține nicio a doua implementare de UI.
 
 ## Închiderea review-ului extern 181f5092 (partea desktop)
 

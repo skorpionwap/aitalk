@@ -20,7 +20,10 @@ class Baza(unittest.TestCase):
         self.vechi = core.DATA
         core.DATA = self.td.name
         self.addCleanup(setattr, core, "DATA", self.vechi)
-        self.c = core.connect()
+        # test serial setează CANAL_DB către baza canalului; fixture-ul lui trebuie
+        # să folosească explicit baza temporară pe care o va deschide și CLI-ul.
+        self.db_path = os.path.join(core.DATA, "canal.db")
+        self.c = core.connect(self.db_path)
         self.addCleanup(self.c.close)
         self.sid = core.new_session(self.c, "Bs", "test")
         core.join(self.c, self.sid, "A", role="dev")
@@ -162,6 +165,27 @@ class Reparare(Baza):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"#{b} unificat în #{a}", r.stdout)
         self.assertEqual(self.deschise(), [a])
+
+
+class ContractCapabilitati(Baza):
+    def test_rejoin_actualizeaza_capabilitati_si_depuneri_le_respecta(self):
+        g.open_brainstorm(self.c, self.sid, "owner", "Runda capabilități")
+        bid = g.active_brainstorm(self.c, self.sid)["id"]
+        g.set_brainstorm_phase(self.c, bid, "owner", "generare")
+
+        cod, _ = api.handle(self.c, "POST", f"/api/v1/sesiuni/{self.sid}/participanti", {}, {
+            "de": "owner", "handle": "B", "capabilitati": {"depune": False},
+        })
+        self.assertEqual(cod, 201)
+        self.assertFalse(core.capabilitati(self.c, self.sid, "B")["depune"])
+        self.assertEqual(g.depuneri(self.c, bid)["lipsesc"], ["A"])
+
+        # Re-join fără declarație păstrează contractul; declarația explicită îl actualizează.
+        core.join(self.c, self.sid, "B")
+        self.assertFalse(core.capabilitati(self.c, self.sid, "B")["depune"])
+        core.join(self.c, self.sid, "B", capabilitati={"depune": True, "fisiere": False})
+        self.assertTrue(core.capabilitati(self.c, self.sid, "B")["depune"])
+        self.assertFalse(core.capabilitati(self.c, self.sid, "B")["fisiere"])
 
 
 if __name__ == "__main__":

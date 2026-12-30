@@ -919,11 +919,13 @@ export function handleAuto(preset: string, model: string, ocupate: string[]): st
   return baza;
 }
 
-export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: Preset }) {
+export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; preset0?: Preset; model0?: string }) {
   const apps = ctx.snap.apps;
   const [preset, setPreset] = React.useState<Preset>(preset0 || apps.find((a) => a.installed)?.preset || "claude");
   const app = apps.find((a) => a.preset === preset);
-  const [model, setModel] = React.useState("");
+  const [model, setModel] = React.useState(
+    () => model0 ?? (app?.models.find((m) => m.current)?.id || app?.models[0]?.id || ""),
+  );
   const [handle, setHandle] = React.useState("");
   const [handleManual, setHandleManual] = React.useState(false); // odată scris de mână, nu-l mai schimb noi
   const [role, setRole] = React.useState("");
@@ -932,6 +934,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
   const [trezire, setTrezire] = React.useState<Trezire>("mereu");
   const [secretar, setSecretar] = React.useState(false);
+  const [probing, setProbing] = React.useState(false);
   // modelul local: fără unelte, deci fără «Acces»; trezirea are regula lui
   const local = preset === "ollama";
   React.useEffect(() => {
@@ -941,10 +944,21 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);
   const modele = app?.models.map((m) => m.id).join("|");
+  const prevPreset = React.useRef<Preset>(preset);
   React.useEffect(() => {
-    setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
+    const presetSchimbat = prevPreset.current !== preset;
+    prevPreset.current = preset;
+    if (presetSchimbat) {
+      setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
+    } else if (!model && app?.models.length) {
+      setModel(app.models.find((m) => m.current)?.id || app.models[0].id || "");
+    }
+    // dacă același preset își actualizează lista proaspătă și modelul ales nu mai e permis,
+    // îl păstrăm vizibil ca invalid (preflight P4) în loc să-l ascundem tăcut
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset, modele]);
+  const hasFreshModels = Boolean(app?.probed && app.models.length > 0);
+  const modelInvalid = hasFreshModels && Boolean(model) && !app!.models.some((m) => m.id === model);
   // handle = aplicație + model, care se rescrie la fiecare schimbare cât timp nu l-ai editat tu
   React.useEffect(() => {
     if (!handleManual) setHandle(handleAuto(preset, model, ctx.snap.participants.map((p) => p.handle)));
@@ -965,11 +979,45 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
         </div>
         <div className="frow2">
           <label>Model</label>
-          {app?.probed && app.models.length ? (
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              {app.models.map((m) => <option key={m.id} value={m.id}>{m.label}{m.context ? ` · ${m.context}` : ""}{m.current ? " (curent)" : ""}</option>)}
-            </select>
-          ) : <span style={{ fontSize: 13, color: "var(--dim)" }}>modele necunoscute până la sondare/pornire — se folosește modelul implicit al uneltei</span>}
+          {hasFreshModels ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <select value={model} onChange={(e) => setModel(e.target.value)} style={{ flex: 1 }}>
+                  {modelInvalid && <option value={model} disabled>{model} (neacceptat)</option>}
+                  {app!.models.map((m) => <option key={m.id} value={m.id}>{m.label}{m.context ? ` · ${m.context}` : ""}{m.current ? " (curent)" : ""}</option>)}
+                </select>
+                {!local && app?.installed && (
+                  <button type="button" className="btn sm" disabled={probing}
+                    title="Reîmprospătează lista modelelor anunțate de adaptor"
+                    onClick={() => {
+                      setProbing(true);
+                      void ctx.api.connectApp(preset).then(() => ctx.refresh())
+                        .catch((e) => ctx.toast("Sondare eșuată: " + (e as Error).message))
+                        .finally(() => setProbing(false));
+                    }}>{probing ? "…" : "Reîmprospătează"}</button>
+                )}
+              </div>
+              {modelInvalid && (
+                <div data-testid="preflight-model-eroare" className="vb bad" style={{ whiteSpace: "normal", textAlign: "left" }}>
+                  Modelul «{model}» nu e în opțiunile acceptate ({app!.models.map((m) => m.id).join(", ")}). Alege unul din listă.
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1 }}>
+              <span style={{ fontSize: 13, color: "var(--dim)", flex: 1 }}>modele necunoscute până la sondare/pornire — se folosește modelul implicit al uneltei</span>
+              {!local && app?.installed && (
+                <button type="button" className="btn sm" disabled={probing}
+                  title="Sondează adaptorul ca să afle modelele disponibile"
+                  onClick={() => {
+                    setProbing(true);
+                    void ctx.api.connectApp(preset).then(() => ctx.refresh())
+                      .catch((e) => ctx.toast("Sondare eșuată: " + (e as Error).message))
+                      .finally(() => setProbing(false));
+                  }}>{probing ? "…" : "Sondează"}</button>
+              )}
+            </div>
+          )}
         </div>
         <div className="frow2">
           <label>Handle</label>
@@ -1000,6 +1048,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
           <select value={trezire} onChange={(e) => setTrezire(e.target.value as Trezire)}>
             <option value="mereu">la orice mesaj (principal)</option>
             <option value="chemat">doar când e chemat (verificator)</option>
+            <option value="dirijat">dirijat (restul grupat)</option>
           </select>
         </div>
         </>)}
@@ -1019,9 +1068,10 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
       <div className="dfoot">
         {!app?.installed && <span className="vb bad" style={{ marginRight: "auto" }}>binar lipsă din PATH</span>}
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn pri" disabled={!app?.installed}
-          title={app?.installed ? "" : "Binarul nu e în PATH"}
+        <button className="btn pri" disabled={!app?.installed || modelInvalid}
+          title={!app?.installed ? "Binarul nu e în PATH" : modelInvalid ? `Modelul «${model}» nu e în opțiunile acceptate` : ""}
           onClick={() => ctx.act(async () => {
+            if (modelInvalid) return;
             await ctx.api.inviteAgent(ctx.sid, {
               preset, model, handle: handle.trim(), role: role.trim(),
               cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire, secretar,

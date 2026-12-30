@@ -6,6 +6,7 @@ La pornire (și la cerere, din Setări) ea scrie singură ce are nevoie fiecare 
 - comanda `canal` în ~/.local/bin (lansatorul vechi putea arăta spre un folder redenumit);
 - skilurile aplicației, ca legături în ~/.claude/skills și ~/.agents/skills (nu se copiază, deci rămân la zi);
 - Claude Code, ZCode, opencode: hook-uri și server MCP GLOBALE, în $HOME (hook-ul global tace în afara proiectelor cu canal);
+- Codex: doar serverul MCP global, în ~/.codex/config.toml (fără hook-uri: formatul lor nu e verificat);
 - Antigravity: locul global nu e verificat, deci hook-urile și MCP-ul se scriu în fiecare proiect cunoscut, de aplicație,
   iar fișierele se exclud din git prin .git/info/exclude (nu apar în `git status` și nu se comit din greșeală).
 
@@ -24,8 +25,9 @@ import threading
 import canal_core as core
 import canal_doctor as doctor
 
-CLIENTI = ("claude", "zcode", "opencode", "antigravity")
-ETICHETE = {"claude": "Claude Code", "zcode": "ZCode", "opencode": "opencode", "antigravity": "Antigravity"}
+CLIENTI = ("claude", "zcode", "opencode", "antigravity", "codex")
+ETICHETE = {"claude": "Claude Code", "zcode": "ZCode", "opencode": "opencode", "antigravity": "Antigravity",
+            "codex": "Codex"}
 _LOCK = threading.Lock()
 
 
@@ -57,6 +59,8 @@ def detectat(client):
         return bool(shutil.which("opencode")) or os.path.isdir(os.path.join(h, ".config", "opencode"))
     if client == "antigravity":
         return bool(shutil.which("agy")) or os.path.isdir(os.path.join(h, ".gemini", "antigravity"))
+    if client == "codex":
+        return bool(shutil.which("codex")) or os.path.isdir(os.path.join(h, ".codex"))
     return False
 
 
@@ -69,6 +73,8 @@ def _cai_globale(client):
     if client == "opencode":
         return [os.path.join(h, ".config", "opencode", "opencode.jsonc"),
                 os.path.join(h, ".config", "opencode", "plugins", "canal.js")]
+    if client == "codex":
+        return [os.path.join(h, ".codex", "config.toml")]
     return []
 
 
@@ -87,6 +93,10 @@ def _conectat_global(client):
     if client == "opencode":
         # MCP în opencode.jsonc; garda rezervărilor în plugin (opencode nu are hook-uri native)
         return ("check_rezerva.sh" in texte[1] and root in texte[1]), mcp in texte[0]
+    if client == "codex":
+        # Codex: doar MCP în config.toml (global). Formatul lui de hook-uri nu e verificat
+        # în repo, deci nu scriem hook-uri ghicite în config-ul utilizatorului.
+        return None, ("[mcp_servers.canal]" in texte[0] and mcp in texte[0])
     comenzi = doctor.hook_comenzi(root, "", global_=True)
     hooks_ok = all(_json_text(c) in texte[0] for c in comenzi.values())
     mcp_ok = mcp in (texte[1] if client == "claude" else texte[0])  # Claude Code: serverele MCP stau în ~/.claude.json
@@ -164,7 +174,7 @@ def _foldere_skiluri(clienti):
     out = []
     if "claude" in clienti:
         out.append(os.path.join(h, ".claude", "skills"))
-    if any(x in clienti for x in ("zcode", "opencode", "antigravity")):
+    if any(x in clienti for x in ("zcode", "opencode", "antigravity", "codex")):
         out.append(os.path.join(h, ".agents", "skills"))  # alias comun (Codex, Gemini, Copilot)
     return out
 
@@ -279,6 +289,33 @@ def _exclude_din_git(proiect):
 
 
 # ───────────────────────── instalare, prin `canal instalare` ─────────────────────────
+def _instaleaza_codex():
+    """Scrie serverul MCP «canal» în ~/.codex/config.toml: înlocuiește doar secțiunea noastră
+    (inclusiv subtabelele ei), restul fișierului rămâne neatins, cu `.bak`. Idempotent.
+    Codex nu trece prin `canal instalare` (nu are scriitor TOML); hook-uri nu scriem:
+    formatul lor nu e verificat, iar un config striccat pe calculatorul utilizatorului e mai rău decât lipsa lor."""
+    cale = _cai_globale("codex")[0]
+    sectiune = ('[mcp_servers.canal]\n'
+                'command = "python3"\n'
+                f'args = [{json.dumps(os.path.join(core.ROOT, "lib", "canal_mcp.py"))}]\n')
+    pastrate, in_noastra = [], False
+    for linie in _citeste(cale).splitlines():
+        s = linie.strip()
+        if s == "[mcp_servers.canal]" or s.startswith("[mcp_servers.canal."):
+            in_noastra = True
+            continue
+        if in_noastra and s.startswith("["):
+            in_noastra = False
+        if not in_noastra:
+            pastrate.append(linie)
+    nou = "\n".join(pastrate).rstrip("\n") + "\n\n" + sectiune
+    try:
+        core.scrie_atomic(cale, nou, backup=True)
+    except OSError as e:
+        return {"ok": False, "eroare": f"{e.__class__.__name__}: {e}"}
+    return {"ok": True, "detaliu": "server MCP «canal» în ~/.codex/config.toml"}
+
+
 def _instaleaza(client, proiect=None):
     cmd = [sys.executable, os.path.join(core.ROOT, "canal"), "instalare", "--client", client, "--scrie"]
     if proiect:
@@ -345,6 +382,12 @@ def conecteaza(c=None):
                         _exclude_din_git(p)
                     pasi.append({"pas": f"{ETICHETE[cl]} în {p}", **r})
                 continue
+            if cl == "codex":
+                if _conectat_global(cl)[1]:
+                    continue
+                r = _instaleaza_codex()
+                pasi.append({"pas": f"{ETICHETE[cl]} (global)", **r})
+                continue
             h, m = _conectat_global(cl)
             if h and m:
                 continue
@@ -363,9 +406,10 @@ def integrari(c=None):
             continue
         parti = [("hook-uri", r["hooks"]), ("server MCP", r["mcp"])]
         lipsa = [n for n, v in parti if v is False]
-        out.append({"label": r["nume"], "configured": r["ok"], "path": r["loc"],
-                    "desc": ("hook-uri + server MCP, scrise de aplicație" if r["ok"]
-                             else f"lipsește: {', '.join(lipsa)} — apasă «Conectează acum»")})
+        desc = ("hook-uri + server MCP, scrise de aplicație" if r["hooks"] is not None
+                else "server MCP, scris de aplicație (fără hook-uri)") if r["ok"] \
+            else f"lipsește: {', '.join(lipsa)} — apasă «Conectează acum»"
+        out.append({"label": r["nume"], "configured": r["ok"], "path": r["loc"], "desc": desc})
     sk = st["skiluri"]
     out.append({"label": "Skiluri ale aplicației", "configured": all(x["ok"] for x in sk) if sk else True,
                 "path": ", ".join(x["folder"] for x in sk) or "—",

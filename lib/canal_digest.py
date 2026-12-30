@@ -13,6 +13,26 @@ def _text(t, n=160):
     return t[:n] + ("…" if len(t) > n else "")
 
 
+def fereastra_caractere(ms, maxc, n=160):
+    """Tăiere din cele mai vechi, ca ferestrele reunite să redea totul fără dubluri:
+    întoarce (păstrate, mai_sunt_caractere, continua_cu_pana_la). Păstratele rămân în
+    ordinea originală; bugetul numără caracterele LIVRATE (textul tăiat la [n]),
+    «mai sunt» numără caracterele întregi rămase afară."""
+    if not maxc or maxc <= 0 or not ms:
+        return ms, 0, None
+    buget, pastrate, i = 0, [], len(ms)
+    for m in reversed(ms):
+        lung = min(len(m["text"] or ""), n)
+        if pastrate and buget + lung > maxc:
+            break
+        pastrate.append(m)
+        buget += lung
+        i -= 1
+    pastrate.reverse()
+    mai_sunt = sum(len(m["text"] or "") for m in ms[:i])
+    return pastrate, mai_sunt, (pastrate[0]["n"] - 1 if mai_sunt else None)
+
+
 def prinde(c, sid, de, limit=30):
     """Un singur text la început de tur: ce e nou, ce așteaptă de la mine, sarcinile, recenziile și rezervările mele."""
     s = core.get_session(c, sid)
@@ -21,13 +41,17 @@ def prinde(c, sid, de, limit=30):
     out = [f"── {s['name']} ──", f"   scop: {_text(s['goal'] or '(nespecificat)', 300)}",
            f"   {core.antet_stare(c, sid, de)}"]
     mem = next_mod.list_memory(c, sid=sid)
-    if mem:
-        out.append(f"── memorie proiect ({len(mem)} — text complet: canal memorie lista) ──")
-        for m in mem[:12]:
+    active = [m for m in mem if (m.get("stare") or "activa") != "arhivata"]
+    active.sort(key=lambda m: (0 if m["kind"] == "capcana" else 1, -m["id"]))  # capcanele primele: ele sunt cele care uită
+    if active:
+        out.append(f"── memorie proiect ({len(active)} — text complet: canal memorie lista) ──")
+        for m in active[:12]:
             tag = "⚠" if m["kind"] == "capcana" else "📌"
+            if (m.get("stare") or "") == "de_reverificat":
+                tag = "⟳"
             out.append(f"  #{m['id']} [{tag}] {m['title']}")
-        if len(mem) > 12:
-            out.append(f"  (+{len(mem) - 12} mai vechi — canal memorie lista)")
+        if len(active) > 12:
+            out.append(f"  (+{len(active) - 12} mai vechi — canal memorie lista)")
     if batch:
         ns = [m["n"] for m in batch]
         out.append(f"── noutăți #{min(ns)}–#{max(ns)} (prioritatea în cap) ──")
@@ -69,7 +93,8 @@ def prinde(c, sid, de, limit=30):
         out.extend("  " + r for r in ru)
     if not (batch or d["intrebari"] or decizii or d["sarcini"] or d["recenzii"] or d["rezervari"] or ru):
         out.append("(nimic nou pentru tine — canalul e la zi)")
-    return "\n".join(out)
+    text = "\n".join(out)
+    return text + f"\n── context: {len(text)} caractere livrate în acest tur ──"
 
 
 def rezumat_intrare(c, sid, de, tail_msgs=8):

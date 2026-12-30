@@ -123,7 +123,7 @@ class ConectareaClientilor(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.tmp = os.path.realpath(t.name)
         h = os.path.join(self.tmp, "h")
-        for d in (".claude", ".zcode", ".config/opencode", ".gemini/antigravity", ".local/bin"):
+        for d in (".claude", ".zcode", ".config/opencode", ".gemini/antigravity", ".codex", ".local/bin"):
             os.makedirs(os.path.join(h, d))
         os.makedirs(os.path.join(self.tmp, "data"))
         self.proiect = os.path.join(self.tmp, "proiect")
@@ -295,6 +295,23 @@ class ConectareaClientilor(unittest.TestCase):
                 pass
             with mock.patch.object(k.core, "DATA", os.path.join(self.tmp, "data")):
                 self.assertFalse(k.auto_activ())  # utilizatorul o poate opri cu un fișier
+
+    def test_codex_in_clienti_si_primeste_mcp(self):
+        self.assertIn("codex", k.CLIENTI)
+        cfg = os.path.join(self.h, ".codex", "config.toml")
+        with open(cfg, "w") as f:
+            f.write('model = "gpt-x"\n\n[mcp_servers.altul]\ncommand = "altul"\n')
+        r = k.conecteaza(object())
+        self.assertTrue(r["ok"], r)
+        text = _l(cfg)
+        self.assertIn('model = "gpt-x"', text)  # configul utilizatorului rămâne
+        self.assertIn("[mcp_servers.altul]", text)
+        self.assertIn("[mcp_servers.canal]", text)
+        self.assertIn("canal_mcp.py", text)
+        k.conecteaza(object())
+        self.assertEqual(_l(cfg).count("[mcp_servers.canal]"), 1)  # idempotent
+        st = {r_["client"]: r_ for r_ in k.stare(object())["clienti"]}
+        self.assertTrue(st["codex"]["ok"], st["codex"])
 
     def test_integrarile_din_setari_reflecta_starea_reala(self):
         k.conecteaza(object())

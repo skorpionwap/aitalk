@@ -7,9 +7,9 @@
 // răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
-  AgentInstance, AgentStatus, AppInfo, CanalApi, ConfigOption, DocComment, Elicitation,
+  AbsenceSummary, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, PlanComment, PlanDetail, SearchHit, Snapshot, StareAccesDistanta, SessionSignals,
+  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -211,6 +211,41 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   oprit: "oprit", eroare: "eroare", mort: "mort",
 };
 
+function mapVerificare(raw: unknown): TaskVerificare | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const v = raw as Json;
+  if (!v.livrabil && !v.dovada_ceruta && !v.dovadaCeruta) return null;
+  const st = v.stampila ? str(v.stampila) : "";
+  const stampila: StampilaVerificare | null =
+    (st === "confirmat" || st === "infirmat" || st === "neverificabil" || st === "expirat") ? st : null;
+  return {
+    livrabil: str(v.livrabil),
+    dovadaCeruta: str(v.dovada_ceruta ?? v.dovadaCeruta),
+    preluatDe: v.preluat_de != null ? str(v.preluat_de) : (v.preluatDe != null ? str(v.preluatDe) : null),
+    autor: v.autor != null ? str(v.autor) : null,
+    autorModel: v.autor_model ? str(v.autor_model) : undefined,
+    verificator: v.verificator != null ? str(v.verificator) : null,
+    verificatorModel: v.verificator_model ? str(v.verificator_model) : undefined,
+    fisiere: Array.isArray(v.fisiere) ? v.fisiere.map((x) => str(x)) : [],
+    comanda: str(v.comanda),
+    stampila,
+    runPk: typeof v.run_pk === "number" ? v.run_pk : undefined,
+    commit: v.commit ? str(v.commit) : undefined,
+  };
+}
+
+function mapLivrari(raw: unknown): MessageDelivery[] | undefined {
+  const list = arr(raw);
+  if (!list.length) return undefined;
+  return list.map((x) => ({
+    handle: str(x.handle),
+    status: str(x.status, "in_asteptare"),
+    motiv: x.motiv ? str(x.motiv) : undefined,
+    reiaDupa: x.reia_dupa ? str(x.reia_dupa) : undefined,
+    rezultat: x.rezultat ? str(x.rezultat) : undefined,
+  }));
+}
+
 /** Mesajul în forma nucleului (n/de/catre/tip/raspuns_la/ts) → forma UI. */
 function coreMsg(m: Json): Message {
   return {
@@ -218,6 +253,7 @@ function coreMsg(m: Json): Message {
     text: str(m.text), at: str(m.ts),
     replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
     acks: [], privat: Boolean(m.privat),
+    livrari: mapLivrari(m.livrari),
   };
 }
 
@@ -268,6 +304,23 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     })),
     acpModes: arr(moduri?.availableModes).map((m) => ({ id: str(m.id), name: str(m.name ?? m.id) })),
     currentAcpMode: moduri?.currentModeId ? str(moduri.currentModeId) : undefined,
+    configDorita: (() => {
+      const raw = a.config_dorita ?? a.config_dorita_json;
+      let obj: Json | null = null;
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) obj = raw as Json;
+      else if (typeof raw === "string" && raw.trim().startsWith("{")) {
+        try { obj = JSON.parse(raw) as Json; } catch { obj = null; }
+      }
+      if (!obj) return undefined;
+      const cfg = (obj.config && typeof obj.config === "object" && !Array.isArray(obj.config))
+        ? obj.config as Record<string, string | boolean> : undefined;
+      return {
+        model: obj.model ? str(obj.model) : undefined,
+        config: cfg,
+        modAcp: obj.mod_acp ? str(obj.mod_acp) : undefined,
+      };
+    })(),
+    detalii: a.detalii ? str(a.detalii) : undefined,
   };
 }
 
@@ -437,6 +490,7 @@ export class HttpApi implements CanalApi {
         replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
         acks: acksByMsg.get(num(m.n)) ?? [],
         privat: Boolean(m.privat),
+        livrari: mapLivrari(m.livrari),
       })),
       events: arr(st.events).map((e) => ({
         n: num(e.n), at: str(e.ts), by: str(e.de), type: str(e.tip),
@@ -453,6 +507,7 @@ export class HttpApi implements CanalApi {
       })),
       ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
       secretar: sess.secretar ? str(sess.secretar) : undefined,
+      consultantUltimContact: st.consultant_ultim_contact ? str(st.consultant_ultim_contact) : undefined,
       // important pe sarcină se mapează la rândul tasks (jos)
       tasks: arr(st.tasks).map((t) => ({
         id: str(t.task ?? t.id), title: str(t.titlu), owner: t.de ? str(t.de) : undefined,
@@ -464,6 +519,7 @@ export class HttpApi implements CanalApi {
         handoff: t.predare ? { to: str((t.predare as Json).catre) } : undefined,
         reviewNs: Array.isArray(t.recenzii) ? t.recenzii.map((x) => num(x as number)) : [],
         important: Boolean(t.important),
+        verificare: mapVerificare(t.verificare),
         history: arr(t.istoric).map((h) => ({
           at: str(h.ts), by: str(h.de), state: str(h.stare),
           text: h.text ? str(h.text) : undefined,
@@ -506,6 +562,9 @@ export class HttpApi implements CanalApi {
       memory: arr(st.memory ?? st.memorie).map((m) => ({
         id: num(m.id), kind: str(m.kind), title: str(m.title), text: str(m.text),
         author: str(m.author), at: str(m.ts),
+        stare: (m.stare === "arhivata" || m.stare === "de_reverificat" || m.stare === "activa")
+          ? m.stare : undefined,
+        ancora: m.ancora ? str(m.ancora) : undefined,
       })),
       runs: arr(st.runs ?? st.rulari).map((r) => ({
         id: num(r.pk ?? r.id), by: str(r.de), name: str(r.nume), command: str(r.cmd),
@@ -655,11 +714,96 @@ export class HttpApi implements CanalApi {
   async saveRules(s: string, text: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/reguli`, { de: "owner", text });
   }
-  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string, privat = false, atasamente?: Atasament[]): Promise<void> {
+  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string, privat = false, atasamente?: Atasament[], doar?: string[]): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje`,
       { de: from, text, tip: type, catre: to, raspuns_la: replyTo ?? null,
         idempotency_key: idempotencyKey || null, privat: privat || false,
-        ...(atasamente?.length ? { atasamente } : {}) });
+        ...(atasamente?.length ? { atasamente } : {}),
+        ...(doar !== undefined ? { doar } : {}) });
+  }
+  async previewDelivery(s: string, catre: string, text: string, tip = "info", de = "owner"): Promise<DeliveryPreviewItem[]> {
+    const r = await postJson(`/api/v1/sesiuni/${enc(s)}/livrare/previzualizare`, { de, catre, text, tip });
+    const list = Array.isArray(r) ? (r as Json[]) : arr((r as Json)?.livrari ?? (r as Json)?.agenti);
+    return list.map((x) => ({
+      handle: str(x.handle),
+      acum: Boolean(x.acum),
+      motiv: x.motiv ? str(x.motiv) : undefined,
+      context: x.context ? str(x.context) : undefined,
+    }));
+  }
+  async getAbsenceSummary(s: string, sinceIso: string): Promise<AbsenceSummary | null> {
+    const r = await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/absenta?de_la=${encodeURIComponent(sinceIso)}`);
+    if (!r || typeof r !== "object") return null;
+    const d = r as Json;
+    return {
+      deLa: str(d.de_la ?? d.deLa, sinceIso),
+      decizii: arr(d.decizii).map((x) => ({
+        n: num(x.n), de: str(x.de), text: str(x.text), at: x.ts ? str(x.ts) : undefined,
+      })),
+      sarciniTerminate: arr(d.sarcini_terminate ?? d.sarciniTerminate).map((x) => ({
+        id: str(x.task ?? x.id), titlu: str(x.titlu ?? x.title),
+        pista: x.pista ? str(x.pista) : undefined,
+        dovada: x.dovada ? str(x.dovada) : (x.text ? str(x.text) : undefined),
+      })),
+      blocaje: arr(d.blocaje).map((x) => ({
+        n: typeof x.n === "number" ? x.n : undefined,
+        task: x.task ? str(x.task) : undefined,
+        de: str(x.de), text: str(x.text),
+      })),
+      permisiuni: arr(d.permisiuni).map((x) => ({
+        id: num(x.id), handle: str(x.handle), titlu: str(x.titlu ?? x.title),
+        stare: x.stare ? str(x.stare) : undefined,
+      })),
+      livrariEsuate: arr(d.livrari_esuate ?? d.livrariEsuate).map((x) => ({
+        n: num(x.n ?? x.mesaj), handle: str(x.handle),
+        motiv: x.motiv ? str(x.motiv) : undefined,
+        reiaDupa: x.reia_dupa ? str(x.reia_dupa) : undefined,
+      })),
+    };
+  }
+  async createBlindQuestion(s: string, text: string, termenMin = 10): Promise<{ id: number }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/intrebari`,
+      { de: "owner", text, termen_min: termenMin })) as Json;
+    return { id: num(r?.id) };
+  }
+  async getBlindQuestion(s: string, id: number): Promise<BlindQuestionDetail | null> {
+    const r = await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/intrebari/${id}`);
+    if (!r || typeof r !== "object") return null;
+    const d = r as Json;
+    return {
+      id: num(d.id, id),
+      text: str(d.text),
+      stare: str(d.stare, "deschisa"),
+      termenMin: num(d.termen_min, 10),
+      raspunsuri: arr(d.raspunsuri).map((x) => ({ de: str(x.de), text: str(x.text) })),
+      lipsesc: Array.isArray(d.lipsesc) ? d.lipsesc.map((x) => str(x)) : [],
+    };
+  }
+  async getBilant(s: string): Promise<BilantReport | null> {
+    const r = await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/bilant`);
+    if (!r || typeof r !== "object") return null;
+    const d = r as Json;
+    const unelte: BilantToolRow[] = Array.isArray(d.unelte)
+      ? arr(d.unelte).map((x) => ({
+          nume: str(x.nume ?? x.name),
+          apeluri: num(x.apeluri ?? x.count),
+          rarePrinDesign: Boolean(x.rare_prin_design ?? x.rarePrinDesign),
+        }))
+      : (d.unelte && typeof d.unelte === "object"
+          ? Object.entries(d.unelte as Json).map(([nume, val]) =>
+              typeof val === "object" && val !== null
+                ? { nume, apeluri: num((val as Json).apeluri ?? (val as Json).count),
+                    rarePrinDesign: Boolean((val as Json).rare_prin_design) }
+                : { nume, apeluri: num(val) })
+          : []);
+    return {
+      unelte,
+      erori: num(d.erori),
+      tacPeLivrari: typeof d.tac_pe_livrari === "number" ? d.tac_pe_livrari : null,
+      caracterePeTur: typeof d.caractere_pe_tur === "number" ? d.caractere_pe_tur : null,
+      surseAcoperite: Array.isArray(d.surse_acoperite) ? d.surse_acoperite.map((x) => str(x)) : [],
+      neacoperit: Array.isArray(d.neacoperit) ? d.neacoperit.map((x) => str(x)) : [],
+    };
   }
   async atasament(s: string, id: number): Promise<AtasamentCitit> {
     const d = (await getJson(`/api/v1/sesiuni/${enc(s)}/atasamente/${id}`)) as Json;
@@ -832,6 +976,20 @@ export class HttpApi implements CanalApi {
   async restartAgentContinue(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "reporneste"), { de: "owner" });
   }
+  async editAgent(s: string, handle: string, patch: EditAgentPatch): Promise<void> {
+    const body: Json = { de: "owner" };
+    if (patch.model !== undefined) body.model = patch.model;
+    if (patch.config !== undefined) body.config = patch.config;
+    if (patch.modAcp !== undefined) body.mod_acp = patch.modAcp;
+    if (patch.preset !== undefined) body.preset = patch.preset;
+    if (patch.comanda !== undefined) body.comanda = patch.comanda;
+    if (patch.cwd !== undefined) body.cwd = patch.cwd;
+    if (patch.rol !== undefined) body.rol = patch.rol;
+    if (patch.sarcina !== undefined) body.sarcina = patch.sarcina;
+    if (patch.modPermisiune !== undefined) body.mod_permisiune = patch.modPermisiune;
+    if (patch.trezire !== undefined) body.trezire = patch.trezire;
+    await postJson(this.agentPath(s, handle, "editeaza"), body);
+  }
   /** Lot 8: logul unei rulări (mășcat de secrete) și ștergerea lui. */
   async getRunLog(s: string, pk: number): Promise<string> {
     const r = await getJson(`/api/v1/sesiuni/${enc(s)}/rulari/${pk}/log`) as Json;
@@ -985,6 +1143,14 @@ export class HttpApi implements CanalApi {
       { de: from, name, text, announce })) as Json;
     return str(r.name, name);
   }
+  async deleteDoc(s: string, name: string, confirmPlan = false): Promise<{ deleted: string; abandonedPlans?: number }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/documente/${enc(name)}/sterge`,
+      { de: "owner", confirm_plan: confirmPlan })) as Json;
+    return {
+      deleted: str(r.sters ?? r.deleted, name),
+      abandonedPlans: typeof r.planuri_abandonate === "number" ? r.planuri_abandonate : undefined,
+    };
+  }
   async planDetail(s: string, doc: string, version?: number): Promise<PlanDetail> {
     const r = (await getJson(
       `/api/v1/sesiuni/${enc(s)}/planuri/${enc(doc)}${version ? `?v=${version}` : ""}`)) as Json;
@@ -1109,6 +1275,32 @@ export class HttpApi implements CanalApi {
   }
   async deleteMemory(s: string, id: number): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/${id}/sterge`, { de: "owner" });
+  }
+  async archiveMemory(s: string, ids: number[]): Promise<{ arhivate: number }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/arhiveaza`, { de: "owner", ids })) as Json;
+    return { arhivate: num(r?.arhivate, ids.length) };
+  }
+  async verifyMemoryAnchors(s: string): Promise<{ verificate: number; de_reverificat: number[] }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/memorie/verifica`, { de: "owner" })) as Json;
+    return {
+      verificate: num(r?.verificate),
+      de_reverificat: Array.isArray(r?.de_reverificat) ? r.de_reverificat.map((x) => num(x)) : [],
+    };
+  }
+  async retryDelivery(s: string, handle: string, messageN?: number): Promise<{ reluate: number }> {
+    const body: Json = { de: "owner", handle };
+    if (messageN != null) body.n = messageN;
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/deliveries/retry`, body)) as Json;
+    return { reluate: num(r?.reluate) };
+  }
+  async getTaskVerification(s: string, taskId: string): Promise<TaskVerificare | null> {
+    const r = await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/tasks/${enc(taskId)}/verificare`);
+    return mapVerificare(r);
+  }
+  async sendTaskVerification(s: string, taskId: string, reviewerHandle: string): Promise<{ verificator: string }> {
+    const r = (await postJson(`/api/v1/sesiuni/${enc(s)}/tasks/${enc(taskId)}/verificare/trimite`,
+      { de: "owner", verificator: reviewerHandle })) as Json;
+    return { verificator: str(r?.verificator, reviewerHandle) };
   }
   async brainstormCreate(s: string, title: string, problem: string, constraints: string, criteria: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming`,

@@ -343,6 +343,22 @@ class Server(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn(b"desktop", page)
 
+    def test_join_api_primeste_capabilitati(self):
+        st, r = self.call("/api/session", {"nume": "Caps", "scop": "s"})
+        sid = r["id"]
+        st, r = self.call("/api/join", {"s": sid, "handle": "consilier-web",
+                                         "role": "Consilier extern din browser (fără acces la fișiere)",
+                                         "capabilitati": {"depune": False, "fisiere": False, "shell": False}})
+        self.assertEqual((st, r["handle"]), (200, "consilier-web"))
+        st, s_now = self.call(f"/api/state?s={sid}&c=0&b=0&r=-1&t=0")
+        self.assertEqual(st, 200)
+        p = next(x for x in s_now["participants"] if x["handle"] == "consilier-web")
+        caps = json.loads(p["capabilitati"] or "{}")
+        self.assertEqual((caps["depune"], caps["fisiere"], caps["shell"]), (False, False, False))
+        # capabilități invalide: refuz explicit, nu ignorare tăcută
+        st2, _r2 = self.call("/api/join", {"s": sid, "handle": "rau", "capabilitati": {"zboara": True}})
+        self.assertEqual(st2, 400)
+
     def test_command_center_apis_si_sse(self):
         st, r = self.call("/api/session", {"nume": "CC", "scop": "scop inițial"})
         sid = r["id"]

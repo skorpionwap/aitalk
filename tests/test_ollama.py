@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-ollama-")
 atexit.register(shutil.rmtree, TMP, True)
+os.environ.pop("CANAL_DB", None)
 os.environ["CANAL_DATA"] = TMP
 import canal_core as core  # noqa: E402
 import canal_acp as acp  # noqa: E402
@@ -68,6 +69,27 @@ class Adaptor(unittest.TestCase):
         self.assertIn(("/api/generate", {"model": "mic:4b", "keep_alive": 0}), CERERI)
         cl.prompt("/elibereaza")
         self.assertIn(("/api/generate", {"model": "mare:9b", "keep_alive": 0}), CERERI)
+
+    def test_imagine_neprimita(self):
+        bucati = []
+        env = dict(os.environ, CANAL_OLLAMA_URL=f"http://127.0.0.1:{self.server.server_port}")
+        cl = acp.AcpClient(acp.preset_command("ollama"), ROOT, env=env, timeout=20,
+                           on_update=lambda p: bucati.append(p["update"]))
+        cl.start()
+        self.addCleanup(cl.close)
+        cl.initialize()
+        cl.new_session([], cwd=ROOT)
+        rez = cl.request("session/prompt", {"sessionId": cl.session_id, "prompt": [
+            {"type": "text", "text": "vezi captura"},
+            {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+        ]}, timeout=20)
+        self.assertEqual(rez["stopReason"], "end_turn")
+        text_iesire = "".join(b["content"]["text"] for b in bucati
+                              if b["sessionUpdate"] == "agent_message_chunk")
+        self.assertIn("imagine neprimită", text_iesire.lower())
+        cerere_chat = [d for path, d in CERERI if path == "/api/chat"][-1]
+        continut_user = " ".join(m.get("content", "") for m in cerere_chat["messages"] if m.get("role") == "user")
+        self.assertIn("imagine neprimită", continut_user.lower())
 
 
 class ImplicitFaraEmbedding(unittest.TestCase):
@@ -172,6 +194,28 @@ class Unelte(unittest.TestCase):
         self.assertIn("local-1", self.fa("cine_ce_face", {}))
         self.fa("schimba_sarcina", {"id": "local-1", "stare": "in_lucru"})
         self.assertIn("in_lucru", self.fa("cine_ce_face", {}))
+
+    def test_trecere_in_facut_cere_aprobare(self):
+        self.fa("creeaza_sarcina", {"titlu": "verifică build", "agent": "claude"})
+        cereri = []
+        r_refuz = unelte.executa(
+            self.c, self.sid, "local", "schimba_sarcina",
+            {"id": "local-1", "stare": "facut"},
+            lambda titlu, date: (cereri.append((titlu, date)), False)[1],
+        )
+        self.assertEqual(len(cereri), 1)
+        self.assertIn("Nu am marcat", r_refuz)
+        tasks, _ = core.derive(core.board_events(self.c, self.sid))
+        self.assertNotEqual(tasks[0]["stare"], "facut")
+        r_ok = unelte.executa(
+            self.c, self.sid, "local", "schimba_sarcina",
+            {"id": "local-1", "stare": "facut"},
+            lambda titlu, date: (cereri.append((titlu, date)), True)[1],
+        )
+        self.assertEqual(len(cereri), 2)
+        self.assertIn("facut", r_ok)
+        tasks, _ = core.derive(core.board_events(self.c, self.sid))
+        self.assertEqual(tasks[0]["stare"], "facut")
 
     def test_sarcina_nu_primeste_un_agent_nenumit(self):
         r = unelte.executa(self.c, self.sid, "local", "creeaza_sarcina", {"titlu": "x", "agent": "codex"},

@@ -28,6 +28,7 @@ import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
+import canal_rute_noi as rute_noi  # noqa: E402
 import canal_proiecte as proiecte  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
@@ -106,9 +107,9 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "session": session_view(c, sid),
         "participants": participants_view(c, sid),
         "owner_nume": core.get_nume_owner(c),
-        "messages": core.messages(c, sid, after=cm, pentru="owner"),
+        "messages": rute_noi.cu_livrari(c, sid, core.messages(c, sid, after=cm, pentru="owner")),
         "events": core.board_events(c, sid, after=cb),
-        "tasks": tasks,
+        "tasks": rute_noi.cu_verificare(c, sid, tasks),
         "reviews": reviews,
         "acks": core.acks(c, sid),
         "runs": core.list_runs(c, sid),
@@ -419,7 +420,8 @@ def handle(c, method, path, query, body, port=8766):
         if existent and existent["status"] == "eliminat" and d.get("de") != "owner":
             raise core.CanalError(f"handle-ul «{handle_nou}» a fost eliminat — "
                                   "reactivarea o face owner-ul")
-        handle = core.join(c, sid, handle_nou, role=d.get("role") or "")
+        handle = core.join(c, sid, handle_nou, role=d.get("role") or "",
+                           capabilitati=d.get("capabilitati"))
         return 201, {"handle": handle}
     if len(rest) == 3 and rest[0] == "participanti" and rest[2] == "stare" and method == "POST":
         _cere_owner(d, "schimbarea stării unui participant")
@@ -442,8 +444,8 @@ def handle(c, method, path, query, body, port=8766):
         if q.get("inainte_de"):
             return 200, core.messages_before(c, sid, _int(q.get("inainte_de")), _int(q.get("limita"), 200),
                                              pentru="owner")
-        return 200, core.messages(c, sid, after=_int(q.get("dupa")),
-                                  last=_int(q.get("ultimele")), pentru="owner")
+        return 200, rute_noi.cu_livrari(c, sid, core.messages(c, sid, after=_int(q.get("dupa")),
+                                                              last=_int(q.get("ultimele")), pentru="owner"))
     if rest == ["mesaje"] and method == "POST":
         de = _cere_de(d, "operația")
         rl = d.get("raspuns_la")
@@ -457,7 +459,8 @@ def handle(c, method, path, query, body, port=8766):
             tip=d.get("tip") or "info",
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
-            privat=_bool(d.get("privat")))
+            privat=_bool(d.get("privat")),
+            doar=d.get("doar") if isinstance(d.get("doar"), list) else None)
         return 201, r
     if len(rest) == 2 and rest[0] == "atasamente" and method == "GET":
         return 200, atasamente.ia(c, sid, _int(rest[1]))
@@ -475,7 +478,7 @@ def handle(c, method, path, query, body, port=8766):
     # ── tablou ──
     if rest == ["tablou"] and method == "GET":
         tasks, reviews = core.derive(core.board_events(c, sid))
-        return 200, {"tasks": tasks, "reviews": reviews,
+        return 200, {"tasks": rute_noi.cu_verificare(c, sid, tasks), "reviews": reviews,
                      "events": core.board_events(c, sid, after=_int(q.get("dupa"))),
                      "subagents": core.active_subagents(c, sid)}
     if rest == ["tablou", "sarcini"] and method == "POST":
@@ -620,6 +623,11 @@ def handle(c, method, path, query, body, port=8766):
             if rest == ["git", "mesaj"]:
                 return 200, git_mod.cere_mesaj(c, sid, d.get("agent") or "", d.get("fisiere") or [])
 
+    # ── rutele loturilor C4, T3, V5 (canal_rute_noi) ──
+    nou = rute_noi.ruta(c, sid, rest, method, q, d)
+    if nou is not None:
+        return nou
+
     # ── memorie ──
     if rest == ["memorie"] and method == "GET":
         return 200, next_mod.list_memory(c, kind=q.get("tip") or None, sid=sid)
@@ -655,6 +663,12 @@ def handle(c, method, path, query, body, port=8766):
                      "avertismente": sum(1 for r in randuri if r["stare"] == doctor.AVERTISMENT)}
     if rest == ["documente"] and method == "GET":
         return 200, core.list_docs(sid)
+    if len(rest) == 2 and rest[0] == "documente" and method == "DELETE":
+        _cere_owner(d, "ștergerea unui document")
+        return 200, core.delete_doc(c, sid, d.get("de"), rest[1], confirm_plan=_bool(d.get("confirm_plan")))
+    if len(rest) == 3 and rest[0] == "documente" and rest[2] == "sterge" and method == "POST":
+        _cere_owner(d, "ștergerea unui document")
+        return 200, core.delete_doc(c, sid, d.get("de"), rest[1], confirm_plan=_bool(d.get("confirm_plan")))
     if len(rest) == 2 and rest[0] == "documente" and method == "GET":
         return 200, {"name": rest[1], "text": core.read_doc(sid, rest[1])}
     if rest == ["documente"] and method == "POST":
@@ -746,6 +760,13 @@ def _acp(c, sid, rest, method, q, d):
     if sub == ["reporneste"]:
         _cere_owner(d, "repornirea unui agent")
         return 201, acp.restart_agent(c, sid, de, handle_agent, conversatie_noua=_bool(d.get("conversatie_noua")))
+    if sub == ["editeaza"]:
+        _cere_owner(d, "editarea unui agent ACP oprit")
+        return 200, acp.editeaza_agent(
+            c, sid, de, handle_agent, model=d.get("model"), config=d.get("config"),
+            mod_acp=d.get("mod_acp"), preset=d.get("preset"), comanda=d.get("comanda"),
+            cwd=d.get("cwd"), rol=d.get("rol"), sarcina=d.get("sarcina"),
+            mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"))
     if sub == ["trezire"]:
         return 200, acp.set_trezire(c, sid, de, handle_agent, d.get("trezire"))
     if sub == ["comanda-slash"]:

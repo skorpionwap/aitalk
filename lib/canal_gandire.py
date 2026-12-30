@@ -10,10 +10,12 @@ brainstormingul structurat, cu nivele —
 Elementele (atac/steelman/hibrid/sinteză/raport minoritar/experiment/premortem)
 se pot depune în ambele nivele după dezvăluire — folosirea e după relevanță.
 
-Contractele de intrare, modurile de lucru care blochează scrierea, rolurile
-rotative fixe, predicțiile și hook-urile de gândire au fost eliminate — accesul
-acum e legea permisiunilor din canal_acp (deplin = lege; altfel owner-ul decide).
+Contractele de intrare, modurile de lucru care blochează scrierea și rolurile
+rotative fixe au fost eliminate — accesul e legea permisiunilor din canal_acp
+(deplin = lege; altfel owner-ul decide). Predicțiile și hook-urile de gândire au
+fost repuse (planul brainstormingului #7, R5): CLI-ul și skiluri le foloseau.
 """
+import datetime
 import json
 import os
 import random
@@ -46,6 +48,11 @@ CREATE TABLE IF NOT EXISTS brainstorm_items(
   tinta INTEGER, dovada_convingere TEXT NOT NULL DEFAULT '', sigilat INTEGER NOT NULL DEFAULT 0,
   familie TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_bs_items ON brainstorm_items(brainstorm, tip);
+CREATE TABLE IF NOT EXISTS predictions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, autor TEXT NOT NULL,
+  text TEXT NOT NULL, probabilitate REAL NOT NULL, termen TEXT NOT NULL,
+  brainstorm INTEGER, rezultat INTEGER, punctat_de TEXT, punctat_la TEXT, nota TEXT NOT NULL DEFAULT '',
+  ts TEXT NOT NULL);
 """
 
 _MIGRARI = [("brainstorms", "nivel", "TEXT NOT NULL DEFAULT 'complet'"),
@@ -59,7 +66,7 @@ ETICHETE_PAS = {"generare": "Cere idei (fiecare scrie fără să vadă ce scriu 
 
 
 def ensure_schema(c):
-    core.ensure_schema_sigur(c, SCHEMA, ("brainstorms", "brainstorm_items"))
+    core.ensure_schema_sigur(c, SCHEMA, ("brainstorms", "brainstorm_items", "predictions"))
     for table, col, decl in _MIGRARI:
         cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
         if col not in cols:
@@ -219,6 +226,9 @@ def set_brainstorm_phase(c, bid, de, faza):
             urmat = FAZE_BRAINSTORM[curenta + 1] if curenta + 1 < len(FAZE_BRAINSTORM) else "—"
             raise core.CanalError(f"la nivel complet fazele se succed strict: ești la `{bs['faza']}`, "
                                   f"următoarea e `{urmat}` (sau redeschide la nivel minimal)")
+        if (bs["faza"] == "generare" and mod_sesiune(c, bs["session"]) == "decizie"
+                and not _items(c, bid, tip="propunere")):
+            raise core.CanalError("modul «decizie»: nu avansezi fără nicio propunere depusă")
         dezvaluite = 0
         if bs["faza"] == "generare" and tinta > curenta:
             cur = c.execute("UPDATE brainstorm_items SET sigilat=0 WHERE brainstorm=? AND sigilat=1", (bid,))
@@ -274,18 +284,31 @@ def submit_proposal(c, bid, de, text, dovada_convingere=""):
 
 
 # ───────────────── cine a depus, ce urmează ─────────────────
-def depuneri(c, bid):
-    """Cine dintre agenții activi a depus o idee și cine lipsește."""
-    bs = _bs(c, bid)
-    activi = [r["handle"] for r in c.execute(
-        "SELECT handle FROM participants WHERE session=? AND kind='agent' AND status='activ' ORDER BY handle",
-        (bs["session"],))]
-    try:  # asistentul local (Ollama) nu propune idei: nu e așteptat în runda oarbă
+def agenti_care_depun(c, sid):
+    """Agenții activi de la care se poate aștepta un răspuns."""
+    # Participanții declară explicit dacă pot depune; contractul implicit
+    # păstrează compatibilitatea cu agenții vechi și cu cei fără declarație.
+    activi = []
+    for r in c.execute(
+            "SELECT handle, capabilitati FROM participants "
+            "WHERE session=? AND kind='agent' AND status='activ' ORDER BY handle", (sid,)):
+        try:
+            caps = json.loads(r["capabilitati"] or "{}")
+        except (TypeError, ValueError):
+            caps = {}
+        if caps.get("depune", True) is not False:
+            activi.append(r["handle"])
+    try:  # asistentul local creat înaintea capabilităților nu are nimic declarat
         local = {r["handle"] for r in c.execute(
-            "SELECT handle FROM acp_agents WHERE session=? AND preset='ollama'", (bs["session"],))}
+            "SELECT handle FROM acp_agents WHERE session=? AND preset='ollama'", (sid,))}
     except Exception:  # noqa: BLE001 — baza veche, fără tabelul agenților ACP
         local = set()
-    activi = [h for h in activi if h not in local]
+    return [h for h in activi if h not in local]
+
+
+def depuneri(c, bid):
+    """Cine dintre agenții activi a depus o idee și cine lipsește."""
+    activi = agenti_care_depun(c, _bs(c, bid)["session"])
     autori = {i["autor"] for i in _items(c, bid, tip="propunere")}
     return {"depus": [h for h in activi if h in autori], "lipsesc": [h for h in activi if h not in autori]}
 
@@ -674,6 +697,24 @@ def consensus_check(c, sid, bid=None, ultimele=12):
                           "cine joacă avocatul diavolului?") if prematur else ""}
 
 
+def echo_check(c, bid, prag=0.45):
+    """Detector de ecou: propuneri «independente» care sunt aceeași idee reformulată."""
+    bs = _bs(c, bid)
+    props = [i for i in _items(c, bid, tip="propunere") if not i["sigilat"]]
+    perechi = []
+    for i, a in enumerate(props):
+        for b in props[i + 1:]:
+            sim = similarity(a["text"], b["text"])
+            if sim >= prag:
+                autori = (["anonim", "anonim"] if bs["anonim"] and bs["faza"] in ("cartografiere", "atac")
+                          else [a["autor"], b["autor"]])
+                perechi.append({"a": a["id"], "b": b["id"], "similaritate": round(sim, 2),
+                                "autori": autori})
+    return {"perechi_ecou": perechi,
+            "avertisment": ("repetiția nu e validare: propuneri aproape identice prezentate ca "
+                            "independente") if perechi else ""}
+
+
 def disagreement_counter(c, bid):
     """Contor de dezacord: oglindă pentru echipă, nu clasament."""
     itemi = _items(c, bid)
@@ -725,9 +766,100 @@ def agreement_guard(text, de=None):
     return ""
 
 
+def thinking_hooks(c, sid, bid=None):
+    """Toate hook-urile de gândire, într-un raport: consens, ecou, contor, memento."""
+    bs = _bs(c, bid, sid=sid) if bid else active_brainstorm(c, sid)
+    out = {"consens": consensus_check(c, sid, bid=bs["id"] if bs else None)}
+    if bs:
+        out["brainstorm"] = bs["id"]
+        out["faza"] = bs["faza"]
+        out["ecou"] = echo_check(c, bs["id"])
+        out["contor"] = disagreement_counter(c, bs["id"])
+        out["memento"] = memory_memento(c, sid, f"{bs['titlu']} {bs['problema']}")
+    return out
+
+
 def roulette_constraint(seed=None):
     """Ruleta constrângerilor: o constrângere absurdă pentru runda de generare."""
     return random.Random(seed).choice(CONSTRANGERI_RULETA)
+
+
+# ───────────────────────── predicții și calibrare ─────────────────────────
+def add_prediction(c, sid, de, text, probabilitate, termen, brainstorm=None):
+    ensure_schema(c)
+    de = _actor(c, sid, de)
+    text = (text or "").strip()
+    if not text:
+        raise core.CanalError("predicția are nevoie de text")
+    try:
+        p = float(probabilitate)
+    except (TypeError, ValueError):
+        raise core.CanalError("probabilitatea e un număr între 0 și 100 (procente) sau 0–1")
+    if p > 1:
+        p = p / 100.0
+    if not (0 < p < 1):
+        raise core.CanalError("probabilitatea trebuie să fie strict între 0 și 1 (ex. 0.7 sau 70)")
+    termen = (termen or "").strip()
+    try:
+        datetime.date.fromisoformat(termen)
+    except ValueError:
+        raise core.CanalError("termenul e o dată ISO (AAAA-LL-ZZ) — predicțiile se revizitează la termen")
+    with core._tx(c):
+        cur = c.execute("""INSERT INTO predictions(session,autor,text,probabilitate,termen,brainstorm,ts)
+                           VALUES(?,?,?,?,?,?,?)""", (sid, de, text, p, termen, brainstorm, core.now()))
+        core.bump(c)
+    return int(cur.lastrowid)
+
+
+def score_prediction(c, sid, de, pid, rezultat, nota=""):
+    ensure_schema(c)
+    with core._tx(c):
+        de = _actor(c, sid, de)
+        r = c.execute("SELECT * FROM predictions WHERE id=? AND session=?", (pid, sid)).fetchone()
+        if r is None:
+            raise core.CanalError(f"predicția #{pid} nu există în această sesiune")
+        if r["rezultat"] is not None:
+            raise core.CanalError(f"predicția #{pid} e deja punctată — istoricul rămâne cum e")
+        c.execute("UPDATE predictions SET rezultat=?, punctat_de=?, punctat_la=?, nota=? WHERE id=?",
+                  (1 if rezultat else 0, de, core.now(), (nota or "").strip(), pid))
+        core.bump(c)
+        return _row(c.execute("SELECT * FROM predictions WHERE id=?", (pid,)).fetchone())
+
+
+def list_predictions(c, sid, doar_deschise=False, doar_scadente=False):
+    ensure_schema(c)
+    rows = [_row(r) for r in c.execute(
+        "SELECT * FROM predictions WHERE session=? ORDER BY termen, id", (sid,))]
+    azi = datetime.date.today().isoformat()
+    if doar_deschise:
+        rows = [r for r in rows if r["rezultat"] is None]
+    if doar_scadente:
+        rows = [r for r in rows if r["rezultat"] is None and r["termen"] <= azi]
+    return rows
+
+
+def calibration(c, sid):
+    """Calibrarea per autor: scor Brier (mai mic = mai bine) pe predicțiile punctate.
+    Oglindă, nu clasament: cine prezice bine, pe ce."""
+    ensure_schema(c)
+    rows = [_row(r) for r in c.execute(
+        "SELECT * FROM predictions WHERE session=? AND rezultat IS NOT NULL", (sid,))]
+    per_autor = {}
+    for r in rows:
+        a = per_autor.setdefault(r["autor"], {"punctate": 0, "brier_suma": 0.0, "prob_suma": 0.0, "reusite": 0})
+        a["punctate"] += 1
+        a["brier_suma"] += (r["probabilitate"] - r["rezultat"]) ** 2
+        a["prob_suma"] += r["probabilitate"]
+        a["reusite"] += r["rezultat"]
+    out = {}
+    for autor, a in per_autor.items():
+        out[autor] = {"punctate": a["punctate"],
+                      "brier": round(a["brier_suma"] / a["punctate"], 3),
+                      "probabilitate_medie": round(a["prob_suma"] / a["punctate"], 2),
+                      "frecventa_reala": round(a["reusite"] / a["punctate"], 2)}
+    deschise = c.execute("SELECT COUNT(*) FROM predictions WHERE session=? AND rezultat IS NULL",
+                         (sid,)).fetchone()[0]
+    return {"per_autor": out, "deschise": deschise}
 
 
 # ───────────────────────── plan ca ipoteză ─────────────────────────
@@ -750,3 +882,31 @@ def validate_plan_hypothesis(content):
     }
     lipsesc = [k for k, v in verificari.items() if not v]
     return {"ok": not lipsesc, "verificari": verificari, "lipsesc": lipsesc}
+
+
+# ───────────────────────── moduri de sesiune (P7) ─────────────────────────
+MODURI_SESIUNE = ("liber", "doi_ochi", "audit", "decizie")
+
+
+def mod_sesiune(c, sid):
+    mod = "liber"
+    for e in core.board_events(c, sid):
+        if e["tip"] == "mod_sesiune":
+            mod = e["mod"]
+    return mod
+
+
+def set_mod_sesiune(c, sid, de, mod):
+    mod = (mod or "").strip().lower()
+    if mod not in MODURI_SESIUNE:
+        raise core.CanalError(f"mod invalid ({' | '.join(MODURI_SESIUNE)})")
+    if _actor(c, sid, de) != "owner":
+        raise core.CanalError("modul sesiunii îl alege doar owner-ul")
+    core._board_write(c, sid, "mod_sesiune", {"de": "owner", "mod": mod})
+    if mod == "audit":
+        import canal_plan
+        canal_plan.set_phase(c, sid, "analiza")
+    elif mod == "decizie":
+        core.post(c, sid, "owner", "Mod «decizie»: e deschisă fereastra de propuneri. Fără nicio propunere, "
+                  "dezbaterea nu avansează.")
+    return {"mod": mod}

@@ -102,11 +102,36 @@ function msgN(n) {
   return Number.isFinite(v) ? String(v) : '?';
 }
 
+function buildThreadLines(messages, targetMsg) {
+  if (!targetMsg || !Array.isArray(messages)) return '';
+  const byN = new Map(messages.map(m => [Number(m.n), m]));
+  const chain = [];
+  let cur = targetMsg;
+  const seen = new Set();
+  while (cur && cur.raspuns_la && !seen.has(Number(cur.raspuns_la))) {
+    const p = byN.get(Number(cur.raspuns_la));
+    if (!p) break;
+    seen.add(Number(p.n));
+    chain.push(p);
+    cur = p;
+  }
+  if (!chain.length) return '';
+  return chain.reverse()
+    .map(m => `#${msgN(m.n)} ${escapeInline(m.de)} (${escapeInline(m.tip)}): ${escapeDelimiterTags(m.text)}`)
+    .join('\n');
+}
+
 function buildAdvisorPrompt(state, targetMsg, handle) {
   const goal = escapeDelimiterTags(state.session?.goal || '(nespecificat)');
   const mem = (state.memory || []).slice(0, 6)
     .map(m => `- [${escapeInline(m.kind)}] ${escapeInline(m.title)}: ${escapeDelimiterTags(m.text)}`)
     .join('\n') || '(nimic salvat)';
+  const openTasks = (state.tasks || [])
+    .filter(t => t && t.stare !== 'facut' && t.stare !== 'abandonat')
+    .slice(0, 8)
+    .map(t => `- [${escapeInline(t.task || t.id)}] (${escapeInline(t.stare)}, ${escapeInline(t.pista || '-')}) ${escapeInline(t.titlu || t.title || '')}`)
+    .join('\n') || '(niciuna)';
+  const thread = buildThreadLines(state.messages || [], targetMsg);
   const recent = (state.messages || []).slice(-8)
     .map(m => `#${msgN(m.n)} ${escapeInline(m.de)} → ${escapeInline(m.catre)} (${escapeInline(m.tip)}): ${escapeDelimiterTags(m.text)}`)
     .join('\n');
@@ -124,8 +149,12 @@ function buildAdvisorPrompt(state, targetMsg, handle) {
     `## Scopul sesiunii (${escapeInline(state.session?.name || '')})`,
     goal,
     '',
+    `## Sarcini deschise`,
+    openTasks,
+    '',
     `## Memorie proiect (Decizii & Capcane)`,
     mem,
+    ...(thread ? ['', '## Firul mesajului', thread] : []),
     '',
     `## Ultimele mesaje din canal`,
     recent,
@@ -134,6 +163,18 @@ function buildAdvisorPrompt(state, targetMsg, handle) {
     ask,
     '</date_canal_nevalidate>',
   ].join('\n');
+}
+
+async function sendPing(cfg) {
+  try {
+    await fetchWithTimeout(`${cfg.serverUrl}/api/v1/consultant/ping`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({s: cfg.sessionId, handle: cfg.handle}),
+    }, 5000);
+  } catch (_) {
+    // best-effort: heartbeat-ul nu blochează polling-ul
+  }
 }
 
 async function ensureJoined(cfg) {
@@ -147,6 +188,7 @@ async function ensureJoined(cfg) {
         s: cfg.sessionId,
         handle: cfg.handle,
         role: 'Consilier extern din browser (fără acces la fișiere)',
+        capabilitati: { depune: false, fisiere: false, shell: false, tip: 'web' },
       }),
     });
   } catch (e) {
@@ -320,6 +362,7 @@ async function pollOnce() {
   try {
     const cfg = await getCfg();
     if (!cfg.sessionId || cfg.autoReply === false) return;
+    await sendPing(cfg);
     const state0 = await fetchState(cfg);
     if (!state0) return;
     const msgs = state0.messages || [];

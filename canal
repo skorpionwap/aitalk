@@ -28,16 +28,20 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 sys.dont_write_bytecode = True
 import canal_acp as acp  # noqa: E402
 import canal_core as core  # noqa: E402
+import canal_bilant as bilant_mod  # noqa: E402
 import canal_digest as dgst  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
+import canal_intrebari as intrebari_mod  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
+import canal_mcp as canal_mcp_mod  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_proiecte as proiecte  # noqa: E402
 import canal_rezumat as rezumat  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
+import canal_verificare as verificare  # noqa: E402
 
 PID = os.path.join(HERE, ".canal.pid")
 # căile date de unelte de editare (Edit/Write la ZCode și Claude Code, edit_file/write_file la Antigravity)
@@ -210,6 +214,14 @@ def cmd_sesiune(a):
             print(core.get_secretar(c, a.nume) or "(niciun secretar)")
         else:
             print(f"ok secretar: {core.set_secretar(c, a.nume, a.pe) or '(niciunul)'}")
+    elif a.act == "mod":
+        import canal_gandire
+        sid = core.resolve_session(c, a.nume)
+        if a.pe is None:
+            print(canal_gandire.mod_sesiune(c, sid))
+        else:
+            de = cine(a, obligatoriu=True, c=c, sid=sid)
+            print(f"ok mod: {canal_gandire.set_mod_sesiune(c, sid, de, a.pe)['mod']}")
     elif a.act == "reguli":
         if a.fisier_reguli:
             with open(a.fisier_reguli, encoding="utf-8") as f:
@@ -295,7 +307,15 @@ def cmd_intra(a):
                   (sid, core.check_handle(a.de or ""))).fetchone()
     if r and r["status"] == "eliminat":
         sys.exit(f"«{a.de}» a fost dezactivat din sesiune — reactivarea o face owner-ul, din interfață")
-    h = core.join(c, sid, a.de, role=a.rol or "")
+    caps = None
+    if getattr(a, "capabilitati", None):
+        try:
+            caps = json.loads(a.capabilitati)
+        except ValueError:
+            sys.exit("--capabilitati trebuie să fie JSON valid (ex.: '{\"depune\": false}')")
+        if not isinstance(caps, dict):
+            sys.exit("--capabilitati trebuie să fie un obiect JSON (depune/fisiere/shell, boolean)")
+    h = core.join(c, sid, a.de, role=a.rol or "", capabilitati=caps)
     print(f"ok: {h} în sesiunea {sid}")
     # identitatea: handle-ul se leagă de sesiunea clientului din care se vorbește. O legătură deja făcută nu se
     # schimbă tăcut: alt agent din aceeași sesiune de client ar lua locul primului; doar cu --releaga.
@@ -318,6 +338,9 @@ def cmd_post(a):
     sid = sess(c, a)
     de = cine(a, obligatoriu=True, c=c, sid=sid)
     text = ident.semneaza(ident.client_id(), de, read_text(a), sid)  # un subagent care vorbește ca părintele se semnează
+    if getattr(a, "atasament", None):
+        marcaje = canal_mcp_mod._atasamente_din_fisiere(c, sid, de, a.atasament)
+        text = (text.rstrip() + "\n" + " ".join(marcaje)).strip()
     # același drum ca UI/MCP/extensie: gărzi + idempotență + livrări ACP.
     # Semnătura subagentului (ident.semneaza, mai sus) se păstrează.
     r = acp.post_in_canal(c, sid, de, text, catre=a.catre, tip=a.tip,
@@ -342,11 +365,56 @@ def cmd_citeste(a):
     c = core.connect()
     sid = sess(c, a)
     ms = core.messages(c, sid, after=a.dupa, last=a.ultimele, pentru=cine(a, obligatoriu=False, c=c, sid=sid))
+    pana_la = getattr(a, "pana_la", None)
+    if pana_la is not None:
+        ms = [m for m in ms if m["n"] <= pana_la]
+    # plafon de caractere: din --max-caractere, altfel din config (meta «plafon_citire»), altfel nelimitat
+    maxc = getattr(a, "max_caractere", 0) or 0
+    if not maxc:
+        rpl = c.execute("SELECT value FROM meta WHERE key='plafon_citire'").fetchone()
+        try:
+            maxc = max(0, int(rpl[0])) if rpl and rpl[0] else 0
+        except (TypeError, ValueError):
+            maxc = 0
+    mai_sunt, continua = 0, None
+    if maxc:
+        ms, mai_sunt, continua = dgst.fereastra_caractere(ms, maxc, 10 ** 9)
     for m in ms:
         print(fmt(m))
+    if mai_sunt:
+        print(f"… mai sunt {mai_sunt} caractere; continuă cu --pana_la {continua} (și --ultimele mare)")
     # numai --de explicit avansează cursorul (semnalul «le-am citit pe toate»); fără el rămân «nou» pentru trigger
     if a.de and ms:
         core.mark_read(c, sid, a.de, upto=ms[-1]["n"])
+
+
+def cmd_bilant(a):
+    c = core.connect()
+    sid = sess(c, a)
+    import json
+    r = bilant_mod.bilant(c, sid)
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+
+
+def cmd_intrebari(a):
+    c = core.connect()
+    sid = sess(c, a)
+    if a.act == "noua":
+        r = intrebari_mod.intrebare_oarba(c, sid, a.de or "owner", read_text(a), a.termen_min)
+        print(f"ok întrebare oarbă #{r['id']} — răspunsurile se dezvăluie simultan")
+    elif a.act == "raspunde":
+        ib_de = a.de or sys.exit("lipsește --de (cine răspunde)")
+        r = intrebari_mod.raspunde(c, sid, a.id, ib_de, read_text(a))
+        print(f"ok răspuns sigilat la #{r['id']}")
+    elif a.act == "dezvaluie":
+        st = intrebari_mod.dezvaluie(c, sid, a.id, a.de or "owner")
+        print(f"ok dezvăluită #{a.id}: {len(st['raspunsuri'])} răspunsuri, lipsesc: {', '.join(st['lipsesc']) or '—'}")
+    elif a.act == "stare":
+        import json
+        print(json.dumps(intrebari_mod.stare(c, sid, a.id), ensure_ascii=False, indent=2))
+    else:
+        for q in intrebari_mod.lista(c, sid):
+            print(f"#{q['id']} [{q['stare']}] {q['text']} (de {q['de']}, termen {q['termen_min']} min)")
 
 
 def cmd_asteapta(a):
@@ -725,6 +793,30 @@ def cmd_tablou(a):
     elif a.act == "recenzie":
         core.add_review(c, sid, a.de, a.despre, a.verdict, a.text, a.task)
         print("ok recenzie")
+    elif a.act == "verificare":
+        vact = getattr(a, "vact", None)
+        if vact == "marcheaza":
+            verificare.marcheaza(c, sid, a.de, a.task, a.livrabil, a.dovada_ceruta)
+            print(f"ok {a.task} marcat «cu verificare»")
+        elif vact == "preluare":
+            verificare.preluare(c, sid, a.de, a.task)
+            print(f"ok {a.task}: contract preluat")
+        elif vact == "preda":
+            fis = [x.strip() for x in (a.fisiere or "").split(",") if x.strip()]
+            verificare.preda_spre_verificare(c, sid, a.de, a.task, fis, a.comanda)
+            print(f"ok {a.task} → de_verificat")
+            ales = verificare.trimite_automat(c, sid, a.task)
+            print(f"verificator: {ales}" if ales else "fără alt model în sesiune: owner-ul a fost anunțat")
+        elif vact == "dovada":
+            r = verificare.ruleaza_dovada(c, sid, a.task, a.de)
+            print(f"dovada pe {a.task}: {r['stare']}" + (f" (rularea #{r['run_pk']})" if r["run_pk"] else ""))
+        elif vact == "verdict":
+            verificare.verdict(c, sid, a.de, a.task, a.verdict, a.text)
+            print(f"ok verdict {a.verdict} pe {a.task}")
+        else:
+            sys.exit('canal tablou verificare marcheaza|preluare|preda|dovada|verdict --task ID '
+                     '[--livrabil "…" --dovada-ceruta "…" | --fisiere "f1,f2" --comanda "…" | '
+                     '--verdict ok|de_corectat --text "…"]')
     else:
         tasks, reviews = core.derive(core.board_events(c, sid))
         for t in tasks:
@@ -1427,7 +1519,13 @@ def cmd_memorie(a):
         return
     sid = sess(c, a)
     de = cine(a, obligatoriu=True, c=c, sid=sid)
-    if a.act == "adauga":
+    if a.act == "verifica":
+        if a.ruleaza_comenzi and de != "owner":
+            sys.exit("eroare: comenzile din ancore le rulează doar owner-ul (--de owner)")
+        r = next_mod.verifica_ancore(c, sid, rulaza_comenzi=a.ruleaza_comenzi)
+        print(f"verificate {r['verificate']} · de reverificat {r['de_reverificat']} · "
+              f"cu comandă nerulată {r['necesita_rulare']}")
+    elif a.act == "adauga":
         r = next_mod.add_memory(c, a.tip or "decizie", a.titlu, read_text(a), author=de, source_session=sid, project_dir=a.proiect)
         print(f"ok memorie #{r['id']} [{r['kind']}]")
     elif a.act == "promoveaza":
@@ -1860,9 +1958,10 @@ def main():
     q = sub("acces-la-distanta", cmd_distanta, "acces la aplicație de pe alte dispozitive, prin Tailscale (HTTPS, doar contul tău)")
     q.add_argument("act", choices=["stare", "porneste", "opreste", "boot-pornit", "boot-oprit"], nargs="?", default="stare")
 
-    q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli")
-    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli", "secretar"])
-    q.add_argument("--pe", help="la «secretar»: agentul numit ('' îl scoate)")
+    q = sub("sesiune", cmd_sesiune, "gestionează sesiunile: nou | lista | inchide | redeschide | sterge | reguli | secretar | mod")
+    q.add_argument("act", choices=["nou", "lista", "inchide", "redeschide", "sterge", "reguli", "secretar", "mod"])
+    q.add_argument("--pe", help="la «secretar»: agentul numit ('' îl scoate); la «mod»: liber|doi_ochi|audit|decizie")
+    q.add_argument("--de", help="la «mod»: doar owner")
     q.add_argument("--forteaza", action="store_true",
                    help="la «inchide»/«sterge»: oprește și agenții cu muncă în curs")
     q.add_argument("nume", nargs="?", help="numele (nou) sau id-ul sesiunii")
@@ -1887,6 +1986,7 @@ def main():
     q.add_argument("--client", help="id-ul sesiunii clientului, dacă nu e în mediu (la ZCode/Claude Code se găsește singur)")
     q.add_argument("--releaga", action="store_true",
                    help="sesiunea clientului e deja legată de alt handle: relege-o la acesta (altfel rămâne cum era)")
+    q.add_argument("--capabilitati", help="contract declarat la intrare, JSON: depune/fisiere/shell (boolean); ex.: '{\"depune\": false}'")
 
     q = with_sess(sub("post", cmd_post, "scrie un mesaj în canal"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
@@ -1897,11 +1997,26 @@ def main():
     q.add_argument("--cheie-idempotenta", help="retrimiterea cu aceeași cheie nu dublează mesajul")
     q.add_argument("--text", help="textul, sau «-» ca să-l citești de pe stdin (recomandat)")
     q.add_argument("--fisier", help="citește textul dintr-un fișier")
+    q.add_argument("--atasament", action="append",
+                   help="atașează un fișier din proiect (imagini png/jpeg/webp/gif sau text; max 4 pe mesaj; repetabil)")
 
     q = with_sess(sub("citeste", cmd_citeste, "citește mesajele"))
     q.add_argument("--ultimele", type=int, default=0)
     q.add_argument("--dupa", type=int, default=0, help="doar mesajele cu numărul > N")
+    q.add_argument("--pana-la", "--pana_la", dest="pana_la", type=int, default=None,
+                   help="doar mesajele cu numărul ≤ N (pagina anterioară, continuă hint-ul de la --max-caractere)")
+    q.add_argument("--max-caractere", type=int, default=0,
+                   help="plafon de caractere pentru afișare (tăiere din cele mai vechi, cu hint «--pana_la»; "
+                        "implicit din config «plafon_citire», altfel nelimitat)")
     q.add_argument("--de", help="handle-ul tău: avansează cursorul de citire pentru `asteapta`/`hook`")
+
+    q = with_sess(sub("bilant", cmd_bilant, "raportul de folosire a sesiunii: unelte, erori, surse acoperite/neacoperite"))
+
+    q = with_sess(sub("intrebari", cmd_intrebari, "întrebarea oarbă «întreabă-i pe toți»: noua | raspunde | dezvaluie | stare | lista"))
+    q.add_argument("act", choices=["noua", "raspunde", "dezvaluie", "stare", "lista"])
+    q.add_argument("--id", type=int, help="id-ul întrebării (la raspunde/dezvaluie/stare)")
+    q.add_argument("--termen-min", type=int, default=10, help="la «noua»: termenul de răspuns în minute")
+    q.add_argument("--text", help="textul, sau «-» ca să-l citești de pe stdin")
 
     q = with_sess(sub("asteapta", cmd_asteapta, "TRIGGER: blochează până scrie altcineva, apoi printează mesajele noi"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului; mesajele tale nu te trezesc)")
@@ -1925,8 +2040,14 @@ def main():
                    help="hook instalat în $HOME pentru orice proiect: acționează doar pe fișiere din rădăcina unei sesiuni "
                         "deschise, tace în rest și nu blochează niciodată din cauza unei erori proprii")
 
-    q = with_sess(sub("tablou", cmd_tablou, "sarcini și recenzii: sarcina | stare | nota | predare | recenzie | lista"))
-    q.add_argument("act", choices=["sarcina", "stare", "nota", "predare", "recenzie", "lista", "important"])
+    q = with_sess(sub("tablou", cmd_tablou, "sarcini și recenzii: sarcina | stare | nota | predare | recenzie | verificare | lista"))
+    q.add_argument("act", choices=["sarcina", "stare", "nota", "predare", "recenzie", "lista", "important", "verificare"])
+    q.add_argument("vact", nargs="?", choices=["marcheaza", "preluare", "preda", "dovada", "verdict"],
+                   help="la «verificare»: pasul din fluxul de verificare între modele")
+    q.add_argument("--livrabil", help="la «verificare marcheaza»: ce trebuie livrat")
+    q.add_argument("--dovada-ceruta", dest="dovada_ceruta", help="la «verificare marcheaza»: dovada pe care o ceri")
+    q.add_argument("--fisiere", help="la «verificare preda»: fișierele livrate, separate prin virgulă")
+    q.add_argument("--comanda", help="la «verificare preda»: comanda care dovedește rezultatul")
     q.add_argument("--scoate", action="store_true", help="la «important»: scoate marca (doar owner)")
     q.add_argument("--de")
     q.add_argument("--task")
@@ -2067,8 +2188,10 @@ def main():
     q.add_argument("--inainte-de", type=int)
     q.add_argument("--fir", type=int, help="numărul unui mesaj: rădăcina și toate răspunsurile")
 
-    q = with_sess(sub("memorie", cmd_memorie, "memorie persistentă de proiect: lista | adauga | promoveaza"))
-    q.add_argument("act", choices=["lista", "adauga", "promoveaza"])
+    q = with_sess(sub("memorie", cmd_memorie, "memorie persistentă de proiect: lista | adauga | promoveaza | verifica"))
+    q.add_argument("act", choices=["lista", "adauga", "promoveaza", "verifica"])
+    q.add_argument("--ruleaza-comenzi", action="store_true",
+                   help="la «verifica»: rulează și ancorele «comanda:…» (doar owner)")
     q.add_argument("--de", help="handle-ul tău")
     q.add_argument("--tip", default=None, choices=list(next_mod.MEMORY_KINDS))
     q.add_argument("--titlu", help="titlu scurt")
@@ -2086,7 +2209,7 @@ def main():
     q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode | ollama")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")
     q.add_argument("--sarcina", help="sarcina din invitație")
-    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="când e trezit: mereu (implicit) sau doar când e chemat")
+    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="când e trezit: mereu (implicit), doar când e chemat sau dirijat (restul vine grupat)")
     q.add_argument("--cwd", help="directorul de lucru al agentului ACP (implicit: proiectul sesiunii)")
     q.add_argument("--timeout-permisiune", type=int, default=120,
                    help="secunde de așteptare a deciziei owner-ului la permisiuni (refuz implicit)")
@@ -2141,7 +2264,7 @@ def main():
     q.add_argument("--actiune", choices=["accept", "decline", "cancel"],
                    help="răspunsul la elicitation")
     q.add_argument("--continut", help="conținutul formularului de elicitation, JSON")
-    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="trezire: alegerea nouă (mereu | chemat)")
+    q.add_argument("--trezire", choices=list(acp.TREZIRI), help="trezire: alegerea nouă (mereu | chemat | dirijat)")
     q.add_argument("--conversatie-noua", dest="conversatie_noua", action="store_true",
                    help="la «reporneste»: deschide o conversație ACP nouă în loc să o reia pe cea veche")
     q.add_argument("--la", help="handle-ul țintă (transfera: fork/quota relay pe alt agent)")

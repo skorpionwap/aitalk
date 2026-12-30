@@ -1,8 +1,12 @@
 """Structura skilurilor din .agents/skills: constrângeri mecanice, nu judecată.
 Judecata (dacă skill-ul schimbă comportamentul) se testează cu agenți: vezi
-.agents/skills/canal-skiluri/references/testare.md."""
+.agents/skills/canal-skiluri/references/testare.md.
+P6 (anti-drift): orice comandă `canal …` citată în skil-uri sau REGULI.md trebuie
+să existe în CLI — clasa de defecte «canal predictie/gandire citate, dar rupte»."""
 import os
 import re
+import subprocess
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -10,6 +14,7 @@ SDIR = os.path.join(ROOT, ".agents", "skills")
 NUME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 LIMITA_OCTETI = 20000
 LIMITA_DESCRIERE = 500
+CANAL = os.path.join(ROOT, "canal")
 
 
 def _citeste(*cale):
@@ -114,6 +119,42 @@ class TestSkiluri(unittest.TestCase):
             self.assertIn(titlu, sablon)
         self.assertEqual([t["task"] for t in canal_plan.parse_plan_tasks(sablon)], ["ID-1", "ID-2"],
                          "pașii mărunți nu trebuie luați drept sarcini")
+
+
+class ComenzileCitateInProtocolExista(unittest.TestCase):
+    """P6: fiecare subcomandă `canal <x>` citată în cod (backticks) din skil-uri sau REGULI.md
+    trebuie să existe în CLI. Nu se validează sub-acțiunile (ex. «brainstorm propune»), ci că
+    subcomanda răspunde — acolo se pierd drumurile (AttributeError ca la gandire/predictie)."""
+
+    def _citate(self):
+        citate = set()
+        fisiere = [os.path.join(ROOT, "REGULI.md")] + [
+            os.path.join(SDIR, d, "SKILL.md") for d in _skiluri()]
+        for cale in fisiere:
+            if not os.path.isfile(cale):
+                continue
+            for m in re.finditer(r"`canal ([a-z][a-z0-9\-]*)", _citeste(cale)):
+                citate.add(m.group(1))
+        return citate
+
+    def test_toate_citatile_raspund_la_help(self):
+        citate = self._citate()
+        self.assertGreaterEqual(len(citate), 10,
+                                f"sanitate: ar trebui zeci de comenzi citate, găsite {sorted(citate)}")
+        for sub in sorted(citate):
+            with self.subTest(comanda=f"canal {sub}"):
+                r = subprocess.run([sys.executable, CANAL, sub, "--help"],
+                                   capture_output=True, text=True, cwd=ROOT, timeout=60)
+                self.assertEqual(r.returncode, 0,
+                                 f"comanda citată «canal {sub}» nu răspunde: {(r.stderr or r.stdout)[:200]}")
+
+    def test_niciun_citat_golit_din_canal_help(self):
+        r = subprocess.run([sys.executable, CANAL, "--help"],
+                           capture_output=True, text=True, cwd=ROOT, timeout=60)
+        text = r.stdout + r.stderr
+        for sub in sorted(self._citate()):
+            with self.subTest(comanda=sub):
+                self.assertIn(sub, text, f"«{sub}» citat în protocol dar absent din `canal --help`")
 
 
 if __name__ == "__main__":

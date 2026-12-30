@@ -3,7 +3,7 @@ import React from "react";
 import { ButonConfirmat } from "./Confirma";
 import { cotePeProvider } from "../lib/cota";
 import type { ViewProps } from "../components/context";
-import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu } from "../api/types";
+import { budgetFraction, budgetLevel, SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, BilantReport, MemoryItem, MemoryState } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, ProiecteManageDialog, SkillDialog,
@@ -189,7 +189,57 @@ export function ConsumView({ ctx }: { ctx: ViewProps }) {
       {!snap.agents.length && (
         <div className="empty">Niciun agent ACP în sesiune — contextul și costul apar aici din usage_update-urile agenților.</div>
       )}
+      <BilantPanel ctx={ctx} />
     </div>
+  );
+}
+
+/** C5 (#204, #214, #220) — vederea «Bilanț» în Bugete & context: unelte, erori, tăceri, surse acoperite/neacoperite. */
+function BilantPanel({ ctx }: { ctx: ViewProps }) {
+  const [data, setData] = React.useState<BilantReport | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const incarca = () => {
+    if (typeof ctx.api.getBilant !== "function") return;
+    setBusy(true); setErr("");
+    ctx.api.getBilant(ctx.sid)
+      .then((r) => setData(r))
+      .catch((e) => setErr((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section data-testid="bilant-panel" aria-label="Bilanț sesiune" style={{ marginTop: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <h2 className="cote-h" style={{ margin: 0 }}>Bilanț sesiune (unelte &amp; livrări)</h2>
+        <button type="button" className="btn sm" data-testid="bilant-incarca" disabled={busy} onClick={incarca}>
+          {busy ? "Se încarcă…" : data ? "↻ Actualizează bilanț" : "Încarcă bilanț"}
+        </button>
+      </div>
+      {err && <div className="vb bad" role="alert">{err}</div>}
+      {data && (
+        <div className="acard" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12.5 }}>
+            <span><b>Erori:</b> {data.erori}</span>
+            <span><b>Tăceri din livrări:</b> {data.tacPeLivrari != null ? `${Math.round(data.tacPeLivrari * 100)}%` : "—"}</span>
+            <span><b>Caractere/tur:</b> {data.caracterePeTur != null ? Math.round(data.caracterePeTur) : "—"}</span>
+          </div>
+          {data.unelte.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+              {data.unelte.map((u) => (
+                <span key={u.nume} className="vb">
+                  <code className="cmd">{u.nume}</code>: {u.apeluri}
+                  {u.rarePrinDesign ? " · rare prin design" : ""}
+                </span>
+              ))}
+            </div>
+          )}
+          <div style={{ fontSize: 12, color: "var(--dim)" }}>
+            <b>Surse acoperite:</b> {data.surseAcoperite.length ? data.surseAcoperite.join(", ") : "niciuna"}
+            {data.neacoperit.length > 0 && <> · <b>Neacoperit:</b> {data.neacoperit.join(", ")}</>}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -364,31 +414,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
         </div>
 
         <div className={"set-pane" + (tab === "memorie" ? "" : " off")}>
-        <details className="panel" open>
-          <summary><span className="lbl"><Icon name="flag" className="s14" />Memorie proiect — {projName} ({snap.memory.length})</span>
-            <button className="btn pri" onClick={(e) => { e.preventDefault(); ctx.openDialog(<AddMemoryDialog ctx={ctx} />); }}>+ Adaugă</button>
-            <Icon name="chd" className="s14 chev" /></summary>
-          <div className="pbody">
-            {snap.memory.map((m) => (
-              <div key={m.id} className="item">
-                <div className="itmain">
-                  <div className="ithead">
-                    <span className={`vb ${m.kind === "capcana" ? "warn" : "ok"}`}>
-                      {m.kind === "capcana" ? "⚠ capcană" : m.kind === "minoritate" ? "🗣 minoritate"
-                        : m.kind === "preferinta" ? "★ preferință" : "📌 decizie"}</span>
-                    <b>{m.title}</b><time>{rel(m.at)}</time></div>
-                  <div className="ittxt"><Fmt text={m.text} /></div>
-                </div>
-                <ButonConfirmat className="btn bad" ariaLabel={`Șterge intrarea «${m.title}»`} title="Șterge intrarea (a doua apăsare confirmă)"
-                  onConfirm={() => ctx.act(() => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</ButonConfirmat>
-              </div>
-            ))}
-            {!snap.memory.length && (
-              <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
-                Nicio decizie/capcană salvată încă. Poți promova orice mesaj de tip „decizie” din chat cu 📌 Memorie.</div>
-            )}
-          </div>
-        </details>
+          <MemoriePanel ctx={ctx} projName={projName || "implicit"} />
         </div>
 
 
@@ -557,6 +583,175 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
       </div>
       </div>
     </div>
+  );
+}
+
+/** C4 (#205) — panoul de memorie: filtrare pe stare, arhivare în lot cu confirmare,
+ *  verificare ancore doar la clic explicit și sugestii lexicale de duplicate (niciodată arhivate automat). */
+function tokensMemorie(m: MemoryItem): Set<string> {
+  const norm = `${m.title} ${m.text}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return new Set(norm.split(/[^a-z0-9_]+/).filter((w) => w.length >= 3));
+}
+
+function duplicateLexicale(items: MemoryItem[]): { a: MemoryItem; b: MemoryItem; scor: number }[] {
+  const active = items.filter((m) => (m.stare || "activa") !== "arhivata");
+  const toks = active.map((m) => ({ m, t: tokensMemorie(m) }));
+  const out: { a: MemoryItem; b: MemoryItem; scor: number }[] = [];
+  for (let i = 0; i < toks.length; i++) {
+    for (let j = i + 1; j < toks.length; j++) {
+      const ta = toks[i].t, tb = toks[j].t;
+      if (!ta.size || !tb.size) continue;
+      let inter = 0;
+      for (const w of ta) if (tb.has(w)) inter++;
+      const uni = ta.size + tb.size - inter;
+      const scor = uni > 0 ? inter / uni : 0;
+      if (scor >= 0.45) out.push({ a: toks[i].m, b: toks[j].m, scor });
+    }
+  }
+  return out.sort((x, y) => y.scor - x.scor).slice(0, 8);
+}
+
+const MEM_STARI: ["toate" | MemoryState, string][] = [
+  ["toate", "Toate"],
+  ["activa", "Active"],
+  ["de_reverificat", "De reverificat"],
+  ["arhivata", "Arhivate"],
+];
+
+function MemoriePanel({ ctx, projName }: { ctx: ViewProps; projName: string }) {
+  const { snap, sid } = ctx;
+  const [filtru, setFiltru] = React.useState<"toate" | MemoryState>("toate");
+  const [selectate, setSelectate] = React.useState<Set<number>>(() => new Set());
+  const [confirmaLot, setConfirmaLot] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!confirmaLot) return;
+    const t = window.setTimeout(() => setConfirmaLot(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [confirmaLot]);
+
+  const stareOf = (m: MemoryItem): MemoryState => m.stare || "activa";
+  const vizibile = snap.memory.filter((m) => filtru === "toate" || stareOf(m) === filtru);
+  const duplicate = React.useMemo(() => duplicateLexicale(snap.memory), [snap.memory]);
+  const idsSelectate = [...selectate].filter((id) => snap.memory.some((m) => m.id === id && stareOf(m) !== "arhivata"));
+
+  const toggleSelect = (id: number) => {
+    setConfirmaLot(false);
+    setSelectate((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const arhiveazaLot = () => {
+    if (!idsSelectate.length) return;
+    if (!confirmaLot) { setConfirmaLot(true); return; }
+    setConfirmaLot(false);
+    const ids = [...idsSelectate];
+    ctx.act(async () => {
+      const r = await ctx.api.archiveMemory(sid, ids);
+      setSelectate(new Set());
+      ctx.toast(`${r.arhivate} intrări arhivate.`);
+    });
+  };
+
+  const verificaAncore = () => {
+    ctx.act(async () => {
+      const r = await ctx.api.verifyMemoryAnchors(sid);
+      ctx.toast(r.de_reverificat.length
+        ? `Verificate ${r.verificate} ancore · ${r.de_reverificat.length} de reverificat.`
+        : `Verificate ${r.verificate} ancore · toate valide.`);
+    });
+  };
+
+  return (
+    <details className="panel" open>
+      <summary><span className="lbl"><Icon name="flag" className="s14" />Memorie proiect — {projName} ({snap.memory.length})</span>
+        <button className="btn sm" data-testid="memorie-verifica-ancore"
+          onClick={(e) => { e.preventDefault(); verificaAncore(); }}>⟳ Verifică ancore</button>
+        <button className="btn pri" onClick={(e) => { e.preventDefault(); ctx.openDialog(<AddMemoryDialog ctx={ctx} />); }}>+ Adaugă</button>
+        <Icon name="chd" className="s14 chev" /></summary>
+      <div className="pbody">
+        <div className="row" style={{ marginTop: 0, flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <div className="chips" role="group" aria-label="Filtre stare memorie">
+            {MEM_STARI.map(([st, lbl]) => {
+              const cnt = st === "toate" ? snap.memory.length : snap.memory.filter((m) => stareOf(m) === st).length;
+              return (
+                <button key={st} type="button" data-testid={`memorie-filtru-${st}`}
+                  className={`chip${filtru === st ? " on" : ""}`}
+                  aria-pressed={filtru === st}
+                  onClick={() => setFiltru(st)}>{lbl} ({cnt})</button>
+              );
+            })}
+          </div>
+          {idsSelectate.length > 0 && (
+            <button type="button" data-testid="memorie-arhiveaza-lot"
+              className={"btn sm" + (confirmaLot ? " confirming" : " warn")}
+              aria-pressed={confirmaLot}
+              style={{ marginLeft: "auto" }}
+              onClick={arhiveazaLot}>
+              {confirmaLot ? `Sigur? Arhivează (${idsSelectate.length})` : `Arhivează selectate (${idsSelectate.length})`}
+            </button>
+          )}
+        </div>
+
+        {duplicate.length > 0 && (
+          <div data-testid="memorie-duplicate" className="item"
+            style={{ marginBottom: 8, borderColor: "color-mix(in srgb,var(--warn) 45%,var(--line))" }}>
+            <div className="itmain">
+              <div className="ithead">
+                <span className="vb warn">Duplicate posibile ({duplicate.length})</span>
+                <span style={{ fontSize: 12, color: "var(--dim)" }}>sugestie lexicală — nimic nu se arhivează automat</span>
+              </div>
+              {duplicate.map(({ a, b, scor }) => (
+                <div key={`${a.id}-${b.id}`} style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center", marginTop: 4, flexWrap: "wrap" }}>
+                  <span><b>#{a.id}</b> «{a.title}» ↔ <b>#{b.id}</b> «{b.title}» ({Math.round(scor * 100)}%)</span>
+                  <button type="button" className="btn sm" onClick={() => toggleSelect(b.id)}>
+                    {selectate.has(b.id) ? `Deselectează #${b.id}` : `Selectează #${b.id}`}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {vizibile.map((m) => {
+          const st = stareOf(m);
+          return (
+            <div key={m.id} className="item" style={st === "arhivata" ? { opacity: 0.65 } : undefined}>
+              {st !== "arhivata" && (
+                <input type="checkbox" data-testid={`memorie-select-${m.id}`}
+                  aria-label={`Selectează intrarea #${m.id} pentru arhivare`}
+                  checked={selectate.has(m.id)}
+                  onChange={() => toggleSelect(m.id)}
+                  style={{ marginRight: 6, alignSelf: "flex-start", marginTop: 4 }} />
+              )}
+              <div className="itmain">
+                <div className="ithead">
+                  <span className={`vb ${m.kind === "capcana" ? "warn" : "ok"}`}>
+                    {m.kind === "capcana" ? "⚠ capcană" : m.kind === "minoritate" ? "🗣 minoritate"
+                      : m.kind === "preferinta" ? "★ preferință" : "📌 decizie"}</span>
+                  {st === "de_reverificat" && <span className="vb warn">⟳ de reverificat</span>}
+                  {st === "arhivata" && <span className="vb">arhivată</span>}
+                  {m.ancora && <code className="cmd" style={{ fontSize: 11.5 }}>{m.ancora}</code>}
+                  <b>{m.title}</b><time>{rel(m.at)}</time></div>
+                <div className="ittxt"><Fmt text={m.text} /></div>
+              </div>
+              <ButonConfirmat className="btn bad" ariaLabel={`Șterge intrarea «${m.title}»`} title="Șterge intrarea (a doua apăsare confirmă)"
+                onConfirm={() => ctx.act(() => ctx.api.deleteMemory(sid, m.id), "Intrare ștearsă.")}>✕</ButonConfirmat>
+            </div>
+          );
+        })}
+        {!vizibile.length && (
+          <div style={{ color: "var(--dim)", fontSize: 13.5 }}>
+            {snap.memory.length
+              ? "Nicio intrare de memorie în starea selectată."
+              : "Nicio decizie/capcană salvată încă. Poți promova orice mesaj de tip „decizie” din chat cu 📌 Memorie."}
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 

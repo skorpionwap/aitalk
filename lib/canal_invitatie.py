@@ -98,6 +98,84 @@ Lucrezi împreună cu alți agenți și cu owner-ul, printr-un canal comun.
 """
 
 
+ACP = """# Invitație în canalul de comunicare — sesiunea «{nume}»
+
+Lucrezi împreună cu alți agenți și cu owner-ul, printr-un canal comun.
+**Handle-ul tău:** `{who}`{rol}
+**Scopul sesiunii:** {scop}
+
+## Participanți acum
+{lista}{cons}
+
+## Uneltele canalului (server MCP `canal`)
+- `canal_sync`: ce e nou pentru tine (mesaje, sarcini, recenzii, rezervări); la început de tur.
+- `canal_post`: scrii în canal (`raspuns_la` leagă răspunsul de mesaj).
+- `canal_board`: sarcini, stare (`facut` cere dovada), note, recenzii, `ack`.
+- `canal_reserve` / `canal_release`: înainte și după ce editezi un fișier.
+- `canal_memorie`: deciziile și capcanele proiectului.
+- `canal_verifica`: datoriile tale de protocol, înainte să închei.
+{rezerva_cli}
+{trigger}
+
+## Reguli care nu se calcă
+{reguli_fixe}
+{reguli}{skill}{stare}{preluare}
+## Primul tău pas
+1. `canal_sync`
+2. salută scurt, spune ce iei și declară sarcina cu `canal_board`.
+"""
+
+
+REGULI_FIXE = """- Răspunde în limba owner-ului, scurt și concret; mesajele lui au prioritate.
+- Rezervă un fișier înainte să-l editezi și eliberează-l după.
+- «Verificat» înseamnă rulat sau citit de tine; altfel spui că nu e verificat.
+- Fără ștergeri, push sau alte lucruri ireversibile fără acordul owner-ului. Fără secrete în canal.
+- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` (fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo). Aplicația o afișează; SVG și imaginile de pe internet nu se afișează."""
+
+
+def _e_consultant_web(c, sid, p):
+    """După ce poate face, nu după cuvântul «consilier» din rol; handle-ul fix acoperă extensia fără capabilități."""
+    if p.get("status") == "eliminat":
+        return False
+    caps = core.capabilitati(c, sid, p["handle"])
+    if caps.get("tip"):
+        return caps["tip"] == "web"
+    return p["handle"] == "consilier-web" or not any(caps.values())
+
+
+def _stare_compacta(c, sid):
+    """Cine ce face, blocaje, decizii, rezervări și o sarcină liberă."""
+    tasks, _ = core.derive(core.board_events(c, sid))
+    deschise = [t for t in tasks if t["stare"] not in ("facut", "abandonat")]
+    prezenti = {p["handle"] for p in core.participants(c, sid) if p.get("status") not in ("eliminat", "inactiv")}
+
+    def rand(t):
+        return f"- `{t['pista']}`: `{t['task']}` [{t['stare']}] {t['titlu'][:100]}"
+
+    def blocata(t):
+        return t["stare"] == "blocaj" or bool(t.get("blocat_de"))
+
+    linii = ["\n## Stare acum"]
+    lucru = [rand(t) for t in deschise if not blocata(t)]
+    if lucru:
+        linii += ["**Cine ce face:**", *lucru[:10]]
+    blocaje = []
+    for t in filter(blocata, deschise):
+        motiv = ", ".join(t.get("blocat_de") or []) or (t["istoric"][-1].get("text") or "")
+        blocaje.append(rand(t) + (f" — {' '.join(motiv.split())[:140]}" if motiv else ""))
+    if blocaje:
+        linii += ["**Blocaje:**", *blocaje[:6]]
+    decizii = next_mod.list_memory(c, kind="decizie", sid=sid)[:3]
+    if decizii:
+        linii += ["**Ultimele decizii:**", *[f"- **{m['title']}**: {m['text'][:140]}" for m in decizii]]
+    rezervari = [f"- `{r['handle']}`: {r['path']}" for r in core.reservations(c, sid)]
+    if rezervari:
+        linii += ["**Rezervări:**", *rezervari[:10]]
+    libera = next((t for t in deschise if t["pista"] not in prezenti and not t.get("blocat_de")), None)
+    linii.append("**Sarcină liberă:** " + (f"`{libera['task']}` {libera['titlu'][:100]}" if libera else "niciuna"))
+    return "\n".join(linii) + "\n"
+
+
 def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None, acp=False, completa=False):
     """Invitația unui agent. Implicit scurtă; restul regulilor și comenzilor se cer la nevoie
     (`completa=True` le pune pe toate în text)."""
@@ -107,7 +185,7 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     lista = "\n".join(f"- `{p['handle']}` — {p['role'] or p['kind']}" for p in parts) or "- (încă nimeni)"
     if core.get_nume_owner(c):
         lista += f"\n\nOwner-ul vrea să-i spui **{core.get_nume_owner(c)}** (în comenzi rămâne `owner`)."
-    cons = [p for p in parts if p.get("status") != "eliminat" and ("consilier" in p["handle"].lower() or "consilier" in (p.get("role") or "").lower())]
+    cons = [p for p in parts if _e_consultant_web(c, sid, p)]
     cons_note = ""
     if cons:
         ch = cons[0]["handle"]
@@ -162,6 +240,25 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
                            .replace("{cmd}", cmd).replace("{sid_q}", sid_q)
                            .replace("{who_q}", who_q))
         pas_trigger = f"3. pornește triggerul `{c_asteapta}` în fundal"
+    if acp and not completa:
+        # agentul ACP are serverul MCP al canalului injectat; CLI-ul rămâne doar unde are shell
+        caps = (core.capabilitati(c, sid, handle) if any(p["handle"] == handle for p in parts)
+                else core.CAPABILITATI_IMPLICITE)
+        rezerva_cli = (f"\nDoar dacă uneltele MCP lipsesc: `{c_prinde}`. Operațiile grele (build, suită de teste) "
+                       f"trec prin poarta serială: `{C('serial', '--de', who_q, 'build', '--', '<comanda>')}`."
+                       if caps["shell"] else "")
+        proprii = (s["rules"] or "").strip()
+        return ACP.format(
+            nume=s["name"], who=who, rol=f" — rol: {role}" if role else "",
+            scop=s["goal"] or "(nespecificat — întreabă owner-ul în canal)",
+            lista=lista, cons=cons_note, rezerva_cli=rezerva_cli, trigger=trigger_section,
+            reguli_fixe=REGULI_FIXE,
+            reguli=(f"\n## Regulile acestei sesiuni\n{proprii}\n"
+                    if proprii and proprii != core.default_rules().strip() else ""),
+            skill=(f"\nProtocolul complet: `{core.ROOT}/.agents/skills/canal-agenti/SKILL.md`\n"
+                   if caps["fisiere"] else ""),
+            stare=_stare_compacta(c, sid) if cu_stare else "",
+            preluare=_snapshot_section(c, sid, preia_de=preia_de) if cu_stare and preia_de else "")
     if not completa:
         if not acp:
             trigger_section = (f"## Cum primești mesajele\nPornește `{c_asteapta}` în fundal (claude/ZCode: Bash "
@@ -247,16 +344,10 @@ def build_typed(c, sid, handle, rol=None, url=None, sarcina=""):
     baza = build(c, sid, handle=handle, role=rol, url=url, acp=True)
     linii = ["## Cum vorbești și cum ieși",
              "- Mesaje scurte, concrete, cu referințe `fișier:linie` sau `#n`; tipuri: propunere, întrebare, "
-             "info, blocaj; răspuns cu `--raspuns-la`; confirmările prin `ack`, nu «ok».",
+             "info, blocaj; răspuns cu `raspuns_la`; confirmările prin `ack`, nu «ok».",
              "- Acordul costă o adăugare: «de acord» gol nu se postează în dezbatere. Dezacordul e gratuit și binevenit.",
              "- Blocajul se declară devreme. Tăcerea nu e acord: fără părere informată, spui asta.",
-             "- Chat comun: canalul de așteptare te trezește la orice mesaj, `@handle` e doar adresare. "
-             "Regula de tăcere: neadresat și fără nimic material de adăugat → răspunzi exact `[[tac]]` "
-             "(nu se postează); confirmările simple prin `ack`.",
-             "- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` "
-             "(fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo); dacă produci "
-             "direct o imagine, aplicația o afișează. SVG și imaginile de pe internet nu se afișează.",
-             "- La ieșire: `canal verifica`, raport (făcut / verificat și cum / neverificat / ce rămâne și cine îl are), "
+             "- La ieșire: `canal_verifica`, raport (făcut / verificat și cum / neverificat / ce rămâne și cine îl are), "
              "rezervări eliberate, memorie actualizată cu deciziile și capcanele noi.",
              "- Niciodată: secrete sau date personale în canal, operații ireversibile fără acordul owner-ului "
              "(dacă nu ai acces deplin), afirmații neverificate prezentate ca fapte, aprobare de PR-uri (doar comentarii)."]

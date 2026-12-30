@@ -18,9 +18,10 @@ ca aplicația Tauri să nu mai depindă de rutele vechi.*
    validarea `Host` + `Origin` restrâns pe rute + `Content-Type: application/json`
    la POST + declarația explicită `de: "owner"` pe rutele sensibile.
 2. **Origin-uri acceptate, restrânse pe rute** (reparat după review-ul pe `5a1acfb9`):
-   fără `Origin` (curl, proces local), același host (panoul web),
+   fără `Origin` (curl, proces local), același host,
    `chrome-extension://…` **doar** pe rutele extensiei consilier
-   (`GET /api/sessions`, `GET /api/state`, `POST /api/join`, `POST /api/post`) și
+   (`GET /api/sessions`, `GET /api/state`, `POST /api/join`, `POST /api/post`,
+   `POST /api/v1/consultant/ping`) și
    origin-urile Tauri (`tauri://localhost`, `http://tauri.localhost`,
    `https://tauri.localhost`) **doar** pe `/api/v1/…`. O extensie sau o aplicație
    străină nu ajunge la ștergere de sesiune, reguli, înghețare, decizii sau agenți ACP.
@@ -47,8 +48,8 @@ ca aplicația Tauri să nu mai depindă de rutele vechi.*
 
 ## Model de încredere (onest)
 
-API-ul e pentru clientul local al owner-ului (aplicația nativă, panoul web, extensia
-consilier pe rutele ei). **Ce rămâne încredere locală:** un proces local fără `Origin`
+API-ul e pentru clientul local al owner-ului (aplicația nativă și extensia
+consilier pe rutele ei; panoul web a fost scos). **Ce rămâne încredere locală:** un proces local fără `Origin`
 (inclusiv un agent ACP cu shell/fetch, ca același utilizator) poate apela API-ul și
 declara `de: "owner"` — la fel cum poate citi baza SQLite direct. Politicile canalului
 (legea permisiunilor, rezervări, proprietate, `allow_once`) sunt coordonare între agenți
@@ -76,7 +77,7 @@ API acceptă doar lipsa sau `owner`, vederea căruia păstrează sigilatele ascu
 ## Convenții
 
 - **Bază:** `http://127.0.0.1:8766`. Toate căile de mai jos sunt relative la ea.
-  Serverul poate porni pe alt port (`./canal start --port N`, panou web/CLI), dar
+  Serverul poate porni pe alt port (`./canal start --port N`), dar
   aplicația nativă (Rust + frontend + CSP) e fixată pe 8766 și **nu respectă
   `CANAL_PORT`** (scos din Rust, review pct. 22; mediul copilului e fixat la
   8766). Variabila rămâne doar pentru pornirea manuală (`porneste-canal.sh`);
@@ -155,8 +156,8 @@ proiect. Imaginile de pe internet nu se încarcă (apar ca legătură). Imaginil
 
 ### `GET /api/v1/rasfoieste?de=owner&path=…`
 Răsfoire de foldere pentru folder picker-ul aplicației native (echivalentul v1 al
-vechiului `GET /api/browse?de=owner`, care rămâne pentru panoul web; origin-ul Tauri
-nu are acces la ruta veche). Listarea discului cere declarația `de=owner`, ca
+vechiului `GET /api/browse?de=owner`, care rămâne în server pentru compatibilitate
+(panouul web a fost scos; origin-ul Tauri nu are acces la ruta veche). Listarea discului cere declarația `de=owner`, ca
 salvarea de skill. → `{path, parent, dirs: [{name, path, is_git}]}` (doar directoare
 neascunse; fără `path`, pornește de la părintele rădăcinii canalului).
 
@@ -623,6 +624,21 @@ praguri și nu se mai postează avertizări; consumul e doar afișat.
 - `GET /api/v1/sesiuni/{s}/documente/{name}` → `{"name": "…", "text": "…"}`
 - `POST /api/v1/sesiuni/{s}/documente` `{de?, name, text, announce?}` →
   `{"ok": true, "name": "…"}` (scriere atomică, max 2 MB, extensii text)
+- `POST /api/v1/sesiuni/{s}/documente/{name}/sterge` (și alias `DELETE /api/v1/sesiuni/{s}/documente/{name}`)
+  `{de: "owner", confirm_plan?: bool}` → `{"name": "…", "planuri_abandonate": N}` — doar owner;
+  șterge fișierul activ și comentariile lui; pentru un plan în `in_revizie` / `modificari_cerute`
+  cere `confirm_plan: true` și marchează versiunile active `abandonat` (istoricul rămâne în bază,
+  `Proceed` refuză). Respinge path traversal (`..`) și symlink-uri.
+
+## Editare agent ACP oprit & Consilier Web
+
+- `POST /api/v1/sesiuni/{s}/acp/agenti/{handle}/editeaza` `{de: "owner", model?, config?, mod_acp?, preset?, comanda?, cwd?, rol?, sarcina?, mod_permisiune?, trezire?}` →
+  `{"handle", "necesita_repornire": true, "preset", "model", "config", "conversatie_noua"}` — doar owner,
+  pe agent oprit; schimbarea de preset/comandă pornește conversație nouă la «Repornește» și curăță
+  alegerile de model incompatibile.
+- `POST /api/v1/consultant/ping` `{s?, handle?}` → `{"ok": true, "consultant_ultim_contact": "ISO"}` —
+  heartbeat al extensiei Chrome Consilier Web; timestamp-ul apare ca `consultant_ultim_contact`
+  în instantaneul sesiunii (`GET /api/v1/sesiuni/{s}/stare`).
 
 ## Instantaneul complet
 
@@ -654,3 +670,58 @@ instantaneu extins (câmpurile vechi neschimbate; cele noi sunt adiționale).
   serviciul systemd de utilizator. Erorile (Tailscale lipsă, port ocupat, drepturi) vin ca 400 cu mesaj clar.
 - Cererile de la distanță (antet `Tailscale-User-Login`) sunt acceptate doar pentru contul fixat; vezi
   `docs/acces-la-distanta.md`.
+
+## Rutele lotului de optimizare (29 decembrie 2026)
+Implementate în `lib/canal_rute_noi.py` (`ruta()` e chemată din handlerul principal) și documentate
+odată cu livrarea lor (R7).
+
+### Ștergerea unui document din sesiunea activă (R6)
+- `POST /api/v1/sesiuni/{s}/documente/{nume}/sterge` `{de: "owner", confirm_plan?: bool}` → `{"ok": true}`.
+  Șterge fișierul și comentariile lui; dacă documentul e un plan în revizie, cere și `confirm_plan: true`,
+  versiunile planului devin `abandonat` și nu mai poate primi «Proceed». (În arhivă, ștergerea rămâne
+  `POST /api/v1/arhiva/{id}/sterge`.)
+
+### Panoul de memorie (C4)
+- `POST /api/v1/sesiuni/{s}/memorie/arhiveaza` `{de: "owner", ids: [..]}` → `{arhivate}` — comută
+  intrări de memorie pe «arhivată» (reversibil; owner sau autorul fiecărei intrări).
+- `POST /api/v1/sesiuni/{s}/memorie/verifica` `{de: "owner"}` → `{verificate, de_reverificat: [id],
+  necesita_rulare: [id]}` — verifică ancorele («mesaj:#n», «fisier:cale#linie#hash8»); cele executabile
+  («comanda:…») intră în `necesita_rulare` până când rularea lor e cerută explicit.
+
+### «De când ai plecat» (T3)
+- `GET /api/v1/sesiuni/{s}/absenta?de_la=<ISO>` → `{de_la, decizii, sarcini_terminate, blocaje,
+  permisiuni, livrari_esuate}` — doar ce s-a întâmplat după moment (contractul `AbsenceSummary` din UI).
+
+### Verificarea între modele (V5)
+- `GET /api/v1/sesiuni/{s}/tasks/{task}/verificare` → contractul + autor/verificator (cu modele),
+  ștampila, `run_pk`, `commit`.
+- `POST /api/v1/sesiuni/{s}/tasks/{task}/verificare/trimite` `{de: "owner", verificator}` →
+  `{verificator}` — trimite pachetul de verificare unui alt model.
+
+### Starea livrării per agent (L4)
+- `GET /api/v1/sesiuni/{s}/mesaje?…` și `/stare` includ pe fiecare mesaj
+  `livrari: [{handle, status, motiv?, reia_dupa?, rezultat?}]`.
+- `POST /api/v1/sesiuni/{s}/deliveries/retry` `{de: "owner", handle?, n?}` → `{reluate}` — reluare
+  idempotentă (fără dubluri, doar eșuate).
+
+### Întrebarea oarbă «întreabă-i pe toți» (T4)
+- `POST /api/v1/sesiuni/{s}/intrebari` `{de: "owner", text, termen_min?}` → `{id}` — răspunsurile
+  rămân sigilate până când au răspuns toți cei care pot (capabilități, fără asistentul local vechi)
+  sau expiră termenul; cine lipsește e marcat, nu blochează.
+- `GET /api/v1/sesiuni/{s}/intrebari/{id}` → `{id, text, stare, termen_min, raspunsuri, lipsesc}` —
+  înainte de dezvăluire `raspunsuri` e gol.
+- CLI: `canal intrebari noua|raspunde|dezvaluie|stare|lista`; MCP: `canal_intrebari`.
+
+### «canal bilanț» (C5)
+- `GET /api/v1/sesiuni/{s}/bilant` → `{unelte: [{nume, apeluri, rare_prin_design}], erori,
+  tac_pe_livrari, caractere_pe_tur, surse_acoperite, neacoperit}` — măsurătoarea din tabelele
+  existente, cu fișa acoperirii declarată pe față (CLI-shell/extensia/caracterele per tur =
+  neacoperit până la contorul comun). Gărzile (doctor, acord, verifica) sunt marcate
+  «rare prin design» — folosirea mică nu e defect.
+- CLI: `canal bilant`.
+
+### Căutarea indexată (C6)
+- `canal cauta` / MCP `canal_cauta` folosesc indexul FTS5 (trigram pe text normalizat fără
+  diacritice) când SQLite îl suportă; răspunsul are câmpul aditiv `motor: "fts5" | "scanare"`;
+  rezultate identice cu scanarea clasică, care rămâne fallback. Indexul e întreținut la fiecare
+  postare și se reconstruiește singur dacă e desincron.

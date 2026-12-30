@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import type { Task } from "../api/types";
+import type { AgentInstance, Snapshot, Task, TaskVerificare } from "../api/types";
 import { Avatar, Fmt, Icon, ST, VCLS, VL, colorOf, mdClick, progress, numeAfisat } from "../components/ui"
 import { NewTaskDialog } from "../components/Dialogs";
 import { initials, md, rel } from "../lib/md";
@@ -18,8 +18,8 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
   const pr = progress(snap.tasks);
 
   const cols = mode === "state"
-    ? ["preluata", "in_lucru", "asteapta_descoperire", "blocaj", "facut"]
-        .filter((st) => st !== "asteapta_descoperire" || snap.tasks.some((t) => t.state === st)).map((st) => ({
+    ? ["preluata", "in_lucru", "de_verificat", "asteapta_descoperire", "blocaj", "facut"]
+        .filter((st) => (st !== "asteapta_descoperire" && st !== "de_verificat") || snap.tasks.some((t) => t.state === st)).map((st) => ({
         key: st, title: ST[st].label, bad: st === "blocaj", done: st === "facut",
         av: undefined as string | undefined,
         items: snap.tasks.filter((t) => t.state === st),
@@ -139,6 +139,7 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                     {t.lane && <Avatar handle={t.lane} color={colorOf(snap, t.lane)} small />}
                     {t.lane} · {(ST[t.state] || ST.preluata).label}
                   </span>
+                  {t.verificare && <VerificareCard ctx={ctx} task={t} v={t.verificare} />}
                   {(t.state === "in_lucru" || t.state === "reluat") && (
                     <div className="bar4" title={`${tp}% estimat din istoric`}><i style={{ width: `${tp}%` }} /></div>
                   )}
@@ -248,6 +249,105 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
           </div>
         </div>
       </details>
+      )}
+    </div>
+  );
+}
+
+/** V5 (#197.1, #200) — cardul de verificare pe sarcinile marcate «cu verificare»:
+ *  arată autor → verificator (cu modele), contractul, «preluat», ștampila și selectorul
+ *  «Trimite la alt model» (filtrat strict pe agenți cu model diferit de al autorului). */
+function cheieModel(a?: AgentInstance): string {
+  if (!a) return "";
+  return (a.model || a.preset || "").trim().toLowerCase();
+}
+
+function modelAfisat(snap: Snapshot, handle?: string | null, fallback?: string): string {
+  if (fallback) return fallback;
+  if (!handle) return "";
+  const a = snap.agents.find((x) => x.handle === handle);
+  return a ? (a.model || a.preset || "") : "";
+}
+
+function candidatiAltModel(snap: Snapshot, autorHandle?: string | null, autorModelExplicit?: string): AgentInstance[] {
+  const autorAgent = autorHandle ? snap.agents.find((a) => a.handle === autorHandle) : undefined;
+  const cheieAutor = (autorModelExplicit || cheieModel(autorAgent)).trim().toLowerCase();
+  return snap.agents.filter((a) => {
+    if (autorHandle && a.handle === autorHandle) return false;
+    const cm = cheieModel(a);
+    if (!cheieAutor) return true;
+    return cm !== "" && cm !== cheieAutor;
+  });
+}
+
+const STAMPILA_CLS: Record<string, string> = {
+  confirmat: "ok",
+  infirmat: "bad",
+  expirat: "warn",
+  neverificabil: "warn",
+};
+
+function VerificareCard({ ctx, task, v }: { ctx: ViewProps; task: Task; v: TaskVerificare }) {
+  const { snap, sid } = ctx;
+  const autorHandle = v.autor || task.lane || null;
+  const autorModel = modelAfisat(snap, autorHandle, v.autorModel);
+  const verifModel = modelAfisat(snap, v.verificator, v.verificatorModel);
+  const candidati = candidatiAltModel(snap, autorHandle, v.autorModel);
+  const [ales, setAles] = React.useState<string>(() => candidati[0]?.handle || "");
+
+  React.useEffect(() => {
+    if (!candidati.some((c) => c.handle === ales)) {
+      setAles(candidati[0]?.handle || "");
+    }
+  }, [candidati, ales]);
+
+  return (
+    <div data-testid={`verificare-card-${task.id}`}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      style={{ marginTop: 6, padding: "6px 8px", borderRadius: 8, background: "var(--panel2)",
+        border: "1px solid var(--line)", fontSize: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center" }}>
+        <b>{autorHandle ? numeAfisat(snap, autorHandle) : "autor"}</b>
+        {autorModel && <code className="cmd">{autorModel}</code>}
+        <span aria-hidden="true">→</span>
+        <b>{v.verificator ? numeAfisat(snap, v.verificator) : "neverificat"}</b>
+        {verifModel && <code className="cmd">{verifModel}</code>}
+        <span data-testid={`verificare-preluat-${task.id}`} className={`vb ${v.preluatDe ? "ok" : ""}`}>
+          {v.preluatDe ? `preluat (${numeAfisat(snap, v.preluatDe)})` : "nepreluat"}
+        </span>
+        {v.stampila && (
+          <span data-testid={`verificare-stampila-${task.id}`} className={`vb ${STAMPILA_CLS[v.stampila] || ""}`}>
+            {v.stampila}{v.commit ? ` · ${v.commit}` : ""}
+          </span>
+        )}
+      </div>
+      <div style={{ color: "var(--dim)" }}>
+        <b>Livrabil:</b> {v.livrabil} · <b>Dovadă:</b> {v.dovadaCeruta}
+      </div>
+      {task.state !== "facut" && (
+        <div data-testid={`verificare-trimite-wrap-${task.id}`} style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
+          {candidati.length > 0 ? (
+            <>
+              <select data-testid={`verificare-select-${task.id}`} aria-label="Alege alt model pentru verificare"
+                value={ales} onChange={(e) => setAles(e.target.value)} style={{ fontSize: 12, height: 24 }}>
+                {candidati.map((a) => (
+                  <option key={a.handle} value={a.handle}>
+                    {a.handle} ({a.model || a.preset})
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn sm" data-testid={`verificare-trimite-${task.id}`}
+                disabled={!ales}
+                onClick={() => ctx.act(
+                  async () => { await ctx.api.sendTaskVerification(sid, task.id, ales); },
+                  `Trimis spre verificare lui ${ales}.`,
+                )}>Trimite la alt model</button>
+            </>
+          ) : (
+            <span className="vb warn">Niciun alt model disponibil</span>
+          )}
+        </div>
       )}
     </div>
   );

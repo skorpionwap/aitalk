@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 import canal_core as core  # noqa: E402
+import canal_api as api  # noqa: E402
 import canal_digest as dgst  # noqa: E402
 import canal_mcp as mcp_mod  # noqa: E402
 import canal_next as next_mod  # noqa: E402
@@ -27,7 +28,10 @@ class TestHardeningBatch(unittest.TestCase):
         self.addCleanup(self.td.cleanup)
         self.old_data = core.DATA
         core.DATA = self.td.name
-        self.c = core.connect()
+        self.old_db_env = os.environ.get("CANAL_DB")
+        self.db_path = os.path.join(self.td.name, "canal.db")
+        os.environ["CANAL_DB"] = self.db_path
+        self.c = core.connect(self.db_path)
         self.sid = core.new_session(self.c, "Hardening", "test")
         core.join(self.c, self.sid, "agent1", role="dev")
         core.join(self.c, self.sid, "agent2", role="rev")
@@ -35,6 +39,10 @@ class TestHardeningBatch(unittest.TestCase):
     def tearDown(self):
         self.c.close()
         core.DATA = self.old_data
+        if self.old_db_env is None:
+            os.environ.pop("CANAL_DB", None)
+        else:
+            os.environ["CANAL_DB"] = self.old_db_env
         self.td.cleanup()
 
     def test_reserve_conflict_does_not_overwrite(self):
@@ -43,6 +51,15 @@ class TestHardeningBatch(unittest.TestCase):
             core.reserve(self.c, self.sid, "agent2", ["a.py"], "steal")
         res = {r["path"]: r["handle"] for r in core.reservations(self.c, self.sid)}
         self.assertEqual(res.get("a.py"), "agent1")
+
+    def test_cd_root_does_not_hit_descendant_reservation(self):
+        root = os.path.abspath(self.td.name)
+        reserved = os.path.join(root, "tests", "a.py")
+        read_only = core.shell_candidati(f"cd {root} && echo salut", root)
+        self.assertFalse(any(core.cale_atinsa_de(p, reserved) for p in read_only), read_only)
+
+        destructive = core.shell_candidati(f"cd {root} && rm tests/a.py", root)
+        self.assertTrue(any(core.cale_atinsa_de(p, reserved) for p in destructive), destructive)
 
     def test_eliminated_participant_rejected_by_actor_and_post(self):
         core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
@@ -124,13 +141,38 @@ class TestHardeningBatch(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE session=?", (sid2,)).fetchone()[0], 0)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM reservations WHERE session=?", (sid2,)).fetchone()[0], 0)
 
-    def test_join_reactivates_eliminated_participant(self):
+    def test_delete_doc_requires_plan_confirmation_and_owner(self):
+        core.save_doc(self.c, self.sid, "plan.md", "# Plan\n\n- pas")
+        plan = plan_mod.submit_plan(self.c, self.sid, "owner", doc_name="plan.md", title="Plan",
+                                    content="# Plan\n\n- pas")
+        plan_mod.add_doc_comment(self.c, self.sid, "plan.md", "agent1", text="comentariu")
+
+        with self.assertRaisesRegex(core.CanalError, "confirmă separat"):
+            core.delete_doc(self.c, self.sid, "owner", "plan.md")
+        with self.assertRaises(core.CanalError):
+            api.handle(self.c, "DELETE", f"/api/v1/sesiuni/{self.sid}/documente/plan.md", {}, {"de": "agent1"})
+        with self.assertRaisesRegex(core.CanalError, "fără directoare"):
+            core.delete_doc(self.c, self.sid, "owner", "../plan.md", confirm_plan=True)
+
+        code, result = api.handle(self.c, "POST", f"/api/v1/sesiuni/{self.sid}/documente/plan.md/sterge", {},
+                                  {"de": "owner", "confirm_plan": True})
+        self.assertEqual((code, result["planuri_abandonate"]), (200, 1))
+        self.assertEqual(core.list_docs(self.sid), [])
+        self.assertEqual(plan_mod.list_doc_comments(self.c, self.sid, "plan.md"), [])
+        state = self.c.execute("SELECT status FROM plans WHERE session=? AND doc_name=? AND version=?",
+                               (self.sid, "plan.md", plan["version"])).fetchone()["status"]
+        self.assertEqual(state, "abandonat")
+        with self.assertRaisesRegex(core.CanalError, "nu poate fi aprobat"):
+            plan_mod.proceed_plan(self.c, self.sid, "plan.md", "owner")
+
+    def test_join_does_not_reactivate_eliminated_participant(self):
         core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
         with self.assertRaises(core.CanalError):
             core.post(self.c, self.sid, "agent2", "blocat")
-        core.join(self.c, self.sid, "agent2", role="rev")
-        r = core.post(self.c, self.sid, "agent2", "revenit")
-        self.assertGreater(r["n"], 0)
+        with self.assertRaisesRegex(core.CanalError, "reactivarea o face owner-ul"):
+            core.join(self.c, self.sid, "agent2", role="rev")
+        self.assertEqual(next(p for p in core.participants(self.c, self.sid)
+                              if p["handle"] == "agent2")["status"], "eliminat")
 
     def test_handover_nested_fields_in_derive_and_rejects_eliminat(self):
         core.add_task(self.c, self.sid, "agent1", "T-HO", "Predare structurata")

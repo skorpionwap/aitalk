@@ -271,9 +271,11 @@ class Adaptor:
 
     def prompt(self, rid, p):
         sesiune = p.get("sessionId")
-        text = "\n".join(b.get("text") or "" for b in p.get("prompt") or []
+        blocuri = p.get("prompt") or []
+        imagini = sum(1 for b in blocuri if b.get("type") == "image")
+        text = "\n".join(b.get("text") or "" for b in blocuri
                          if b.get("type") == "text").strip()
-        canal = next((b["_meta"]["canal"] for b in p.get("prompt") or []
+        canal = next((b["_meta"]["canal"] for b in blocuri
                       if (b.get("_meta") or {}).get("canal")), None)
         try:
             if text == "/elibereaza":
@@ -281,6 +283,10 @@ class Adaptor:
                 self.bucata(sesiune, "[[tac]]")
                 oprire = "end_turn"
             else:
+                if imagini:
+                    nota = "[imagine neprimită: modelul local nu citește imagini]"
+                    text = f"{text}\n{nota}".strip()
+                    self.bucata(sesiune, f"({nota})\n\n")
                 oprire = self.genereaza(sesiune, text, canal)
             self.trimite({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": oprire}})
         except Exception as e:  # noqa: BLE001 — eroarea ajunge la supervizor, nu omoară adaptorul

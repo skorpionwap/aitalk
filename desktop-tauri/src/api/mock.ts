@@ -607,10 +607,62 @@ export class MockApi implements CanalApi {
   }
   async saveRules(_sid: string, text: string): Promise<void> { this.snap.rules = text; this.emit(); }
   async postMessage(_sid: string, text: string, type: string, to: string, replyTo?: number, from = "owner",
-    _idempotencyKey?: string, privat = false, atasamente?: Atasament[]): Promise<void> {
+    _idempotencyKey?: string, privat = false, atasamente?: Atasament[], _doar?: string[]): Promise<void> {
     const marcaje = (atasamente ?? []).map((a, i) => `[[atasament:${i + 1}:${a.name}]]`).join(" ");
     this.atasateMock = [...(atasamente ?? [])];
     this.pushMsg(from, to, type, (text + (marcaje ? "\n" + marcaje : "")).trim(), replyTo, privat);
+  }
+  async previewDelivery(_sid: string, catre: string, text: string, _tip = "info", _de = "owner") {
+    return this.snap.agents
+      .filter((a) => a.status !== "oprit" && a.status !== "mort" && a.status !== "eroare")
+      .map((a) => {
+        const mentionat = text.toLowerCase().includes("@" + a.handle.toLowerCase());
+        const direct = catre === a.handle;
+        const acum = direct || mentionat || (catre === "toți" && a.trezire !== "chemat");
+        const u = a.usage;
+        const context = u.contextUsed != null
+          ? `${Math.round(u.contextUsed / 1000)}k${u.contextSize ? "/" + Math.round(u.contextSize / 1000) + "k" : ""}`
+          : undefined;
+        return {
+          handle: a.handle,
+          acum,
+          motiv: direct ? "destinatar" : mentionat ? "menționat" : a.trezire === "chemat" ? "doar chemat" : "chat comun",
+          context,
+        };
+      });
+  }
+  async getAbsenceSummary(_sid: string, sinceIso: string) {
+    const t0 = Date.parse(sinceIso) || 0;
+    const decizii = this.snap.messages
+      .filter((m) => m.type === "decizie" && (Date.parse(m.at) || 0) >= t0)
+      .map((m) => ({ n: m.n, de: m.from, text: m.text, at: m.at }));
+    const sarciniTerminate = this.snap.tasks
+      .filter((t) => t.state === "facut" && (Date.parse(t.at || "") || 0) >= t0)
+      .map((t) => ({ id: t.id, titlu: t.title, pista: t.lane, dovada: t.history.at(-1)?.text }));
+    const blocaje = this.snap.messages
+      .filter((m) => m.type === "blocaj" && (Date.parse(m.at) || 0) >= t0)
+      .map((m) => ({ n: m.n, de: m.from, text: m.text }));
+    const permisiuni = this.snap.permissions.map((p) => ({ id: p.id, handle: p.handle, titlu: p.title }));
+    const livrariEsuate = this.snap.messages.flatMap((m) =>
+      (m.livrari || []).filter((l) => l.status === "esuat")
+        .map((l) => ({ n: m.n, handle: l.handle, motiv: l.motiv, reiaDupa: l.reiaDupa })));
+    return { deLa: sinceIso, decizii, sarciniTerminate, blocaje, permisiuni, livrariEsuate };
+  }
+  async createBlindQuestion(_sid: string, _text: string, _termenMin = 10) {
+    return { id: 1 };
+  }
+  async getBlindQuestion(_sid: string, id: number) {
+    return { id, text: "Întrebare mock", stare: "deschisa", termenMin: 10, raspunsuri: [], lipsesc: [] };
+  }
+  async getBilant(_sid: string) {
+    return {
+      unelte: [{ nume: "canal_sync", apeluri: 12 }, { nume: "canal_acord", apeluri: 0, rarePrinDesign: true }],
+      erori: 0,
+      tacPeLivrari: 0.2,
+      caracterePeTur: 1400,
+      surseAcoperite: ["acp_tool_calls", "message_deliveries"],
+      neacoperit: ["cli_direct"],
+    };
   }
   private atasateMock: Atasament[] = [];
   async atasament(_s: string, id: number): Promise<AtasamentCitit> {
@@ -835,6 +887,28 @@ export class MockApi implements CanalApi {
     if (a) { a.status = "pornire"; }
     this.emit();
   }
+  async editAgent(_sid: string, handle: string, patch: import("./types").EditAgentPatch): Promise<void> {
+    const a = this.snap.agents.find((x) => x.handle === handle);
+    if (!a) throw new Error(`Agent inexistent: ${handle}`);
+    if (!["oprit", "mort", "eroare"].includes(a.status)) {
+      throw new Error("Oprește agentul înainte să-i editezi configurația.");
+    }
+    if (patch.preset !== undefined) a.preset = patch.preset;
+    if (patch.model !== undefined) {
+      a.model = patch.model;
+      a.configDorita = { ...(a.configDorita || {}), model: patch.model };
+    }
+    if (patch.modAcp !== undefined) {
+      a.currentAcpMode = patch.modAcp;
+      a.configDorita = { ...(a.configDorita || {}), modAcp: patch.modAcp };
+    }
+    if (patch.rol !== undefined) a.role = patch.rol;
+    if (patch.cwd !== undefined) a.cwd = patch.cwd;
+    if (patch.sarcina !== undefined) a.task = patch.sarcina;
+    if (patch.modPermisiune !== undefined) a.permissionMode = patch.modPermisiune;
+    if (patch.trezire !== undefined) a.trezire = patch.trezire;
+    this.emit();
+  }
   async getRunLog(_sid: string, pk: number): Promise<string> {
     void pk;
     return "test 1... OK\ntest 2... OK\nOK (3 teste)";
@@ -987,6 +1061,24 @@ export class MockApi implements CanalApi {
     this.emit();
     return name;
   }
+  async deleteDoc(_sid: string, name: string, confirmPlan = false): Promise<{ deleted: string; abandonedPlans?: number }> {
+    const activePlan = this.snap.plans.find((p) => p.doc === name && (p.status === "in_revizie" || p.status === "modificari_cerute"));
+    if (activePlan && !confirmPlan) {
+      throw new Error("documentul este un plan în revizie; confirmă separat ștergerea planului");
+    }
+    delete this.docTexts[name];
+    this.snap.docs = this.snap.docs.filter((d) => d.name !== name);
+    this.docCms = this.docCms.filter((c) => c.docName !== name);
+    let abandoned = 0;
+    for (const p of this.snap.plans) {
+      if (p.doc === name && (p.status === "in_revizie" || p.status === "modificari_cerute")) {
+        p.status = "abandonat";
+        abandoned += 1;
+      }
+    }
+    this.emit();
+    return { deleted: name, abandonedPlans: abandoned };
+  }
   async planDetail(_sid: string, doc: string, version?: number): Promise<PlanDetail> {
     const pl = this.snap.plans.find((p) => p.doc === doc);
     if (!pl) throw new Error("Nu e plan: " + doc);
@@ -1092,6 +1184,49 @@ export class MockApi implements CanalApi {
   async deleteMemory(_sid: string, id: number): Promise<void> {
     this.snap.memory = this.snap.memory.filter((m) => m.id !== id);
     this.emit();
+  }
+  async archiveMemory(_sid: string, ids: number[]): Promise<{ arhivate: number }> {
+    const set = new Set(ids);
+    let n = 0;
+    this.snap.memory = this.snap.memory.map((m) => {
+      if (!set.has(m.id)) return m;
+      n += 1;
+      return { ...m, stare: "arhivata" };
+    });
+    this.emit();
+    return { arhivate: n };
+  }
+  async verifyMemoryAnchors(_sid: string): Promise<{ verificate: number; de_reverificat: number[] }> {
+    const cuAncora = this.snap.memory.filter((m) => m.ancora && (m.stare || "activa") === "activa");
+    return { verificate: cuAncora.length, de_reverificat: [] };
+  }
+  async retryDelivery(_sid: string, handle: string, messageN?: number): Promise<{ reluate: number }> {
+    let n = 0;
+    this.snap.messages = this.snap.messages.map((m) => {
+      if (!m.livrari || (messageN != null && m.n !== messageN)) return m;
+      return {
+        ...m,
+        livrari: m.livrari.map((d) => {
+          if (d.handle !== handle || d.status !== "esuat") return d;
+          n += 1;
+          return { ...d, status: "in_asteptare", motiv: undefined, reiaDupa: undefined };
+        }),
+      };
+    });
+    this.emit();
+    return { reluate: n };
+  }
+  async getTaskVerification(_sid: string, taskId: string) {
+    const t = this.snap.tasks.find((x) => x.id === taskId);
+    return t?.verificare ?? null;
+  }
+  async sendTaskVerification(_sid: string, taskId: string, reviewerHandle: string) {
+    this.snap.tasks = this.snap.tasks.map((t) =>
+      t.id === taskId && t.verificare
+        ? { ...t, verificare: { ...t.verificare, verificator: reviewerHandle } }
+        : t);
+    this.emit();
+    return { verificator: reviewerHandle };
   }
   async brainstormCreate(_sid: string, title: string, problem: string, constraints: string, criteria: string): Promise<void> {
     this.snap.brainstorm = {

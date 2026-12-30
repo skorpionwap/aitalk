@@ -961,6 +961,60 @@ class RepornireaReia(Baza):
         self.assertEqual((dupa["preset"], dupa["comanda"]), (inainte["preset"], inainte["comanda"]))
         self.assertEqual(dupa["preset"], "custom")
 
+    def test_owner_restart_reactiveaza_agent_eliminat_fara_bucla(self):
+        self._oprit_cu_sesiune()
+        core.set_participant_status(self.c, self.sid, "agent2", "eliminat")
+        with self.assertRaisesRegex(core.CanalError, "reactivarea o face owner-ul"):
+            core.join(self.c, self.sid, "agent2", role="agent ACP")
+
+        acp.restart_agent(self.c, self.sid, "owner", "agent2", spawn=False)
+        participant = next(p for p in core.participants(self.c, self.sid) if p["handle"] == "agent2")
+        self.assertEqual(participant["status"], "activ")
+        self.assertIsNotNone(self._rand())
+
+    def test_owner_editeaza_modelul_oprit_si_restartul_pastreaza_alegerea(self):
+        self.porneste()
+        self.asteapta(lambda: bool((self._rand() or {}).get("optiuni_config")), "opțiuni config persistate")
+        self.assertTrue(acp.opreste_confirmat(self.c, self.sid, "owner", "agent2")["proces_mort"])
+
+        code, saved = api.handle(self.c, "POST",
+                                 f"/api/v1/sesiuni/{self.sid}/acp/agenti/agent2/editeaza", {},
+                                 {"de": "owner", "model": "model-b"})
+        self.assertEqual((code, saved["necesita_repornire"]), (200, True))
+        desired = json.loads(self.c.execute(
+            "SELECT config_dorita_json FROM acp_agents WHERE session=? AND handle='agent2'",
+            (self.sid,)).fetchone()[0])
+        self.assertEqual(desired["model"], "model-b")
+
+        acp.restart_agent(self.c, self.sid, "owner", "agent2", spawn=False)
+        saved = acp.config_agent(self.c, self.sid, "owner", "agent2", "model", "model-a")
+        self.assertEqual(saved["status"], "salvata")
+        desired = json.loads(self.c.execute(
+            "SELECT config_dorita_json FROM acp_agents WHERE session=? AND handle='agent2'",
+            (self.sid,)).fetchone()[0])
+        self.assertEqual(desired["model"], "model-a")
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM acp_commands WHERE session=? AND handle='agent2' "
+                                        "AND actiune='config'", (self.sid,)).fetchone()[0], 0)
+
+    def test_preset_nu_se_schimba_cu_agentul_pornit(self):
+        self.porneste()
+        with self.assertRaisesRegex(core.CanalError, "oprește agentul"):
+            acp.editeaza_agent(self.c, self.sid, "owner", "agent2", preset="claude")
+
+    def test_comanda_noua_curata_modelul_si_reporneste_conversatia(self):
+        self.porneste()
+        self.asteapta(lambda: bool((self._rand() or {}).get("optiuni_config")), "opțiuni config persistate")
+        acp.config_agent(self.c, self.sid, "owner", "agent2", "model", "model-b")
+        self.assertTrue(acp.opreste_confirmat(self.c, self.sid, "owner", "agent2")["proces_mort"])
+
+        acp.editeaza_agent(self.c, self.sid, "owner", "agent2",
+                           comanda=[sys.executable, self.fake, "comanda-noua"])
+        acp.restart_agent(self.c, self.sid, "owner", "agent2", spawn=False)
+        row = self.c.execute("SELECT config_dorita_json, reia_acp FROM acp_agents "
+                             "WHERE session=? AND handle='agent2'", (self.sid,)).fetchone()
+        self.assertNotIn("model", json.loads(row["config_dorita_json"]))
+        self.assertEqual(row["reia_acp"], "")
+
     def test_pornirea_obisnuita_nu_reia_nimic(self):
         self.porneste("proaspat")
         self.asteapta(lambda: self._rand("proaspat")["acp_session_id"] == "fake-1", "sesiune")

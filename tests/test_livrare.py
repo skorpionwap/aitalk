@@ -975,3 +975,49 @@ class Opencode(Baza):
         finally:
             core.ROOT = root_vechi
         self.assertIn("canal instalare --client opencode", reparatie)
+
+
+class L3TraseuMesaj(Baza):
+    """L3: delivery_events (fără text de mesaj), traseu_mesaj în ordine, curățare după 30 zile."""
+
+    def test_traseu_complet_trimis_esec_reluare_livrat_si_retentie(self):
+        import canal_acp as acp
+        acp.start_agent(self.c, self.sid, "owner", "vera", preset="custom",
+                        comanda=[sys.executable], spawn=False)
+        secret_text = "TEXT_SECRET_NU_INTRA_IN_DELIVERY_EVENTS"
+        n = acp.post_in_canal(self.c, self.sid, "owner", secret_text)["n"]
+
+        sup = acp.Supervisor.__new__(acp.Supervisor)
+        sup.sid, sup.handle, sup._grupare_sec, sup.db = self.sid, "vera", 0, lambda: self.c
+        sup.client = None
+        sup.agent = acp.get_agent(self.c, self.sid, "vera")
+
+        def pica(blocuri, eticheta=""):
+            raise acp.AcpError("timeout la prompt")
+        sup._ruleaza_prompt = pica
+        sup._livreaza_mesaje()
+
+        acp.reia_livrare(self.c, self.sid, "owner", "vera", n=n)
+
+        def ok(blocuri, eticheta=""):
+            sup._ultimul_rezultat = "raspuns"
+            return "end_turn"
+        sup._ruleaza_prompt = ok
+        sup._livreaza_mesaje()
+
+        traseu = acp.traseu_mesaj(self.c, self.sid, n)
+        evenimente = [e["eveniment"] for e in traseu]
+        self.assertEqual(evenimente, ["trimis", "in_lucru", "esec", "reluare", "in_lucru", "livrat"])
+        # Niciun text de mesaj nu ajunge în delivery_events
+        for e in traseu:
+            self.assertNotIn(secret_text, str(e))
+            self.assertEqual(set(e.keys()), {"handle", "eveniment", "motiv", "ts"})
+
+        # Rândurile mai vechi de 30 de zile se curăță
+        self.c.execute(
+            "INSERT INTO delivery_events(session,message_n,handle,eveniment,motiv,ts) VALUES(?,?,?,?,?,?)",
+            (self.sid, n, "vera", "trimis", "", "2020-01-01T00:00:00+00:00"))
+        self.c.commit()
+        sterse = acp.curata_evenimente_livrare(self.c, zile=30)
+        self.assertEqual(sterse, 1)
+        self.assertEqual(len(acp.traseu_mesaj(self.c, self.sid, n)), 6)

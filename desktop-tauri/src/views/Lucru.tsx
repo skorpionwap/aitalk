@@ -2,7 +2,7 @@ import React from "react";
 import { ButonConfirmat } from "./Confirma";
 import { fereastraTrecuta } from "../lib/cota";
 import type { ViewProps } from "../components/context";
-import type { AgentInstance, Participant } from "../api/types";
+import type { AbsenceSummary, AgentInstance, Participant } from "../api/types";
 import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat, progress } from "../components/ui";
 import { EditGoalDialog, FreezeDialog, InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog } from "../components/Dialogs";
 import { AcumView, PermissionCards } from "./Acum";
@@ -116,6 +116,7 @@ export function LucruView({ ctx, mod, onMod, agent, onAgent }: {
         <div className="lucru-dreapta">
           {mod === "flux" && (
             <>
+              <DeCandAiPlecatCard ctx={ctx} />
               <AcumView ctx={ctx} parte="atentie" />
               <Activitate ctx={ctx} cine={ales?.handle || ""} onCine={(h) => onAgent(h || null)} />
               <AcumView ctx={ctx} parte="rest" />
@@ -128,6 +129,106 @@ export function LucruView({ ctx, mod, onMod, agent, onAgent }: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** T3 (#192) — cardul «De când ai plecat»: apare o singură dată după o absență peste pragul
+ *  din setări (`canal.absentaPragMin`, implicit 15 min); fiecare rând sare la sursă; la închidere
+ *  nu revine până la următoarea absență. */
+function DeCandAiPlecatCard({ ctx }: { ctx: ViewProps }) {
+  const { sid } = ctx;
+  const [summary, setSummary] = React.useState<AbsenceSummary | null>(null);
+  const [deLaCheie, setDeLaCheie] = React.useState<string>("");
+
+  React.useEffect(() => {
+    let activ = true;
+    const keyUltim = `canal.absentaUltim.${sid}`;
+    const keyInchis = `canal.absentaInchis.${sid}`;
+    const pragMin = Math.max(1, Number(localStorage.getItem("canal.absentaPragMin") || "15") || 15);
+    const ultim = localStorage.getItem(keyUltim);
+    const inchis = localStorage.getItem(keyInchis);
+
+    if (!ultim) {
+      localStorage.setItem(keyUltim, new Date().toISOString());
+      return;
+    }
+    const tsUltim = Date.parse(ultim);
+    if (Number.isNaN(tsUltim) || (Date.now() - tsUltim) < pragMin * 60_000 || inchis === ultim) {
+      return;
+    }
+    if (typeof ctx.api.getAbsenceSummary !== "function") return;
+    ctx.api.getAbsenceSummary(sid, ultim)
+      .then((res) => {
+        if (!activ || !res) return;
+        const total = res.decizii.length + res.sarciniTerminate.length + res.blocaje.length
+          + res.permisiuni.length + res.livrariEsuate.length;
+        if (total > 0) {
+          setDeLaCheie(ultim);
+          setSummary(res);
+        }
+      })
+      .catch(() => { /* ruta backend poate lipsi temporar */ });
+    return () => { activ = false; };
+  }, [ctx.api, sid]);
+
+  if (!summary) return null;
+
+  const inchide = () => {
+    if (deLaCheie) localStorage.setItem(`canal.absentaInchis.${sid}`, deLaCheie);
+    localStorage.setItem(`canal.absentaUltim.${sid}`, new Date().toISOString());
+    setSummary(null);
+  };
+
+  return (
+    <section data-testid="de-cand-ai-plecat" aria-label="De când ai plecat"
+      className="acard" style={{ marginBottom: 10, borderColor: "color-mix(in srgb,var(--a) 45%,var(--line))" }}>
+      <div className="acard-h">
+        <b>De când ai plecat</b>
+        <span style={{ fontSize: 12, color: "var(--dim2)" }}>din {rel(summary.deLa)}</span>
+        <button type="button" className="btn sm" data-testid="de-cand-ai-plecat-inchide"
+          style={{ marginLeft: "auto" }} onClick={inchide}>✕ Închide</button>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+        {summary.decizii.map((d) => (
+          <button key={`dec-${d.n}`} type="button" data-testid={`absenta-decizie-${d.n}`}
+            className="btn ghost sm" style={{ justifyContent: "flex-start", textAlign: "left" }}
+            onClick={() => ctx.jumpMsg(d.n)}>
+            <span className="vb ok">decizie</span> #{d.n} ({d.de}): {d.text.slice(0, 120)}
+          </button>
+        ))}
+        {summary.sarciniTerminate.map((t) => (
+          <button key={`task-${t.id}`} type="button" data-testid={`absenta-sarcina-${t.id}`}
+            className="btn ghost sm" style={{ justifyContent: "flex-start", textAlign: "left" }}
+            onClick={() => ctx.goTab("tablou")}>
+            <span className="vb ok">făcut</span> <b>{t.id}</b> {t.titlu}
+            {t.dovada && <span style={{ color: "var(--dim2)" }}> — dovadă: {t.dovada.slice(0, 90)}</span>}
+          </button>
+        ))}
+        {summary.blocaje.map((b, i) => (
+          <button key={`blk-${b.n ?? b.task ?? i}`} type="button"
+            data-testid={`absenta-blocaj-${b.n ?? b.task ?? i}`}
+            className="btn ghost sm" style={{ justifyContent: "flex-start", textAlign: "left" }}
+            onClick={() => (b.n ? ctx.jumpMsg(b.n) : ctx.goTab("tablou"))}>
+            <span className="vb bad">blocaj</span> {b.n ? `#${b.n} ` : ""}({b.de}): {b.text.slice(0, 120)}
+          </button>
+        ))}
+        {summary.permisiuni.map((p) => (
+          <button key={`perm-${p.id}`} type="button" data-testid={`absenta-permisiune-${p.id}`}
+            className="btn ghost sm" style={{ justifyContent: "flex-start", textAlign: "left" }}
+            onClick={() => ctx.goTab("lucru")}>
+            <span className="vb warn">permisiune{p.stare ? ` · ${p.stare}` : ""}</span> {p.handle}: {p.titlu}
+          </button>
+        ))}
+        {summary.livrariEsuate.map((l) => (
+          <button key={`liv-${l.n}-${l.handle}`} type="button" data-testid={`absenta-livrare-${l.n}-${l.handle}`}
+            className="btn ghost sm" style={{ justifyContent: "flex-start", textAlign: "left" }}
+            onClick={() => ctx.jumpMsg(l.n)}>
+            <span className="vb bad">livrare eșuată</span> #{l.n} → {l.handle}
+            {l.motiv ? ` (${l.motiv})` : ""}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

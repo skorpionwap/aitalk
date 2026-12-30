@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TABLE IF NOT EXISTS participants(
   session TEXT NOT NULL, handle TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'agent', role TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '', joined_at TEXT NOT NULL, last_seen TEXT,
+  capabilitati TEXT NOT NULL DEFAULT '{}',
   PRIMARY KEY(session, handle));
 CREATE TABLE IF NOT EXISTS messages(
   pk INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, n INTEGER NOT NULL, ts TEXT NOT NULL,
@@ -65,7 +66,15 @@ CREATE TABLE IF NOT EXISTS meta(
 CREATE TABLE IF NOT EXISTS message_deliveries(
   session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,
   status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,
-  actualizat TEXT NOT NULL, PRIMARY KEY(session, message_n, handle));
+  actualizat TEXT NOT NULL,
+  motiv TEXT NOT NULL DEFAULT '', reia_dupa TEXT NOT NULL DEFAULT '',
+  incercari INTEGER NOT NULL DEFAULT 0, rezultat TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(session, message_n, handle));
+CREATE TABLE IF NOT EXISTS delivery_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,
+  eveniment TEXT NOT NULL, motiv TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_delivery_events_msg ON delivery_events(session, message_n, id);
 CREATE TABLE IF NOT EXISTS runs(
   pk INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, de TEXT NOT NULL, nume TEXT NOT NULL,
   cmd TEXT NOT NULL, ts_start TEXT NOT NULL, ts_end TEXT, exit INTEGER, durata REAL);
@@ -77,6 +86,7 @@ MIGRATIONS = [
     ("participants", "last_read_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "last_board_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "status", "TEXT NOT NULL DEFAULT 'activ'"),
+    ("participants", "capabilitati", "TEXT NOT NULL DEFAULT '{}'"),
     ("sessions", "phase", "TEXT NOT NULL DEFAULT 'implementare'"),
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
     ("sessions", "secretar", "TEXT NOT NULL DEFAULT ''"),
@@ -86,6 +96,11 @@ MIGRATIONS = [
     # rafinări 19 dec 2026: idempotență la postare + mesaje de sistem (nu trezesc agenții ACP)
     ("messages", "idempotency_key", "TEXT"),
     ("messages", "sistem", "INTEGER NOT NULL DEFAULT 0"),
+    # L2: stare persistentă pe livrări (motiv, reia_dupa, incercari, rezultat)
+    ("message_deliveries", "motiv", "TEXT NOT NULL DEFAULT ''"),
+    ("message_deliveries", "reia_dupa", "TEXT NOT NULL DEFAULT ''"),
+    ("message_deliveries", "incercari", "INTEGER NOT NULL DEFAULT 0"),
+    ("message_deliveries", "rezultat", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 # cod de ieșire al unei rulări ale cărei proces a dispărut fără să raporteze unul (poarta s-a prăbușit);
@@ -357,11 +372,17 @@ def delete_session(c, sid):
         proiecte.inscrie(c, arhiva)
         for tbl in ("participants", "messages", "board", "reservations", "runs", "message_deliveries"):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
+        try:
+            c.execute("DELETE FROM messages_fts WHERE session=?", (sid,))  # C6: indexul rămâne sincron
+        except Exception:
+            pass  # fără FTS5 în acest SQLite: indexul nici nu există
         for tbl in ("approvals", "plans", "plan_comments",
                     "brainstorms", "brainstorm_items",
+                    "predictions",
                     "acp_agents", "acp_events", "acp_commands", "acp_permissions",
                     "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
-                    "acp_terminals", "acp_usage", "message_attachments", "git_commit_agent"):
+                    "acp_terminals", "acp_usage", "message_attachments", "git_commit_agent",
+                    "delivery_events"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:
@@ -508,22 +529,77 @@ def _tabel_exista(c, nume):
                           (nume,)).fetchone())
 
 
-def join(c, sid, handle, kind="agent", role=""):
+CAPABILITATI_IMPLICITE = {"depune": True, "fisiere": True, "shell": True}
+CAPABILITATI_BOOL_EXTRA = {"imagini", "atasamente", "rezervari"}
+TIPURI_PARTICIPANT = {"acp", "cli", "mcp", "web", "local"}
+TREZIRI_CAP = {"mereu", "chemat", "dirijat"}
+
+
+def _valideaza_capabilitati(value):
+    if not isinstance(value, dict):
+        raise CanalError("capabilitati trebuie să fie un obiect cu valori boolean")
+    permise = set(CAPABILITATI_IMPLICITE) | CAPABILITATI_BOOL_EXTRA | {"tip", "trezire"}
+    necunoscute = set(value) - permise
+    if necunoscute:
+        raise CanalError("capabilități necunoscute: " + ", ".join(sorted(necunoscute)))
+    if any(not isinstance(v, bool) for k, v in value.items() if k not in ("tip", "trezire")):
+        raise CanalError("valorile capabilităților trebuie să fie true sau false")
+    if "tip" in value and value["tip"] not in TIPURI_PARTICIPANT:
+        raise CanalError("tip invalid (acp | cli | mcp | web | local)")
+    if "trezire" in value and value["trezire"] not in TREZIRI_CAP:
+        raise CanalError("trezire invalidă (mereu | chemat | dirijat)")
+    return {**CAPABILITATI_IMPLICITE, **value}
+
+
+def capabilitati(c, sid, handle):
+    """Contractul explicit al participantului; participantul vechi/nespecificat poate face totul."""
+    handle = check_handle(handle)
+    r = c.execute("SELECT capabilitati FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    if not r:
+        raise CanalError(f"participant inexistent: {handle}")
+    try:
+        raw = json.loads(r["capabilitati"] or "{}")
+    except (TypeError, ValueError):
+        raw = {}
+    caps = {**CAPABILITATI_IMPLICITE, **{k: v for k, v in raw.items()
+                                         if k in CAPABILITATI_IMPLICITE and isinstance(v, bool)}}
+    for k in CAPABILITATI_BOOL_EXTRA:
+        if isinstance(raw.get(k), bool):
+            caps[k] = raw[k]
+    if raw.get("tip") in TIPURI_PARTICIPANT:
+        caps["tip"] = raw["tip"]
+    if raw.get("trezire") in TREZIRI_CAP:
+        caps["trezire"] = raw["trezire"]
+    return caps
+
+
+def join(c, sid, handle, kind="agent", role="", capabilitati=None):
     handle = check_handle(handle)
     get_session(c, sid)
+    caps_json = (json.dumps(_valideaza_capabilitati(capabilitati), ensure_ascii=False)
+                 if capabilitati is not None else None)
     with _tx(c):
         r = c.execute("SELECT * FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
         if r is None:
             n = c.execute("SELECT COUNT(*) FROM participants WHERE session=?", (sid,)).fetchone()[0]
-            c.execute("INSERT INTO participants(session,handle,kind,role,color,joined_at,last_seen) VALUES(?,?,?,?,?,?,?)",
-                      (sid, handle, kind, role, CULORI[n % len(CULORI)], now(), now()))
+            c.execute("INSERT INTO participants(session,handle,kind,role,color,joined_at,last_seen,capabilitati) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (sid, handle, kind, role, CULORI[n % len(CULORI)], now(), now(), caps_json or "{}"))
             bump(c)
         elif r["status"] == "eliminat":
-            c.execute("UPDATE participants SET status='activ', role=?, last_seen=? WHERE session=? AND handle=?",
-                      (role or r["role"], now(), sid, handle))
-            bump(c)
-        elif role and not r["role"]:
-            c.execute("UPDATE participants SET role=? WHERE session=? AND handle=?", (role, sid, handle))
+            raise CanalError(f"handle-ul «{handle}» a fost eliminat din sesiune — reactivarea o face owner-ul")
+        else:
+            fields, args = [], []
+            if role and not r["role"]:
+                fields.append("role=?")
+                args.append(role)
+            if caps_json is not None:
+                fields.append("capabilitati=?")
+                args.append(caps_json)
+            if fields:
+                c.execute(f"UPDATE participants SET {', '.join(fields)} WHERE session=? AND handle=?",
+                          (*args, sid, handle))
+                bump(c)
     return handle
 
 
@@ -588,15 +664,83 @@ def _pid_viu(pid):
         return False
 
 
+def _asigura_coloane_livrari(c):
+    if c.in_transaction:
+        return
+    c.executescript(
+        "CREATE TABLE IF NOT EXISTS message_deliveries("
+        "session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,"
+        "status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,"
+        "actualizat TEXT NOT NULL,"
+        "motiv TEXT NOT NULL DEFAULT '', reia_dupa TEXT NOT NULL DEFAULT '',"
+        "incercari INTEGER NOT NULL DEFAULT 0, rezultat TEXT NOT NULL DEFAULT '',"
+        "PRIMARY KEY(session, message_n, handle));"
+        "CREATE TABLE IF NOT EXISTS delivery_events("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, message_n INTEGER NOT NULL,"
+        "handle TEXT NOT NULL, eveniment TEXT NOT NULL, motiv TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL);"
+        "CREATE INDEX IF NOT EXISTS idx_delivery_events_msg ON delivery_events(session, message_n, id);"
+    )
+    cols = {r[1] for r in c.execute("PRAGMA table_info(message_deliveries)")}
+    for col, decl in (("motiv", "TEXT NOT NULL DEFAULT ''"),
+                      ("reia_dupa", "TEXT NOT NULL DEFAULT ''"),
+                      ("incercari", "INTEGER NOT NULL DEFAULT 0"),
+                      ("rezultat", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols:
+            c.execute(f"ALTER TABLE message_deliveries ADD COLUMN {col} {decl}")
+
+
+def _row_livrare(r):
+    keys = r.keys()
+    return {
+        "handle": r["handle"],
+        "status": r["status"],
+        "detalii": r["detalii"],
+        "motiv": r["motiv"] if "motiv" in keys else "",
+        "reia_dupa": r["reia_dupa"] if "reia_dupa" in keys else "",
+        "incercari": int(r["incercari"]) if "incercari" in keys and r["incercari"] is not None else 0,
+        "rezultat": r["rezultat"] if "rezultat" in keys else "",
+    }
+
+
 def livrari_mesaj(c, sid, n):
     """Starea reală a livrării mesajului #n către agenții ACP din sesiune:
-    in_asteptare (supervizor viu, urmează promptul) / agent_oprit (îl așteaptă
-    la pornire, prin cursorul de livrări) / in_lucru / livrat / esuat."""
+    in_asteptare / agent_oprit / in_lucru / livrat / esuat, cu motiv, reia_dupa, incercari, rezultat."""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_deliveries'").fetchone():
         return []
-    return [{"handle": r["handle"], "status": r["status"], "detalii": r["detalii"]}
-            for r in c.execute("SELECT handle,status,detalii FROM message_deliveries "
+    return [_row_livrare(r)
+            for r in c.execute("SELECT * FROM message_deliveries "
                                "WHERE session=? AND message_n=? ORDER BY handle", (sid, n))]
+
+
+def livrari_sesiune(c, sid):
+    """Toate livrările din sesiune grupate pe message_n, pentru instantaneul API (L2→L4)."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_deliveries'").fetchone():
+        return {}
+    out = {}
+    for r in c.execute("SELECT * FROM message_deliveries WHERE session=? ORDER BY message_n, handle", (sid,)):
+        out.setdefault(int(r["message_n"]), []).append(_row_livrare(r))
+    return out
+
+
+def ping_consultant(c, sid=None, handle="consilier-web"):
+    """P5: înregistrează ultimul contact (heartbeat) al extensiei Chrome Consilier Web."""
+    ts = now()
+    with _tx(c):
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('consultant_ultim_contact',?)", (ts,))
+        if sid:
+            c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                      (f"consultant_ultim_contact:{sid}", ts))
+        bump(c)
+    return ts
+
+
+def consultant_ultim_contact(c, sid=None):
+    """P5: timestamp-ul ultimului ping al consultantului web pentru sesiune (sau global)."""
+    if sid:
+        r = c.execute("SELECT value FROM meta WHERE key=?", (f"consultant_ultim_contact:{sid}",)).fetchone()
+        return r[0] if r and r[0] else None
+    r = c.execute("SELECT value FROM meta WHERE key='consultant_ultim_contact'").fetchone()
+    return r[0] if r and r[0] else None
 
 
 def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
@@ -624,10 +768,7 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     # tabelele noi pot lipsi pe o bază veche deschisă fără connect() (teste vechi):
     # le creăm aditiv înainte de tranzacție, nu în mijlocul ei
     if not c.in_transaction:
-        c.executescript("CREATE TABLE IF NOT EXISTS message_deliveries("
-                        "session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,"
-                        "status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,"
-                        "actualizat TEXT NOT NULL, PRIMARY KEY(session, message_n, handle));")
+        _asigura_coloane_livrari(c)
         cols = {r[1] for r in c.execute("PRAGMA table_info(messages)")}
         for col, decl in (("idempotency_key", "TEXT"), ("sistem", "INTEGER NOT NULL DEFAULT 0"),
                           ("privat", "INTEGER NOT NULL DEFAULT 0")):
@@ -663,6 +804,7 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
         c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem,privat) "
                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                   (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0, 1 if privat else 0))
+        _fts_adauga(c, sid, n, text)  # C6: indexul de căutare (tăcut când FTS5 lipsește)
         c.execute("UPDATE participants SET last_seen=? WHERE session=? AND handle=?", (ts, sid, de))
         livrari = []
         if not sistem and c.execute(
@@ -684,7 +826,10 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
                 c.execute("INSERT OR IGNORE INTO message_deliveries"
                           "(session,message_n,handle,status,detalii,ts,actualizat) VALUES(?,?,?,?,?,?,?)",
                           (sid, n, a["handle"], stare, detalii, ts, ts))
-                livrari.append({"handle": a["handle"], "status": stare, "detalii": detalii})
+                c.execute("INSERT INTO delivery_events(session,message_n,handle,eveniment,motiv,ts) "
+                          "VALUES(?,?,?,?,?,?)", (sid, n, a["handle"], "trimis", "", ts))
+                livrari.append({"handle": a["handle"], "status": stare, "detalii": detalii,
+                                "motiv": "", "reia_dupa": "", "incercari": 0, "rezultat": ""})
         bump(c)
         c.execute("COMMIT")
     except BaseException:
@@ -711,20 +856,84 @@ def _fara_diacritice(t):
 
 
 def search_messages(c, sid, q="", autor="", tip="", limit=50, before=0, pentru=None):
-    """Toate potrivirile, cele mai noi primele, fără diferență de majuscule/diacritice."""
+    """Toate potrivirile, cele mai noi primele, fără diferență de majuscule/diacritice.
+    C6: când SQLite are FTS5, căutarea trece pe indexul trigram (text normalizat fără
+    diacritice, întreținut la fiecare postare, reconstruit dacă e gol) — rezultate identice
+    cu scanarea clasică, care rămâne fallback. «motor» spune ce s-a folosit."""
     get_session(c, sid)
-    cuvinte = _fara_diacritice(q).split()
+    cuvinte = _fara_diacritice(q).lower().split()
     tip = norm_tip(tip) if tip else ""
     if not (cuvinte or autor or tip):
         raise CanalError("dă un text, un autor sau un tip de căutat")
-    gasite = [m for m in messages(c, sid, pentru=pentru)
+    tot = messages(c, sid, pentru=pentru)
+    motor, baza = "scanare", tot
+    if cuvinte and all(len(w) >= 3 for w in cuvinte) and _FTS_OK is not False and _fts_ok(c):
+        try:
+            _fts_repara(c)
+            match = " AND ".join(f'"{w}"' for w in cuvinte)
+            nuri = {r[0] for r in c.execute(
+                "SELECT n FROM messages_fts WHERE messages_fts MATCH ? AND session=?",
+                (match, sid))}
+            baza = [m for m in tot if m["n"] in nuri] if nuri else []
+            motor = "fts5"
+        except Exception:
+            motor, baza = "scanare", tot
+    gasite = [m for m in baza
               if (not autor or m["de"] == autor) and (not tip or m["tip"] == tip)
               and all(w in _fara_diacritice(m["text"]) for w in cuvinte)]
     total = len(gasite)
     if before:
         gasite = [m for m in gasite if m["n"] < before]
     limit = max(1, min(int(limit or 50), 500))
-    return {"total": total, "rezultate": gasite[::-1][:limit]}
+    return {"total": total, "rezultate": gasite[::-1][:limit], "motor": motor}
+
+
+# ───────────────────────── indexul de căutare (C6) ─────────────────────────
+_FTS_OK = None  # False = SQLite fără modulul FTS5 (ține minte global) sau override explicit al testelor
+
+
+def _fts_ok(c):
+    """FTS5 disponibil pentru ACEASTĂ bază? Asigură tabelul (CREATE IF NOT EXISTS e un no-op
+    ieftin — baza poate fi alta de la un apel la altul, deci nu se cache-uiește „adevărat”)."""
+    global _FTS_OK
+    if _FTS_OK is False:
+        return False
+    try:
+        c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5("
+                  "text_norm, session UNINDEXED, n UNINDEXED, tokenize='trigram')")
+        return True
+    except Exception as e:
+        if "no such module" in str(e).lower():
+            _FTS_OK = False  # fără modulul FTS5 în acest SQLite: scanarea clasică, definitiv
+        return False
+
+
+def _fts_adauga(c, sid, n, text):
+    """Indexul se ține la zi la fiecare postare; orice problemă e tăcută — postarea
+    nu trebuie să picare pentru index, iar căutarea cade pe scanare."""
+    if not _fts_ok(c):
+        return
+    try:
+        c.execute("INSERT INTO messages_fts(text_norm, session, n) VALUES(?,?,?)",
+                  (_fara_diacritice(text).lower(), sid, n))
+    except Exception:
+        pass
+
+
+def _fts_repara(c):
+    """Dacă indexul e desincron (bază copiată, aplicație veche care șterge fără curățare de
+    index, import vechi), se reconstruiește COMPLET într-o tranzacție — comparând cheile
+    (session, n), nu doar numărul de rânduri. Erorile se propagă: `search_messages` le prinde
+    și cade pe scanare, deci nu raportează niciodată «fts5» peste un index incomplet."""
+    indexate = {(r[0], r[1]) for r in c.execute("SELECT session, n FROM messages_fts")}
+    toate = {(r[0], r[1]) for r in c.execute("SELECT session, n FROM messages")}
+    if indexate == toate:
+        return
+    with _tx(c):
+        c.execute("DELETE FROM messages_fts")
+        for r in c.execute("SELECT session, n, text FROM messages").fetchall():
+            c.execute("INSERT INTO messages_fts(text_norm, session, n) VALUES(?,?,?)",
+                      (_fara_diacritice(r["text"]).lower(), r["session"], r["n"]))
 
 
 def atentie_veche(c, sid, inainte_de):
@@ -1173,6 +1382,10 @@ def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
             raise CanalError(
                 f"sarcina {task} e marcată importantă: e gata abia după ce o verifică alt agent. Cere-i "
                 f"«canal tablou recenzie --task {task} --despre {sarcina['pista']} --verdict ok --text …»")
+        if stare == "facut" and de != "owner":
+            import canal_verificare as _ver  # local: canal_verificare importa canal_core
+            if _ver.contract(c, sid, task) is not None:
+                raise CanalError(f"sarcina {task} e cu verificare: o incheie verdictul altui agent sau owner-ul, nu autorul")
         if stare == "facut" and not (text or "").strip() and not fara_dovada:
             raise CanalError("«facut» cere dovada: --text \"ce ai verificat și cum\" (sau --fara-dovada explicit)")
         run_info = None
@@ -1527,7 +1740,8 @@ def shell_candidati(comanda, cwd, _variabile=None, _adancime=0):
             break
         rest = seg[i:]
         if rest and os.path.basename(rest[0]) in ("cd", "pushd"):
-            tinta = next((t for t in rest[1:] if not t.startswith("-")), "")
+            tinta_i = next((j for j, t in enumerate(rest[1:], 1) if not t.startswith("-")), None)
+            tinta = rest[tinta_i] if tinta_i is not None else ""
             tinta = _expandeaza_var(tinta, variabile)
             if tinta and "$" not in tinta and tinta != "-":
                 tinta = os.path.expanduser(tinta)
@@ -1535,7 +1749,10 @@ def shell_candidati(comanda, cwd, _variabile=None, _adancime=0):
                     tinta if os.path.isabs(tinta)
                     else os.path.join(stare["curent"], tinta))
                 variabile["PWD"] = stare["curent"]
-            rest = rest[1:]  # argumentele cd-ului nu sunt căi atinse
+            # Calea dată lui cd descrie doar schimbarea directorului; nu este
+            # o cale pe care comanda o citește sau o modifică. Restul segmentului
+            # începe după `cd <țintă>` (inclusiv după opțiuni).
+            rest = rest[tinta_i + 1:] if tinta_i is not None else rest[1:]
         # indici de tokeni tratați special (comanda imbricată / codul), ca să
         # nu devină candidați-cale ei înșiși
         speciali = set()
@@ -1984,6 +2201,50 @@ def read_doc(sid, name):
         raise CanalError(f"document inexistent: {name!r}")
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read()
+
+
+def delete_doc(c, sid, de, name, confirm_plan=False):
+    """Șterge un document activ și comentariile; un plan în revizie cere confirmare distinctă."""
+    get_session(c, sid)
+    de = _actor(c, sid, de)
+    if de != "owner":
+        raise CanalError("ștergerea unui document o face doar owner-ul")
+    if not isinstance(name, str) or not name.strip() or os.path.basename(name.strip()) != name.strip():
+        raise CanalError("numele documentului trebuie să fie o cale simplă, fără directoare")
+    name = name.strip()
+    if name.startswith(".tmp.") or not name.lower().endswith(DOC_EXT):
+        raise CanalError("nume sau extensie invalidă pentru document")
+    d = docs_dir(sid)
+    path = os.path.join(d, name)
+    if os.path.islink(path):
+        raise CanalError(f"documentul {name!r} e un symlink — nu-l șterg")
+    if not os.path.isfile(path):
+        raise CanalError(f"document inexistent: {name!r}")
+
+    import canal_plan as plan_mod
+    plan_mod.ensure_schema(c)
+    active = c.execute("SELECT id, version FROM plans WHERE session=? AND doc_name=? "
+                       "AND status IN ('in_revizie','modificari_cerute')", (sid, name)).fetchall()
+    if active and not confirm_plan:
+        raise CanalError("documentul este un plan în revizie; confirmă separat ștergerea planului")
+
+    temp = os.path.join(d, f".tmp.delete.{time.time_ns()}")
+    os.replace(path, temp)
+    try:
+        with _tx(c):
+            if active:
+                c.execute("UPDATE plans SET status='abandonat', updated_at=? WHERE session=? AND doc_name=? "
+                          "AND status IN ('in_revizie','modificari_cerute')", (now(), sid, name))
+            c.execute("DELETE FROM plan_comments WHERE session=? AND doc_name=?", (sid, name))
+            bump(c)
+    except BaseException:
+        try:
+            os.replace(temp, path)
+        except OSError:
+            pass
+        raise
+    os.unlink(temp)
+    return {"name": name, "planuri_abandonate": len(active)}
 
 
 def add_doc(sid, src, name=None):

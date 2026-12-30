@@ -52,10 +52,20 @@ def ensure_schema(c):
     core.ensure_schema_sigur(c, NEXT_SCHEMA, ("project_memory", "approvals"))
     for tabel in ("project_memory", "sessions"):
         cols = {r[1] for r in c.execute(f"PRAGMA table_info({tabel})")}
-        if cols and "project_dir" not in cols:
+        if not cols:
+            continue
+        de_adaugat = []
+        if "project_dir" not in cols:
+            de_adaugat.append("project_dir TEXT NOT NULL DEFAULT ''")
+        if tabel == "project_memory":
+            if "stare" not in cols:
+                de_adaugat.append("stare TEXT NOT NULL DEFAULT 'activa'")
+            if "ancora" not in cols:
+                de_adaugat.append("ancora TEXT")
+        for col in de_adaugat:
             if c.in_transaction:
-                raise core.CanalError("migrarea coloanei project_dir cere o conexiune fără tranzacție deschisă")
-            c.execute(f"ALTER TABLE {tabel} ADD COLUMN project_dir TEXT NOT NULL DEFAULT ''")
+                raise core.CanalError("migrarea coloanelor cere o conexiune fără tranzacție deschisă")
+            c.execute(f"ALTER TABLE {tabel} ADD COLUMN {col}")
 
 
 def session_project_dir(c, sid=None):
@@ -98,7 +108,8 @@ def _row_dict(r):
 
 
 # ── A. Memorie persistenta de proiect (Decizii & Capcane) ──
-def add_memory(c, kind, title, text, author="owner", source_session=None, source_msg=None, project_dir=None):
+def add_memory(c, kind, title, text, author="owner", source_session=None, source_msg=None,
+               project_dir=None, ancora=None):
     ensure_schema(c)
     k = (kind or "decizie").strip().lower()
     if k not in MEMORY_KINDS:
@@ -110,8 +121,10 @@ def add_memory(c, kind, title, text, author="owner", source_session=None, source
     pdir = _norm_mem_project(c, project_dir=project_dir, sid=source_session)
     ts = core.now()
     cur = c.execute(
-        "INSERT INTO project_memory(kind,title,text,author,source_session,source_msg,project_dir,ts) VALUES(?,?,?,?,?,?,?,?)",
-        (k, title, text, (author or "owner").strip(), source_session, source_msg, pdir, ts)
+        "INSERT INTO project_memory(kind,title,text,author,source_session,source_msg,project_dir,ts,ancora) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (k, title, text, (author or "owner").strip(), source_session, source_msg, pdir, ts,
+         (ancora or "").strip()[:300] or None)
     )
     core.bump(c)
     return _row_dict(c.execute("SELECT * FROM project_memory WHERE id=?", (int(cur.lastrowid),)).fetchone())
@@ -159,7 +172,111 @@ def promote_message_to_memory(c, sid, msg_n, kind="decizie", title=None, author=
     first_line = text.splitlines()[0].strip("#*`> ") if text else f"Decizie #{msg_n}"
     ttl = (title or "").strip() or first_line[:120]
     return add_memory(c, kind, ttl, text, author=author, source_session=sid, source_msg=int(msg_n),
-                      project_dir=session_project_dir(c, sid))
+                      project_dir=session_project_dir(c, sid), ancora=f"mesaj:{int(msg_n)}")
+
+
+def arhiveaza(c, sid, de, ids):
+    """Comută intrările de memorie pe «arhivată» — reversibil, nimic nu se șterge.
+    Owner-ul sau autorul fiecărei intrări."""
+    core.get_session(c, sid)
+    ensure_schema(c)
+    de = core._actor(c, sid, de)
+    iduri = [int(i) for i in (ids or [])]
+    if not iduri:
+        return {"arhivate": 0}
+    semne = ",".join("?" * len(iduri))
+    rows = c.execute(f"SELECT id, author FROM project_memory WHERE id IN ({semne})", iduri).fetchall()
+    if not rows:
+        raise core.CanalError("niciuna din intrările date nu există")
+    for r in rows:
+        if de != "owner" and r["author"] != de:
+            raise core.CanalError(f"intrarea #{r['id']} aparține lui «{r['author']}» — "
+                                  "doar owner-ul sau autorul o poate arhiva")
+    with core._tx(c):
+        c.execute(f"UPDATE project_memory SET stare='arhivata' WHERE id IN ({semne})", iduri)
+        core.bump(c)
+    return {"arhivate": len(rows)}
+
+
+def verifica_ancore(c, sid, root=None, rulaza_comenzi=False):
+    """Verifică ancorele intrărilor ACTIVE («mesaj:#n», «fisier:cale#linie#hash8», «comanda:…»);
+    cele căzute sau schimbate primesc «de_reverificat» — niciodată șterse. Se rulează la
+    cererea owner-ului. Ancorele executabile («comanda:…») rulează DOAR când
+    [rulaza_comenzi] e cerut explicit (C3) — altfel intră în «necesita_rulare»."""
+    core.get_session(c, sid)
+    ensure_schema(c)
+    rad = os.path.realpath(session_project_dir(c, sid) if root is None else root)
+    rows = [r for r in list_memory(c, sid=sid)
+            if (r.get("ancora") or "").strip() and (r.get("stare") or "activa") == "activa"]
+    verificate, cazute, necesita_rulare = 0, [], []
+    for r in rows:
+        anc = r["ancora"].strip()
+        if anc.startswith("comanda:"):
+            if rulaza_comenzi:
+                verificate += 1
+                if not _comanda_ok(rad, anc[len("comanda:"):].strip()):
+                    cazute.append(r["id"])
+            else:
+                necesita_rulare.append(r["id"])
+            continue
+        verificate += 1
+        # ancora «mesaj:#n» se verifică în sesiunea de ORIGINE a intrării (source_session),
+        # nu în cea din care se rulează verificarea — altfel memoriile promovate acum
+        # în sesiuni vechi ar deveni fals «de reverificat» (#205, recenzia C2)
+        if not _ancora_ok(c, rad, anc, r.get("source_session") or sid):
+            cazute.append(r["id"])
+    if cazute:
+        semne = ",".join("?" * len(cazute))
+        with core._tx(c):
+            c.execute(f"UPDATE project_memory SET stare='de_reverificat' WHERE id IN ({semne})", cazute)
+            core.bump(c)
+    return {"verificate": verificate, "de_reverificat": cazute, "necesita_rulare": necesita_rulare}
+
+
+def _comanda_ok(rad, comanda):
+    """C3: rularea ancorei executabile — din rădăcina proiectului, fără CANAL_DB în mediu
+    (o comandă de verificare nu are ce să scrie în baza live), termen 120 s."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "CANAL_DB"}
+    try:
+        r = subprocess.run(comanda, shell=True, cwd=rad, env=env,
+                           capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def _ancora_ok(c, rad, anc, sesiune_ancora):
+    if anc.startswith("mesaj:"):
+        try:
+            n = int(anc.split(":", 1)[1].lstrip("#"))  # «mesaj:#5» și «mesaj:5» sunt ambele acceptate
+        except ValueError:
+            return False
+        return bool(c.execute("SELECT 1 FROM messages WHERE session=? AND n=?",
+                              (sesiune_ancora, n)).fetchone())
+    if anc.startswith("fisier:"):
+        parti = anc[len("fisier:"):].rsplit("#", 2)
+        if len(parti) != 3:
+            return False
+        cale_rel, linie_s, hash8 = parti
+        try:
+            linie = max(1, int(linie_s))
+        except ValueError:
+            return False
+        real = os.path.realpath(os.path.join(rad, cale_rel))
+        if real != rad and not real.startswith(rad + os.sep):
+            return False
+        try:
+            with open(real, encoding="utf-8", errors="replace") as f:
+                linii = f.readlines()
+        except OSError:
+            return False
+        if len(linii) < linie:
+            return False
+        import hashlib
+        h = hashlib.sha256(linii[linie - 1].rstrip("\n").encode("utf-8")).hexdigest()[:8]
+        return h == hash8
+    return False  # format de ancoră necunoscut = de reverificat
 
 
 def add_decision_memory(c, title, decizie, motiv="", raport_minoritar="", author="owner",

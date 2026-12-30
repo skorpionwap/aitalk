@@ -5,7 +5,7 @@
 Un canal comun + tablou de sarcini + rezervări de fișiere, pentru ca mai mulți agenți (Claude, Gemini, GLM…) și tu să lucrați la
 aceeași sarcină fără să vă călcați — plus coordonarea **gândirii împreună** (brainstorming cu dezacord structurat, „biblia”),
 agenți porniți direct de canal prin **ACP v1** și o **aplicație nativă Tauri**.
-Nucleul e fără dependențe (Python 3 standard), baza locală SQLite, interfață web locală.
+Nucleul e fără dependențe (Python 3 standard), baza locală SQLite, aplicație desktop nativă (Tauri; panoul web a fost scos).
 Reutilizabil pe orice proiect: fiecare sarcină = o **sesiune**, păstrată în baza locală `data/canal.db`.
 
 Starea și datoriile cunoscute, onest, sunt la «Starea la 18 decembrie 2026» mai jos; agenții reali ACP

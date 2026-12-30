@@ -2,6 +2,8 @@
 """Teste automate pentru extensia Chrome Consilier Web + CORS din canal_server."""
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -25,7 +27,10 @@ class ChromeBridgeTestCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self._old_data = core.DATA
         core.DATA = self._tmp.name
-        c = core.connect()
+        self._old_db_env = os.environ.get("CANAL_DB")
+        self.db_path = os.path.join(self._tmp.name, "canal.db")
+        os.environ["CANAL_DB"] = self.db_path
+        c = core.connect(self.db_path)
         self.sid = core.new_session(c, "Test Chrome", "Verificare extensie")
         core.join(c, self.sid, "consilier-web", role="Consilier extern")
         c.close()
@@ -40,6 +45,10 @@ class ChromeBridgeTestCase(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
         core.DATA = self._old_data
+        if self._old_db_env is None:
+            os.environ.pop("CANAL_DB", None)
+        else:
+            os.environ["CANAL_DB"] = self._old_db_env
         self._tmp.cleanup()
 
     def test_manifest_and_extension_files_valid(self):
@@ -53,6 +62,25 @@ class ChromeBridgeTestCase(unittest.TestCase):
         for cs in m["content_scripts"]:
             for js in cs["js"]:
                 self.assertTrue(os.path.isfile(os.path.join(EXT, js)))
+        with open(os.path.join(EXT, "background.js"), encoding="utf-8") as f:
+            background = f.read()
+        self.assertIn("capabilitati: { depune: false, fisiere: false, shell: false, tip: 'web' }", background)
+
+    def test_api_join_persists_declared_capabilities(self):
+        req = urllib.request.Request(
+            f"{self.base}/api/join",
+            data=json.dumps({"s": self.sid, "handle": "consilier-web", "role": "Consilier extern",
+                             "capabilitati": {"depune": False, "fisiere": False, "shell": False,
+                                              "tip": "web"}}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+        c = core.connect(os.path.join(self._tmp.name, "canal.db"))
+        try:
+            self.assertEqual(core.capabilitati(c, self.sid, "consilier-web"),
+                             {"depune": False, "fisiere": False, "shell": False, "tip": "web"})
+        finally:
+            c.close()
 
     def test_chrome_extension_origin_and_cors(self):
         ext_origin = "chrome-extension://abcdefghijklmnop"
@@ -93,6 +121,68 @@ class ChromeBridgeTestCase(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base}/api/settings?s={self.sid}", timeout=5) as resp:
             st = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(st["extension_path"].endswith("extensions/canal-consilier-chrome"))
+
+    def test_p5_consultant_ping_si_ultim_contact_in_stare(self):
+        ext_origin = "chrome-extension://abcdefghijklmnop"
+        req = urllib.request.Request(
+            f"{self.base}/api/v1/consultant/ping",
+            data=json.dumps({"s": self.sid, "handle": "consilier-web"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": ext_origin},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            body = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(body["ok"])
+            ts = body["consultant_ultim_contact"]
+            self.assertTrue(ts)
+
+        with urllib.request.urlopen(f"{self.base}/api/v1/sesiuni/{self.sid}/stare", timeout=5) as resp:
+            st = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(st.get("consultant_ultim_contact"), ts)
+
+        # Altă sesiune fără ping nu moștenește «ultimul contact» din prima sesiune
+        c2 = core.connect(self.db_path)
+        try:
+            sid2 = core.new_session(c2, "Alta sesiune", "fara consultant")
+        finally:
+            c2.close()
+        with urllib.request.urlopen(f"{self.base}/api/v1/sesiuni/{sid2}/stare", timeout=5) as resp:
+            st2 = json.loads(resp.read().decode("utf-8"))
+            self.assertIsNone(st2.get("consultant_ultim_contact"))
+
+        with open(os.path.join(EXT, "background.js"), encoding="utf-8") as f:
+            bg = f.read()
+        self.assertIn("/api/v1/consultant/ping", bg)
+        self.assertIn("Firul mesajului", bg)
+        self.assertIn("Sarcini deschise", bg)
+
+        # Verifică real funcția buildAdvisorPrompt prin node: primește firul și sarcinile deschise (nu pe cele făcute)
+        if shutil.which("node"):
+            script = (
+                "const fs=require('fs'), vm=require('vm');"
+                "const noop=()=>({addListener(){}});"
+                "const ctx={console,URL,AbortController,setTimeout,clearTimeout,fetch:async()=>({ok:true,json:async()=>({})}),"
+                "chrome:{runtime:{onMessage:noop(),onInstalled:noop(),onStartup:noop(),id:'ext'},"
+                "alarms:{create(){},get(){},onAlarm:noop()},storage:{local:{get:async()=>({}),set:async()=>{}}},"
+                "tabs:{query:async()=>[]}}};"
+                "vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'), ctx);"
+                "const st={session:{name:'S',goal:'G'},memory:[],"
+                "tasks:[{task:'T1',stare:'in_lucru',pista:'ana',titlu:'Sarcina deschisa'},"
+                "{task:'T2',stare:'facut',pista:'ion',titlu:'Sarcina inchisa'}],"
+                "messages:[{n:1,de:'owner',catre:'toti',tip:'info',text:'Parinte initial'},"
+                "{n:2,de:'ana',catre:'consilier-web',tip:'intrebare',raspuns_la:1,text:'@consilier-web parere?'}]};"
+                "process.stdout.write(ctx.buildAdvisorPrompt(st, st.messages[1], 'consilier-web'));"
+            )
+            proc = subprocess.run(
+                ["node", "-e", script, os.path.join(EXT, "background.js")],
+                capture_output=True, text=True, check=True, timeout=10,
+            )
+            self.assertIn("## Sarcini deschise", proc.stdout)
+            self.assertIn("Sarcina deschisa", proc.stdout)
+            self.assertNotIn("Sarcina inchisa", proc.stdout)
+            self.assertIn("## Firul mesajului", proc.stdout)
+            self.assertIn("Parinte initial", proc.stdout)
 
 
 if __name__ == "__main__":

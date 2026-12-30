@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 TMP = tempfile.mkdtemp(prefix="canal-biblie-")
 atexit.register(shutil.rmtree, TMP, True)
 os.environ["CANAL_DATA"] = TMP
+os.environ.pop("CANAL_DB", None)  # moștenit de la poartă sau de la agentul ACP: ar duce testele în baza live
 import canal_core as core  # noqa: E402
 core.DATA = TMP
 import canal_gandire as g  # noqa: E402
@@ -289,6 +290,72 @@ class McpSiCli(Baza):
         self.assertIn("ok D adăugat ca participant", out)
         out = run("invitatie", "--sesiune", db_sid, "--de", "D", "--rol", "recenzează")
         self.assertIn("Invitație în canalul de comunicare", out)
+
+
+class PredictiiSiHookuri(Baza):
+    def test_adauga_listeaza_puncteaza(self):
+        pid = g.add_prediction(self.c, self.sid, "A", "trece la prima rulare", 70, "2030-01-01")
+        self.assertEqual([r["id"] for r in g.list_predictions(self.c, self.sid, doar_deschise=True)], [pid])
+        r = g.score_prediction(self.c, self.sid, "B", pid, True)
+        self.assertEqual((r["rezultat"], r["punctat_de"]), (1, "B"))
+        self.assertEqual(g.calibration(self.c, self.sid)["per_autor"]["A"]["brier"], 0.09)
+        with self.assertRaises(core.CanalError):
+            g.score_prediction(self.c, self.sid, "B", pid, False)
+
+    def test_predictie_invalida_refuzata(self):
+        for prob, termen in ((0, "2030-01-01"), (100, "2030-01-01"), (50, "maine")):
+            with self.assertRaises(core.CanalError):
+                g.add_prediction(self.c, self.sid, "A", "x", prob, termen)
+
+    def test_hookuri_fara_si_cu_brainstorming(self):
+        raport = g.thinking_hooks(self.c, self.sid)
+        self.assertEqual(set(raport), {"consens"})
+        bid = self.brainstorm_pana_la("generare")
+        for h in ("A", "B"):
+            g.submit_proposal(self.c, bid, h, "cache in memorie pentru raspunsuri")
+        g.set_brainstorm_phase(self.c, bid, "owner", "cartografiere")
+        raport = g.thinking_hooks(self.c, self.sid, bid=bid)
+        self.assertEqual((raport["brainstorm"], raport["faza"]), (bid, "cartografiere"))
+        self.assertEqual(raport["contor"]["propuneri"], 2)
+        self.assertEqual(len(raport["ecou"]["perechi_ecou"]), 1)
+        self.assertTrue(raport["ecou"]["avertisment"])
+        self.assertEqual(raport["memento"], [])
+
+    def test_cli_predictie_si_gandire(self):
+        db = os.path.join(TMP, f"cli{time.time_ns()}.db")
+        c = core.connect(db)
+        sid = core.new_session(c, "CLI")
+        core.join(c, sid, "A")
+        c.close()
+        env = dict(os.environ, CANAL_DB=db, CANAL_DATA=TMP)
+        for args in (("predictie", "adauga", "--de", "A", "--text", "x", "--probabilitate", "60",
+                      "--termen", "2030-01-01"), ("predictie", "lista"), ("gandire",)):
+            p = subprocess.run([sys.executable, os.path.join(ROOT, "canal"), args[0], "--sesiune", sid, *args[1:]],
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
+
+class ParticipantCareNuDepune(Baza):
+    def test_nu_e_asteptat_si_auto_avanseaza(self):
+        core.join(self.c, self.sid, "consilier-web", capabilitati={"depune": False, "fisiere": False, "shell": False})
+        bid = self.brainstorm_pana_la("generare")
+        g.set_auto(self.c, bid, "owner", True)
+        for h in ("A", "B"):
+            g.submit_proposal(self.c, bid, h, f"idee {h}")
+        self.assertEqual(g.depuneri(self.c, bid)["lipsesc"], ["C"])
+        g.submit_proposal(self.c, bid, "C", "idee C")
+        self.assertEqual(g._bs(self.c, bid)["faza"], "cartografiere")
+
+
+class AsistentLocalNeasteptat(Baza):
+    def test_ollama_fara_capabilitati_declarate_nu_e_asteptat(self):
+        import canal_acp as acp
+        acp.start_agent(self.c, self.sid, "owner", "local1", preset="ollama", spawn=False)
+        bid = self.brainstorm_pana_la("generare")
+        self.assertNotIn("local1", g.depuneri(self.c, bid)["lipsesc"])
+        # asistent creat înaintea capabilităților: nimic declarat, tot nu e așteptat
+        self.c.execute("UPDATE participants SET capabilitati='{}' WHERE session=? AND handle='local1'", (self.sid,))
+        self.assertNotIn("local1", g.depuneri(self.c, bid)["lipsesc"])
 
 
 class SchemaCompatibila(Baza):

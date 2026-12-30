@@ -24,6 +24,7 @@ function planStatusPill(st: string) {
   if (st === "aprobat") return <span className="vb ok">✔ Aprobat · Proceed</span>;
   if (st === "modificari_cerute") return <span className="vb warn">🔄 Modificări cerute</span>;
   if (st === "inlocuit") return <span className="vb">Versiune anterioară</span>;
+  if (st === "abandonat") return <span className="vb bad">Abandonat</span>;
   return <span className="vb new">📋 În revizie</span>;
 }
 
@@ -181,6 +182,10 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
           { label: "Copiază numele", icon: "copy", fn: () => navigator.clipboard.writeText(d.name).then(() => ctx.toast("Copiat.")) },
           ...(pl ? [{ label: "🚀 Proceed", fn: () => ctx.openDialog(
             <ProceedByDocDialog ctx={ctx} docName={d.name} />) }] : []),
+          "---",
+          { label: "Șterge…", icon: "trash", danger: true, fn: () => ctx.openDialog(
+            <DeleteDocDialog ctx={ctx} docName={d.name}
+              planInRevizie={Boolean(pl && (pl.status === "in_revizie" || pl.status === "modificari_cerute"))} />) },
         ])}>
         <Icon name="file" className="s14" />
         <span className="dn">{d.name}</span>
@@ -459,6 +464,16 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
               <button className="btn sm" disabled={!loaded}
                 title={loaded ? "" : "Documentul se încarcă…"}
                 onClick={() => { setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>Editează</button>
+              <button className="btn sm bad"
+                title="Șterge documentul și comentariile lui (cere confirmare)"
+                onClick={() => {
+                  const plInfo = planOf(docName);
+                  const inRevizie = Boolean(
+                    (plan && (plan.status === "in_revizie" || plan.status === "modificari_cerute"))
+                    || (plInfo && (plInfo.status === "in_revizie" || plInfo.status === "modificari_cerute")),
+                  );
+                  ctx.openDialog(<DeleteDocDialog ctx={ctx} docName={docName} planInRevizie={inRevizie} />);
+                }}>Șterge</button>
               <button className="btn sm" onClick={() => ctx.setWideRead(!ctx.wideRead)}>
                 {ctx.wideRead ? "⤡ Standard" : "⤢ Extinde"}</button>
               {plan && plan.status !== "aprobat" && plan.status !== "inlocuit" && (
@@ -664,6 +679,41 @@ function DocReviewDialog({ ctx, docName, openCount, onDone }: {
           ctx.closeDialog(); onDone();
           ctx.toast(`Review trimis: ${r.trimise} comentarii într-un singur mesaj (#${r.n}).`);
         })}>📨 Trimite review</button>
+      </div>
+    </div>
+  );
+}
+
+function DeleteDocDialog({ ctx, docName, planInRevizie }: {
+  ctx: ViewProps; docName: string; planInRevizie: boolean;
+}) {
+  const [confirmPlan, setConfirmPlan] = React.useState(false);
+  return (
+    <div>
+      <h3>🗑 Șterge documentul — <code className="cmd">{docName}</code></h3>
+      <p className="ddesc">
+        Fișierul <code className="cmd">{docName}</code> și comentariile lui vor fi șterse definitiv din sesiunea activă.
+        {planInRevizie && " Acest document este un plan în revizie: versiunile lui vor deveni «abandonat» și nu va mai putea primi «Proceed»."}
+      </p>
+      {planInRevizie && (
+        <div className="dbody">
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, cursor: "pointer" }}>
+            <input type="checkbox" checked={confirmPlan} onChange={(e) => setConfirmPlan(e.target.checked)} />
+            <span>Confirm separat ștergerea planului în revizie (va deveni abandonat, fără Proceed posibil).</span>
+          </label>
+        </div>
+      )}
+      <div className="dfoot">
+        <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        <button className="btn bad" disabled={planInRevizie && !confirmPlan}
+          onClick={() => ctx.act(async () => {
+            await ctx.api.deleteDoc(ctx.sid, docName, planInRevizie);
+            ctx.closeDialog();
+            if (ctx.docName === docName) ctx.setDocName(null);
+            ctx.toast(`Documentul «${docName}» a fost șters.`);
+          })}>
+          {planInRevizie ? "Șterge planul" : "Șterge definitiv"}
+        </button>
       </div>
     </div>
   );

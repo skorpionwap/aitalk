@@ -1,7 +1,7 @@
 import { useMentiuni } from "../components/Mentiuni";
 import React from "react";
 import type { ViewProps } from "../components/context";
-import type { Message, SearchHit } from "../api/types";
+import type { DeliveryPreviewItem, Message, MessageDelivery, SearchHit } from "../api/types";
 import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdClick, numeAfisat } from "../components/ui";
 import { NewDocDialog } from "../components/Dialogs";
 import { ComentariuSelectie } from "../components/ComentariuSelectie";
@@ -78,6 +78,31 @@ const ora = (iso?: string) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
 };
 
+/** Ora HH:MM extrasă direct din timestamp ISO (păstrează fusul furnizorului, determinist în teste). */
+function oraIso(iso?: string): string {
+  if (!iso) return "";
+  const m = /T(\d{2}:\d{2})/.exec(iso);
+  return m ? m[1] : ora(iso);
+}
+
+/** L4: eticheta și stilul stării de livrare pentru un agent pe un mesaj. */
+function etichetaLivrare(d: MessageDelivery): { text: string; cls: string; esuat: boolean } {
+  if (d.status === "esuat") {
+    if (d.motiv === "cota") {
+      const hhmm = oraIso(d.reiaDupa);
+      return { text: hhmm ? `fără cotă până la ${hhmm}` : "fără cotă", cls: "bad", esuat: true };
+    }
+    return { text: d.motiv ? `eșuat (${d.motiv})` : "eșuat", cls: "bad", esuat: true };
+  }
+  if (d.status === "livrat") {
+    return d.rezultat === "tacut"
+      ? { text: "tăcut", cls: "", esuat: false }
+      : { text: "livrat", cls: "ok", esuat: false };
+  }
+  if (d.status === "in_lucru") return { text: "în lucru", cls: "warn", esuat: false };
+  return { text: "primit", cls: "", esuat: false };
+}
+
 export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
   onUnread: (n: number) => void;
@@ -144,10 +169,44 @@ export const Chat = React.forwardRef<ChatHandle, {
   const [ackPentru, setAckPentru] = React.useState<number | null>(null);
   const [ackNota, setAckNota] = React.useState("");
   const [grupuriDeschise, setGrupuriDeschise] = React.useState<Set<number>>(() => new Set());
+  // L4: chei de reluare livrare aflate în zbor (prevenție dublu-clic)
+  const [reincercari, setReincercari] = React.useState<Set<string>>(() => new Set());
+  // T2 (#189): previzualizare «Cui trimit» + ajustări manuale ale destinației (`doar`)
+  const [preview, setPreview] = React.useState<DeliveryPreviewItem[]>([]);
+  const [excluderi, setExcluderi] = React.useState<Set<string>>(() => new Set());
+  const [adaugiri, setAdaugiri] = React.useState<Set<string>>(() => new Set());
   React.useEffect(() => {
     if (to === "toți" && privat) setPrivat(false);
+    setExcluderi(new Set());
+    setAdaugiri(new Set());
   }, [to, privat]);
   const [text, setText] = React.useState(() => localStorage.getItem(keyS(sid, "draft")) || "");
+  const agentsKey = snap.agents.map((a) => `${a.handle}:${a.status}:${a.trezire || ""}:${a.usage.contextUsed || ""}`).join("|");
+  React.useEffect(() => {
+    let activ = true;
+    const t = window.setTimeout(() => {
+      if (typeof ctx.api.previewDelivery !== "function") return;
+      ctx.api.previewDelivery(sid, to, text, type, from)
+        .then((list) => { if (activ) setPreview(list); })
+        .catch(() => { /* ruta backend poate lipsi temporar — păstrăm starea curentă */ });
+    }, text ? 100 : 0);
+    return () => { activ = false; window.clearTimeout(t); };
+  }, [ctx.api, sid, to, text, type, from, agentsKey]);
+  const previewEfectiv = React.useCallback((it: DeliveryPreviewItem): boolean => {
+    if (excluderi.has(it.handle)) return false;
+    if (adaugiri.has(it.handle)) return true;
+    return it.acum;
+  }, [excluderi, adaugiri]);
+  const toggleCuiTrimit = (it: DeliveryPreviewItem) => {
+    const curent = previewEfectiv(it);
+    if (curent) {
+      setAdaugiri((p) => { const n = new Set(p); n.delete(it.handle); return n; });
+      if (it.acum) setExcluderi((p) => new Set(p).add(it.handle));
+    } else {
+      setExcluderi((p) => { const n = new Set(p); n.delete(it.handle); return n; });
+      if (!it.acum) setAdaugiri((p) => new Set(p).add(it.handle));
+    }
+  };
   // „Întreabă agenții” din dock-ul de documente: citează în composer (chat unic)
   React.useEffect(() => {
     const onCompose = (e: Event) => {
@@ -470,12 +529,22 @@ export const Chat = React.forwardRef<ChatHandle, {
     if (!sendKeyRef.current) {
       sendKeyRef.current = (globalThis.crypto?.randomUUID?.() || `ui-${Date.now()}-${Math.random()}`);
     }
+    const modificatDoar = excluderi.size > 0 || adaugiri.size > 0;
+    const doar = modificatDoar ? preview.filter(previewEfectiv).map((it) => it.handle) : undefined;
     setSending(true);
     try {
-      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat,
-        ...(atas.length ? [atas.map(({ name, mime, data }) => ({ name, mime, data }))] : []));
+      const atasPayload = atas.length ? atas.map(({ name, mime, data }) => ({ name, mime, data })) : undefined;
+      if (doar !== undefined) {
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat, atasPayload, doar);
+      } else if (atasPayload) {
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat, atasPayload);
+      } else {
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat);
+      }
       sendKeyRef.current = "";
       setAtas([]);
+      setExcluderi(new Set());
+      setAdaugiri(new Set());
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
       renuntaLaRaspuns(); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
@@ -593,12 +662,45 @@ export const Chat = React.forwardRef<ChatHandle, {
           {m.acks.length > 0 && (
             <div className="acksrow">✓ {m.acks.map((a) => numeAfisat(snap, a.by) + (a.note ? ` (${a.note})` : "")).join(" · ")}</div>
           )}
+          {m.livrari && m.livrari.length > 0 && (
+            <div className="acksrow" data-testid={`livrari-msg-${m.n}`}
+              style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginTop: 4 }}>
+              {m.livrari.map((d) => {
+                const info = etichetaLivrare(d);
+                const cheie = `${m.n}:${d.handle}`;
+                const busy = reincercari.has(cheie);
+                return (
+                  <span key={d.handle} data-testid={`livrare-${m.n}-${d.handle}`}
+                    className={`vb${info.cls ? " " + info.cls : ""}`}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <b>{numeAfisat(snap, d.handle)}</b>: {info.text}
+                    {info.esuat && (
+                      <button type="button" className="btn sm" data-testid={`reincearca-${m.n}-${d.handle}`}
+                        disabled={busy}
+                        style={{ height: 20, padding: "0 6px", fontSize: 11 }}
+                        onClick={() => {
+                          setReincercari((p) => new Set(p).add(cheie));
+                          ctx.act(async () => {
+                            try {
+                              const r = await ctx.api.retryDelivery(sid, d.handle, m.n);
+                              ctx.toast(r.reluate ? `Reluat pentru ${d.handle}.` : `Nimic de reluat pentru ${d.handle}.`);
+                            } finally {
+                              setReincercari((p) => { const n = new Set(p); n.delete(cheie); return n; });
+                            }
+                          });
+                        }}>Reîncearcă</button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       </article>
     );
     // tick: «acum 5m» se înnoiește; compozitorul (text, destinatar, atașamente) NU e printre dependențe
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastSeen, openLong, ownClamped, snap, from, q, docNames, docRx, cheieDocs, hl, ackPentru, ackNota, sid, ctx,
+  }, [lastSeen, openLong, ownClamped, snap, from, q, docNames, docRx, cheieDocs, hl, ackPentru, ackNota, reincercari, sid, ctx,
     reply, openThread, trimiteAck, tick]);
 
   /* lista de mesaje e memoizată: la tastare în compozitor elementele rămân aceleași și React sare peste ele */
@@ -920,6 +1022,11 @@ export const Chat = React.forwardRef<ChatHandle, {
             <input ref={atasRef} type="file" multiple className="hidden"
               accept="image/png,image/jpeg,image/webp,image/gif,.md,.txt,.json,.csv,.log,.diff,.patch,.py,.ts,.tsx,.js,.rs,.toml,.yaml,.yml,.html,.css,.sh,.sql"
               onChange={(e) => { void adaugaAtas(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+            <button type="button" className="btn sm ghost" data-testid="intreaba-pe-toti-btn"
+              title="Întrebare oarbă într-un singur pas: fiecare model răspunde sigilat, dezvăluire simultană"
+              onClick={() => ctx.openDialog(<IntreabaPeTotiDialog ctx={ctx} />)}>
+              Întreabă-i pe toți
+            </button>
             <span className="crow-hint">Enter trimite · @mențiune</span>
             <input ref={fileRef} type="file" className="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch"
               onChange={async (e) => {
@@ -932,8 +1039,68 @@ export const Chat = React.forwardRef<ChatHandle, {
               <Icon name="send" className="s15" /><span className="sr-legacy">Trimite</span>
             </button>
           </div>
+          {preview.length > 0 && (
+            <div data-testid="cui-trimit" role="group" aria-label="Cui trimit"
+              style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center",
+                padding: "5px 10px 7px", borderTop: "1px dashed var(--line)", fontSize: 11.5 }}>
+              <span style={{ color: "var(--dim2)" }}>Cui trimit:</span>
+              {preview.map((it) => {
+                const on = previewEfectiv(it);
+                return (
+                  <button key={it.handle} type="button" data-testid={`cui-trimit-${it.handle}`}
+                    aria-pressed={on}
+                    className={`chip${on ? " on" : ""}`}
+                    title={[it.motiv, it.context].filter(Boolean).join(" · ") || undefined}
+                    style={{ fontSize: 11.5, padding: "2px 7px", opacity: on ? 1 : 0.55 }}
+                    onClick={() => toggleCuiTrimit(it)}>
+                    {numeAfisat(snap, it.handle)}
+                    {it.context && <span style={{ marginLeft: 4, opacity: 0.75 }}>{it.context}</span>}
+                    {it.motiv && !on && <span style={{ marginLeft: 4, opacity: 0.75 }}>({it.motiv})</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </footer>
     </section>
   );
 });
+
+/** T4 (#191) — dialog «Întreabă-i pe toți»: întrebare oarbă într-un singur pas. */
+function IntreabaPeTotiDialog({ ctx }: { ctx: ViewProps }) {
+  const [qText, setQText] = React.useState("");
+  const [termen, setTermen] = React.useState("10");
+  const trimite = () => {
+    const t = qText.trim();
+    if (!t) return;
+    const min = Math.max(1, Number(termen) || 10);
+    ctx.act(async () => {
+      const r = await ctx.api.createBlindQuestion(ctx.sid, t, min);
+      ctx.closeDialog();
+      ctx.toast(`Întrebare oarbă #${r.id} trimisă (termen ${min} min).`);
+    });
+  };
+  return (
+    <div>
+      <h3>Întreabă-i pe toți (răspunsuri sigilate)</h3>
+      <p className="ddesc">Fiecare model răspunde fără să-i vadă pe ceilalți; răspunsurile se dezvăluie odată sau la termen.</p>
+      <div className="field">
+        <label>Întrebare</label>
+        <textarea data-testid="intrebare-oarba-text" rows={3} value={qText}
+          placeholder="Ex.: Ce variantă alegem pentru cache?"
+          onChange={(e) => setQText(e.target.value)} />
+      </div>
+      <div className="field">
+        <label>Termen limită (minute)</label>
+        <input data-testid="intrebare-oarba-termen" type="number" min={1} max={120}
+          value={termen} onChange={(e) => setTermen(e.target.value)} />
+      </div>
+      <div className="dfoot">
+        <button type="button" className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
+        <button type="button" className="btn pri" data-testid="intrebare-oarba-trimite"
+          disabled={!qText.trim()} onClick={trimite}>Trimite întrebare oarbă</button>
+      </div>
+    </div>
+  );
+}

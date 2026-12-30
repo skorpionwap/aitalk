@@ -302,6 +302,10 @@ def executa(c, sid, eu, nume, a, aproba, cerere=None):
         core.add_task(c, sid, eu, f"local-{i}", a.get("titlu"), pista=pista)
         return f"📋 Am pus pe tablou sarcina local-{i} ({pista}): {a.get('titlu')}"
     if nume == "schimba_sarcina":
+        stare = (a.get("stare") or "").strip().lower()
+        if stare == "facut":
+            if not aproba(f"Marchez sarcina {a.get('id')} ca «facut»", {"id": a.get("id"), "stare": "facut"}):
+                return f"Nu am marcat sarcina {a.get('id')} ca «facut»."
         core.set_state(c, sid, eu, a.get("id"), a.get("stare"), text="la cererea owner-ului")
         return f"📋 Sarcina {a.get('id')} e acum «{a.get('stare')}»."
     if nume == "trimite_agentului":

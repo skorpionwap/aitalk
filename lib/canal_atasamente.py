@@ -67,6 +67,11 @@ def salveaza(c, sid, de, lista):
                 raise core.CanalError(f"«{nume}» nu e text UTF-8")
         else:
             raise core.CanalError(f"«{nume}»: se atașează imagini (png, jpeg, webp, gif) sau fișiere text")
+        if kind == "fisier":
+            # și conținutul, nu doar numele: un fișier cu nume inocent poate purta un secret evident
+            secret = core.continut_secret_evident(brut.decode("utf-8"))
+            if secret:
+                raise core.CanalError(f"«{nume}»: conține un secret evident ({secret}) — nu îl atașez")
         if not brut or len(brut) > limita:
             raise core.CanalError(f"«{nume}» e {'gol' if not brut else 'prea mare'} (maxim {limita // 1000} kB)")
         pregatite.append((nume, mime, kind, brut))
