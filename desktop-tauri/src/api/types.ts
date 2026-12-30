@@ -235,11 +235,19 @@ export interface TaskVerificare {
   commit?: string;
 }
 
+export type TaskRisk = "mic" | "mediu" | "mare";
+export type RolPresetKey = "secretar" | "implementator" | "reviewer" | "cercetator";
+export interface ProjectMapData {
+  project_dir: string; content: string; updated_at: string; updated_by: string; sursa: string;
+}
+
 export interface Task {
   id: string; title: string; owner?: string; lane?: string; state: string;
   text?: string; at?: string;
   /** Lot 12: sarcină importantă — „facut” abia după verificarea altui agent. */
   important?: boolean;
+  /** Risc sarcină: mic | mediu | mare (mediu/mare activează automat fluxul de verificare). */
+  risc?: TaskRisk | "";
   /** V1–V5: contractul de verificare între modele (absent pe sarcinile nemarcate). */
   verificare?: TaskVerificare | null;
   dependsOn: string[]; blockedBy: string[];
@@ -399,6 +407,17 @@ export interface SettingsData {
   extensionPath: string;
 }
 
+export interface SessionProgress {
+  implementare: {
+    gata: number; total: number; procent: number;
+    ramase: string[]; blocate: string[]; completa: boolean;
+  };
+  verificare: {
+    confirmate: number; total: number;
+    de_verificat: string[]; completa: boolean;
+  };
+}
+
 export interface Snapshot {
   sessions: SessionInfo[]; session: SessionInfo;
   apps: AppInfo[]; agents: AgentInstance[]; participants: Participant[];
@@ -406,7 +425,7 @@ export interface Snapshot {
   tasks: Task[]; reviews: Review[]; reservations: Reservation[];
   docs: DocInfo[]; plans: PlanInfo[]; memory: MemoryItem[];
   runs: RunInfo[]; activeRuns: ActiveRun[]; subagents: Subagent[];
-  dod: Dod | null; rules: string; rulesLoaded?: boolean; warnings?: string[];
+  dod: Dod | null; progres?: SessionProgress | null; rules: string; rulesLoaded?: boolean; warnings?: string[];
   settings: SettingsData | null;
   permissions: PermissionRequest[]; elicitations: Elicitation[]; approvals: Approval[];
   brainstorm: Brainstorm | null; brainstorms: BrainstormSummary[];
@@ -450,6 +469,8 @@ export interface InviteRequest {
   secretar?: boolean;
   /** Mod dispecer: trece ceilalți agenți ACP pe «chemat» la desemnarea secretarului. */
   treceCeilaltiChemat?: boolean;
+  /** Preset de rol (secretar | implementator | reviewer | cercetator). */
+  rolPreset?: RolPresetKey;
   preset: Preset; model: string; handle: string;
   role: string; cwd?: string; task: string;
 }
@@ -561,7 +582,7 @@ export interface CanalApi {
   decidePermission(sessionId: string, id: number, optionId: string): Promise<void>;
   answerElicitation(sessionId: string, id: number, values: Record<string, unknown>, action: "accept" | "decline" | "cancel"): Promise<void>;
   decideApproval(sessionId: string, id: number, approve: boolean): Promise<void>;
-  addTask(sessionId: string, id: string, title: string, lane: string, text: string, dependsOn?: string[]): Promise<void>;
+  addTask(sessionId: string, id: string, title: string, lane: string, text: string, dependsOn?: string[], risc?: TaskRisk): Promise<void>;
   setTaskState(sessionId: string, taskId: string, state: string, text?: string): Promise<void>;
   addReview(sessionId: string, about: string, verdict: string, text: string, task?: string): Promise<void>;
   /** Predă o sarcină altui participant; pe tablou rămâne fișa de predare (pași, rezervări, ultima rulare). */
@@ -602,6 +623,12 @@ export interface CanalApi {
   setSecretar(sessionId: string, handle: string, treceCeilaltiChemat?: boolean): Promise<void>;
   /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
+  /** Risc pe sarcină (mic | mediu | mare); mediu/mare activează verificarea. */
+  setTaskRisk(sessionId: string, task: string, risc: TaskRisk): Promise<void>;
+  /** Harta proiectului (PROJECT_MAP.md) per sesiune/proiect. */
+  getProjectMap(sessionId: string): Promise<ProjectMapData>;
+  saveProjectMap(sessionId: string, content: string, scrieFisier?: boolean): Promise<ProjectMapData>;
+  generateProjectMap(sessionId: string, scrieFisier?: boolean): Promise<ProjectMapData>;
   /** Lot 12: repornește un agent oprit/căzut și îi redă contextul canalului. */
   restartAgentContinue(sessionId: string, handle: string): Promise<void>;
   /** R8 (#120): editează alegerile persistente ale unui agent ACP oprit, aplicate la «Repornește». */

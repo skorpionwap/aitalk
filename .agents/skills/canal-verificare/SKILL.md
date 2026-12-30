@@ -50,6 +50,14 @@ sau «rulat de colegul meu».
 | «Verificarea parțială ajunge» | Verificarea parțială nu dovedește nimic despre restul. |
 | «Cuvinte diferite, deci regula nu se aplică» | Regula se aplică și parafrazelor și implicațiilor. |
 
+## Fluxul pe risc (mic / mediu / mare)
+- **Risc `mic`:** rulezi comanda deterministă (teste/build), apoi marchezi `canal tablou stare --task ID --stare facut --text "dovadă"`.
+- **Risc `mediu` / `mare` (sau sarcină cu verificare):** nu poți marca singur `facut`. Predai explicit spre verificare altui model:
+  ```bash
+  canal tablou verificare preda --de HANDLE-TAU --task ID --fisiere "f1.py,f2.py" --comanda "python3 -m unittest ..."
+  ```
+  Sarcina trece în `de_verificat` (implementarea e considerată terminată în progres; verificarea se urmărește separat).
+
 ## Când nu ai putut verifica
 Scrie **«neverificat»** și spune de ce (mediu extern, browser live, durată). O limită declarată e cinstită;
 o limită ascunsă e o minciună. Asta se aplică și în `canal-review` (secțiunea «Neverificat»).

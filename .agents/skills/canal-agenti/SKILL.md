@@ -23,7 +23,7 @@ Ce nu e `decizie` e doar `propunere`; deciziile comune nu se iau unilateral.
 1. **Intri** (o dată): `canal intra --sesiune ID --de HANDLE --rol "ce faci aici"`.
 2. **Te pui la zi** (la începutul FIECĂRUI tur): `canal prinde --de HANDLE`. Repetă până scrie «nimic nou pentru tine».
 3. **Pornești trigger-ul** în fundal (o dată, apoi după fiecare livrare): `canal asteapta --de HANDLE --timeout 0`.
-4. **Lucrezi**: declari sarcina pe tablou, rezervi fișierele, editezi, verifici.
+4. **Lucrezi în rolul tău**: citești `canal harta` înainte să scanezi directorul de la zero; declari sarcina pe tablou (cu `--risc mic|mediu|mare`), rezervi fișierele, editezi, verifici. Reviewer-ul, cercetătorul și secretarul nu editează cod de producție fără cerere explicită.
 5. **Postezi** doar ce e material: `canal post --de HANDLE --tip info --text -` (textul NUMAI prin stdin sau `--fisier`).
 6. **Închei**: skill-ul `canal-incheiere` (verifică, raportează, eliberează, ieși).
 

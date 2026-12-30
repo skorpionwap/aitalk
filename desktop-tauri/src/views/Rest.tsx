@@ -244,6 +244,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
         </div>
 
         <div className={"set-pane" + (tab === "memorie" ? "" : " off")}>
+          <HartaProiectPanel ctx={ctx} projName={projName || "implicit"} />
           <MemoriePanel ctx={ctx} projName={projName || "implicit"} />
         </div>
 
@@ -447,6 +448,54 @@ const MEM_STARI: ["toate" | MemoryState, string][] = [
   ["de_reverificat", "De reverificat"],
   ["arhivata", "Arhivate"],
 ];
+
+function HartaProiectPanel({ ctx, projName }: { ctx: ViewProps; projName: string }) {
+  const [content, setContent] = React.useState("");
+  const [sursa, setSursa] = React.useState("");
+  const [scrieFisier, setScrieFisier] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const incarca = React.useCallback(() => {
+    if (!ctx.sid) return;
+    setLoading(true);
+    void ctx.api.getProjectMap(ctx.sid)
+      .then((h) => { setContent(h.content || ""); setSursa(h.sursa || ""); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [ctx.api, ctx.sid]);
+  React.useEffect(() => { incarca(); }, [incarca]);
+  return (
+    <details className="panel" data-testid="harta-proiect-panel" style={{ marginBottom: 12 }}>
+      <summary>
+        <span className="lbl"><Icon name="doc" className="s14" />Harta proiectului (PROJECT_MAP.md) — {projName}</span>
+        <span className="vb" style={{ marginLeft: "auto" }}>{sursa === "lipsa" || !content ? "nesetată" : `${content.length} car.`}</span>
+      </summary>
+      <div className="pbody" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <p className="ddesc" style={{ margin: 0 }}>
+          Injectată automat în invitația agenților noi ca să nu mai scaneze aceleași fișiere de la zero.
+        </p>
+        <textarea className="inp" rows={8} data-testid="harta-proiect-textarea"
+          placeholder="Apasă «Generează schelet» sau scrie aici structura proiectului, comenzile de build/test și capcanele…"
+          value={content} onChange={(e) => setContent(e.target.value)} />
+        <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading}
+            onClick={() => ctx.act(async () => {
+              const h = await ctx.api.generateProjectMap(ctx.sid, scrieFisier);
+              setContent(h.content); setSursa(h.sursa);
+            }, "Scheletul hărții a fost generat.")}>Generează schelet</button>
+          <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading}
+            onClick={() => ctx.act(async () => {
+              const h = await ctx.api.saveProjectMap(ctx.sid, content, scrieFisier);
+              setSursa(h.sursa);
+            }, "Harta proiectului a fost salvată.")}>Salvează harta</button>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, color: "var(--dim2)" }}>
+            <input type="checkbox" checked={scrieFisier} onChange={(e) => setScrieFisier(e.target.checked)} />
+            Scrie și în PROJECT_MAP.md din folder
+          </label>
+        </div>
+      </div>
+    </details>
+  );
+}
 
 function MemoriePanel({ ctx, projName }: { ctx: ViewProps; projName: string }) {
   const { snap, sid } = ctx;

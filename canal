@@ -774,8 +774,8 @@ def cmd_tablou(a):
     sid = sess(c, a)
     cine(a, c=c, sid=sid)
     if a.act == "sarcina":
-        core.add_task(c, sid, a.de, a.task, a.titlu, a.pista, a.text, depinde_de=a.depinde_de)
-        print(f"ok sarcina {a.task}")
+        core.add_task(c, sid, a.de, a.task, a.titlu, a.pista, a.text, depinde_de=a.depinde_de, risc=getattr(a, "risc", None))
+        print(f"ok sarcina {a.task}" + (f" [risc: {a.risc}]" if getattr(a, "risc", None) else ""))
     elif a.act == "stare":
         core.set_state(c, sid, a.de, a.task, a.stare, a.text, fara_dovada=a.fara_dovada)
         print(f"ok {a.task} → {a.stare}")
@@ -1534,6 +1534,26 @@ def cmd_memorie(a):
         r = next_mod.promote_message_to_memory(c, sid, a.mesaj, kind=a.tip or "decizie", title=a.titlu, author=de)
         print(f"ok mesaj #{a.mesaj} salvat în memorie #{r['id']}")
 
+def cmd_harta(a):
+    c = core.connect()
+    sid = sess(c, a)
+    pdir = a.proiect or next_mod.session_project_dir(c, sid)
+    if a.act == "citeste":
+        h = proiecte.get_harta(c, pdir)
+        if not h["content"]:
+            print("(proiectul nu are încă o hartă — rulează `canal harta genereaza` sau `canal harta scrie`)")
+            return
+        print(h["content"])
+        return
+    de = cine(a, obligatoriu=False, c=c, sid=sid) or "owner"
+    if a.act == "genereaza":
+        h = proiecte.genereaza_harta(c, pdir, by=de, scrie_fisier=a.scrie_fisier)
+        print(f"ok hartă generată pentru {h['project_dir']} ({len(h['content'])} caractere)")
+    elif a.act == "scrie":
+        h = proiecte.set_harta(c, pdir, read_text(a), by=de, scrie_fisier=a.scrie_fisier)
+        print(f"ok hartă salvată pentru {h['project_dir']} ({len(h['content'])} caractere)")
+
+
 def cmd_agent(a):
     c = core.connect()
     sid = sess(c, a)
@@ -1569,7 +1589,8 @@ def cmd_agent(a):
                             timeout_permisiune=a.timeout_permisiune or 120,
                             model=a.model,
                             config=config_acp or None, mod_acp=a.mod_acp,
-                            mod_permisiune=a.mod_permisiune, trezire=a.trezire)
+                            mod_permisiune=a.mod_permisiune, trezire=a.trezire,
+                            rol_preset=getattr(a, "rol_preset", None))
         print(f"ok agent ACP {r['handle']} pornit ({r['preset']}"
               + (f", rol {r['rol']}" if r["rol"] else "") + f", acces {r['mod_permisiune']}, pid {r['pid']}). "
               f"Stare: canal acp lista · prompt: canal acp prompt --pe {r['handle']} --text … · "
@@ -2054,6 +2075,7 @@ def main():
     q.add_argument("--titlu")
     q.add_argument("--pista")
     q.add_argument("--depinde-de", help="la «sarcina»: id-uri de sarcini de care depinde (separate prin virgulă)")
+    q.add_argument("--risc", choices=core.RISCURI, help="la «sarcina»: mic | mediu | mare (mediu/mare activează automat verificarea)")
     q.add_argument("--stare", choices=core.STARI)
     q.add_argument("--despre")
     q.add_argument("--verdict")
@@ -2200,11 +2222,21 @@ def main():
     q.add_argument("--toate", action="store_true", help="listează din toate proiectele")
     q.add_argument("--mesaj", type=int, help="numărul mesajului #n din canal (la «promoveaza»)")
 
+    q = with_sess(sub("harta", cmd_harta, "harta proiectului (PROJECT_MAP.md): citeste | genereaza | scrie"))
+    q.add_argument("act", nargs="?", default="citeste", choices=["citeste", "genereaza", "scrie"])
+    q.add_argument("--de", help="handle-ul tău")
+    q.add_argument("--proiect", help="calea folderului de proiect")
+    q.add_argument("--text", help="conținutul hărții (sau «-» pentru stdin)")
+    q.add_argument("--fisier", help="fișier de citit la «scrie»")
+    q.add_argument("--scrie-fisier", action="store_true", help="scrie și în PROJECT_MAP.md din folderul proiectului")
+
     q = with_sess(sub("agent", cmd_agent, "agenți: lista | adauga (cu --via acp: canalul pornește agentul prin ACP)"))
     q.add_argument("act", choices=["lista", "adauga"])
     q.add_argument("--de")
     q.add_argument("--pe", help="handle-ul agentului adăugat")
     q.add_argument("--rol", help="rolul agentului, text liber (ex. «recenzează diff-ul»)")
+    q.add_argument("--rol-preset", choices=list(core.ROLURI_PRESET),
+                   help="preset de rol: secretar | implementator | reviewer | cercetator (setează automat tip, trezire și rol)")
     q.add_argument("--via", choices=["acp"], help="pornește agentul prin ACP (Agent Client Protocol)")
     q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode | ollama")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")

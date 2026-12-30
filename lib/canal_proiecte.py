@@ -20,13 +20,15 @@ CREATE TABLE IF NOT EXISTS projects(
 CREATE TABLE IF NOT EXISTS archive(
   id TEXT PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '',
   project_dir TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, deleted_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_maps(
+  dir TEXT PRIMARY KEY, content TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT 'owner');
 """
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,95}$")
 
 
 def ensure_schema(c):
-    core.ensure_schema_sigur(c, SCHEMA, ("projects", "archive"))
+    core.ensure_schema_sigur(c, SCHEMA, ("projects", "archive", "project_maps"))
 
 
 def _cale(p):
@@ -229,3 +231,103 @@ def delete_archive(c, aid):
     shutil.rmtree(_folder(aid), ignore_errors=True)
     c.execute("DELETE FROM archive WHERE id=?", (aid,))
     core.bump(c)
+
+
+# ───────────────────────── harta proiectului (PROJECT_MAP.md) ─────────────────────────
+_IGNOR_HARTA = {".git", "node_modules", "target", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".nuxt", ".cache"}
+_CHEIE_HARTA = ("README.md", "CLAUDE.md", "REGULI.md", "package.json", "Cargo.toml", "pyproject.toml",
+                "go.mod", "Makefile", "docker-compose.yml", "PROJECT_MAP.md")
+MAX_HARTA_CHARS = 32_000
+
+
+def genereaza_schelet_harta(folder):
+    """Generator determinist (fără LLM) pentru un PROJECT_MAP.md compact pe max 2 nivele."""
+    d = _cale(folder)
+    if not os.path.isdir(d):
+        raise core.CanalError(f"folderul de proiect nu există: {folder!r}")
+    nume = os.path.basename(d) or d
+    linii = [f"# PROJECT MAP — {nume}", "", "## Structură (2 nivele)"]
+    try:
+        intrari = sorted(os.listdir(d))
+    except OSError as e:
+        raise core.CanalError(f"nu pot citi folderul {d}: {e}")
+    chei_gasite = []
+    for item in intrari:
+        if item in _IGNOR_HARTA or (item.startswith(".") and item not in (".agents", ".github")):
+            continue
+        cale = os.path.join(d, item)
+        if os.path.isdir(cale):
+            sub = []
+            try:
+                for s in sorted(os.listdir(cale)):
+                    if s in _IGNOR_HARTA or s.startswith("."):
+                        continue
+                    sub.append(s + ("/" if os.path.isdir(os.path.join(cale, s)) else ""))
+            except OSError:
+                pass
+            rez = ", ".join(sub[:12]) + (f" (+{len(sub) - 12})" if len(sub) > 12 else "")
+            linii.append(f"- `{item}/` — {rez or '(gol)'}")
+        else:
+            if item in _CHEIE_HARTA:
+                chei_gasite.append(item)
+    if chei_gasite:
+        linii += ["", "## Fișiere cheie la rădăcină", ", ".join(f"`{k}`" for k in chei_gasite)]
+    linii += [
+        "",
+        "## Comenzi build / test (completează)",
+        "- Test: ``",
+        "- Build: ``",
+        "",
+        "## Zone critice & capcane cunoscute (completează)",
+        "- (ex. nu rula build peste dev server activ pe același folder)",
+    ]
+    return "\n".join(linii) + "\n"
+
+
+def get_harta(c, project_dir):
+    """Citește harta proiectului: din DB dacă a fost salvată, altfel din PROJECT_MAP.md din folder."""
+    ensure_schema(c)
+    d = _cale(project_dir) if (project_dir or "").strip() else ""
+    if not d:
+        return {"project_dir": "", "content": "", "updated_at": "", "updated_by": "", "sursa": "lipsa"}
+    r = c.execute("SELECT content, updated_at, updated_by FROM project_maps WHERE dir=?", (d,)).fetchone()
+    if r and (r["content"] or "").strip():
+        return {"project_dir": d, "content": r["content"], "updated_at": r["updated_at"],
+                "updated_by": r["updated_by"], "sursa": "baza"}
+    fisier = os.path.join(d, "PROJECT_MAP.md")
+    if os.path.isfile(fisier):
+        try:
+            with open(fisier, encoding="utf-8", errors="replace") as f:
+                txt = f.read(MAX_HARTA_CHARS)
+            ts = datetime.datetime.fromtimestamp(os.path.getmtime(fisier), tz=datetime.timezone.utc).isoformat(timespec="seconds")
+            return {"project_dir": d, "content": txt, "updated_at": ts, "updated_by": "fisier", "sursa": "fisier"}
+        except OSError:
+            pass
+    return {"project_dir": d, "content": "", "updated_at": "", "updated_by": "", "sursa": "lipsa"}
+
+
+def set_harta(c, project_dir, content, by="owner", scrie_fisier=False):
+    """Salvează harta proiectului în DB (și opțional în PROJECT_MAP.md din folder)."""
+    ensure_schema(c)
+    if not (project_dir or "").strip():
+        raise core.CanalError("sesiunea nu are folder de proiect (project_dir)")
+    d = _cale(project_dir)
+    txt = str(content or "")
+    if len(txt) > MAX_HARTA_CHARS:
+        raise core.CanalError(f"harta proiectului depășește {MAX_HARTA_CHARS} caractere — păstreaz-o compactă")
+    ts = core.now()
+    c.execute("INSERT INTO project_maps(dir,content,updated_at,updated_by) VALUES(?,?,?,?) "
+              "ON CONFLICT(dir) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at, "
+              "updated_by=excluded.updated_by", (d, txt, ts, (by or "owner").strip() or "owner"))
+    if scrie_fisier and os.path.isdir(d):
+        with open(os.path.join(d, "PROJECT_MAP.md"), "w", encoding="utf-8") as f:
+            f.write(txt)
+    core.bump(c)
+    return {"project_dir": d, "content": txt, "updated_at": ts, "updated_by": (by or "owner").strip() or "owner",
+            "sursa": "baza"}
+
+
+def genereaza_harta(c, project_dir, by="owner", scrie_fisier=False):
+    """Generează și salvează scheletul determinist de hartă pentru folderul proiectului."""
+    txt = genereaza_schelet_harta(project_dir)
+    return set_harta(c, project_dir, txt, by=by, scrie_fisier=scrie_fisier)

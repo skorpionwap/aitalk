@@ -173,6 +173,18 @@ def _stare_compacta(c, sid):
         linii += ["**Rezervări:**", *rezervari[:10]]
     libera = next((t for t in deschise if t["pista"] not in prezenti and not t.get("blocat_de")), None)
     linii.append("**Sarcină liberă:** " + (f"`{libera['task']}` {libera['titlu'][:100]}" if libera else "niciuna"))
+    pdir = next_mod.session_project_dir(c, sid)
+    if pdir:
+        try:
+            import canal_proiecte as proiecte_mod
+            harta = proiecte_mod.get_harta(c, pdir)
+            if harta.get("content"):
+                frag = harta["content"].strip()
+                if len(frag) > 2200:
+                    frag = frag[:2200] + "\n… (trunchiat; vezi `canal harta`)"
+                linii += ["\n## Harta proiectului (citește înainte să scanezi fișiere)", frag]
+        except Exception:
+            pass
     return "\n".join(linii) + "\n"
 
 

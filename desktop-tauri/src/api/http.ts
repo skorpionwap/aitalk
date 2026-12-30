@@ -520,6 +520,7 @@ export class HttpApi implements CanalApi {
         handoff: t.predare ? { to: str((t.predare as Json).catre) } : undefined,
         reviewNs: Array.isArray(t.recenzii) ? t.recenzii.map((x) => num(x as number)) : [],
         important: Boolean(t.important),
+        risc: (str(t.risc) as import("./types").TaskRisk | "") || "",
         verificare: mapVerificare(t.verificare),
         history: arr(t.istoric).map((h) => ({
           at: str(h.ts), by: str(h.de), state: str(h.stare),
@@ -593,6 +594,7 @@ export class HttpApi implements CanalApi {
           path: str(f.path), gitStatus: str(f.git_status),
         })),
       } : null,
+      progres: (st.progres as import("./types").SessionProgress | null | undefined) ?? null,
       rules: str(reguli?.rules), rulesLoaded: reguli != null, warnings,
       settings: setari ? {
         playbooks: (setari.playbooks ?? {}) as Snapshot["settings"] extends { playbooks: infer P } | null ? P : never,
@@ -852,6 +854,7 @@ export class HttpApi implements CanalApi {
       mod_permisiune: req.permissionMode ?? "deplin",
       trezire: req.trezire ?? "mereu",
       secretar: req.secretar === true,
+      ...(req.rolPreset ? { rol_preset: req.rolPreset } : {}),
       ...(req.treceCeilaltiChemat ? { trece_ceilalti_chemat: true } : {}),
     });
   }
@@ -985,6 +988,21 @@ export class HttpApi implements CanalApi {
   async setTaskImportant(s: string, task: string, activ: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/important`,
       { de: "owner", activ });
+  }
+  async setTaskRisk(s: string, task: string, risc: import("./types").TaskRisk): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/risc`,
+      { de: "owner", risc });
+  }
+  async getProjectMap(s: string): Promise<import("./types").ProjectMapData> {
+    return (await getJson(`/api/v1/sesiuni/${enc(s)}/harta`)) as import("./types").ProjectMapData;
+  }
+  async saveProjectMap(s: string, content: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
+      { de: "owner", content, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
+  }
+  async generateProjectMap(s: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
+      { de: "owner", genereaza: true, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
   }
   async restartAgentContinue(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "reporneste"), { de: "owner" });
@@ -1129,9 +1147,9 @@ export class HttpApi implements CanalApi {
   async decideApproval(s: string, id: number, approve: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/acorduri/${id}/decide`, { de: "owner", aproba: approve });
   }
-  async addTask(s: string, id: string, title: string, lane: string, text: string, dependsOn: string[] = []): Promise<void> {
+  async addTask(s: string, id: string, title: string, lane: string, text: string, dependsOn: string[] = [], risc?: import("./types").TaskRisk): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini`,
-      { de: "owner", task: id, titlu: title, pista: lane, text, depinde_de: dependsOn });
+      { de: "owner", task: id, titlu: title, pista: lane, text, depinde_de: dependsOn, ...(risc ? { risc } : {}) });
   }
   async setTaskState(s: string, taskId: string, state: string, text?: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(taskId)}/stare`,

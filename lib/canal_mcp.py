@@ -603,7 +603,7 @@ def tool_board(c, a):
     me = _handle(c, a, sid)
     if act == "sarcina":
         r = core.add_task(c, sid, me, a.get("task"), a.get("titlu") or a.get("task"), a.get("pista"), a.get("text"),
-                          depinde_de=a.get("depinde_de"))
+                          depinde_de=a.get("depinde_de"), risc=a.get("risc"))
     elif act == "stare":
         r = core.set_state(c, sid, me, a.get("task"), a.get("stare"), a.get("text"))
     elif act == "important":

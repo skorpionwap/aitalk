@@ -1854,7 +1854,7 @@ def set_trezire(c, sid, de, handle, trezire):
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
                 sarcina="", cwd=None, timeout_permisiune=120,
                 spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None,
-                trezire=None, reia_acp=""):
+                trezire=None, reia_acp="", rol_preset=None):
     """Adaugă un agent prin ACP: supervizor detașat + invitație (handle, rol,
     sarcină) + serverul MCP al canalului. Accesul e legea permisiunilor:
     «deplin» îl acordă doar owner-ul. model/config/mod_acp se aplică după
@@ -1875,14 +1875,15 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
         fcntl.flock(lock_f, fcntl.LOCK_EX)
         return _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                                    sarcina, cwd, timeout_permisiune, spawn,
-                                   model, config, mod_acp, mod_permisiune, trezire, reia_acp)
+                                   model, config, mod_acp, mod_permisiune, trezire, reia_acp,
+                                   rol_preset=rol_preset)
     finally:
         lock_f.close()
 
 
 def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                         sarcina, cwd, timeout_permisiune, spawn, model, config,
-                        mod_acp, mod_permisiune, trezire=None, reia_acp=""):
+                        mod_acp, mod_permisiune, trezire=None, reia_acp="", rol_preset=None):
     # ── validări complete, înainte de orice scriere ──
     de = gandire._actor(c, sid, de)
     mod_explicit = mod_permisiune is not None and str(mod_permisiune).strip()
@@ -1925,8 +1926,12 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
     if _agent_ruleaza(curent):
         raise core.CanalError(f"agentul ACP «{handle}» rulează deja (pid {curent['pid']}, "
                               f"status {curent['status']}) — oprește-l întâi")
-    # nespusă la repornire = rămâne alegerea de data trecută
-    trezire = _norm_trezire(trezire or (curent or {}).get("trezire") or "mereu")
+    rp = core.rezolva_rol_preset(rol_preset)
+    tip_agent = (rp["tip"] if rp else (curent or {}).get("tip") or "executor")
+    if rp and not (rol or "").strip():
+        rol = rp["rol"]
+    # nespusă la repornire = rămâne alegerea de data trecută (sau a presetului de rol)
+    trezire = _norm_trezire(trezire or (rp["trezire"] if rp else None) or (curent or {}).get("trezire") or "mereu")
     preset = canonical_preset(preset)
     cmd = preset_command(preset, comanda)
     # binarul se verifică înainte de a scrie: eroare clară, fără stare pe jumătate
@@ -1959,17 +1964,17 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
         with core._tx(c):
             c.execute("""INSERT INTO acp_agents(session,handle,preset,comanda,cwd,status,tip,rol,mod,sarcina,
                          pornit_de,timeout_permisiune,ts,actualizat,config_dorita_json,buget_prag_atins,
-                         buget_avertisment,mod_permisiune) VALUES(?,?,?,?,?,'pornire','executor','',?,?,?,
+                         buget_avertisment,mod_permisiune) VALUES(?,?,?,?,?,'pornire',?,?,'',?,?,
                          ?,?,?,?,0,'',?)
                          ON CONFLICT(session,handle) DO UPDATE SET preset=excluded.preset, comanda=excluded.comanda,
-                         cwd=excluded.cwd, status='pornire', rol=excluded.rol,
+                         cwd=excluded.cwd, status='pornire', tip=excluded.tip, rol=excluded.rol,
                          sarcina=excluded.sarcina, pornit_de=excluded.pornit_de,
                          timeout_permisiune=excluded.timeout_permisiune, detalii='', pid=NULL,
                          config_dorita_json=excluded.config_dorita_json, buget_prag_atins=0,
                          buget_avertisment='', mod_permisiune=excluded.mod_permisiune,
                          tur_de='', actualizat=excluded.actualizat""",
                       (sid, handle, preset if not comanda else "custom", json.dumps(cmd), cwd,
-                       rol or "", sarcina or "", de,
+                       tip_agent, rol or "", sarcina or "", de,
                        timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
                        mod_permisiune))
             c.execute("UPDATE acp_agents SET trezire=?, reia_acp=? WHERE session=? AND handle=?",
@@ -1981,6 +1986,8 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                       "WHERE session=? AND handle=? AND status='asteapta'",
                       (core.now(), sid, handle))
             core.bump(c)
+        if rp and rp.get("seteaza_secretar") and de == "owner":
+            core.set_secretar(c, sid, handle)
     except BaseException:
         _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj)
         raise
@@ -2119,8 +2126,9 @@ def raspuns_privat(c, sid, agent, dupa):
 def mentiuni(text, handle_uri=None):
     """Adresările `@handle` din text, oriunde ar fi și cu punctuație naturală
     (`@handle,` / `@handle:`). Cu `handle_uri`, doar mențiunile care sunt
-    participanți reali contează — `@media`, `@decorator` și alte tokenuri
-    tehnice rămân text, nu adresare, și nu se șterg niciodată din mesaj."""
+    participanți reali (potrivire exactă sau prefix unic pe separator `-`/`_`/`.`,
+    ex. `@zcode` → `zcode-glm-5-3-flash`) contează — `@media`, `@decorator` și
+    alte tokenuri tehnice rămân text, nu adresare, și nu se șterg din mesaj."""
     gasite = []
     for m in _MENTIUNE_RE.finditer(text or ""):
         h = m.group(1).rstrip(".-")
@@ -2128,7 +2136,22 @@ def mentiuni(text, handle_uri=None):
             gasite.append(h)
     if handle_uri is not None:
         cunoscute = set(handle_uri)
-        gasite = [h for h in gasite if h in cunoscute]
+        rezolvate = []
+        for h in gasite:
+            if h in cunoscute:
+                tinta = h
+            else:
+                hl = h.lower()
+                potriviri = [
+                    p for p in handle_uri
+                    if p.lower().startswith(hl + "-")
+                    or p.lower().startswith(hl + "_")
+                    or p.lower().startswith(hl + ".")
+                ]
+                tinta = potriviri[0] if len(potriviri) == 1 else None
+            if tinta and tinta not in rezolvate:
+                rezolvate.append(tinta)
+        gasite = rezolvate
     return gasite
 
 
@@ -2234,6 +2257,11 @@ def motiv_trezire(c, sid, handle, rand):
     privat = bool(rand["privat"]) if "privat" in rand.keys() else False
     adr = adresare_mesaj(c, sid, {"catre": catre, "text": text}, handle)
     if de == "owner" and adr != "altcuiva":
+        sec = core.get_secretar(c, sid)
+        if sec and sec != handle and adr == "echipa":
+            indisp, _ = secretar_indisponibil(c, sid)
+            if indisp is None:
+                return None  # secretarul activ absoarbe mesajele owner -> toți
         return "owner"
     if privat:
         return "privat"
@@ -3501,6 +3529,8 @@ class Supervisor:
         self._db_lock = threading.Lock()
         self._db_conns = {}  # id(conn) -> (conn, firul proprietar)
         self._fire = set()
+        self._ultima_activitate = time.monotonic()
+        self._alerta_idle_trimisa = False
         ensure_schema(self.db())
         self.agent = get_agent(self.db(), sid, handle, brut=True)
         if not self.agent:
@@ -3612,6 +3642,7 @@ class Supervisor:
 
     # — update-uri ACP -> evenimente + stare —
     def _on_update(self, params):
+        self._ultima_activitate = time.monotonic()
         upd = params.get("update") or {}
         fel = upd.get("sessionUpdate") or ""
         c = self.db()
@@ -4003,12 +4034,47 @@ class Supervisor:
         finally:
             lock.release()
 
+    def _verifica_idle(self, idle_sec, acum=None):
+        """Semnalează o singură dată per tur dacă agentul nu a avut nicio activitate timp de `idle_sec`."""
+        if idle_sec <= 0 or getattr(self, "_alerta_idle_trimisa", False):
+            return False
+        t = time.monotonic() if acum is None else acum
+        ultima = getattr(self, "_ultima_activitate", t)
+        if t - ultima < idle_sec:
+            return False
+        self._alerta_idle_trimisa = True
+        minute = max(1, int(round((t - ultima) / 60.0)))
+        msg = (f"⏳ ACP `{self.handle}` nu a avut nicio activitate de ~{minute} min "
+               "(posibil agățat — poți anula turul sau aștepta).")
+        _event(self.db(), self.sid, self.handle, "blocaj_idle", msg,
+               date={"idle_sec": int(t - ultima)})
+        try:
+            core.post(self.db(), self.sid, "owner", msg, tip="info", sistem=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
     def _ruleaza_prompt_locked(self, blocuri, eticheta="prompt"):
         self._text_curent = []
         self._limite = []
         self._ganduri = []
+        self._ultima_activitate = time.monotonic()
+        self._alerta_idle_trimisa = False
         self._prompt_activ.set()
         self._marcheaza_tur(core.now())
+        idle_stop = threading.Event()
+        try:
+            idle_sec = int(os.environ.get("CANAL_ACP_IDLE_ALERT_SEC", "240"))
+        except ValueError:
+            idle_sec = 240
+        if idle_sec > 0:
+            def _wd():
+                while not idle_stop.wait(5.0):
+                    if not self._prompt_activ.is_set():
+                        return
+                    if self._verifica_idle(idle_sec):
+                        return
+            threading.Thread(target=_wd, name=f"acp-idle-{self.handle}", daemon=True).start()
         terminat = False
         try:
             timeout = int(os.environ.get("CANAL_ACP_PROMPT_TIMEOUT", "1800"))
@@ -4025,6 +4091,7 @@ class Supervisor:
                     tip="blocaj")
             raise
         finally:
+            idle_stop.set()
             self._prompt_activ.clear()
             self._marcheaza_tur("")
             if not terminat:

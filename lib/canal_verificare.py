@@ -142,13 +142,22 @@ def sarcina(c, sid, task):
 
 def contract(c, sid, task):
     """Contractul curent al sarcinii sau None dacă nu e marcată «cu verificare»."""
-    k, mod = None, "liber"
+    k, mod, titlu_sarcina = None, "liber", task
     for e in core.board_events(c, sid):
         if e["tip"] == "mod_sesiune":
             mod = e["mod"]
-        elif e["tip"] == "sarcina" and e.get("task") == task and mod == "doi_ochi" and not k:
-            # «doi ochi»: sarcina nouă se naște cu verificare, fără marcare separată
-            k = {"livrabil": e.get("titlu") or task, "dovada_ceruta": "o comandă care arată că merge",
+        elif e["tip"] == "sarcina" and e.get("task") == task:
+            titlu_sarcina = e.get("titlu") or task
+            risc = e.get("risc") or ""
+            if (mod == "doi_ochi" or risc in ("mediu", "mare")) and not k:
+                dov = ("comandă verificată + analiză independentă / contraargument"
+                       if risc == "mare" else "o comandă care arată că merge")
+                k = {"livrabil": titlu_sarcina, "dovada_ceruta": dov,
+                     "preluat_de": None, "autor": None, "fisiere": [], "comanda": ""}
+        elif e["tip"] == "risc" and e.get("task") == task and e.get("risc") in ("mediu", "mare") and not k:
+            dov = ("comandă verificată + analiză independentă / contraargument"
+                   if e.get("risc") == "mare" else "o comandă care arată că merge")
+            k = {"livrabil": titlu_sarcina, "dovada_ceruta": dov,
                  "preluat_de": None, "autor": None, "fisiere": [], "comanda": ""}
         if e["tip"] != "verificare" or e.get("task") != task:
             continue
@@ -211,9 +220,12 @@ def preda_spre_verificare(c, sid, de, task, fisiere, comanda):
             raise core.CanalError(f"sarcina {task} e {t['stare']}")
         if t["stare"] == DE_VERIFICAT and k.get("fisiere") == fisiere and k.get("comanda") == comanda:
             return {"duplicat": True}
+        tasks_all, _ = core.derive(core.board_events(c, sid))
+        erau_ramase = any(x["stare"] not in ("facut", DE_VERIFICAT, "abandonat") for x in tasks_all)
         _scrie(c, sid, de, task, "predare", fisiere=fisiere, comanda=comanda)
         core._board_write(c, sid, "stare", {"de": de, "task": task, "stare": DE_VERIFICAT, "text": None, "run": None})
-        return {"duplicat": False}
+    core._anunta_implementare_completa(c, sid, erau_ramase)
+    return {"duplicat": False}
 
 
 def pachet(c, sid, task):

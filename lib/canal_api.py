@@ -120,6 +120,7 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "memory": next_mod.list_memory(c, sid=sid),
         "projects": next_mod.list_known_projects(c),
         "dod": next_mod.definition_of_done(c, sid),
+        "progres": core.progres_sesiune(c, sid),
         "freeze": rc["inghetat"] or core.get_freeze(c),
         "ruleaza_acum": rc["ruleaza_acum"],
         "subagents": core.active_subagents(c, sid),
@@ -193,6 +194,7 @@ def handle(c, method, path, query, body, port=8766):
         sroot = next_mod.session_project_dir(c, ssid) if ssid else core.ROOT
         return 200, {"playbooks": next_mod.TEAM_PLAYBOOKS,
                      "role_presets": next_mod.ROLE_PRESETS,
+                     "roluri_preset": core.ROLURI_PRESET,
                      "skills": next_mod.list_skills(core.ROOT),
                      "integrations": conectare.integrari(c),
                      "extension_path": os.path.join(core.ROOT, "extensions", "canal-consilier-chrome")}
@@ -205,7 +207,9 @@ def handle(c, method, path, query, body, port=8766):
     if seg == ["rulari"] and method == "GET":
         return 200, rulari.compact(rulari.stare(c))
 
-    # ── presetări ACP (detectare + sondare) ──
+    # ── presetări roluri și ACP (detectare + sondare) ──
+    if seg == ["roluri-preset"] and method == "GET":
+        return 200, core.ROLURI_PRESET
     if seg == ["acp", "presetari"] and method == "GET":
         return 200, acp.list_presets(c)
     if seg == ["acp", "presetari", "sondeaza"] and method == "POST":
@@ -488,7 +492,7 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["tablou", "sarcini"] and method == "POST":
         return 201, core.add_task(c, sid, _cere_de(d, "operația"), d.get("task"),
                                   d.get("titlu"), d.get("pista"), d.get("text"),
-                                  depinde_de=d.get("depinde_de"))
+                                  depinde_de=d.get("depinde_de"), risc=d.get("risc"))
     if len(rest) == 4 and rest[:2] == ["tablou", "sarcini"] and method == "POST":
         task, actiune = rest[2], rest[3]
         de = _cere_de(d, "operația")
@@ -497,6 +501,8 @@ def handle(c, method, path, query, body, port=8766):
                                        fara_dovada=_bool(d.get("fara_dovada")))
         if actiune == "important":
             return 200, core.set_important(c, sid, de, task, _bool(d.get("activ", True)))
+        if actiune == "risc":
+            return 200, core.set_risk(c, sid, de, task, d.get("risc"))
         if actiune == "nota":
             return 201, core.add_note(c, sid, de, task, d.get("text"), pas=d.get("pas"))
         if actiune == "predare":
@@ -647,6 +653,18 @@ def handle(c, method, path, query, body, port=8766):
         return 200, {"ok": next_mod.delete_memory(c, _int(rest[1]),
                                                   author=_cere_owner(d, "ștergerea din memorie"))}
 
+    # ── harta proiectului (PROJECT_MAP.md) ──
+    if rest == ["harta"] and method == "GET":
+        pdir = next_mod.session_project_dir(c, sid)
+        return 200, proiecte.get_harta(c, pdir)
+    if rest == ["harta"] and method == "POST":
+        de_h = _cere_de(d, "actualizarea hărții proiectului")
+        pdir = d.get("project_dir") or next_mod.session_project_dir(c, sid)
+        scrie_f = _bool(d.get("scrie_fisier"))
+        if _bool(d.get("genereaza")):
+            return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f)
+        return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f)
+
     # ── consum / rulări / doctor / documente ──
     if rest == ["consum"] and method == "GET":
         return 200, acp.consum_sesiune(c, sid)
@@ -704,7 +722,8 @@ def _acp(c, sid, rest, method, q, d):
             cwd=d.get("cwd"), timeout_permisiune=_int(d.get("timeout_permisiune"), 120),
             model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
-            mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"))
+            mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"),
+            rol_preset=d.get("rol_preset"))
         if _bool(d.get("secretar")):
             core.set_secretar(c, sid, d.get("pe"))
             if _bool(d.get("trece_ceilalti_chemat")):

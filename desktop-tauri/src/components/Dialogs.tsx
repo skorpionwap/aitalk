@@ -930,6 +930,7 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
   );
   const [handle, setHandle] = React.useState("");
   const [handleManual, setHandleManual] = React.useState(false); // odată scris de mână, nu-l mai schimb noi
+  const [rolPreset, setRolPreset] = React.useState<import("../api/types").RolPresetKey | "">("");
   const [role, setRole] = React.useState("");
   const [cwd, setCwd] = React.useState(ctx.snap.session.projectDir || "");
   const [task, setTask] = React.useState("");
@@ -938,6 +939,23 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
   const [secretar, setSecretar] = React.useState(false);
   const [treceCeilaltiChemat, setTreceCeilaltiChemat] = React.useState(false);
   const [probing, setProbing] = React.useState(false);
+  const ROL_CHIPS: { key: import("../api/types").RolPresetKey; label: string; trezire: Trezire; sec?: boolean; role: string }[] = [
+    { key: "secretar", label: "Secretar / Dispecer", trezire: "mereu", sec: true,
+      role: "Secretar / Dispecer: răspunzi primul, delegi țintit prin @handle, asiguri continuitatea când un agent e liber; nu modifici cod fără cerere." },
+    { key: "implementator", label: "Implementator", trezire: "chemat",
+      role: "Implementator: lucrezi pe fișiere rezervate, citești harta proiectului, rulezi teste prin poarta serială." },
+    { key: "reviewer", label: "Reviewer", trezire: "chemat",
+      role: "Reviewer independent: verifici diff-ul, contractele și cazurile limită; nu modifici cod de producție." },
+    { key: "cercetator", label: "Cercetător", trezire: "chemat",
+      role: "Cercetător / Analist: investighezi codul și actualizezi harta proiectului; nu modifici cod de producție." },
+  ];
+  const alegeRolPreset = (c: typeof ROL_CHIPS[number]) => {
+    setRolPreset(c.key);
+    setRole(c.role);
+    setTrezire(c.trezire);
+    setSecretar(Boolean(c.sec));
+    if (c.sec) setTreceCeilaltiChemat(true);
+  };
   // modelul local: fără unelte, deci fără «Acces»; trezirea are regula lui
   const local = preset === "ollama";
   React.useEffect(() => {
@@ -1027,6 +1045,16 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
           <input value={handle} onChange={(e) => { setHandle(e.target.value); setHandleManual(e.target.value.trim() !== ""); }} />
         </div>
         <div className="frow2">
+          <label>Preset rol</label>
+          <div className="chips" role="group" aria-label="Preseturi de rol">
+            {ROL_CHIPS.map((c) => (
+              <button key={c.key} type="button" data-testid={`rol-preset-${c.key}`}
+                className={"chip" + (rolPreset === c.key ? " on" : "")}
+                onClick={() => alegeRolPreset(c)}>{c.label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="frow2">
           <label>Rol (text liber)</label>
           <input placeholder="ex. recenzează diff-ul, scrie teste pentru X" value={role}
             onChange={(e) => setRole(e.target.value)} />
@@ -1093,6 +1121,7 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
               preset, model, handle: handle.trim(), role: role.trim(),
               cwd: cwd.trim() || undefined, task, permissionMode: permMode, trezire, secretar,
               treceCeilaltiChemat: secretar && treceCeilaltiChemat,
+              ...(rolPreset ? { rolPreset } : {}),
             });
             ctx.closeDialog();
             if (ctx.openAgent) ctx.openAgent(handle.trim()); else ctx.goTab("agenti");

@@ -909,10 +909,27 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
+  private projectMap = "";
   async setTaskImportant(_sid: string, task: string, activ: boolean): Promise<void> {
     const t = this.snap.tasks.find((x) => x.id === task);
     if (t) t.important = activ;
     this.emit();
+  }
+  async setTaskRisk(_sid: string, task: string, risc: import("./types").TaskRisk): Promise<void> {
+    const t = this.snap.tasks.find((x) => x.id === task);
+    if (t) t.risc = risc;
+    this.emit();
+  }
+  async getProjectMap(_sid: string): Promise<import("./types").ProjectMapData> {
+    return { project_dir: this.snap.session.projectDir || "", content: this.projectMap, updated_at: "", updated_by: "owner", sursa: this.projectMap ? "baza" : "lipsa" };
+  }
+  async saveProjectMap(_sid: string, content: string): Promise<import("./types").ProjectMapData> {
+    this.projectMap = content;
+    return { project_dir: this.snap.session.projectDir || "", content, updated_at: now(0), updated_by: "owner", sursa: "baza" };
+  }
+  async generateProjectMap(_sid: string): Promise<import("./types").ProjectMapData> {
+    this.projectMap = "# PROJECT MAP\n\n## Structură (2 nivele)\n- `src/`\n";
+    return { project_dir: this.snap.session.projectDir || "", content: this.projectMap, updated_at: now(0), updated_by: "owner", sursa: "baza" };
   }
   async restartAgentContinue(_sid: string, handle: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
@@ -1049,9 +1066,9 @@ export class MockApi implements CanalApi {
     this.snap.approvals = this.snap.approvals.filter((x) => x.id !== id);
     this.emit();
   }
-  async addTask(_sid: string, id: string, title: string, lane: string, text: string, dependsOn: string[] = []): Promise<void> {
+  async addTask(_sid: string, id: string, title: string, lane: string, text: string, dependsOn: string[] = [], risc?: import("./types").TaskRisk): Promise<void> {
     this.snap.tasks.push({
-      id, title, lane, state: "preluata", text, at: now(0), dependsOn,
+      id, title, lane, state: "preluata", text, at: now(0), dependsOn, risc: risc || "",
       blockedBy: dependsOn.filter((d) => this.snap.tasks.find((t) => t.id === d)?.state !== "facut"),
       reviewNs: [], history: [{ at: now(0), by: "owner", state: "preluata", text }], notes: [],
     });

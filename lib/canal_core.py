@@ -36,6 +36,7 @@ TIP_ALIASES = {"intrebare": "întrebare", "propunere": "propunere", "decizie": "
 CATRE_TOȚI = "toți"
 CATRE_ALIASES = {"toti": CATRE_TOȚI, "toți": CATRE_TOȚI}
 STARI = ("preluata", "in_lucru", "asteapta_descoperire", "facut", "blocaj", "reluat", "abandonat")
+RISCURI = ("mic", "mediu", "mare")
 VERDICTE = {"ok": "ok", "obiectii": "obiecții", "obiecții": "obiecții", "de_corectat": "de_corectat"}
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,40}$")
 TASK_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,48}$")
@@ -407,6 +408,66 @@ def set_rules(c, sid, text):
     bump(c)
 
 
+def progres_sesiune(c, sid):
+    """Progres separat: Implementare vs. Verificare (derivat determinist din tablou).
+    Implementarea e considerată terminată pe o sarcină când ajunge în «facut» sau «de_verificat»."""
+    import canal_verificare as _ver
+    tasks, _ = derive(board_events(c, sid))
+    active = [t for t in tasks if t["stare"] != "abandonat"]
+    impl_gata = [t["task"] for t in active if t["stare"] in ("facut", "de_verificat")]
+    impl_ramase = [t["task"] for t in active if t["stare"] not in ("facut", "de_verificat")]
+    blocate = [t["task"] for t in active if t["stare"] == "blocaj"]
+    ver_total, ver_confirmate, de_verificat = [], [], []
+    for t in active:
+        k = _ver.contract(c, sid, t["task"])
+        if k is not None or t["stare"] == "de_verificat":
+            ver_total.append(t["task"])
+            if t["stare"] == "facut":
+                ver_confirmate.append(t["task"])
+            elif t["stare"] == "de_verificat":
+                de_verificat.append(t["task"])
+    total = len(active)
+    impl_pct = int(round(100 * len(impl_gata) / total)) if total else 0
+    return {
+        "implementare": {
+            "gata": len(impl_gata),
+            "total": total,
+            "procent": impl_pct,
+            "ramase": impl_ramase,
+            "blocate": blocate,
+            "completa": total > 0 and len(impl_ramase) == 0,
+        },
+        "verificare": {
+            "confirmate": len(ver_confirmate),
+            "total": len(ver_total),
+            "de_verificat": de_verificat,
+            "completa": len(ver_total) == 0 or len(ver_confirmate) == len(ver_total),
+        },
+    }
+
+
+def _anunta_implementare_completa(c, sid, erau_ramase_inainte):
+    """Postează o singură dată (mesaj sistem=1) când ultima sarcină de implementare e gata."""
+    if not erau_ramase_inainte:
+        return
+    p = progres_sesiune(c, sid)
+    impl = p["implementare"]
+    if not impl["completa"]:
+        return
+    ver_info = p["verificare"]
+    if ver_info["total"] > 0:
+        extra = (f" Verificări separate: {ver_info['confirmate']}/{ver_info['total']} confirmate"
+                 + (f", {len(ver_info['de_verificat'])} de verificat." if ver_info["de_verificat"] else "."))
+    else:
+        extra = " Nicio verificare separată în așteptare."
+    try:
+        post(c, sid, "owner",
+             f"✅ Implementarea propusă e completă ({impl['gata']}/{impl['total']} sarcini).{extra}",
+             tip="info", sistem=True)
+    except CanalError:
+        pass
+
+
 def antet_stare(c, sid, handle):
     """Un rând cu starea curentă, pus în `prinde` și la fiecare trezire: invitația e
     un instantaneu și îmbătrânește (faza/scopul se pot schimba după ea)."""
@@ -416,8 +477,13 @@ def antet_stare(c, sid, handle):
                 if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
     scop = " ".join((s["goal"] or "").split())
     scop = (scop[:160] + "…") if len(scop) > 160 else (scop or "(nespecificat)")
+    p = progres_sesiune(c, sid)
+    impl, ver_i = p["implementare"], p["verificare"]
+    prog = f" · progres: implementare {impl['gata']}/{impl['total']}" if impl["total"] else ""
+    if ver_i["total"]:
+        prog += f" (verificări {ver_i['confirmate']}/{ver_i['total']})"
     return (f"Stare acum — fază: {s['phase'] or 'implementare'} · scop: {scop} · "
-            f"sarcinile tale: {', '.join(ale_mele[:6]) or 'niciuna'}")
+            f"sarcinile tale: {', '.join(ale_mele[:6]) or 'niciuna'}{prog}")
 
 
 def update_session(c, sid, goal=None, phase=None, project_dir=None):
@@ -455,9 +521,68 @@ SARCINILE_SECRETARULUI = (
     "citind singur fișierele, tabloul, rezervările și diff-ul fără să trezești echipa inutil; "
     "explici pe înțeles simplu opțiunile când owner-ul are de ales; delegi clar prin @handle "
     "doar agenților liberi și potriviți (alt model la recenzie, niciodată fără cotă/oprit); "
+    "când un executant raportează că a terminat sau e liber, verifici imediat tabloul și îi dai "
+    "următoarea sarcină liberă sau chemi un reviewer (alt model) ca echipa să nu rămână blocată; "
     "la decizii importante ceri o a doua părere de la alt model; notezi deciziile durabile în "
     "memorie la cerere; nu folosești tip=blocaj ușor și rezumi într-un singur mesaj per eveniment. "
     "Nu modifici cod fără să ți se ceară explicit.")
+
+
+ROLURI_PRESET = {
+    "secretar": {
+        "eticheta": "Secretar / Dispecer",
+        "descriere": "Răspunde primul, delegă țintit, asigură continuitatea când un agent e liber. Nu editează cod.",
+        "trezire": "mereu",
+        "tip": "coordonator",
+        "seteaza_secretar": True,
+        "rol": (
+            "Secretar / Dispecer: răspunzi primul owner-ului fără să trezești echipa inutil; "
+            "delegi clar prin @handle agenților liberi; când un executant declară că a terminat sau e liber, "
+            "verifici tabloul și îi dai următoarea sarcină sau chemi un reviewer (alt model); "
+            "nu modifici cod fără cerere explicită."
+        ),
+    },
+    "implementator": {
+        "eticheta": "Implementator",
+        "descriere": "Scrie și modifică cod doar când e chemat, pe fișiere rezervate, cu teste prin poarta serială.",
+        "trezire": "chemat",
+        "tip": "executor",
+        "rol": (
+            "Implementator: lucrezi doar pe sarcina și fișierele rezervate ție; citești mai întâi harta proiectului "
+            "și doar fișierele strict relevante; rulezi verificările prin poarta serială și raportezi cu dovezi."
+        ),
+    },
+    "reviewer": {
+        "eticheta": "Reviewer / Auditor",
+        "descriere": "Verifică independent diff-uri, contracte și cazuri limită (alt model decât autorul). Nu editează cod.",
+        "trezire": "chemat",
+        "tip": "reviewer",
+        "rol": (
+            "Reviewer independent: verifici diff-ul, contractele și cazurile limită ale sarcinilor predate spre verificare; "
+            "nu modifici cod de producție; dai verdict cu fișier:linie și dovezi rulate."
+        ),
+    },
+    "cercetator": {
+        "eticheta": "Cercetător / Analist",
+        "descriere": "Investighează codul și dependențele, menține harta proiectului. Nu editează cod de producție.",
+        "trezire": "chemat",
+        "tip": "cercetator",
+        "rol": (
+            "Cercetător / Analist: explorezi codul și dependențele, produci rezumate concise și actualizezi harta proiectului "
+            "ca restul echipei să nu recitească aceleași fișiere; nu modifici cod de producție."
+        ),
+    },
+}
+
+
+def rezolva_rol_preset(nume):
+    """Întoarce dict-ul presetului de rol sau None dacă nu e cerut. Ridică CanalError la nume necunoscut."""
+    if not nume:
+        return None
+    cheie = str(nume).strip().lower()
+    if cheie not in ROLURI_PRESET:
+        raise CanalError(f"rol_preset invalid: {nume!r} ({' | '.join(ROLURI_PRESET)})")
+    return dict(ROLURI_PRESET[cheie], cheie=cheie)
 
 
 def get_secretar(c, sid):
@@ -1162,7 +1287,8 @@ def derive(events):
             if e["task"] not in tasks:
                 tasks[e["task"]] = {"task": e["task"], "titlu": e.get("titlu") or e["task"], "pista": e.get("pista") or e["de"],
                                     "stare": "preluata", "la": e["ts"], "de": e["de"], "depinde_de": list(e.get("depinde_de") or []),
-                                    "istoric": [], "pasi": [], "recenzii": [], "important": False, "schimbat_n": 0}
+                                    "istoric": [], "pasi": [], "recenzii": [], "important": False,
+                                    "risc": e.get("risc") or "", "schimbat_n": 0}
                 order.append(e["task"])
             tasks[e["task"]]["schimbat_n"] = e.get("n", 0)
             tasks[e["task"]]["istoric"].append({"ts": e["ts"], "de": e["de"], "stare": "preluata", "text": e.get("text")})
@@ -1195,6 +1321,8 @@ def derive(events):
                                  "fisiere": fisiere, "stare_teste": stare_teste, "buguri": buguri})
         elif e["tip"] == "important" and e.get("task") in tasks:
             tasks[e["task"]]["important"] = bool(e.get("activ"))
+        elif e["tip"] == "risc" and e.get("task") in tasks:
+            tasks[e["task"]]["risc"] = e.get("risc") or ""
         elif e["tip"] == "recenzie":
             reviews.append(e)
             if e.get("task") in tasks:
@@ -1204,10 +1332,20 @@ def derive(events):
     return [tasks[k] for k in order], reviews
 
 
-def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None):
+def _norm_risc(risc):
+    if not risc:
+        return ""
+    r = str(risc).strip().lower()
+    if r not in RISCURI:
+        raise CanalError(f"risc invalid: {risc!r} ({' | '.join(RISCURI)})")
+    return r
+
+
+def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None, risc=None):
     de = _actor(c, sid, de)
     if not TASK_RE.match(task or ""):
         raise CanalError(f"task invalid: {task!r} (litere, cifre, . _ - ; max 48)")
+    risc = _norm_risc(risc)
     deps = [d.strip() for d in (depinde_de.split(",") if isinstance(depinde_de, str) else (depinde_de or [])) if (d or "").strip()]
     # pista trebuie să fie cineva real (E6): un --pista greșit nu mai creează participant-fantoma
     if pista:
@@ -1230,14 +1368,29 @@ def add_task(c, sid, de, task, titlu, pista=None, text=None, depinde_de=None):
         for d in deps:
             if d == task or d not in known:
                 raise CanalError(f"dependență invalidă «{d}» (sarcina nu există)")
-        res = _board_write(c, sid, "sarcina", {"de": de, "task": task, "titlu": (titlu or task).strip()[:200],
-                                               "pista": pista, "depinde_de": deps, "text": text})
+        payload = {"de": de, "task": task, "titlu": (titlu or task).strip()[:200],
+                   "pista": pista, "depinde_de": deps, "text": text}
+        if risc:
+            payload["risc"] = risc
+        res = _board_write(c, sid, "sarcina", payload)
         c.execute("COMMIT")
     except BaseException:
         if c.in_transaction:
             c.execute("ROLLBACK")
         raise
     return res
+
+
+def set_risk(c, sid, de, task, risc):
+    """Setează riscul unei sarcini (mic | mediu | mare). La mediu/mare sarcina intră automat în fluxul de verificare."""
+    de = _actor(c, sid, de)
+    risc = _norm_risc(risc)
+    if not risc:
+        raise CanalError("risc lipsă (mic | mediu | mare)")
+    tasks, _ = derive(board_events(c, sid))
+    if not any(t["task"] == task for t in tasks):
+        raise CanalError(f"sarcina {task} nu există")
+    return _board_write(c, sid, "risc", {"de": de, "task": task, "risc": risc})
 
 
 def subagent_event(c, sid, de, nume, stare, fisiere=None, task=None, scop=None):
@@ -1399,8 +1552,14 @@ def set_state(c, sid, de, task, stare, text=None, fara_dovada=False):
             if not fara_dovada and own_run and _minute_de_la(own_run["ts_end"]) < 20 and own_run["exit"] not in (0, None):
                 raise CanalError(f"ultima rulare a lui «{de}» (#{own_run['pk']} {own_run['nume']}) a picat cu exit {own_run['exit']} — repară sau folosește --fara-dovada")
             run_info = own_run or latest_run_for(c, sid)
-        return _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info,
+        erau_ramase = any(
+            t["stare"] not in ("facut", "de_verificat", "abandonat") for t in tasks
+        )
+        res = _board_write(c, sid, "stare", {"de": de, "task": task, "stare": stare, "text": text, "run": run_info,
                                         **({"modificari": modificari} if modificari else {})})
+    if stare == "facut":
+        _anunta_implementare_completa(c, sid, erau_ramase)
+    return res
 
 
 def add_review(c, sid, de, despre, verdict, text, task=None):
@@ -1954,7 +2113,7 @@ def leave(c, sid, handle, by=None):
     if by == "owner" and handle != "owner":
         extra = f" · sarcini deschise: {', '.join(deschise)}" if deschise else ""
         try:
-            post(c, sid, "owner", f"👋 `{handle}` a fost eliminat din sesiune (rezervări eliberate: {eliberate}{extra}).", tip="info")
+            post(c, sid, "owner", f"👋 `{handle}` a fost eliminat din sesiune (rezervări eliberate: {eliberate}{extra}).", tip="info", sistem=True)
         except CanalError:
             pass
     return {"de": handle, "rezervari_eliberate": eliberate, "sarcini_deschise": deschise}

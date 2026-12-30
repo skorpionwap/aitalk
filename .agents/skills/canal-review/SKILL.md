@@ -37,7 +37,12 @@ Caută explicit:
 - în afara cerinței: ce s-a schimbat fără să fi fost cerut.
 
 ## 3. Publicarea verdictului
-Folosește `canal tablou recenzie` (sau MCP `canal_board {actiune: "recenzie"}`):
+- Pentru sarcini în `de_verificat` (risc `mediu`/`mare` sau marcate cu verificare): rulează întâi dovada și dă verdictul oficial prin:
+  ```bash
+  canal tablou verificare dovada --de HANDLE-TAU --task ID
+  canal tablou verificare verdict --de HANDLE-TAU --task ID --verdict ok --text "…"
+  ```
+- Pentru recenzii generale, folosește `canal tablou recenzie` (sau MCP `canal_board {actiune: "recenzie"}`):
 - **`ok`**: ai citit codul modificat și ai verificat testele relevante, fără defecte blocante;
 - **`obiecții`**: riscuri, inconsistențe sau îmbunătățiri necesare, dar nu rupe funcționalitatea critică;
 - **`de_corectat`**: bug reproductibil, contract rupt sau test picat. **Redeschide automat discuția.**

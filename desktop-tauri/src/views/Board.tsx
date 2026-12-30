@@ -79,6 +79,48 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
           <Icon name="plus" className="s14" />Sarcină nouă</button>
       </div>
 
+      {(() => {
+        const active = snap.tasks.filter((t) => t.state !== "abandonat");
+        const p = snap.progres || (active.length > 0 ? {
+          implementare: {
+            gata: active.filter((t) => t.state === "facut" || t.state === "de_verificat").length,
+            total: active.length,
+            procent: Math.round(100 * active.filter((t) => t.state === "facut" || t.state === "de_verificat").length / active.length),
+            ramase: active.filter((t) => t.state !== "facut" && t.state !== "de_verificat").map((t) => t.id),
+            blocate: active.filter((t) => t.state === "blocaj").map((t) => t.id),
+            completa: active.every((t) => t.state === "facut" || t.state === "de_verificat"),
+          },
+          verificare: {
+            confirmate: active.filter((t) => (t.verificare || t.state === "de_verificat") && t.state === "facut").length,
+            total: active.filter((t) => Boolean(t.verificare) || t.state === "de_verificat").length,
+            de_verificat: active.filter((t) => t.state === "de_verificat").map((t) => t.id),
+            completa: active.filter((t) => Boolean(t.verificare) || t.state === "de_verificat").every((t) => t.state === "facut"),
+          },
+        } : null);
+        if (!p || p.implementare.total === 0) return null;
+        return (
+          <div className="dod-bar" role="region" aria-label="Progres implementare și verificări" data-testid="progres-impl-ver">
+            <span className="lbl">Implementare:</span>
+            <span className={`vchip ${p.implementare.completa ? "ok" : "warn"}`}>
+              {p.implementare.completa
+                ? `✅ Completă (${p.implementare.gata}/${p.implementare.total})`
+                : `${p.implementare.gata}/${p.implementare.total} (${p.implementare.procent}%)`}
+            </span>
+            {p.implementare.ramase.length > 0 && (
+              <span className="vchip" title={p.implementare.ramase.join(", ")}>
+                rămase: {p.implementare.ramase.slice(0, 5).join(", ")}{p.implementare.ramase.length > 5 ? ` +${p.implementare.ramase.length - 5}` : ""}
+              </span>
+            )}
+            <span className="lbl" style={{ marginLeft: 8 }}>Verificări:</span>
+            <span className={`vchip ${p.verificare.completa ? "ok" : "warn"}`}>
+              {p.verificare.total === 0
+                ? "fără verificări separate"
+                : `${p.verificare.confirmate}/${p.verificare.total} confirmate` + (p.verificare.de_verificat.length ? ` · ${p.verificare.de_verificat.length} de verificat` : "")}
+            </span>
+          </div>
+        );
+      })()}
+
       {snap.dod && (
         <div className="dod-bar" role="region" aria-label="Gata înseamnă">
           <span className="lbl" title="Definition of Done: ce trebuie să fie adevărat ca sesiunea să fie gata">Gata înseamnă:</span>
@@ -146,6 +188,10 @@ export function BoardView({ ctx }: { ctx: ViewProps }) {
                     )}
                     {t.important && t.state !== "facut" && (
                       <span className="vb warn">așteaptă verificarea altui agent</span>
+                    )}
+                    {t.risc && (
+                      <span className={`vb ${t.risc === "mare" ? "bad" : t.risc === "mediu" ? "warn" : ""}`}
+                        data-testid={`task-risc-${t.id}`}>risc: {t.risc}</span>
                     )}
                     {t.handoff && <span className="vb"><Icon name="users" className="s14" />→ {t.handoff.to}</span>}
                     {last && <span className={`vb ${VCLS[last.verdict]}`}>{VL[last.verdict]} ({rv.length})</span>}
@@ -441,6 +487,18 @@ export function SarcinaSertar({ ctx, id, onClose }: { ctx: ViewProps; id: string
             onClick={() => ctx.act(() => ctx.api.setTaskImportant(sid, t.id, !t.important),
               t.important ? "Marca de importantă scoasă." : "Sarcină marcată importantă.")}>
             <Icon name="flag" className="s14" />{t.important ? "Scoate „importantă”" : "Importantă"}</button>
+          <select className="inp" style={{ width: "auto", minWidth: 110, height: 28, padding: "2px 6px" }}
+            aria-label="Risc sarcină" data-testid="sertar-risc-select"
+            value={t.risc || ""}
+            onChange={(e) => {
+              const v = e.target.value as import("../api/types").TaskRisk;
+              if (v) void ctx.act(() => ctx.api.setTaskRisk(sid, t.id, v), `Risc setat: ${v}`);
+            }}>
+            <option value="">Risc: nesetat</option>
+            <option value="mic">Risc: mic</option>
+            <option value="mediu">Risc: mediu (verificare)</option>
+            <option value="mare">Risc: mare (verificare + analiză)</option>
+          </select>
           {!inchisa && (
             <button className="btn sm" onClick={() => ctx.openDialog(<PredaDialog ctx={ctx} task={t} />)}>
               <Icon name="users" className="s14" />Predă altcuiva</button>
