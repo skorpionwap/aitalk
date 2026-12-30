@@ -70,22 +70,31 @@ export function useMentiuni({ text, handles, unulSingur, scrie, ta, detalii }: {
 
   const meniu = deschis ? (
     <div style={{ position: "relative", height: 0 }}>
-      <div className="ctxmenu on" role="listbox" aria-label="Cui îi scrii" aria-multiselectable={!unulSingur}
-        style={{ position: "absolute", left: 8, bottom: 6, maxHeight: 220, overflowY: "auto", minWidth: 220 }}
+      <div className="cdrop-pop" role="listbox" aria-label="Cui îi scrii" aria-multiselectable={!unulSingur}
+        style={{ left: 8, bottom: 6, maxHeight: 240, minWidth: 240 }}
         onMouseDown={(e) => e.preventDefault()}>
-        {lista.map((h, i) => (
-          <div key={h} role="option" aria-selected={bifati.includes(h)} style={{ display: "flex", alignItems: "center", gap: 6,
-            background: i === curent ? "var(--sel)" : undefined, borderRadius: 6, paddingLeft: unulSingur ? 0 : 8 }}>
-            {!unulSingur && (
-              <input type="checkbox" aria-label={`Bifează ${h}`} checked={bifati.includes(h)} onChange={() => bifeaza(h)} />
-            )}
-            <button type="button" aria-label={`@${h}`} style={{ flex: 1, display: "flex", alignItems: "center", gap: 6 }}
-              onClick={() => insereaza(bifati.length ? [...new Set([...bifati, h])] : [h])}>{detalii?.(h)}<span>@{h}</span></button>
-          </div>
-        ))}
-        {unulSingur && <div className="ctxhd">Mesaj privat: un singur destinatar</div>}
+        {lista.map((h, i) => {
+          const bifa = bifati.includes(h);
+          return (
+            <div key={h} role="option" aria-selected={bifa}
+              className={`cdrop-row${i === curent ? " hov" : ""}${bifa ? " on" : ""}`}
+              style={unulSingur ? { paddingLeft: 2 } : undefined}>
+              {!unulSingur && (
+                <input type="checkbox" aria-label={`Bifează ${h}`} checked={bifa} onChange={() => bifeaza(h)} />
+              )}
+              <button type="button" className="cdrop-item" aria-label={`@${h}`}
+                onClick={() => insereaza(bifati.length ? [...new Set([...bifati, h])] : [h])}>
+                <span className="cdrop-l">{detalii?.(h)}<span className="cdrop-name">@{h}</span></span>
+              </button>
+            </div>
+          );
+        })}
+        {unulSingur && <div className="cdrop-hd">Mesaj privat: un singur destinatar</div>}
         {bifati.length > 0 && (
-          <button type="button" onClick={() => insereaza(bifati)}>Adaugă {bifati.length} agenți</button>
+          <>
+            <hr className="cdrop-sep" />
+            <button type="button" className="cdrop-foot" onClick={() => insereaza(bifati)}>Adaugă {bifati.length} agenți</button>
+          </>
         )}
       </div>
     </div>

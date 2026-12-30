@@ -159,10 +159,23 @@ export const Chat = React.forwardRef<ChatHandle, {
   const prevMax = React.useRef<number>(-1);
   const seenTimer = React.useRef<number>(0);
 
-  // composer
-  const [from, setFrom] = React.useState("owner");
+  // composer (owner-ul scrie mereu ca «owner», fără selector inutil «Cine scrie»)
+  const from = "owner";
   const [to, setTo] = React.useState("toți");
   const [type, setType] = React.useState("info");
+  const [tipOpen, setTipOpen] = React.useState(false);
+  const tipRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!tipOpen) return;
+    const inchide = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent) { if (e.key !== "Escape") return; e.stopPropagation(); }
+      else if (tipRef.current?.contains(e.target as Node)) return;
+      setTipOpen(false);
+    };
+    document.addEventListener("mousedown", inchide);
+    document.addEventListener("keydown", inchide, true);
+    return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", inchide, true); };
+  }, [tipOpen]);
   const [replyToN, setReplyToN] = React.useState<number | null>(null);
   // Lot 6: mesaj privat — doar destinatarul din „către” îl vede (și owner); necesită destinatar unic
   const [privat, setPrivat] = React.useState(false);
@@ -933,34 +946,30 @@ export const Chat = React.forwardRef<ChatHandle, {
         }}>
         <div className="cbox">
           <div className="crow2">
-            <select aria-label="Cine scrie" title="Cine scrie" value={from} onChange={(e) => setFrom(e.target.value)}>
-              {snap.participants.map((p) => <option key={p.handle} value={p.handle}>{p.handle}</option>)}
-            </select>
-            <span aria-hidden="true">→</span>
-            <div ref={destRef} style={{ position: "relative" }}>
+            <div ref={destRef} className="cdrop">
               {(() => {
                 const activePrev = preview.filter((it) => it.acum);
                 const secDoar = multi.size === 0 && to === "toți" && activePrev.length === 1
                   && Boolean(activePrev[0].secretar || snap.secretar === activePrev[0].handle)
                   ? activePrev[0] : null;
                 const eticheta = multi.size >= 2
-                  ? `${multi.size} aleși ▾`
+                  ? `${multi.size} aleși`
                   : to !== "toți"
-                    ? `${snap.secretar === to ? "⭐ " : ""}${to} ▾`
+                    ? `${snap.secretar === to ? "⭐ " : ""}${to}`
                     : secDoar
-                      ? `⭐ ${secDoar.handle} ▾`
-                      : "toți ▾";
+                      ? `⭐ ${secDoar.handle}`
+                      : "toți";
                 const titluBtn = multi.size >= 2
                   ? `Mesaj comun, livrat doar la: ${[...multi].join(", ")}`
                   : secDoar
                     ? `toți (răspunde doar secretarul ${secDoar.handle})`
                     : "Alege destinatarul (sau mai mulți)";
                 return (
-                  <button type="button" className="chip" aria-label="Destinatar" data-testid="destinatar-btn"
+                  <button type="button" className="cdrop-btn" aria-label="Destinatar" data-testid="destinatar-btn"
                     data-value={to} aria-expanded={destOpen} title={titluBtn}
-                    style={{ height: 26, fontSize: 12.5, padding: "0 9px" }}
-                    onClick={() => setDestOpen((v) => !v)}>
-                    {eticheta}
+                    onClick={() => { setTipOpen(false); setDestOpen((v) => !v); }}>
+                    <span>{eticheta}</span>
+                    <span className="chev" aria-hidden="true">▾</span>
                   </button>
                 );
               })()}
@@ -969,17 +978,13 @@ export const Chat = React.forwardRef<ChatHandle, {
                 const participanti = snap.participants.filter((p) => p.status !== "eliminat" && p.handle !== from);
                 const eToToti = multi.size === 0 && to === "toți";
                 return (
-                  <div data-testid="destinatar-popover" role="menu" aria-label="Alege destinatarul"
-                    style={{ position: "absolute", left: 0, bottom: "calc(100% + 6px)", zIndex: 50,
-                      minWidth: 260, maxWidth: 360, maxHeight: 320, overflowY: "auto",
-                      padding: 6, background: "var(--panel)", border: "1px solid var(--line)",
-                      borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.22)", display: "grid", gap: 2 }}>
-                    <button type="button" role="menuitem" className={`chip${eToToti ? " on" : ""}`}
+                  <div className="cdrop-pop" data-testid="destinatar-popover" role="menu" aria-label="Alege destinatarul"
+                    style={{ minWidth: 260 }}>
+                    <button type="button" role="menuitem" className={`cdrop-item${eToToti ? " on" : ""}`}
                       data-testid="dest-opt-toti"
-                      style={{ justifyContent: "space-between", display: "flex", padding: "5px 8px", borderRadius: 7 }}
                       onClick={() => { alegeDestinatar("toți"); setDestOpen(false); }}>
-                      <span>toți</span>
-                      <span style={{ fontSize: 11, color: "var(--dim2)" }}>mesaj comun</span>
+                      <span className="cdrop-name">toți</span>
+                      <span className="cdrop-meta">mesaj comun</span>
                     </button>
                     {participanti.map((p) => {
                       const info = byHandle.get(p.handle);
@@ -992,39 +997,51 @@ export const Chat = React.forwardRef<ChatHandle, {
                       return (
                         <button key={p.handle} type="button" role="menuitemcheckbox" aria-checked={bifa}
                           data-testid={`dest-opt-${p.handle}`}
-                          className={`chip${bifa ? " on" : ""}`}
-                          style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-                            gap: 8, padding: "5px 8px", borderRadius: 7, textAlign: "left" }}
+                          className={`cdrop-item${bifa ? " on" : ""}`}
                           onClick={() => toggleDestinatar(p.handle)}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                            <input type="checkbox" readOnly checked={bifa} tabIndex={-1} style={{ margin: 0 }} />
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span className="cdrop-l">
+                            <input type="checkbox" readOnly checked={bifa} tabIndex={-1} />
+                            <span className="cdrop-name">
                               {eSec ? "⭐ " : ""}{numeAfisat(snap, p.handle)}
                             </span>
                           </span>
                           {nota && (
-                            <span style={{ fontSize: 11, color: info?.avertisment ? "var(--warn)" : "var(--dim2)",
-                              whiteSpace: "nowrap", flexShrink: 0 }}>{nota}</span>
+                            <span className={`cdrop-meta${info?.avertisment ? " warn" : ""}`}>{nota}</span>
                           )}
                         </button>
                       );
                     })}
-                    <div style={{ borderTop: "1px solid var(--line)", margin: "4px 2px" }} />
-                    <button type="button" role="menuitem" className="btn sm ghost" data-testid="intreaba-pe-toti-btn"
+                    <hr className="cdrop-sep" />
+                    <button type="button" role="menuitem" className="cdrop-item" data-testid="intreaba-pe-toti-btn"
                       title="Întrebare oarbă într-un singur pas: fiecare model răspunde sigilat, dezvăluire simultană"
-                      style={{ justifyContent: "flex-start", padding: "5px 8px" }}
                       onClick={() => { setDestOpen(false); ctx.openDialog(<IntreabaPeTotiDialog ctx={ctx} />); }}>
-                      Întreabă-i pe toți (sigilat)
+                      <span className="cdrop-name">Întreabă-i pe toți (sigilat)</span>
                     </button>
                   </div>
                 );
               })()}
             </div>
-            <select aria-label="Tipul mesajului" title="Tip mesaj" value={type} onChange={(e) => setType(e.target.value)}>
-              <option value="info">info</option><option value="decizie">decizie</option>
-              <option value="întrebare">întrebare</option><option value="propunere">propunere</option>
-              <option value="blocaj">blocaj</option>
-            </select>
+            <div ref={tipRef} className="cdrop">
+              <button type="button" className="cdrop-btn" aria-label="Tipul mesajului" data-testid="tip-mesaj-btn"
+                aria-expanded={tipOpen} title="Tip mesaj"
+                onClick={() => { setDestOpen(false); setTipOpen((v) => !v); }}>
+                <span>{type}</span>
+                <span className="chev" aria-hidden="true">▾</span>
+              </button>
+              {tipOpen && (
+                <div className="cdrop-pop" data-testid="tip-mesaj-popover" role="menu" aria-label="Alege tipul mesajului"
+                  style={{ minWidth: 150 }}>
+                  {["info", "decizie", "întrebare", "propunere", "blocaj"].map((tOpt) => (
+                    <button key={tOpt} type="button" role="menuitemradio" aria-checked={type === tOpt}
+                      data-testid={`tip-opt-${tOpt}`}
+                      className={`cdrop-item${type === tOpt ? " on" : ""}`}
+                      onClick={() => { setType(tOpt); setTipOpen(false); }}>
+                      <span className="cdrop-name">{tOpt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button className="ibtn priv-toggle" disabled={to === "toți" || multi.size > 0}
               title={to === "toți" || multi.size > 0
                 ? "Mesaj privat — alege un singur destinatar"
@@ -1032,7 +1049,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                   : "Trimite mesajul doar destinatarului ales (privat)"}
               aria-label="Mesaj privat" aria-pressed={privat}
               onClick={() => setPrivat((p) => !p)}>
-              <Icon name="lock" className={privat ? "s14" : "s14"} />
+              <Icon name="lock" className="s14" />
               privat<span className="sr-legacy">{privat ? "🔒 Privat: da" : "🔒 Privat: nu"}</span>
             </button>
           </div>
@@ -1042,14 +1059,6 @@ export const Chat = React.forwardRef<ChatHandle, {
                 <button title="Anulează răspunsul" aria-label="Anulează răspunsul"
                   onClick={renuntaLaRaspuns}><Icon name="x" className="s14" /></button>
               </span>
-            </div>
-          )}
-          {/* #67: semnul stă în cutia de scriere, nu în rândul de selectoare, care e deja plin */}
-          {from !== "owner" && (
-            <div style={{ display: "flex", padding: "9px 12px 0", alignItems: "center" }}>
-              <span className="rchip" style={{ background: "var(--warn-soft)", color: "var(--warn)" }}
-                title="Mesajul pleacă în numele acestui participant, nu al tău">
-                Scrii ca: {numeAfisat(snap, from)}</span>
             </div>
           )}
           {men.meniu}

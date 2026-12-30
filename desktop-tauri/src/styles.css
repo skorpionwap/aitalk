@@ -250,6 +250,32 @@ html[data-theme="dark"] .ackbtn{color:var(--ok-text)}
 .crow2{position:relative;z-index:0;display:flex;align-items:center;gap:6px;padding:10px 12px 24px;margin-bottom:-13px;background:color-mix(in srgb,var(--txt) 4%,transparent);border-radius:14px 14px 0 0}
 .crow2 .hint{margin-left:auto;font-size:12px;color:var(--dim2)}
 .crow2 select{height:26px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;font-size:12px;padding:0 6px;color:var(--dim)}
+/* ── controale și meniuri unificate în compozitor (Destinatar, Tip, @mențiuni) ── */
+.cdrop{position:relative;flex:0 1 auto;min-width:0}
+.cdrop-btn{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;font-size:12.5px;font-weight:500;color:var(--txt);cursor:pointer;white-space:nowrap;transition:border-color var(--m-feedback),background var(--m-feedback)}
+.cdrop-btn:hover,.cdrop-btn[aria-expanded="true"]{background:var(--panel);border-color:color-mix(in srgb,var(--txt) 28%,var(--line))}
+.cdrop-btn .chev{font-size:10px;color:var(--dim2);line-height:1}
+.cdrop-pop{position:absolute;left:0;bottom:calc(100% + 6px);z-index:60;min-width:220px;max-width:340px;max-height:290px;overflow-y:auto;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);display:grid;gap:2px;animation:menuin var(--m-enter)}
+.cdrop-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:8px;background:transparent;color:var(--txt);font-size:12.5px;text-align:left;cursor:pointer;transition:background var(--m-feedback)}
+.cdrop-item:hover,.cdrop-item.hov{background:var(--panel2)}
+.cdrop-item.on{background:var(--sel);font-weight:600}
+.cdrop-item .cdrop-l{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.cdrop-item .cdrop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cdrop-item .cdrop-meta{font-size:11px;color:var(--dim2);white-space:nowrap;flex-shrink:0;font-weight:400}
+.cdrop-item .cdrop-meta.warn{color:var(--warn)}
+.cdrop-item input[type="checkbox"]{margin:0;accent-color:var(--a);flex-shrink:0}
+.cdrop-row{display:flex;align-items:center;gap:6px;border-radius:8px;padding-left:8px;transition:background var(--m-feedback)}
+.cdrop-row:hover,.cdrop-row.hov{background:var(--panel2)}
+.cdrop-row.on{background:var(--sel)}
+.cdrop-row input[type="checkbox"]{margin:0;accent-color:var(--a);flex-shrink:0}
+.cdrop-row .cdrop-item{padding-left:2px;background:transparent}
+.cdrop-sep{border:0;border-top:1px solid var(--line);margin:4px 3px}
+.cdrop-hd{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim2);padding:5px 9px 3px}
+.cdrop-foot{display:flex;align-items:center;justify-content:center;width:100%;padding:6px 9px;border:0;border-radius:8px;background:var(--a-soft);color:var(--a);font-size:12.5px;font-weight:600;cursor:pointer}
+.cdrop-foot:hover{background:color-mix(in srgb,var(--a) 22%,transparent)}
+.crow2 .priv-toggle{width:auto;height:27px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:12.5px;color:var(--dim);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.crow2 .priv-toggle[aria-pressed="true"]{background:var(--a-soft);border-color:var(--a);color:var(--a)}
+.crow2 .priv-toggle:disabled{opacity:.45;cursor:not-allowed}
 .cbox{position:relative;z-index:1;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--sh1);transition:border-color var(--m-feedback)}
 .cbox:focus-within{border-color:var(--a);box-shadow:0 0 0 3px var(--a-soft)}
 .cbox textarea{display:block;width:100%;min-height:44px;max-height:130px;resize:none;background:transparent;border:0;outline:none;padding:8px 12px 2px;font-size:13.8px;line-height:1.55}

@@ -149,14 +149,19 @@ describe("Chat: antet și composer (#67)", () => {
     expect(antet).not.toMatch(/#\d+/);
   });
 
-  it("când nu scrii ca owner, composerul spune în numele cui scrii", async () => {
+  it("compozitorul nu mai are selectorul «Cine scrie» și folosește dropdownuri unificate", async () => {
     const ctx = await makeCtx();
     render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+    expect(screen.queryByLabelText("Cine scrie")).toBeNull();
     expect(screen.queryByText(/Scrii ca:/)).toBeNull();
-    const selects = document.querySelectorAll("select");
-    fireEvent.change(selects[0], { target: { value: "muse" } });
-    expect(screen.getByText("Scrii ca: muse")).toBeTruthy();
-    expect(screen.getByPlaceholderText(/Scrie ca muse/)).toBeTruthy();
+    const destBtn = screen.getByLabelText("Destinatar");
+    const tipBtn = screen.getByLabelText("Tipul mesajului");
+    expect(destBtn.className).toContain("cdrop-btn");
+    expect(tipBtn.className).toContain("cdrop-btn");
+    fireEvent.click(tipBtn);
+    expect(await screen.findByTestId("tip-mesaj-popover")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("tip-opt-decizie"));
+    expect(tipBtn.textContent).toContain("decizie");
   });
 
   it("«către» nu mai oferă participanți eliminați", async () => {
