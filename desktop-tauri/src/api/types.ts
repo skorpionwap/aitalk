@@ -357,6 +357,16 @@ export interface Elicitation {
   at: string;
 }
 
+export type IntrebareOwnerTip = "da_nu" | "alegere" | "multipla" | "scurt";
+export interface IntrebareOwnerOptiune { id: string; label: string; descriere?: string }
+export interface IntrebareOwner {
+  id: number; de: string; tip: IntrebareOwnerTip; intrebare: string;
+  detalii?: string; optiuni: IntrebareOwnerOptiune[]; permiteCustom: boolean;
+  stare: "asteapta" | "raspunsta" | "anulata";
+  raspuns?: { selectate?: string[]; custom?: string } | null;
+  at: string; raspunsLa?: string;
+}
+
 export interface Approval {
   id: number; by: string; actionKind: string; scope: string;
   reason: string; status: string; at: string;
@@ -428,6 +438,8 @@ export interface Snapshot {
   dod: Dod | null; progres?: SessionProgress | null; rules: string; rulesLoaded?: boolean; warnings?: string[];
   settings: SettingsData | null;
   permissions: PermissionRequest[]; elicitations: Elicitation[]; approvals: Approval[];
+  /** Întrebări interactive de la agenți către owner (apar exclusiv în «Acum → Cere atenția ta», nu în chat). */
+  intrebariOwner?: IntrebareOwner[];
   brainstorm: Brainstorm | null; brainstorms: BrainstormSummary[];
   /** întrebări/blocaje fără răspuns mai vechi decât fereastra de mesaje (Lot 4). */
   atentieVechi?: AtentieVechi[];
@@ -581,6 +593,7 @@ export interface CanalApi {
   agentTerminals(sessionId: string, handle: string): Promise<AgentTerminal[]>;
   decidePermission(sessionId: string, id: number, optionId: string): Promise<void>;
   answerElicitation(sessionId: string, id: number, values: Record<string, unknown>, action: "accept" | "decline" | "cancel"): Promise<void>;
+  answerOwnerQuestion(sessionId: string, id: number, payload: { selectate?: string[]; custom?: string; actiune?: "raspunde" | "anuleaza" }): Promise<void>;
   decideApproval(sessionId: string, id: number, approve: boolean): Promise<void>;
   addTask(sessionId: string, id: string, title: string, lane: string, text: string, dependsOn?: string[], risc?: TaskRisk): Promise<void>;
   setTaskState(sessionId: string, taskId: string, state: string, text?: string): Promise<void>;

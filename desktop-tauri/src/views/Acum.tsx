@@ -1,6 +1,6 @@
 import React from "react";
 import type { ViewProps } from "../components/context";
-import type { AbsenceSummary, AgentInstance } from "../api/types";
+import type { AbsenceSummary, AgentInstance, IntrebareOwner } from "../api/types";
 import { Avatar, Icon, VCLS, VL, attKey, colorOf, mdClick, numeAfisat, pendingAttention, progress } from "../components/ui";
 import { EditGoalDialog, FreezeDialog, ProceedByDocDialog, RequestChangesDialog } from "../components/Dialogs";
 import { kb, md, rel } from "../lib/md";
@@ -128,12 +128,291 @@ function Cap({ ctx, d, children }: { ctx: ViewProps; d: Decizie; children?: Reac
   );
 }
 
+/** Card interactiv pentru întrebări de la agenți către owner (exclusiv în «Acum», fără dublare în chat). */
+function CardIntrebareOwner({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "intrebare_owner" }> }) {
+  const { sid } = ctx;
+  const q: IntrebareOwner = d.q;
+  const [selectate, setSelectate] = React.useState<string[]>([]);
+  const [custom, setCustom] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const trimite = (sel: string[], txt = custom) => {
+    const cleanTxt = txt.trim();
+    if (!sel.length && !cleanTxt) {
+      ctx.toast("Alege o variantă sau scrie un răspuns.");
+      return;
+    }
+    setBusy(true);
+    ctx.act(async () => {
+      try {
+        await ctx.api.answerOwnerQuestion(sid, q.id, {
+          selectate: sel,
+          custom: cleanTxt,
+          actiune: "raspunde",
+        });
+      } finally {
+        setBusy(false);
+      }
+    }, "Răspuns trimis agentului ✓");
+  };
+
+  const comutaOpt = (id: string) => {
+    setSelectate((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const tipEticheta = q.tip === "da_nu" ? "da / nu"
+    : q.tip === "multipla" ? "alegere multiplă"
+    : q.tip === "scurt" ? "răspuns scurt"
+    : "alege o variantă";
+
+  return (
+    <div className="acard qow" data-testid={`intrebare-owner-${q.id}`}>
+      <Cap ctx={ctx} d={d}>
+        <span className="vchip a"><Icon name="chat" className="s14" /> întrebare · {tipEticheta}</span>
+      </Cap>
+      <div className="atxt decizie-titlu"><b>{q.intrebare}</b></div>
+      {q.detalii && <div className="atxt qow-detalii">{q.detalii}</div>}
+
+      {q.tip === "da_nu" && (
+        <div className="qow-opts qow-danu">
+          {(q.optiuni.length ? q.optiuni : [{ id: "da", label: "Da" }, { id: "nu", label: "Nu" }]).map((o, i) => (
+            <button key={o.id} type="button" disabled={busy}
+              className={`btn ${o.id === "da" ? "ok" : o.id === "nu" ? "bad" : ""}`}
+              data-tasta={i === 0 ? "a" : i === 1 ? "r" : undefined}
+              onClick={() => trimite([o.id], "")}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {q.tip === "alegere" && (
+        <div className="qow-opts">
+          {q.optiuni.map((o, i) => (
+            <button key={o.id} type="button" disabled={busy} className="qow-opt"
+              onClick={() => trimite([o.id], "")}>
+              <span className="qow-idx">{i + 1}</span>
+              <span className="qow-opt-body">
+                <b>{o.label}</b>
+                {o.descriere && <small>{o.descriere}</small>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {q.tip === "multipla" && (
+        <div className="qow-opts">
+          {q.optiuni.map((o) => {
+            const on = selectate.includes(o.id);
+            return (
+              <label key={o.id} className={`qow-opt qow-check${on ? " on" : ""}`}>
+                <input type="checkbox" checked={on} disabled={busy} onChange={() => comutaOpt(o.id)} />
+                <span className="qow-opt-body">
+                  <b>{o.label}</b>
+                  {o.descriere && <small>{o.descriere}</small>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {q.tip === "scurt" && q.optiuni.length > 0 && (
+        <div className="qow-chips">
+          {q.optiuni.map((o) => (
+            <button key={o.id} type="button" disabled={busy} className="chip"
+              onClick={() => trimite([o.id], "")}>{o.label}</button>
+          ))}
+        </div>
+      )}
+
+      {(q.permiteCustom || q.tip === "scurt") && (
+        <div className="qow-custom">
+          <input className="inp" disabled={busy}
+            aria-label="Răspuns personalizat"
+            placeholder={q.tip === "scurt" ? "Scrie răspunsul scurt…" : "Sau adaugă un răspuns personalizat…"}
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                trimite(q.tip === "multipla" ? selectate : [], custom);
+              }
+            }} />
+          <button type="button" className="btn pri" disabled={busy || (!custom.trim() && !(q.tip === "multipla" && selectate.length))}
+            onClick={() => trimite(q.tip === "multipla" ? selectate : [], custom)}>
+            Trimite
+          </button>
+        </div>
+      )}
+
+      {!q.permiteCustom && q.tip === "multipla" && (
+        <div className="acard-act">
+          <button type="button" className="btn pri" disabled={busy || !selectate.length}
+            onClick={() => trimite(selectate, "")}>
+            Trimite selecția ({selectate.length})
+          </button>
+        </div>
+      )}
+
+      <div className="acard-act">
+        <span className="note">nu apare în chat · răspunsul merge direct la {q.de}</span>
+        <span className="sp" />
+        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ctx.act(
+          () => ctx.api.answerOwnerQuestion(sid, q.id, { actiune: "anuleaza" }), "Întrebare anulată.")}>
+          Anulează
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Răspuns / deblocare rapidă direct din «Acum» pentru o întrebare sau un blocaj din chat. */
+function CardMesajAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "intrebare" | "blocaj" }> }) {
+  const { sid } = ctx;
+  const m = d.m;
+  const blocaj = d.fel === "blocaj";
+  const [raspuns, setRaspuns] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const trimite = () => {
+    const txt = raspuns.trim();
+    if (!txt) { ctx.replyTo(m.n); return; }
+    setBusy(true);
+    ctx.act(async () => {
+      try {
+        await ctx.api.postMessage(sid, txt, blocaj ? "decizie" : "info", m.from, m.n, "owner");
+        setRaspuns("");
+      } finally {
+        setBusy(false);
+      }
+    }, blocaj ? "Blocaj rezolvat — răspuns trimis ✓" : "Răspuns trimis ✓");
+  };
+
+  return (
+    <div className="acard">
+      <Cap ctx={ctx} d={d}>
+        <span className={"vchip " + (blocaj ? "bad" : "warn")}>{blocaj && <Icon name="alert" className="s14" />}
+          {blocaj ? "blocaj" : "întrebare"} · <button className="jump" onClick={() => ctx.jumpMsg(m.n)}>#{m.n}</button></span>
+      </Cap>
+      <TextLung text={m.text} />
+      <div className="qow-custom">
+        <input className="inp" disabled={busy}
+          aria-label={blocaj ? "Răspuns de deblocare" : "Răspuns rapid"}
+          placeholder={blocaj ? `Decizie pentru deblocarea lui ${m.from}…` : `Răspunde direct lui ${m.from}…`}
+          value={raspuns}
+          onChange={(e) => setRaspuns(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && raspuns.trim()) { e.preventDefault(); trimite(); } }} />
+        <button type="button" className="btn pri" disabled={busy || !raspuns.trim()} onClick={trimite}>
+          {blocaj ? "Deblochează" : "Trimite"}
+        </button>
+      </div>
+      <div className="acard-act">
+        <button className="btn" data-tasta="a" onClick={() => ctx.replyTo(m.n)}>
+          <Icon name="chat" className="s14" /> Răspunde în chat</button>
+        <button className="btn" onClick={() => ctx.jumpMsg(m.n)}>Vezi context</button>
+      </div>
+    </div>
+  );
+}
+
+/** Rezolvare punctuală a unei recenzii cu obiecții direct din «Acum». */
+function CardRecenzieAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "recenzie" }> }) {
+  const { sid } = ctx;
+  const r = d.r;
+  const [nota, setNota] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const aproba = () => {
+    setBusy(true);
+    ctx.act(async () => {
+      try {
+        await ctx.api.addReview(sid, r.task || r.about, "ok", nota.trim() || "rezolvat și aprobat de owner din Acum", r.task || undefined);
+        setNota("");
+      } finally {
+        setBusy(false);
+      }
+    }, "Recenzie marcată ca rezolvată ✓");
+  };
+
+  return (
+    <div className="acard">
+      <Cap ctx={ctx} d={d}>
+        <span className={`vchip ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>
+        <span className="atxt">pe <b>{r.task || r.about}</b></span>
+      </Cap>
+      <TextLung text={r.text || ""} />
+      <div className="qow-custom">
+        <input className="inp" disabled={busy}
+          aria-label="Notă aprobare recenzie"
+          placeholder="Notă opțională pentru închiderea obiecției…"
+          value={nota}
+          onChange={(e) => setNota(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); aproba(); } }} />
+      </div>
+      <div className="acard-act">
+        <button type="button" className="btn ok" data-tasta="a" disabled={busy} onClick={aproba}>
+          <Icon name="check" className="s14" /> Marchează rezolvat</button>
+        <button type="button" className="btn" onClick={() => ctx.goTab("tablou")}>Vezi în Sarcini</button>
+      </div>
+    </div>
+  );
+}
+
+/** Deblocare punctuală a unei sarcini blocate direct din «Acum». */
+function CardSarcinaBlocata({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "sarcina" }> }) {
+  const { sid } = ctx;
+  const t = d.t;
+  const [nota, setNota] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const schimba = (stare: "reluat" | "abandonat", mesaj: string) => {
+    setBusy(true);
+    ctx.act(async () => {
+      try {
+        await ctx.api.setTaskState(sid, t.id, stare, nota.trim() || `${stare} de owner din Acum`);
+        setNota("");
+      } finally {
+        setBusy(false);
+      }
+    }, mesaj);
+  };
+
+  return (
+    <div className="acard">
+      <div className="acard-h">
+        <span className="vchip bad"><Icon name="alert" className="s14" /> {t.id}</span>
+        <b>{t.title}</b><span className="atxt">({t.lane})</span>
+      </div>
+      <div className="qow-custom">
+        <input className="inp" disabled={busy}
+          aria-label="Notă deblocare sarcină"
+          placeholder="Instrucțiune sau motiv (opțional)…"
+          value={nota}
+          onChange={(e) => setNota(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); schimba("reluat", `Sarcina ${t.id} reluată ✓`); } }} />
+      </div>
+      <div className="acard-act">
+        <button type="button" className="btn pri" data-tasta="a" disabled={busy}
+          onClick={() => schimba("reluat", `Sarcina ${t.id} reluată ✓`)}>
+          <Icon name="refresh" className="s14" /> Reia sarcina</button>
+        <button type="button" className="btn bad" disabled={busy}
+          onClick={() => schimba("abandonat", `Sarcina ${t.id} abandonată.`)}>
+          <Icon name="x" className="s14" /> Abandonează</button>
+        <button type="button" className="btn" onClick={() => ctx.goTab("tablou")}>Vezi în Sarcini</button>
+      </div>
+    </div>
+  );
+}
+
 /** Cardul unei decizii, cu acțiunile ei. `data-tasta` leagă butoanele de tastele A și R. */
 function CardDecizie({ ctx, d, valori }: {
   ctx: ViewProps; d: Decizie; valori: [Valori, React.Dispatch<React.SetStateAction<Valori>>];
 }) {
   const { sid } = ctx;
   if (d.fel === "permisiune" || d.fel === "formular") return <PermissionCards ctx={ctx} doar={d.cheie} valori={valori} />;
+  if (d.fel === "intrebare_owner") return <CardIntrebareOwner ctx={ctx} d={d} />;
   if (d.fel === "autentificare") {
     const metode = d.agent.authMethods || [];
     return (
@@ -194,51 +473,9 @@ function CardDecizie({ ctx, d, valori }: {
       </div>
     );
   }
-  if (d.fel === "intrebare" || d.fel === "blocaj") {
-    const m = d.m;
-    const blocaj = d.fel === "blocaj";
-    return (
-      <div className="acard">
-        <Cap ctx={ctx} d={d}>
-          <span className={"vchip " + (blocaj ? "bad" : "warn")}>{blocaj && <Icon name="alert" className="s14" />}
-            {blocaj ? "blocaj" : "întrebare"} · <button className="jump" onClick={() => ctx.jumpMsg(m.n)}>#{m.n}</button></span>
-        </Cap>
-        <TextLung text={m.text} />
-        <div className="acard-act">
-          <button className="btn pri" data-tasta="a" onClick={() => ctx.replyTo(m.n)}>
-            <Icon name="chat" className="s14" /> {blocaj ? "Deblochează" : "Răspunde"}</button>
-          <button className="btn" onClick={() => ctx.jumpMsg(m.n)}>Vezi context</button>
-        </div>
-      </div>
-    );
-  }
-  if (d.fel === "recenzie") {
-    const r = d.r;
-    return (
-      <div className="acard">
-        <Cap ctx={ctx} d={d}>
-          <span className={`vchip ${VCLS[r.verdict]}`}>{VL[r.verdict]}</span>
-          <span className="atxt">pe <b>{r.task || r.about}</b></span>
-        </Cap>
-        <TextLung text={r.text || ""} />
-        <div className="acard-act">
-          <button className="btn pri" data-tasta="a" onClick={() => ctx.goTab("tablou")}>Vezi în Sarcini</button>
-        </div>
-      </div>
-    );
-  }
-  const t = d.t;
-  return (
-    <div className="acard">
-      <div className="acard-h">
-        <span className="vchip bad"><Icon name="alert" className="s14" /> {t.id}</span>
-        <b>{t.title}</b><span className="atxt">({t.lane})</span>
-      </div>
-      <div className="acard-act">
-        <button className="btn pri" data-tasta="a" onClick={() => ctx.goTab("tablou")}>Deschide</button>
-      </div>
-    </div>
-  );
+  if (d.fel === "intrebare" || d.fel === "blocaj") return <CardMesajAtentie ctx={ctx} d={d} />;
+  if (d.fel === "recenzie") return <CardRecenzieAtentie ctx={ctx} d={d} />;
+  return <CardSarcinaBlocata ctx={ctx} d={d} />;
 }
 
 const scrieIntr = (el: HTMLElement) => ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable;

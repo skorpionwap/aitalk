@@ -130,7 +130,8 @@ REGULI_FIXE = """- Răspunde în limba owner-ului, scurt și concret; mesajele l
 - Rezervă un fișier înainte să-l editezi și eliberează-l după.
 - «Verificat» înseamnă rulat sau citit de tine; altfel spui că nu e verificat.
 - Fără ștergeri, push sau alte lucruri ireversibile fără acordul owner-ului. Fără secrete în canal.
-- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` (fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo). Aplicația o afișează; SVG și imaginile de pe internet nu se afișează."""
+- Imagini: în mesaje, documente și planuri poți pune o imagine cu `![descriere](cale/relativa.png)` (fișier png/jpeg/gif/webp din proiect, ex. `docs/img/schema.png`; salvează-l întâi acolo). Aplicația o afișează; SVG și imaginile de pe internet nu se afișează.
+- Întrebări către owner: pentru decizii scurte, Da/Nu sau cu variante folosește `canal_intreaba_owner` (apare în «Acum → Cere atenția ta», nu în chat); primești răspunsul direct."""
 
 
 def _e_consultant_web(c, sid, p):

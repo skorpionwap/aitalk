@@ -618,6 +618,23 @@ export class HttpApi implements CanalApi {
         ],
       })),
       elicitations: elics.map(mapElicitation),
+      intrebariOwner: arr(st.intrebari_owner).map((q) => ({
+        id: num(q.id),
+        de: str(q.de),
+        tip: (str(q.tip) || "alegere") as import("./types").IntrebareOwnerTip,
+        intrebare: str(q.intrebare),
+        detalii: q.detalii ? str(q.detalii) : undefined,
+        optiuni: arr(q.optiuni).map((o) => ({
+          id: str(o.id),
+          label: str(o.label),
+          descriere: o.descriere ? str(o.descriere) : undefined,
+        })),
+        permiteCustom: q.permite_custom !== false,
+        stare: (str(q.stare) || "asteapta") as import("./types").IntrebareOwner["stare"],
+        raspuns: (q.raspuns as import("./types").IntrebareOwner["raspuns"]) ?? null,
+        at: str(q.ts),
+        raspunsLa: q.raspuns_la ? str(q.raspuns_la) : undefined,
+      })),
       approvals: arr(st.approvals ?? st.acorduri).map((a) => ({
         id: num(a.id), by: str(a.requester), actionKind: str(a.action_kind), scope: str(a.scope),
         reason: str(a.reason), status: str(a.status), at: str(a.ts),
@@ -1143,6 +1160,10 @@ export class HttpApi implements CanalApi {
   async answerElicitation(s: string, id: number, values: Record<string, unknown>, action: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/elicitari/${enc(id)}/raspunde`,
       { de: "owner", actiune: action, continut: values });
+  }
+  async answerOwnerQuestion(s: string, id: number, payload: { selectate?: string[]; custom?: string; actiune?: "raspunde" | "anuleaza" }): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/intrebari-owner/${enc(id)}/raspunde`,
+      { de: "owner", ...payload });
   }
   async decideApproval(s: string, id: number, approve: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/acorduri/${id}/decide`, { de: "owner", aproba: approve });

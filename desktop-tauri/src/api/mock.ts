@@ -1060,6 +1060,10 @@ export class MockApi implements CanalApi {
     }
     this.emit();
   }
+  async answerOwnerQuestion(_sid: string, id: number): Promise<void> {
+    this.snap.intrebariOwner = (this.snap.intrebariOwner ?? []).filter((x) => x.id !== id);
+    this.emit();
+  }
   async decideApproval(_sid: string, id: number, approve: boolean): Promise<void> {
     const ap = this.snap.approvals.find((x) => x.id === id);
     if (ap) ap.status = approve ? "aprobat" : "refuzat";

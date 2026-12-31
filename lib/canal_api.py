@@ -26,6 +26,7 @@ import canal_git as git_mod  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
+import canal_intrebari_owner as intrebari_owner  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rute_noi as rute_noi  # noqa: E402
@@ -130,6 +131,7 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "acp_presetari": acp.list_presets(c),
         "permisiuni_in_asteptare": acp.list_permissions(c, sid),
         "elicitari_in_asteptare": acp.list_elicitations(c, sid),
+        "intrebari_owner": intrebari_owner.lista(c, sid),
         "brainstorming": gandire.list_brainstorms(c, sid),
         # runda oarbă rămâne sigilată în snapshot pentru ORICE client (pentru=None):
         # propunerile sigilate apar doar ca existență, fără text/autor la anonim
@@ -538,6 +540,19 @@ def handle(c, method, path, query, body, port=8766):
     if len(rest) == 3 and rest[0] == "elicitari" and rest[2] == "raspunde" and method == "POST":
         return 200, acp.answer_elicitation(c, sid, d.get("de") or "", _int(rest[1]),
                                            d.get("actiune"), continut=d.get("continut"))
+    if rest == ["intrebari-owner"] and method == "GET":
+        return 200, intrebari_owner.lista(c, sid, doar_asteapta=not _bool(q.get("toate")), de=q.get("de") or None)
+    if rest == ["intrebari-owner"] and method == "POST":
+        return 201, intrebari_owner.intreaba(
+            c, sid, _cere_de(d, "întrebarea interactivă"), d.get("intrebare") or "",
+            tip=d.get("tip") or "alegere", optiuni=d.get("optiuni"),
+            permite_custom=True if d.get("permite_custom") is None else _bool(d.get("permite_custom")),
+            detalii=d.get("detalii") or "")
+    if len(rest) == 3 and rest[0] == "intrebari-owner" and rest[2] == "raspunde" and method == "POST":
+        return 200, intrebari_owner.raspunde(
+            c, sid, _int(rest[1]), _cere_owner(d, "răspunsul la întrebarea interactivă"),
+            selectate=d.get("selectate"), custom=d.get("custom") or "",
+            actiune=d.get("actiune") or "raspunde")
     if rest == ["acorduri"] and method == "GET":
         return 200, next_mod.list_approvals(c, sid,
                                             only_pending=_bool(q.get("doar_in_asteptare")))

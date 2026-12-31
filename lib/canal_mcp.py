@@ -279,6 +279,21 @@ TOOLS = [
     {"name": "canal_sesiune",
      "description": "Sesiunea: nume, scop, fază, proiectul asociat.",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP}, "additionalProperties": False}},
+    {"name": "canal_intreaba_owner",
+     "description": "Pune o întrebare interactivă direct owner-ului în ecranul «Acum → Cere atenția ta» (NU apare în chat!). "
+                    "Folosește-o pentru întrebări scurte, Da/Nu, alegere simplă sau multiplă; owner-ul poate adăuga și "
+                    "răspuns personalizat. Când răspunde, primești răspunsul direct (și în `canal_sync` → `raspunsuri_owner`).",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "actiune": {"type": "string", "enum": ["intreaba", "stare", "lista"]},
+                                                     "id": _num("id-ul întrebării (la «stare»)"),
+                                                     "intrebare": _str("întrebarea concisă pentru owner (la «intreaba»)"),
+                                                     "tip": {"type": "string", "enum": ["da_nu", "alegere", "multipla", "scurt"],
+                                                             "description": "implicit «alegere»"},
+                                                     "optiuni": {"type": "array", "description": "variantele de răspuns (șiruri sau {id, label, descriere?})"},
+                                                     "permite_custom": {"type": "boolean", "description": "permite răspuns personalizat (implicit true)"},
+                                                     "detalii": _str("context scurt opțional"),
+                                                     "toate": {"type": "boolean", "description": "la «lista»: include și pe cele cu răspuns"}},
+                     "required": ["actiune"], "additionalProperties": False}},
     {"name": "canal_intrebari",
      "description": "Întrebarea oarbă «întreabă-i pe toți» (un singur pas între chat și brainstorming): "
                     "noua | raspunde | dezvaluie | stare | lista. Răspunsurile rămân sigilate până când "
@@ -502,10 +517,13 @@ def tool_sync(c, a):
     # cursorul avansează doar până la ultimul mesaj livrat: restul vine la apelul următor (fără pierderi la trunchiere)
     batch, total = core.hook_data(c, sid, me, limit=_int(a.get("limit"), 20, 1, 50))
     cid = ident.client_id()
+    import canal_intrebari_owner as io
+    rasp_owner = io.raspunsuri_noi(c, sid, me, marcheaza=True)
     return {"sesiune": sid, "handle": me,
             "mesaje_noi": [_m(m) for m in batch],
             "nelivrate_inca": max(0, total - len(batch)),
             "intrebari_pentru_mine": [_m(q) for q in d["intrebari"][:10]],
+            "raspunsuri_owner": rasp_owner,
             "decizii_noi": [m["n"] for m in d["decizii"]],
             "sarcinile_mele": [_t(t) for t in d["sarcini"]],
             "recenzii_despre_mine": d["recenzii"][:10],
@@ -924,6 +942,27 @@ def tool_sesiune(c, a):
             "faza": s["phase"], "proiect": s["project_dir"] or ""}
 
 
+def tool_intreaba_owner(c, a):
+    import canal_intrebari_owner as io
+    sid = resolve_sid(c, a)
+    act = a.get("actiune")
+    if act == "intreaba":
+        me = _handle(c, a, sid)
+        return io.intreaba(
+            c, sid, me, a.get("intrebare") or "",
+            tip=a.get("tip") or "alegere",
+            optiuni=a.get("optiuni"),
+            permite_custom=True if a.get("permite_custom") is None else bool(a.get("permite_custom")),
+            detalii=a.get("detalii") or "")
+    if act == "stare":
+        _handle(c, a, sid)
+        return io.ia(c, sid, _numar(a.get("id"), "id"))
+    if act == "lista":
+        me = _handle(c, a, sid)
+        return {"intrebari": io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)}
+    raise core.CanalError(f"acțiune necunoscută pentru canal_intreaba_owner: {act!r}")
+
+
 def tool_intrebari(c, a):
     import canal_intrebari as ib
     sid = resolve_sid(c, a)
@@ -1132,6 +1171,7 @@ TOOL_FUNCS = {
     "canal_rulari": tool_rulari,
     "canal_sesiune": tool_sesiune,
     "canal_intrebari": tool_intrebari,
+    "canal_intreaba_owner": tool_intreaba_owner,
     "canal_brainstorm": tool_brainstorm,
     "canal_acp": tool_acp,
 }

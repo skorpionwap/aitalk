@@ -7,6 +7,7 @@ type Atentie = ReturnType<typeof pendingAttention>;
 export type Decizie =
   | { fel: "permisiune"; cheie: string; at: string; cine: string; titlu: string; p: Snapshot["permissions"][number] }
   | { fel: "formular"; cheie: string; at: string; cine: string; titlu: string; el: Snapshot["elicitations"][number] }
+  | { fel: "intrebare_owner"; cheie: string; at: string; cine: string; titlu: string; q: NonNullable<Snapshot["intrebariOwner"]>[number] }
   | { fel: "autentificare"; cheie: string; at: string; cine: string; titlu: string; agent: Snapshot["agents"][number] }
   | { fel: "plan"; cheie: string; at: string; cine: string; titlu: string; pl: Atentie["plansPending"][number] }
   | { fel: "acord"; cheie: string; at: string; cine: string; titlu: string; ap: Atentie["pendingApprovals"][number] }
@@ -17,6 +18,7 @@ export type Decizie =
 
 export const FEL_DECIZIE: Record<Decizie["fel"], { nume: string; ton: "warn" | "bad" | "aub" | "a" }> = {
   permisiune: { nume: "permisiune ACP", ton: "warn" }, formular: { nume: "elicitation", ton: "aub" },
+  intrebare_owner: { nume: "întrebare rapidă", ton: "a" },
   autentificare: { nume: "autentificare", ton: "bad" }, plan: { nume: "plan de aprobat", ton: "a" },
   acord: { nume: "cerere de acord", ton: "warn" }, intrebare: { nume: "întrebare", ton: "warn" },
   blocaj: { nume: "blocaj", ton: "bad" }, recenzie: { nume: "recenzie cu obiecții", ton: "warn" },
@@ -29,13 +31,16 @@ const linia = (t: string, max = 110) => {
 };
 
 /** Tot ce te așteaptă, într-un singur rând: întâi ce ține un agent pe loc (permisiuni, formulare,
- *  autentificare), apoi planuri, acorduri, întrebări, blocaje și recenzii. Ce ai amânat
- *  (`dismissed`) nu mai apare aici până nu ceri «Amânate». */
+ *  întrebări interactive, autentificare), apoi planuri, acorduri, întrebări, blocaje și recenzii.
+ *  Ce ai amânat (`dismissed`) nu mai apare aici până nu ceri «Amânate». */
 export function coadaDecizii(snap: Snapshot, dismissed: Set<string>): { coada: Decizie[]; amanate: number } {
   const att = pendingAttention(snap, dismissed);
   const cereri: Decizie[] = [
     ...snap.permissions.map((p): Decizie => ({ fel: "permisiune", cheie: attKey("perm", p.id), at: p.at, cine: p.handle, titlu: p.title, p })),
     ...snap.elicitations.map((el): Decizie => ({ fel: "formular", cheie: attKey("elic", el.id), at: el.at, cine: el.handle, titlu: linia(el.message), el })),
+    ...(snap.intrebariOwner ?? []).filter((q) => q.stare === "asteapta").map((q): Decizie => ({
+      fel: "intrebare_owner", cheie: attKey("qow", q.id), at: q.at, cine: q.de, titlu: linia(q.intrebare), q,
+    })),
     ...snap.agents.filter((a) => a.status === "autentificare").map((agent): Decizie => ({
       fel: "autentificare", cheie: attKey("auth", `${agent.handle}@${agent.startedAt || agent.ultimContact || ""}`),
       at: agent.ultimContact || agent.startedAt || "", cine: agent.handle,
