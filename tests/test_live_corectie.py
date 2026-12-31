@@ -82,6 +82,26 @@ class LiveSiCorectie(baza.Baza):
         self.asteapta(lambda: self.c.execute("SELECT status FROM acp_commands WHERE id=?", (r["id"],))
                       .fetchone()["status"] in ("in_lucru", "procesata"), "promptul a rămas «amanata»")
 
+    def test_repunerea_nu_depinde_de_fusul_orar(self):
+        """Baza scrie ora locală cu offset: un minut și jumătate vechime înseamnă un minut și jumătate oriunde."""
+        import datetime
+        self.porneste("cancel")
+        self.asteapta(lambda: acp.live_agenti(self.c, self.sid).get("viu"), "primul tur nu a pornit")
+        acp.cancel_agent(self.c, self.sid, "owner", "viu")
+        for ore in (3, -5):
+            fus = datetime.timezone(datetime.timedelta(hours=ore))
+            vechi = (datetime.datetime.now(fus) - datetime.timedelta(seconds=90)).isoformat(timespec="seconds")
+            cur = self.c.execute(
+                "INSERT INTO acp_commands(session,handle,actiune,text,creat_de,ts,status,procesat_la) "
+                "VALUES(?,?,?,?,?,?,'amanata',?)",
+                (self.sid, "viu", "prompt", '{"text": "după tur"}', "owner", core.now(), vechi))
+            self.asteapta(lambda: self.c.execute("SELECT status FROM acp_commands WHERE id=?", (cur.lastrowid,))
+                          .fetchone()["status"] != "amanata", f"promptul cu offset {ore} a rămas «amanata»")
+            self.asteapta(lambda: self.c.execute("SELECT status FROM acp_commands WHERE id=?", (cur.lastrowid,))
+                          .fetchone()["status"] == "in_lucru", "promptul recuperat nu a pornit")
+            time.sleep(0.5)
+            acp.cancel_agent(self.c, self.sid, "owner", "viu")  # turul fals nu se încheie singur
+
     def test_corectie_fara_text_si_agent_necunoscut(self):
         acp.ensure_schema(self.c)
         with self.assertRaises(core.CanalError):

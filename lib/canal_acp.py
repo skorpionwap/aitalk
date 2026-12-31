@@ -1562,6 +1562,14 @@ def _set_status(c, sid, handle, status, detalii=None, **campuri):
     core.bump(c)
 
 
+def _inainte_de(a, b):
+    """a < b ca momente în timp: la trecerea de oră șirurile ISO cu offset diferit se ordonează greșit."""
+    try:
+        return datetime.datetime.fromisoformat(a) < datetime.datetime.fromisoformat(b)
+    except (TypeError, ValueError):
+        return (a or "") < (b or "")
+
+
 def _event(c, sid, handle, tip, text="", date=None):
     # evenimentele sunt suprafață de afișare (API/MCP/UI): textul ȘI datele
     # structurate se stochează redactate (val 2c — titlul uneltei cu
@@ -2217,9 +2225,8 @@ def curata_evenimente_livrare(c, zile=None):
             zile = max(1, int(r[0])) if r and r[0] else 30
         except (TypeError, ValueError):
             zile = 30
-    limita = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(zile))).isoformat(timespec="seconds")
     with core._tx(c):
-        cur = c.execute("DELETE FROM delivery_events WHERE ts < ?", (limita,))
+        cur = c.execute("DELETE FROM delivery_events WHERE julianday(ts) < julianday('now', ?)", (f"-{int(zile)} days",))
         return cur.rowcount
 
 
@@ -4307,15 +4314,16 @@ class Supervisor:
     # — comenzi din coadă —
     def _repune_amanate(self):
         """O corecție întreruptă (portal oprit la mijloc) lasă prompturi «amanata»: le întoarce la coadă."""
-        limita = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=AMANATE_MAX_SEC)).isoformat(timespec="seconds")
         cur = self.db().execute(
             "UPDATE acp_commands SET status='asteapta', procesat_la='' "
-            "WHERE session=? AND handle=? AND status='amanata' AND procesat_la<?", (self.sid, self.handle, limita))
+            "WHERE session=? AND handle=? AND status='amanata' "
+            "AND (IFNULL(procesat_la,'')='' OR julianday(procesat_la) < julianday('now', ?))",
+            (self.sid, self.handle, f"-{AMANATE_MAX_SEC} seconds"))
         if cur.rowcount:
             core.bump(self.db())
 
     def _revendica(self, row):
-        if (row["ts"] or "") < self._pornit_la:
+        if _inainte_de(row["ts"], self._pornit_la):
             # comandă dintr-o generație anterioară (B-M7): expiră, nu se execută
             self.db().execute(
                 "UPDATE acp_commands SET status='expirata', procesat_la=?, "
@@ -5023,6 +5031,7 @@ class Supervisor:
         altii = [r["memorie_mb"] for r in self.db().execute(
             "SELECT session, handle, pid, memorie_mb FROM acp_agents WHERE memorie_mb>0")
             if (r["session"], r["handle"]) != (self.sid, self.handle) and _pid_alive(r["pid"], r["handle"])]
+        altii.append(izolare.memorie_terminale_mb())
         comun = izolare.limita_comuna(limita, getattr(self, "_memorie_mb", 0), altii)
         plafon_comun = comun != limita
         limita = comun

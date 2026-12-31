@@ -72,12 +72,22 @@ class Terminal:
         while True:
             with self.cond:
                 if self.cond.wait_for(lambda: self.cod is not None, izolare.PAZNIC_SEC):
-                    return
-            limita = izolare.limita_agent_mb()
+                    break
+            proprie = izolare.limita_agent_mb()
+            with _LACAT:
+                vii = [t for t in _TERMINALE.values() if t.cod is None and t is not self]
+            al_meu = getattr(self, "_memorie_mb", 0)
+            celelalte = [getattr(t, "_memorie_mb", 0) for t in vii]
+            izolare.publica_terminale(al_meu + sum(celelalte))
+            limita = izolare.limita_comuna(proprie, al_meu, celelalte + izolare.memorie_agenti_mb())
             total, oprit = izolare.verifica_plafon(self.proc.pid, limita, self.proc.pid)
+            self._memorie_mb = total
             if oprit:
                 self._adauga(f"\r\n[memorie: {total} din {limita} MB; am oprit procesul cel mai lacom, "
                              f"{oprit[2]} MB]\r\n".encode())
+        with _LACAT:  # terminalul s-a încheiat: nu mai intră în total
+            izolare.publica_terminale(sum(getattr(t, "_memorie_mb", 0)
+                                          for t in _TERMINALE.values() if t.cod is None))
 
     def _citeste(self):
         while True:
@@ -113,7 +123,7 @@ class Terminal:
             start = max(0, de_la - self.inceput)
             date = bytes(self.tampon[start:])
             return {"date": base64.b64encode(date).decode("ascii"), "pana_la": self.inceput + len(self.tampon),
-                    "cod": self.cod, "pierdut": 0 < de_la < self.inceput}
+                    "cod": self.cod, "pierdut": de_la < self.inceput}
 
     def scrie(self, text):
         if self.cod is not None:
@@ -134,14 +144,15 @@ class Terminal:
 
     def inchide(self):
         # shell-ul și tot ce a pornit, inclusiv joburile cu grup propriu
-        tinte = set(izolare.descendenti(self.proc.pid))
+        tinte = {p: izolare.pornit_la(p) for p in izolare.descendenti(self.proc.pid)}
         for semnal in (signal.SIGHUP, signal.SIGKILL):
-            tinte.update(izolare.cu_marcaj(self.marcaj))  # și demonii reparentați
-            for pid in [*tinte, self.proc.pid]:
-                if self.proc.poll() is not None and pid == self.proc.pid:
-                    continue
+            for p in izolare.cu_marcaj(self.marcaj):  # și demonii reparentați
+                tinte.setdefault(p, izolare.pornit_la(p))
+            for pid, pornit in tinte.items():
+                izolare.omoara(pid, pornit, semnal)
+            if self.proc.poll() is None:  # neculeas încă: pid-ul e sigur al shell-ului
                 try:
-                    os.kill(pid, semnal)
+                    os.kill(self.proc.pid, semnal)
                 except OSError:
                     pass
             try:
@@ -191,10 +202,11 @@ def porneste(c, sid, client="", cols=80, rows=24):
         if sum(1 for t in _TERMINALE.values() if t.cod is None) >= MAX_TERMINALE:
             raise core.CanalError(f"sunt deja {MAX_TERMINALE} terminale deschise: închide unul")
         incheiate = [t for t in _TERMINALE.values() if t.cod is not None]
-        for vechi in incheiate[:max(0, len(incheiate) - MAX_INCHEIATE)]:
-            _TERMINALE.pop(vechi.id).inchide()
+        de_curatat = [_TERMINALE.pop(t.id) for t in incheiate[:max(0, len(incheiate) - MAX_INCHEIATE)]]
         t = Terminal(sid, client or os.path.basename(shell), argv, _cwd(c, sid), env, cols, rows)
         _TERMINALE[t.id] = t
+    for vechi in de_curatat:
+        vechi.inchide()
     return t.vedere()
 
 

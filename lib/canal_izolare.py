@@ -10,7 +10,9 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
+import sys
 import time
 
 import canal_core as core
@@ -23,6 +25,7 @@ SLICE = "aitalk-agenti.slice"
 PAZNIC_SEC = float(os.environ.get("AITALK_MEM_PAZNIC_SEC") or 3)
 _PROBA = {}              # XDG_RUNTIME_DIR → (rezultat, când); expiră: starea sistemului se poate schimba
 PROBA_SEC = 30.0
+_ZID = {"eroare": ""}    # de ce nu s-a putut pune plafonul comun pe slice
 
 
 def ram_total_mb():
@@ -59,6 +62,39 @@ def limita_comuna(limita, al_meu, altii):
     return limita
 
 
+def _cale_terminale():
+    return os.path.join(core.DATA, "memorie-terminale.json")
+
+
+def publica_terminale(mb):
+    """Portalul ține terminalele; supervizorii agenților află de aici câtă memorie folosesc."""
+    try:
+        core.scrie_atomic(_cale_terminale(), json.dumps({"mb": int(mb), "pid": os.getpid()}) + "\n")
+    except OSError:
+        pass
+
+
+def memorie_terminale_mb():
+    try:
+        with open(_cale_terminale(), encoding="utf-8") as f:
+            d = json.load(f)
+        return int(d["mb"]) if os.path.exists(f"/proc/{int(d['pid'])}") else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def memorie_agenti_mb():
+    """Memoria ultimei măsurători a fiecărui agent care are încă supervizor."""
+    c = core.connect()
+    try:
+        return [r["memorie_mb"] for r in c.execute("SELECT pid, memorie_mb FROM acp_agents WHERE memorie_mb>0")
+                if r["pid"] and os.path.exists(f"/proc/{r['pid']}")]
+    except sqlite3.Error:
+        return []
+    finally:
+        c.close()
+
+
 def limita_agent_mb():
     """Plafonul unui agent (cu tot ce pornește). 0 = fără plafon."""
     # ce a ales owner-ul în Setări bate variabila de mediu, altfel salvarea n-ar avea efect
@@ -84,6 +120,8 @@ def seteaza_limita(mb):
         raise core.CanalError(f"limita trebuie să fie între 512 și {ram_total_mb()} MB (0 = fără limită)")
     os.makedirs(core.DATA, exist_ok=True)
     core.scrie_atomic(_cale_config(), json.dumps({"limita_agent_mb": mb}) + "\n")
+    if systemd_disponibil():
+        plafoneaza_slice(None, mb)
     return stare()
 
 
@@ -112,10 +150,14 @@ def plafoneaza_slice(env, limita_mb):
     valori = ([f"MemoryHigh={total}M", f"MemoryMax={total * 11 // 10}M"] if total
               else ["MemoryHigh=infinity", "MemoryMax=infinity"])
     try:
-        subprocess.run(["systemctl", "--user", "set-property", "--runtime", SLICE, *valori], env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        pass  # rămâne plafonul pe cutie și paznicul
+        r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", SLICE, *valori], env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
+        eroare = "" if r.returncode == 0 else (r.stderr.decode("utf-8", "replace").strip()[:200] or f"cod {r.returncode}")
+    except (OSError, subprocess.SubprocessError) as e:
+        eroare = str(e)[:200]
+    _ZID["eroare"] = eroare  # rămâne plafonul pe cutie și paznicul
+    if eroare:
+        print(f"[canal_izolare] plafonul comun nu s-a pus pe {SLICE}: {eroare}", file=sys.stderr)
 
 
 def comanda_izolata(argv, env=None, limita_mb=None):
@@ -169,7 +211,7 @@ def descendenti(radacina):
     return out
 
 
-def _pornit_la(pid):
+def pornit_la(pid):
     """Momentul de start al procesului: deosebește un pid refolosit de cel pe care l-am măsurat."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
@@ -185,7 +227,7 @@ def omoara(pid, pornit, semnal=signal.SIGKILL):
     except OSError:
         return False
     try:
-        if pornit is None or _pornit_la(pid) != pornit:
+        if pornit is None or pornit_la(pid) != pornit:
             return False
         if fd is None:
             os.kill(pid, semnal)
@@ -245,7 +287,7 @@ def verifica_plafon(radacina, limita_mb, pid_agent=None):
     Întoarce (total_mb, None) sau (total_mb, (pid, comandă, mb))."""
     mem, porniri = {}, {}
     for p in descendenti(radacina):
-        porniri[p] = _pornit_la(p)
+        porniri[p] = pornit_la(p)
         mem[p] = memorie_proces_mb(p)
     total = memorie_proces_mb(radacina) + sum(mem.values())
     if not limita_mb or total <= limita_mb or not mem:
@@ -262,8 +304,9 @@ def verifica_plafon(radacina, limita_mb, pid_agent=None):
 
 def stare():
     sistem = systemd_disponibil()
+    zid = f"; atenție, plafonul comun nu s-a putut pune: {_ZID['eroare']}" if sistem and _ZID["eroare"] else ""
     return {"ram_mb": ram_total_mb(), "limita_agent_mb": limita_agent_mb(), "limita_totala_mb": limita_totala_mb(), "implicit_mb": limita_implicita_mb(),
             "cutii_sistem": sistem,
-            "detalii": ("fiecare agent și terminal rulează în cutia lui de memorie, separată de aplicație" if sistem else
+            "detalii": ("fiecare agent și terminal rulează în cutia lui de memorie, separată de aplicație" + zid if sistem else
                         "systemd de utilizator nu e disponibil: protecția vine din paznicul de memorie și din "
                         "prioritatea la oprire, fără zid impus de sistem")}

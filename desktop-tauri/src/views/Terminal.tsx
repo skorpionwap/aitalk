@@ -20,7 +20,7 @@ export function inBucati(text: string, max = 50000): string[] {
   for (let i = 0; i < text.length;) {
     let gata = Math.min(i + max, text.length);
     const ultim = text.charCodeAt(gata - 1);
-    if (gata < text.length && ultim >= 0xd800 && ultim <= 0xdbff) gata -= 1;
+    if (gata < text.length && gata - i > 1 && ultim >= 0xd800 && ultim <= 0xdbff) gata -= 1;
     out.push(text.slice(i, gata));
     i = gata;
   }
@@ -36,10 +36,10 @@ function Ecran({ ctx, t, onIesit }: { ctx: ViewProps; t: TerminalInfo; onIesit: 
   const [eroare, setEroare] = React.useState("");
   // tastele pleacă pe rând: două cereri paralele ar putea ajunge inversate
   const scrie = React.useCallback((date: string) => {
-    for (const bucata of inBucati(date)) {
-      coada.current = coada.current.then(() => api.writeTerminal(sid, t.id, bucata))
-        .catch((e: Error) => setEroare(e.message));
-    }
+    // o singură verigă pe lipire: dacă o bucată nu ajunge, restul nu se mai tastează (ar fi altă comandă)
+    coada.current = coada.current.then(async () => {
+      for (const bucata of inBucati(date)) await api.writeTerminal(sid, t.id, bucata);
+    }).catch((e: Error) => setEroare(e.message));
   }, [api, sid, t.id]);
 
   React.useEffect(() => {

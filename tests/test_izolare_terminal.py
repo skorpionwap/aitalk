@@ -183,7 +183,7 @@ class Margini(unittest.TestCase):
         self.addCleanup(p.kill)
         self.assertFalse(izolare.omoara(p.pid, b"1"))  # alt moment de start = alt proces
         self.assertIsNone(p.poll())
-        self.assertTrue(izolare.omoara(p.pid, izolare._pornit_la(p.pid)))
+        self.assertTrue(izolare.omoara(p.pid, izolare.pornit_la(p.pid)))
         self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
 
 if __name__ == "__main__":
