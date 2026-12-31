@@ -371,6 +371,9 @@ def delete_session(c, sid):
     try:
         c.execute("BEGIN IMMEDIATE")
         proiecte.inscrie(c, arhiva)
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='intrebari_raspunsuri'").fetchone():
+            c.execute("DELETE FROM intrebari_raspunsuri WHERE intrebare IN "
+                      "(SELECT id FROM intrebari_oarbe WHERE session=?)", (sid,))
         for tbl in ("participants", "messages", "board", "reservations", "runs", "message_deliveries"):
             c.execute(f"DELETE FROM {tbl} WHERE session=?", (sid,))
         try:
@@ -383,7 +386,7 @@ def delete_session(c, sid):
                     "acp_agents", "acp_events", "acp_commands", "acp_permissions",
                     "acp_agent_sessions", "acp_elicitations", "acp_tool_calls",
                     "acp_terminals", "acp_usage", "message_attachments", "git_commit_agent",
-                    "delivery_events"):
+                    "delivery_events", "intrebari_owner", "intrebari_oarbe"):
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone():
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})").fetchall()}
                 if "session" in cols:
@@ -1108,6 +1111,14 @@ def counts(c, sid):
 
 
 # ───────────────────────── cursor de citire per participant ─────────────────────────
+def necitite_inainte(c, sid, handle, n):
+    """Există mesaje ale altora, vizibile lui `handle`, după cursorul lui și înaintea lui `n`?"""
+    return c.execute(
+        "SELECT 1 FROM messages WHERE session=? AND n<? AND de<>? AND (privat=0 OR ?='owner' OR catre=?) "
+        "AND n>(SELECT last_read_n FROM participants WHERE session=? AND handle=?) LIMIT 1",
+        (sid, int(n), handle, handle, handle, sid, handle)).fetchone() is not None
+
+
 def mark_read(c, sid, handle, upto=None):
     """Avansează cursorul participantului până la ultimul mesaj/eveniment: ce exista la momentul
     citirii nu se mai socotește nou. Apelat de `citeste`, `asteapta` (la livrare) și `hook`.

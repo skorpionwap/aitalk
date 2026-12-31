@@ -84,6 +84,15 @@ def salveaza(c, sid, de, lista):
     return marcaje
 
 
+def sterge_nefolosite(c, sid, marcaje):
+    """Scoate atașamentele pe care niciun mesaj nu le pomenește (postare refuzată sau retrimisă)."""
+    for marcaj in marcaje:
+        m = _MARCAJ.search(marcaj)
+        if m and not c.execute("SELECT 1 FROM messages WHERE session=? AND instr(text, ?) > 0 LIMIT 1",
+                               (sid, f"[[atasament:{m.group(1)}:")).fetchone():
+            c.execute("DELETE FROM message_attachments WHERE session=? AND id=?", (sid, int(m.group(1))))
+
+
 def ia(c, sid, aid):
     ensure_schema(c)
     r = c.execute("SELECT * FROM message_attachments WHERE session=? AND id=?", (sid, int(aid))).fetchone()

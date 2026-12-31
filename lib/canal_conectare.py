@@ -17,6 +17,7 @@ date o oprește. Din teste și din arborele de dezvoltare nu se scrie nimic în 
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -289,6 +290,10 @@ def _exclude_din_git(proiect):
 
 
 # ───────────────────────── instalare, prin `canal instalare` ─────────────────────────
+# antetul secțiunii noastre, cu sau fără ghilimele, spații ori comentariu pe rând
+_ANTET_CANAL = re.compile(r"""^\[\s*mcp_servers\s*\.\s*(["']?)canal\1\s*(\.[^\]]*)?\]\s*(#.*)?$""")
+
+
 def _instaleaza_codex():
     """Scrie serverul MCP «canal» în ~/.codex/config.toml: înlocuiește doar secțiunea noastră
     (inclusiv subtabelele ei), restul fișierului rămâne neatins, cu `.bak`. Idempotent.
@@ -301,7 +306,7 @@ def _instaleaza_codex():
     pastrate, in_noastra = [], False
     for linie in _citeste(cale).splitlines():
         s = linie.strip()
-        if s == "[mcp_servers.canal]" or s.startswith("[mcp_servers.canal."):
+        if _ANTET_CANAL.match(s):
             in_noastra = True
             continue
         if in_noastra and s.startswith("["):
@@ -309,6 +314,13 @@ def _instaleaza_codex():
         if not in_noastra:
             pastrate.append(linie)
     nou = "\n".join(pastrate).rstrip("\n") + "\n\n" + sectiune
+    try:
+        import tomllib
+        tomllib.loads(nou)
+    except ImportError:
+        pass
+    except ValueError as e:  # mai bine neconectat decât un config pe care Codex nu-l mai poate citi
+        return {"ok": False, "eroare": f"nu am modificat ~/.codex/config.toml, rezultatul nu ar fi TOML valid: {e}"}
     try:
         core.scrie_atomic(cale, nou, backup=True)
     except OSError as e:

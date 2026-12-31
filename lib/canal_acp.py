@@ -394,7 +394,7 @@ _CATEGORIE_NIVEL = {"citire": "citire", "scriere": "scriere-rezervata",
 # (la Cookie: până la capătul liniei/ghilimelei — toată valoarea e secretă).
 _CHEI_SECRETE = (r"(?:x-)?(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|"
                  r"client[_-]?secret|private[ _-]?key|auth[_-]?token|access[_-]?token|"
-                 r"refresh[_-]?token|token|secret|password|passwd)")
+                 r"refresh[_-]?token|token|secret|password|passwd|passphrase)")
 _REDACT_RE = [
     (re.compile(r"(?i)(authorization[\"'\s:=]+)(?:bearer|basic|token)?\s*[^\"'\s,}]+"),
      r"\1***"),
@@ -836,7 +836,7 @@ def verifica_control(c, sid, de, handle):
 # rămân — fără ele agentul nu pornește; restul (GitHub/AWS/tokeni) pleacă.
 _ENV_PASTRATE = {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
                  "GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_CODE_OAUTH_TOKEN"}
-_ENV_SECRET_RE = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE|"
+_ENV_SECRET_RE = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_KEY|ACCESS_KEY|PRIVATE|"
                             r"CREDENTIAL|AUTH_TOKEN|AUTH_KEY|AUTHORIZATION|SESSION|COOKIE|AWS_|GITHUB_|GH_|GITLAB_|"
                             r"NPM_|DOCKER_|KUBE|VAULT|SSH_AUTH)", re.I)
 

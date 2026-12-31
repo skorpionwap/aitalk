@@ -204,6 +204,8 @@ def set_brainstorm_phase(c, bid, de, faza):
     faza = (faza or "").strip().lower()
     if faza not in FAZE_BRAINSTORM:
         raise core.CanalError(f"fază invalidă ({' | '.join(FAZE_BRAINSTORM)})")
+    if (faza or "").strip().lower() == "inchis":
+        raise core.CanalError("un brainstorming se închide doar prin decizie, abandon sau contopire")
     with core._tx(c):
         bs = _bs(c, bid)
         de = _actor(c, bs["session"], de)

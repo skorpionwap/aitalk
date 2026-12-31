@@ -27,7 +27,8 @@ CITIRE = frozenset({
 MAX_LINII, MAX_OCTETI, MAX_REZULTATE, MAX_DIFF, MAX_FISIERE_CAUTARE = 200, 20_000, 30, 20_000, 20_000
 # nume (sau părți de cale) pe care nu le citim niciodată; rezultatul ajunge în canal, deci e public
 EXCLUSE_NUME = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
-                "*.p12", "*.pfx", ".netrc", ".npmrc", "credentials*", "secrets*")
+                "*.p12", "*.pfx", ".netrc", ".npmrc", "credentials*", "secrets*",
+                "local.properties", "keystore.properties", "*.jks", "*.keystore", "google-services.json")
 EXCLUSE_DIRURI = (".git", "node_modules", "target", "build", ".gradle", "out", "dist",
                   "__pycache__", ".venv", "graphify-out")
 NEPERMIS = "Nu pot citi «{}»: nu există în proiect sau e exclus din motive de siguranță."
@@ -105,6 +106,9 @@ def _citeste_fisier(c, sid, cale, de_la, linii):
             if nr < start:
                 continue
             if len(iesire) >= n or octeti + len(linie.encode()) > MAX_OCTETI:
+                if not iesire:  # un singur rând uriaș (JSON minificat): îi arăt începutul
+                    iesire.append(linie.encode()[:MAX_OCTETI].decode("utf-8", "ignore") + "… [rând tăiat]")
+                    ultima = nr
                 mai = True
                 break
             iesire.append(linie.rstrip("\n"))
@@ -232,6 +236,9 @@ def _citeste_document(sid, nume, de_la, linii):
             if nr < start:
                 continue
             if len(iesire) >= n or octeti + len(linie.encode()) > MAX_OCTETI:
+                if not iesire:  # un singur rând uriaș (JSON minificat): îi arăt începutul
+                    iesire.append(linie.encode()[:MAX_OCTETI].decode("utf-8", "ignore") + "… [rând tăiat]")
+                    ultima = nr
                 mai = True
                 break
             iesire.append(linie.rstrip("\n"))

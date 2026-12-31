@@ -497,17 +497,24 @@ def handle(c, method, path, query, body, port=8766):
         de = _cere_de(d, "operația")
         rl = d.get("raspuns_la")
         text = d.get("text")
+        marcaje = []
         if d.get("atasamente"):
             if de != "owner":
                 raise core.CanalError("atașamentele le trimite doar owner-ul")
-            text = ((text or "").rstrip() + "\n" + " ".join(atasamente.salveaza(c, sid, de, d.get("atasamente")))).strip()
-        r = acp.post_in_canal(
+            marcaje = atasamente.salveaza(c, sid, de, d.get("atasamente"))
+            text = ((text or "").rstrip() + "\n" + " ".join(marcaje)).strip()
+        try:
+            r = acp.post_in_canal(
             c, sid, de, text, catre=d.get("catre") or "toți",
             tip=d.get("tip") or "info",
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
             privat=_bool(d.get("privat")),
             doar=d.get("doar") if isinstance(d.get("doar"), list) else None)
+        except Exception:
+            atasamente.sterge_nefolosite(c, sid, marcaje)
+            raise
+        atasamente.sterge_nefolosite(c, sid, marcaje)  # la retrimitere cu aceeași cheie, mesajul e cel vechi
         return 201, r
     if len(rest) == 2 and rest[0] == "atasamente" and method == "GET":
         return 200, atasamente.ia(c, sid, _int(rest[1]))
@@ -724,8 +731,10 @@ def handle(c, method, path, query, body, port=8766):
             if os.path.isfile(fisier) and not _bool(d.get("suprascrie")):
                 raise core.CanalError("PROJECT_MAP.md există deja în folder: confirmă suprascrierea")
         if _bool(d.get("genereaza")):
-            return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f)
-        return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f)
+            return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f,
+                                                 suprascrie=_bool(d.get("suprascrie")))
+        return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f,
+                                       suprascrie=_bool(d.get("suprascrie")))
 
     # ── consum / rulări / doctor / documente ──
     if rest == ["consum"] and method == "GET":

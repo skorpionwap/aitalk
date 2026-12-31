@@ -365,6 +365,7 @@ def fmt(m):
 def cmd_citeste(a):
     c = core.connect()
     sid = sess(c, a)
+    de_explicit = a.de  # `cine` completează a.de din identitatea legată
     ms = core.messages(c, sid, after=a.dupa, last=a.ultimele, pentru=cine(a, obligatoriu=False, c=c, sid=sid))
     pana_la = getattr(a, "pana_la", None)
     if pana_la is not None:
@@ -385,7 +386,8 @@ def cmd_citeste(a):
     if mai_sunt:
         print(f"… mai sunt {mai_sunt} caractere; continuă cu --pana_la {continua} (și --ultimele mare)")
     # numai --de explicit avansează cursorul (semnalul «le-am citit pe toate»); fără el rămân «nou» pentru trigger
-    if a.de and ms:
+    # și doar dacă n-a rămas ceva necitit ÎNAINTEA celor afișate (--ultimele, --dupa, plafonul de caractere)
+    if de_explicit and ms and not core.necitite_inainte(c, sid, a.de, ms[0]["n"]):
         core.mark_read(c, sid, a.de, upto=ms[-1]["n"])
 
 
@@ -401,14 +403,14 @@ def cmd_intrebari(a):
     c = core.connect()
     sid = sess(c, a)
     if a.act == "noua":
-        r = intrebari_mod.intrebare_oarba(c, sid, a.de or "owner", read_text(a), a.termen_min)
+        r = intrebari_mod.intrebare_oarba(c, sid, cine(a, obligatoriu=True, c=c, sid=sid), read_text(a), a.termen_min)
         print(f"ok întrebare oarbă #{r['id']} — răspunsurile se dezvăluie simultan")
     elif a.act == "raspunde":
-        ib_de = a.de or sys.exit("lipsește --de (cine răspunde)")
+        ib_de = cine(a, obligatoriu=True, c=c, sid=sid)
         r = intrebari_mod.raspunde(c, sid, a.id, ib_de, read_text(a))
         print(f"ok răspuns sigilat la #{r['id']}")
     elif a.act == "dezvaluie":
-        st = intrebari_mod.dezvaluie(c, sid, a.id, a.de or "owner")
+        st = intrebari_mod.dezvaluie(c, sid, a.id, cine(a, obligatoriu=True, c=c, sid=sid))
         print(f"ok dezvăluită #{a.id}: {len(st['raspunsuri'])} răspunsuri, lipsesc: {', '.join(st['lipsesc']) or '—'}")
     elif a.act == "stare":
         import json
@@ -923,7 +925,11 @@ def cmd_participanti(a):
 def cmd_invitatie(a):
     c = core.connect()
     sid = sess(c, a)
-    print(inv.build(c, sid, handle=a.de or "<HANDLE-TAU>", role=a.rol, completa=a.completa))
+    text = inv.build(c, sid, handle=a.de or "<HANDLE-TAU>", role=a.rol, completa=a.completa,
+                     url=url(a.port) if a.port != 8766 else None)
+    if a.sarcina:
+        text += f"\n\n## Sarcina ta\n{a.sarcina}"
+    print(text)
 
 
 def _dubleaza_iesirea(proc, maxim=200_000):
@@ -1549,10 +1555,10 @@ def cmd_harta(a):
         return
     de = cine(a, obligatoriu=False, c=c, sid=sid) or "owner"
     if a.act == "genereaza":
-        h = proiecte.genereaza_harta(c, pdir, by=de, scrie_fisier=a.scrie_fisier)
+        h = proiecte.genereaza_harta(c, pdir, by=de, scrie_fisier=a.scrie_fisier, suprascrie=a.suprascrie)
         print(f"ok hartă generată pentru {h['project_dir']} ({len(h['content'])} caractere)")
     elif a.act == "scrie":
-        h = proiecte.set_harta(c, pdir, read_text(a), by=de, scrie_fisier=a.scrie_fisier)
+        h = proiecte.set_harta(c, pdir, read_text(a), by=de, scrie_fisier=a.scrie_fisier, suprascrie=a.suprascrie)
         print(f"ok hartă salvată pentru {h['project_dir']} ({len(h['content'])} caractere)")
 
 
@@ -1846,7 +1852,8 @@ def cmd_brainstorm(a):
                 print("(niciun brainstorming activ)")
                 return
             a.id = bs["id"]
-        st = gandire.brainstorm_state(c, a.id, pentru=a.de, sid=sid)
+        # nu se pot citi propunerile sigilate ale altuia dând un --de străin
+        st = gandire.brainstorm_state(c, a.id, pentru=cine(a, c=c, sid=sid), sid=sid)
         if a.json:
             print(json.dumps(st, ensure_ascii=False, indent=2))
             return
@@ -2040,6 +2047,8 @@ def main():
     q.add_argument("--id", type=int, help="id-ul întrebării (la raspunde/dezvaluie/stare)")
     q.add_argument("--termen-min", type=int, default=10, help="la «noua»: termenul de răspuns în minute")
     q.add_argument("--text", help="textul, sau «-» ca să-l citești de pe stdin")
+    q.add_argument("--fisier", help="citește textul dintr-un fișier")
+    q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
 
     q = with_sess(sub("asteapta", cmd_asteapta, "TRIGGER: blochează până scrie altcineva, apoi printează mesajele noi"))
     q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului; mesajele tale nu te trezesc)")
@@ -2231,6 +2240,7 @@ def main():
     q.add_argument("--text", help="conținutul hărții (sau «-» pentru stdin)")
     q.add_argument("--fisier", help="fișier de citit la «scrie»")
     q.add_argument("--scrie-fisier", action="store_true", help="scrie și în PROJECT_MAP.md din folderul proiectului")
+    q.add_argument("--suprascrie", action="store_true", help="înlocuiește PROJECT_MAP.md existent (păstrează .bak)")
 
     q = with_sess(sub("agent", cmd_agent, "agenți: lista | adauga (cu --via acp: canalul pornește agentul prin ACP)"))
     q.add_argument("act", choices=["lista", "adauga"])

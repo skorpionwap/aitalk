@@ -6,6 +6,7 @@ nimic nu se editează, starea se derivă.
 import datetime
 import hashlib
 import os
+import signal
 import subprocess
 import sys
 import uuid
@@ -90,14 +91,16 @@ def ruleaza_dovada(c, sid, task, de=None):
                 pass
     rezultat = {"stare": "neverificabil", "run_pk": None, "commit": commit_curent}
     if _poate_rula(c, sid, autor, de):
+        if core.get_freeze(c):
+            raise core.CanalError("build-urile sunt înghețate: dezgheață-le înainte să rulezi dovada")
         baza = c.execute("PRAGMA database_list").fetchone()[2]
         tag = f"CANAL_DOVADA_ID={uuid.uuid4().hex}"
         env = dict(os.environ, CANAL_DB=baza, CANAL_DATA=os.path.dirname(baza))
         # comanda nu moștenește baza canalului: un test al proiectului n-are ce scrie în ea
-        subprocess.run([sys.executable, os.path.join(core.ROOT, "canal"), "serial", "--sesiune", sid,
+        _ruleaza_cu_termen([sys.executable, os.path.join(core.ROOT, "canal"), "serial", "--sesiune", sid,
                         "--de", autor, "--asteapta", "verificare", "--",
                         "env", "-u", "CANAL_DB", "-u", "CANAL_DATA", tag, "sh", "-c", comanda],
-                       cwd=radacina, env=env, capture_output=True)
+                           cwd=radacina, env=env)
         r = c.execute(
             "SELECT pk, exit FROM runs WHERE session=? AND de=? AND nume='verificare' "
             "AND cmd LIKE ? AND ts_end IS NOT NULL ORDER BY pk DESC LIMIT 1",
@@ -108,6 +111,25 @@ def ruleaza_dovada(c, sid, task, de=None):
         raise core.CanalError("nu suprascriu ștampila «confirmat» cu «neverificabil» (rularea nu a produs un rezultat nou)")
     _scrie(c, sid, de, task, "dovada", amprenta=amprenta, **rezultat)
     return rezultat
+
+
+def _ruleaza_cu_termen(argv, cwd, env):
+    """Cu termen: o dovadă agățată (sau coada serială ocupată) nu ține apelul la nesfârșit."""
+    try:
+        termen = max(1.0, float(os.environ.get("AITALK_DOVADA_TIMEOUT") or 1800))
+    except ValueError:
+        termen = 1800.0
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        p.wait(timeout=termen)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        raise core.CanalError(f"dovada nu s-a încheiat în {int(termen)} s și a fost oprită")
 
 
 def dovada(c, sid, task):

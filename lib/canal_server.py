@@ -37,6 +37,7 @@ import canal_plan as plan_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
 MAX_BODY = 2 * 1024 * 1024 + 8192
+MAX_BODY_MESAJ = 8 * 1024 * 1024
 HOSTS = ("127.0.0.1", "localhost")
 NOTIFY = threading.Condition()
 
@@ -92,6 +93,15 @@ def state(c, sid, cm, cb, cr, cv=None, dsig=None):
     return st
 
 
+CONSULTANT_WEB = "consilier-web"
+
+
+def fara_private(st):
+    """Extensia trimite mesajele unui AI de pe web: primește doar ce e public sau ce îl privește pe consilier."""
+    return {**st, "messages": [m for m in st.get("messages") or []
+                               if not m.get("privat") or CONSULTANT_WEB in (m.get("de"), m.get("catre"))]}
+
+
 def wait_state(c, sid, cm, cb, cr, timeout, cv=None):
     end = time.time() + timeout
     while True:
@@ -115,7 +125,7 @@ def _de_explicit(d):
 def handle_legacy_post(c, sid, d, origin=""):
     """POST /api/post (UI web + extensia Chrome): același drum ca UI/MCP/CLI —
     gărzi, idempotență, livrări. Extensia nu postează ca owner."""
-    if origin.startswith("chrome-extension://") and d.get("de") == "owner":
+    if origin.startswith("chrome-extension://") and str(d.get("de") or "").strip().lower() == "owner":
         raise core.CanalError("extensia nu postează ca «owner» — folosește handle-ul consilierului")
     rl = d.get("raspuns_la")
     return acp.post_in_canal(
@@ -268,6 +278,14 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass  # pagina închisă cât aștepta un răspuns (terminal, stare): nu e o eroare
 
+    def _e_local(self):
+        """Cerere chiar de pe calculator. `Host: 127.0.0.1` singur nu dovedește nimic: `tailscale serve` păstrează
+        Host-ul trimis de client și nu pune antet de cont pentru dispozitive etichetate sau Funnel — dar un proxy
+        pune mereu antetele lui de redirecționare."""
+        if any(k.lower().startswith(("x-forwarded-", "tailscale-")) for k in self.headers.keys()):
+            return False
+        return (self.headers.get("Host") or "").split(":")[0].strip("[]") in HOSTS
+
     def _trusted(self):
         # Decizie explicită a owner-ului («fără parole»): server personal pe 127.0.0.1
         # fără token/parolă locală. Protecția: loopback + Host allowlist + Origin
@@ -276,9 +294,8 @@ class Handler(BaseHTTPRequestHandler):
         # locală: un proces local (inclusiv un agent cu shell, același utilizator)
         # poate apela API-ul fără Origin — politicile sunt coordonare, nu sandbox.
         host_brut = self.headers.get("Host") or ""
-        host = host_brut.split(":")[0].strip("[]")
         login = self.headers.get(distanta.ANTET_CONT)
-        if login is not None or host not in HOSTS:
+        if not self._e_local():
             # de la distanță, prin `tailscale serve`: doar contul owner-ului (vezi canal_distanta.permis)
             return distanta.permis(host_brut, self.client_address[0], login, self.headers.get("Origin"))
         origin = self.headers.get("Origin")
@@ -297,8 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         # doar terminalele owner-ului: …/sesiuni/{s}/terminale; cele ale agentului rămân vizibile
         if not (seg[:3] == ["api", "v1", "sesiuni"] and seg[4:5] == ["terminale"]):
             return False
-        host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
-        if self.headers.get(distanta.ANTET_CONT) is None and host in HOSTS:
+        if self._e_local():
             return False
         return not distanta.citeste_config().get("terminal")
 
@@ -431,7 +447,10 @@ class Handler(BaseHTTPRequestHandler):
                     sid = core.resolve_session(c, q.get("s"))
                     t = min(25.0, max(0.0, float(q.get("t", "25"))))
                     cv = int(q["v"]) if "v" in q and q["v"] != "" else None
-                    return self._json(200, wait_state(c, sid, int(q.get("c", 0)), int(q.get("b", 0)), int(q.get("r", -1)), t, cv))
+                    st = wait_state(c, sid, int(q.get("c", 0)), int(q.get("b", 0)), int(q.get("r", -1)), t, cv)
+                    if (self.headers.get("Origin") or "").startswith("chrome-extension://"):
+                        st = fara_private(st)
+                    return self._json(200, st)
                 if u.path in ("/api/events", "/api/v1/evenimente"):
                     sid = core.resolve_session(c, q.get("s"))
                     return self._sse(c, sid, q)
@@ -514,13 +533,14 @@ class Handler(BaseHTTPRequestHandler):
             n = int(raw_len)
             if n <= 0:
                 return self._json(400, {"error": "corp gol"})
-            if n > MAX_BODY:
+            # un mesaj poate duce 4 imagini de ~1,1 MB, care în base64 trec de limita obișnuită
+            if n > (MAX_BODY_MESAJ if self._segmente()[-1:] == ["mesaje"] else MAX_BODY):
                 return self._json(413, {"error": "corp prea mare"})
             d = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
             cale = self._cale()
-            if self._segmente() == ["api", "v1", "acces-distanta"] and "terminal" in d and self.headers.get(distanta.ANTET_CONT) is not None:
+            if self._segmente() == ["api", "v1", "acces-distanta"] and "terminal" in d and not self._e_local():
                 return self._json(403, {"error": "terminalul de la distanță se permite doar de pe calculator"})
             if cale in ("/api/opreste", "/api/v1/opreste"):
                 if d.get("de") != "owner":
@@ -737,9 +757,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif cale == "/api/approval/decide":
                     if d.get("de") != "owner":
                         raise core.CanalError("decizia unui acord cere declarația explicită de: \"owner\"")
+                    hotarare = d.get("aproba", d.get("approve"))
+                    if not isinstance(hotarare, bool):  # lipsă sau text: nu ghicim o aprobare
+                        raise core.CanalError("decizia unui acord cere «aproba»: true sau false")
                     r = next_mod.decide_approval(
                         c, sid, d.get("id"), author="owner",
-                        approve=bool(d.get("approve", True)), note=d.get("nota") or d.get("note") or ""
+                        approve=hotarare, note=d.get("nota") or d.get("note") or ""
                     )
                 else:
                     return self._json(404, {"error": "necunoscut"})

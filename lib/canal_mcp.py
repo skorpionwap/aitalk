@@ -92,7 +92,7 @@ TOOLS = [
                     "Cu «complet»: true aduce textul integral. «max_caractere» plafonează tot răspunsul "
                     "(tăiere din cele mai vechi; răspunsul spune «mai_sunt_caractere» + «continua_cu_pana_la»). "
                     "Nu avansează cursorul de citire.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP,
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "ultimele": _num("câte mesaje, cele mai noi la urmă (implicit 20; max 200)"),
                                                      "dupa": _num("doar mesajele cu numărul > N (fără «ultimele» = toate de după N)"),
                                                      "pana_la": _num("doar mesajele cu numărul ≤ N"),
@@ -130,7 +130,9 @@ TOOLS = [
                                                      "depinde_de": _str("la «sarcina»: id-uri de dependențe separate prin virgulă"),
                                                      "nume": _str("la «subagent»: numele subagentului"),
                                                      "fisiere": {"type": "array", "items": {"type": "string"}, "description": "la «subagent»: fișiere permise; la «verificare preda»: fișierele livrate"},
-                                                     "stare": {"type": "string", "enum": list(core.STARI)},
+                                                     "stare": {"type": "string", "enum": [*core.STARI, "pornit", "terminat"],
+                                                               "description": "stare de sarcină; la «subagent»: pornit | terminat"},
+                                                     "risc": _str("la «sarcina»: nivelul de risc"),
                                                      "despre": _str("la «recenzie»: handle sau task:<id>; la «predare»: handle-ul noului titular"),
                                                      "verdict": {"type": "string", "enum": ["ok", "obiecții", "de_corectat"]},
                                                      "mesaj": _num("la «ack»: numărul mesajului (#n)"),

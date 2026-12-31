@@ -111,6 +111,9 @@ def raspunde(c, sid, iid, de, text):
     if de not in asteptati:
         raise core.CanalError(f"«{de}» nu se află printre participanții așteptați la întrebarea #{iid}")
     with core._tx(c):
+        # între verificarea de mai sus și scriere se poate fi dezvăluit (alt răspuns sau termenul)
+        if _ia(c, sid, iid)["stare"] != "deschisa":
+            raise core.CanalError(f"întrebarea #{iid} e deja dezvăluită")
         try:
             c.execute("INSERT INTO intrebari_raspunsuri(intrebare,de,text,ts) VALUES(?,?,?,?)",
                       (iid, de, text, core.now()))
@@ -203,4 +206,7 @@ def _dezvaluie(c, sid, iid):
     linii += [f"- **{r['de']}**: {r['text']}" for r in randuri]
     if lipsesc:
         linii.append(f"Lipsesc: {', '.join(lipsesc)}")
-    core.post(c, sid, q["de"], "\n".join(linii), tip="info", sistem=True)
+    try:
+        core.post(c, sid, q["de"], "\n".join(linii), tip="info", sistem=True)
+    except core.CanalError:  # cel care a întrebat a plecat: răspunsurile nu au voie să se piardă
+        core.post(c, sid, "owner", "\n".join(linii), tip="info", sistem=True)

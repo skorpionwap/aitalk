@@ -290,7 +290,10 @@ def stare(c):
         else:
             inchise.append(r["pk"])
     for pk in inchise:
-        core.run_end(c, pk, core.EXIT_INTRERUPT, None)
+        try:
+            core.run_end(c, pk, core.EXIT_INTRERUPT, None)
+        except core.CanalError:
+            pass  # a închis-o alt proces care citea în același timp
     return {"inghetat": core.get_freeze(c), "rulari": rulari,
             "procese": procese(radacini(c), {r["pid"] for r in rulari if r.get("pid")}, lant_propriu())}
 

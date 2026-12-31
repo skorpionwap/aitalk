@@ -62,6 +62,18 @@ class Poarta(unittest.TestCase):
             self.assertEqual(self.cere(cale, {"de": "owner", "terminal": True}, self.DE_LA_DISTANTA), 403, cale)
         self.assertFalse(distanta.citeste_config().get("terminal"))
 
+    def test_host_falsificat_nu_trece_drept_local(self):
+        # ce face un dispozitiv etichetat sau Funnel: Host local, fără antet de cont, dar prin proxy
+        for antete in ({"Host": "127.0.0.1", "X-Forwarded-For": "100.64.0.9"},
+                       {"Host": "localhost", "X-Forwarded-Host": self.HOST},
+                       {"Host": "127.0.0.1", "Tailscale-Funnel-Request": "?1"}):
+            self.assertEqual(self.cere(f"/api/v1/sesiuni/{self.sid}/terminale", antete=antete), 403, antete)
+            self.assertEqual(self.cere("/api/v1/sesiuni", antete=antete), 403, antete)
+
+    def test_acordul_vechi_nu_aproba_fara_un_da_explicit(self):
+        for corp in ({"de": "owner", "id": 1}, {"de": "owner", "id": 1, "approve": "false"}):
+            self.assertEqual(self.cere("/api/approval/decide", {**corp, "sesiune": self.sid}), 400, corp)
+
     def test_terminalele_agentului_raman_vizibile_de_la_distanta(self):
         cod = self.cere(f"/api/v1/sesiuni/{self.sid}/acp/agenti/dev/terminale", antete=self.DE_LA_DISTANTA)
         self.assertNotEqual(cod, 403)

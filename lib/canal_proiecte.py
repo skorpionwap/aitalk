@@ -306,13 +306,19 @@ def get_harta(c, project_dir):
     return {"project_dir": d, "content": "", "updated_at": "", "updated_by": "", "sursa": "lipsa"}
 
 
-def set_harta(c, project_dir, content, by="owner", scrie_fisier=False):
+def set_harta(c, project_dir, content, by="owner", scrie_fisier=False, suprascrie=False):
     """Salvează harta proiectului în DB (și opțional în PROJECT_MAP.md din folder)."""
     ensure_schema(c)
     if not (project_dir or "").strip():
         raise core.CanalError("sesiunea nu are folder de proiect (project_dir)")
     d = _cale(project_dir)
     txt = str(content or "")
+    fisier = os.path.join(d, "PROJECT_MAP.md")
+    if scrie_fisier:  # aceleași gărzi din interfață și din linia de comandă
+        if os.path.islink(fisier):
+            raise core.CanalError("PROJECT_MAP.md e un link spre alt loc: nu scriu prin el")
+        if os.path.isfile(fisier) and not suprascrie:
+            raise core.CanalError("PROJECT_MAP.md există deja în folder: confirmă suprascrierea")
     if len(txt) > MAX_HARTA_CHARS:
         raise core.CanalError(f"harta proiectului depășește {MAX_HARTA_CHARS} caractere — păstreaz-o compactă")
     ts = core.now()
@@ -320,14 +326,16 @@ def set_harta(c, project_dir, content, by="owner", scrie_fisier=False):
               "ON CONFLICT(dir) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at, "
               "updated_by=excluded.updated_by", (d, txt, ts, (by or "owner").strip() or "owner"))
     if scrie_fisier and os.path.isdir(d):
-        with open(os.path.join(d, "PROJECT_MAP.md"), "w", encoding="utf-8") as f:
-            f.write(txt)
+        nou = not os.path.exists(fisier)
+        core.scrie_atomic(fisier, txt, backup=True, pastreaza_mod=True)
+        if nou:
+            os.chmod(fisier, 0o644)
     core.bump(c)
     return {"project_dir": d, "content": txt, "updated_at": ts, "updated_by": (by or "owner").strip() or "owner",
             "sursa": "baza"}
 
 
-def genereaza_harta(c, project_dir, by="owner", scrie_fisier=False):
+def genereaza_harta(c, project_dir, by="owner", scrie_fisier=False, suprascrie=False):
     """Generează și salvează scheletul determinist de hartă pentru folderul proiectului."""
     txt = genereaza_schelet_harta(project_dir)
-    return set_harta(c, project_dir, txt, by=by, scrie_fisier=scrie_fisier)
+    return set_harta(c, project_dir, txt, by=by, scrie_fisier=scrie_fisier, suprascrie=suprascrie)

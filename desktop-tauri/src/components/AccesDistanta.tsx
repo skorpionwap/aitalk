@@ -72,7 +72,8 @@ export function AccesDistanta({ api, remote = IN_REMOTE }: { api: CanalApi; remo
               title={remote ? "Se schimbă doar de pe calculator." : undefined}
               onChange={(e) => ruleaza(() => api.setTerminalDistanta(e.target.checked))} />
             <span>Permite și terminalul de la distanță. Cu el poți rula orice comandă pe calculator, de pe orice
-              dispozitiv cu contul tău. Implicit e închis.</span>
+              dispozitiv cu contul tău. Implicit e închis. Atenție: și fără el, de la distanță poți porni agenți, iar ei
+              pot rula comenzi.</span>
           </label>
         )}
 
