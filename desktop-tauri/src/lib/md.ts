@@ -124,7 +124,10 @@ export function highlightHtml(html: string, q: string): string {
   if (!q) return html;
   const needle = esc(q);
   const re = new RegExp("(" + needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
-  return html.split(/(<[^>]+>)/g).map((part) => (part.startsWith("<") ? part : part.replace(re, '<mark class="search-hl">$1</mark>'))).join("");
+  // entitățile (&amp; &lt; …) rămân întregi: o căutare «amp» sau «lt» nu le rupe
+  return html.split(/(<[^>]+>|&#?\w+;)/g)
+    .map((part, i) => (i % 2 ? (part.toLowerCase() === needle.toLowerCase() ? `<mark class="search-hl">${part}</mark>` : part)
+      : part.replace(re, '<mark class="search-hl">$1</mark>'))).join("");
 }
 
 export const rel = (iso?: string): string => {

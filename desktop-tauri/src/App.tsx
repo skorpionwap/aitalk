@@ -501,7 +501,8 @@ export default function App() {
 
   React.useEffect(() => {
     if (!sid || !bootReady) return;
-    localStorage.setItem("canal.s", sid);
+    // datele de demonstrație nu înlocuiesc sesiunea aleasă de tine
+    if (activeApi === api) localStorage.setItem("canal.s", sid);
     const alreadyLoaded = loadedRef.current?.api === activeApi
       && loadedRef.current?.sid === sid;
     if (!alreadyLoaded) initialLoad.current = true;
@@ -897,6 +898,7 @@ export default function App() {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.style.userSelect = "";
+      document.body.classList.remove("dock-resizing");
     };
     document.body.style.userSelect = "none";
     document.body.classList.add("dock-resizing");
@@ -1195,7 +1197,12 @@ export default function App() {
                     </div>
                   )}
                 </>
-              ) : workBody}
+              ) : null}
+              {/* rămâne montată sub documentul extins, ca să nu piardă ce ai început să scrii
+                  (pe pagina Documente nu: acolo ar fi două cititoare ale aceluiași document) */}
+              {!(wideRead && docName && tab === "docs") && (
+                <div style={{ display: wideRead && docName ? "none" : "contents" }}>{workBody}</div>
+              )}
             </div>
           </div>
           {deRulatSus && (

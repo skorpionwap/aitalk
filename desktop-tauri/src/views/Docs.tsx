@@ -1,3 +1,4 @@
+import { citesteCiorna, scrieCiorna, stergeCiorna, useOcupat } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { DocComment, PlanComment, PlanDetail } from "../api/types";
@@ -59,6 +60,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const [editText, setEditText] = React.useState("");
   const [docText, setDocText] = React.useState<string | null>(null);
   const [loadedFor, setLoadedFor] = React.useState<string | null>(null);
+  const [, odata] = useOcupat();
   const [editingFor, setEditingFor] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<PlanDetail | null>(null);
   const [planVer, setPlanVer] = React.useState<number | undefined>(undefined);
@@ -119,14 +121,22 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
   const markDocSeen = ctx.markDocSeen;
   React.useEffect(() => {
     setEditing(false); setPlanVer(undefined); setShowDiff(false); setSelPop(null);
-    if (docName) { markDocSeen(docName); loadRef.current(docName); }
+    if (docName) {
+      markDocSeen(docName); loadRef.current(docName);
+      const c = citesteCiorna<{ text: string; baza: string }>(`doc:${sid}:${docName}`);
+      if (c) { bazaEditare.current = c.baza; setEditText(c.text); setEditingFor(docName); setEditing(true); }
+    }
   }, [docName, sid, markDocSeen]);
 
+  // versiunea de pe disc de la care a pornit editarea
+  const bazaEditare = React.useRef("");
+  const renuntaLaEditare = () => { stergeCiorna(`doc:${sid}:${docName}`); setEditing(false); };
   // reîncarcă la schimbarea documentului pe disc (mtime/size), fără a pierde drafturi/editarea
   const metaSig = meta ? `${meta.mtimeNs || meta.mtime}:${meta.size}` : "";
   const prevSig = React.useRef<{ doc: string | null; sig: string }>({ doc: null, sig: "" });
   React.useEffect(() => {
-    if (docName && metaSig && prevSig.current.doc === docName && prevSig.current.sig && prevSig.current.sig !== metaSig && !editing) {
+    if (editing) return; // versiunea citită rămâne cea de dinainte: la ieșire din editare se reîncarcă
+    if (docName && metaSig && prevSig.current.doc === docName && prevSig.current.sig && prevSig.current.sig !== metaSig) {
       load(docName, planVer);
     }
     prevSig.current = { doc: docName, sig: metaSig };
@@ -261,7 +271,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
               <button className="btn sm pri" data-sendcm onClick={() => {
                 const text = (drafts[boxKey] || "").trim();
                 if (!text) return ctx.toast("Scrie un comentariu mai întâi.");
-                ctx.act(async () => {
+                odata(() => ctx.act(async () => {
                   if (plan) {
                     await ctx.api.planComment(sid, docName!, plan.version, anchor, title, text);
                   } else {
@@ -270,7 +280,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
                   setDrafts({ ...drafts, [boxKey]: "" });
                   setOpenBoxes((prev) => { const n = new Set(prev); n.delete(boxKey); return n; });
                   load(docName!, planVer);
-                }, plan ? "Comentariu adăugat." : "Comentariu salvat pe document.");
+                }, plan ? "Comentariu adăugat." : "Comentariu salvat pe document."));
               }}>Trimite comentariul</button>
               <button className="btn sm" onClick={() =>
                 setOpenBoxes((prev) => { const n = new Set(prev); n.delete(boxKey); return n; })}>Închide</button>
@@ -419,12 +429,21 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                 <button className="btn sm pri" disabled={editingFor !== docName} onClick={() => ctx.act(async () => {
                   if (editingFor !== docName) throw new Error("Documentul nu a fost încărcat — nu salvez peste el.");
+                  if (bazaEditare.current && metaSig && bazaEditare.current !== metaSig) {
+                    bazaEditare.current = metaSig;
+                    scrieCiorna(`doc:${sid}:${docName}`, { text: editText, baza: metaSig });
+                    throw new Error("Documentul s-a schimbat între timp (l-a rescris altcineva). Apasă din nou «Salvează» ca să-l înlocuiești, sau «Anulează» ca să vezi versiunea nouă.");
+                  }
                   await ctx.api.saveDoc(sid, docName, editText, false);
+                  stergeCiorna(`doc:${sid}:${docName}`);
                   setEditing(false); setEditingFor(null); load(docName, planVer);
                 }, "Document salvat.")}>💾 Salvează</button>
-                <button className="btn sm" onClick={() => setEditing(false)}>Anulează</button>
+                <button className="btn sm" onClick={renuntaLaEditare}>Anulează</button>
               </span></div>
-            <textarea value={editText} onChange={(e) => setEditText(e.target.value)}
+            <textarea value={editText} onChange={(e) => {
+              setEditText(e.target.value);
+              scrieCiorna(`doc:${sid}:${docName}`, { text: e.target.value, baza: bazaEditare.current });
+            }}
               style={{ flex: 1, width: "100%", border: 0, padding: 14, fontFamily: "var(--mono)", fontSize: 14, lineHeight: 1.55, background: "var(--panel)", outline: "none", resize: "none" }} />
           </>
         )}
@@ -477,7 +496,7 @@ export function DocsView({ ctx }: { ctx: ViewProps }) {
               }}>Copiază</button>
               <button className="btn sm" disabled={!loaded}
                 title={loaded ? "" : "Documentul se încarcă…"}
-                onClick={() => { setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>Editează</button>
+                onClick={() => { bazaEditare.current = metaSig; setEditText(docText ?? src); setEditingFor(docName); setEditing(true); }}>Editează</button>
               <button className="btn sm bad"
                 title="Șterge documentul și comentariile lui (cere confirmare)"
                 onClick={() => {

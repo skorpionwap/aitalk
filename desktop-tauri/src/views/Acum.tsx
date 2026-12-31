@@ -1,3 +1,4 @@
+import { useCiorna } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { AbsenceSummary, AgentInstance, IntrebareOwner } from "../api/types";
@@ -134,7 +135,7 @@ function CardIntrebareOwner({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { 
   const { sid } = ctx;
   const q: IntrebareOwner = d.q;
   const [selectate, setSelectate] = React.useState<string[]>([]);
-  const [custom, setCustom] = React.useState("");
+  const [custom, setCustom] = useCiorna(`acum:${sid}:${d.cheie}:custom`, "");
   const [busy, setBusy] = React.useState(false);
 
   const trimite = (sel: string[], txt = custom) => {
@@ -274,7 +275,7 @@ function CardMesajAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fe
   const { sid } = ctx;
   const m = d.m;
   const blocaj = d.fel === "blocaj";
-  const [raspuns, setRaspuns] = React.useState("");
+  const [raspuns, setRaspuns] = useCiorna(`acum:${sid}:${d.cheie}:raspuns`, "");
   const [busy, setBusy] = React.useState(false);
 
   const trimite = () => {
@@ -322,7 +323,7 @@ function CardMesajAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fe
 function CardRecenzieAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "recenzie" }> }) {
   const { sid } = ctx;
   const r = d.r;
-  const [nota, setNota] = React.useState("");
+  const [nota, setNota] = useCiorna(`acum:${sid}:${d.cheie}:nota`, "");
   const [busy, setBusy] = React.useState(false);
 
   const aproba = () => {
@@ -365,7 +366,7 @@ function CardRecenzieAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, {
 function CardSarcinaBlocata({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "sarcina" }> }) {
   const { sid } = ctx;
   const t = d.t;
-  const [nota, setNota] = React.useState("");
+  const [nota, setNota] = useCiorna(`acum:${sid}:${d.cheie}:nota`, "");
   const [busy, setBusy] = React.useState(false);
 
   const schimba = (stare: "reluat" | "abandonat", mesaj: string) => {

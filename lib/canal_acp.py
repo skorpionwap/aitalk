@@ -1330,23 +1330,28 @@ class AcpClient:
             # așteptare scurtă să iasă singur la închiderea stdin, apoi SIGTERM -> SIGKILL
             try:
                 self.proc.wait(timeout=min(0.2, grace))
-                return
             except subprocess.TimeoutExpired:
                 pass
-            # grupul întreg, nu doar procesul direct (B-M6): npx/adaptoarele au copii
+            # grupul întreg, nu doar procesul direct (B-M6): npx/adaptoarele au copii, care rămân
+            # în viață și când părintele a ieșit singur
             for semnal in (signal.SIGTERM, signal.SIGKILL):
                 try:
                     os.killpg(self.proc.pid, semnal)
-                except (ProcessLookupError, PermissionError, OSError):
+                except ProcessLookupError:
+                    return
+                except OSError:
                     try:
                         self.proc.send_signal(semnal)
                     except OSError:
                         return
-                try:
-                    self.proc.wait(timeout=grace)
-                    return
-                except subprocess.TimeoutExpired:
-                    pass
+                termen_grup = time.time() + grace
+                while time.time() < termen_grup:
+                    self.proc.poll()
+                    try:
+                        os.killpg(self.proc.pid, 0)
+                    except OSError:
+                        return
+                    time.sleep(0.05)
         finally:
             # join mărginit pe reader/stderr/handlere: închiderea e deterministă,
             # un handler blocat pe owner nu ține procesul (daemon + timeout)
@@ -3357,7 +3362,7 @@ class TerminalManager:
     def _citeste(self, t):
         try:
             while True:
-                bucata = t["proc"].stdout.read(65536)
+                bucata = getattr(t["proc"].stdout, "read1", t["proc"].stdout.read)(65536)
                 if not bucata:
                     break
                 with t["buffer_lock"]:  # citit/scris din fire diferite (output vs reader)
@@ -4356,13 +4361,15 @@ class Supervisor:
         core.bump(self.db())
 
     # — canalul de așteptare: livrările de mesaje noi —
-    def _livrari_in_asteptare(self, limita=50):
-        return self.db().execute(
+    def _livrari_in_asteptare(self, limita=50, cele_noi=False):
+        randuri = self.db().execute(
             "SELECT d.message_n, d.incercari, m.de, m.catre, m.tip, m.raspuns_la, m.text, m.privat "
             "FROM message_deliveries d JOIN messages m "
             "ON m.session=d.session AND m.n=d.message_n "
             "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit') "
-            "ORDER BY d.message_n LIMIT ?", (self.sid, self.handle, limita)).fetchall()
+            f"ORDER BY d.message_n {'DESC' if cele_noi else ''} LIMIT ?",
+            (self.sid, self.handle, limita)).fetchall()
+        return randuri[::-1] if cele_noi else randuri
 
     def _e_chemat(self):
         """Printre mesajele în așteptare (toate, nu doar lotul) e vreunul pentru mine:
@@ -4666,6 +4673,8 @@ class Supervisor:
         if self._e_local():
             if not self._pentru_local(randuri):
                 return 0
+        elif not getattr(getattr(self, "client", None), "session_id", True):
+            return 0  # sesiunea ACP a fost închisă: mesajele rămân în așteptare până se deschide alta
         elif ales and ales["trezire"] == "chemat" and not self._e_chemat():
             return 0
         elif ales and ales["trezire"] == "dirijat" and not self._trebuie_trezit_dirijat(ales["amanare_max_min"]):
@@ -4673,6 +4682,9 @@ class Supervisor:
         elif (not ales or (ales["trezire"] or "mereu") == "mereu") and all(
                 absorbit_de_secretar(self.db(), self.sid, self.handle, r) for r in randuri):
             return 0  # le vede odată cu următorul mesaj care îl privește
+        cele_noi = bool(ales) and ales["trezire"] in ("chemat", "dirijat")
+        if cele_noi:
+            randuri = self._livrari_in_asteptare(cele_noi=True)
         grupare = getattr(self, "_grupare_sec", None)
         if grupare is None:
             try:
@@ -4682,7 +4694,7 @@ class Supervisor:
             self._grupare_sec = grupare
         if grupare > 0:
             time.sleep(grupare)
-            randuri = self._livrari_in_asteptare()
+            randuri = self._livrari_in_asteptare(cele_noi=cele_noi)
         # privatele și publicele nu se amestecă într-un tur: altfel răspunsul nu ar avea un singur public
         privat_de = next((r["de"] for r in randuri if r["privat"]), None)
         randuri = [r for r in randuri
@@ -4781,11 +4793,14 @@ class Supervisor:
             if payload.get("corectie"):
                 self._retine_livrari_pana = time.monotonic() + 30
             cl.cancel()
+            self._inchide_cererile_deschise("turul a fost anulat")
             _event(self.db(), self.sid, self.handle, "cancel", f"de {row['creat_de']}")
             return {"anulat": True}
         if actiune == "stop":
             self._stop.set()
             cl.cancel()
+            self._inchide_cererile_deschise("agentul se oprește")
+            threading.Thread(target=self._opreste_cu_forta, daemon=True).start()
             return {"oprire": True}
         if actiune == "config":
             rezultat = cl.set_config_option(payload.get("config_id"), payload.get("valoare"))
@@ -4820,6 +4835,35 @@ class Supervisor:
         if actiune == "sesiune_acp":
             return self._sesiune_acp(payload)
         raise AcpError(f"acțiune de comandă necunoscută: {actiune!r}")
+
+    def _inchide_cererile_deschise(self, motiv):
+        """Permisiuni și formulare fără răspuns: după anulare nu mai are cine primi decizia."""
+        db = self.db()
+        n = 0
+        for tabel, stare in (("acp_permissions", "expirata"), ("acp_elicitations", "anulata")):
+            n += db.execute(f"UPDATE {tabel} SET status=?, decis_de=?, decis_la=? "
+                            "WHERE session=? AND handle=? AND status='asteapta'",
+                            (stare, motiv, core.now(), self.sid, self.handle)).rowcount
+        if n:
+            core.bump(db)
+
+    def _opreste_cu_forta(self):
+        """Un agent blocat ignoră session/cancel: după un răgaz îi închidem procesul."""
+        try:
+            gratie = float(os.environ.get("CANAL_ACP_STOP_GRATIE_SEC") or 6)
+        except ValueError:
+            gratie = 6.0
+        termen = time.monotonic() + max(0.0, gratie)
+        while time.monotonic() < termen:
+            if not self._prompt_activ.is_set():
+                return
+            time.sleep(0.1)
+        try:
+            _event(self.db(), self.sid, self.handle, "stop",
+                   "agentul n-a încheiat turul la cerere: procesul a fost închis forțat")
+            self.client.close(grace=2)
+        finally:
+            self._close_thread_db()
 
     def _sesiune_acp(self, payload):
         cl = self.client
@@ -5197,6 +5241,11 @@ class Supervisor:
             # livrări rămase «în lucru» dintr-o generație moartă a supervizorului:
             # revin în așteptare, mesajele nu se pierd
             self._readu_livrari_in_asteptare()
+            self._inchide_cererile_deschise("supervizor repornit")
+            for vechi in self.db().execute(
+                    "SELECT * FROM acp_commands WHERE session=? AND handle=? AND status='in_lucru'",
+                    (self.sid, self.handle)).fetchall():
+                self._incheie_comanda(vechi, eroare="supervizorul a repornit înainte să încheie comanda")
             # primul prompt: invitația (handle, rol, sarcină, reguli)
             import canal_invitatie as inv
             invitatie = inv.build_typed(self.db(), self.sid, self.handle,
@@ -5226,7 +5275,14 @@ class Supervisor:
                 self._curata_backlog_pornire_local()
                 self._post(f"🖥 Asistentul local `{self.handle}` e gata. Întreabă-l cu @{self.handle}.")
             else:
-                self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
+                try:
+                    self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
+                except AcpError as e:
+                    if self._stop.is_set() or not self.client.alive():
+                        raise
+                    _event(self.db(), self.sid, self.handle, "eroare", f"invitație: {e}")
+                    self._post(f"⚠️ Primul tur al lui `{self.handle}` s-a încheiat cu eroare: {str(e)[:200]}. "
+                               "Agentul rămâne pornit; scrie-i ca să continue.", tip="blocaj")
             while not self._stop.is_set():
                 if not self._inca_valid():
                     self._stop.set()
@@ -5276,6 +5332,10 @@ class Supervisor:
                 _set_status(self.db(), self.sid, self.handle, "oprit", detalii="oprit la cerere")
             return 0
         except Exception as e:  # noqa: BLE001 — starea și canalul trebuie să afle, nu doar logul
+            if self._stop.is_set() and not self.client.alive():
+                if self._inca_valid():  # închis forțat la cererea de oprire: nu e o cădere
+                    _set_status(self.db(), self.sid, self.handle, "oprit", detalii="oprit forțat")
+                return 0
             _set_status(self.db(), self.sid, self.handle, "eroare", detalii=str(e))
             _event(self.db(), self.sid, self.handle, "eroare", str(e))
             self._post(f"🛑 Agent ACP `{self.handle}` a picat: {e}", tip="blocaj")

@@ -135,6 +135,8 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "elicitari_in_asteptare": acp.list_elicitations(c, sid),
         "intrebari_owner": intrebari_owner.lista(c, sid),
         "brainstorming": gandire.list_brainstorms(c, sid),
+        "predictii_deschise": gandire.list_predictions(c, sid, doar_deschise=True),
+        "calibrare": gandire.calibration(c, sid),
         # runda oarbă rămâne sigilată în snapshot pentru ORICE client (pentru=None):
         # propunerile sigilate apar doar ca existență, fără text/autor la anonim
         "brainstorming_activ": (gandire.brainstorm_state(c, bs_activ["id"], pentru=None, sid=sid)

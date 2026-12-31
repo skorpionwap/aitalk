@@ -15,11 +15,17 @@ export function useAccesDistanta(api: CanalApi) {
     let viu = true;
     api.getAccesDistanta().then((s) => { if (viu) { setSt(s); setEroare(""); } })
       .catch((e: Error) => { if (viu) setEroare(e.message); });
-    return () => { viu = false; };
+    // butonul din antet și panoul din Setări arată aceeași stare
+    const altul = (e: Event) => { if (viu) setSt((e as CustomEvent<StareAccesDistanta>).detail); };
+    window.addEventListener("acces-distanta", altul);
+    return () => { viu = false; window.removeEventListener("acces-distanta", altul); };
   }, [api]);
   const ruleaza = async (fn: () => Promise<StareAccesDistanta>) => {
     setOcupat(true); setEroare("");
-    try { setSt(await fn()); } catch (e) { setEroare((e as Error).message); } finally { setOcupat(false); }
+    try {
+      const s = await fn();
+      setSt(s); window.dispatchEvent(new CustomEvent("acces-distanta", { detail: s }));
+    } catch (e) { setEroare((e as Error).message); } finally { setOcupat(false); }
   };
   return { st, eroare, ocupat, ruleaza };
 }

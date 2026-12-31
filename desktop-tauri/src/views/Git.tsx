@@ -69,7 +69,7 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
   const [agent, setAgent] = React.useState("");
   const [scriu, setScriu] = React.useState(false);
   const [ocupat, setOcupat] = React.useState(false);
-  const anulat = React.useRef(false);
+  const rulare = React.useRef(0); // un număr nou oprește bucla veche
   const [punct, setPunct] = React.useState(""); // gol = față de ultimul commit
   const [puncte, setPuncte] = React.useState<GitPunct[]>([]);
   const [ramuri, setRamuri] = React.useState<GitRamura[]>([]);
@@ -146,20 +146,20 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
 
   const genereaza = async () => {
     if (!agent || !alese.length) return;
-    anulat.current = false; setScriu(true);
+    const eu = ++rulare.current; setScriu(true);
     try {
       const n = await api.gitCereMesaj(sid, agent, alese);
       const termen = Date.now() + 180_000;
-      while (!anulat.current && Date.now() < termen) {
+      while (rulare.current === eu && Date.now() < termen) {
         await new Promise((r) => setTimeout(r, 2000));
         const r = await api.gitRaspunsMesaj(sid, agent, n);
         if (r.stare === "gata") { setMesaj(r.mesaj); setGenDe(agent); return; }
         if (r.stare === "eroare") { ctx.toast(`«${agent}» n-a putut: ${r.detalii}`); return; }
         if (r.stare === "tacut") { ctx.toast(`«${agent}» n-a răspuns cu un mesaj. Încearcă alt agent.`); return; }
       }
-      if (!anulat.current) ctx.toast("Nu a venit niciun răspuns la timp.");
+      if (rulare.current === eu) ctx.toast("Nu a venit niciun răspuns la timp.");
     } catch (e) { ctx.toast((e as Error).message); }
-    finally { setScriu(false); }
+    finally { if (rulare.current === eu) setScriu(false); }
   };
 
   const trimite = () => ctx.openDialog(
@@ -302,7 +302,7 @@ export function GitView({ ctx }: { ctx: ViewProps }) {
                 {agenti.map((a) => <option key={a.handle} value={a.handle}>{a.handle}{a.model ? ` · ${a.model}` : ""}</option>)}
               </select>
               {scriu
-                ? <button className="btn" onClick={() => { anulat.current = true; setScriu(false); }}>Renunț</button>
+                ? <button className="btn" onClick={() => { rulare.current++; setScriu(false); }}>Renunț</button>
                 : <button className="btn" disabled={!agent || !alese.length} onClick={() => void genereaza()}
                     title="Agentul primește lista și diff-ul fișierelor bifate, într-un mesaj privat">Generează</button>}
               {scriu && <span className="git-asteapta">se scrie…</span>}

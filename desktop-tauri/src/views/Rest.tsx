@@ -489,8 +489,8 @@ function HartaProiectPanel({ ctx, projName }: { ctx: ViewProps; projName: string
             }, "Harta proiectului a fost salvată.");
             // cu «scrie în fișier» bifat, a doua apăsare confirmă suprascrierea
             return scrieFisier ? (<>
-              <ButonConfirmat className="btn sm" testid="harta-genereaza" eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={genereaza}>Generează schelet</ButonConfirmat>
-              <ButonConfirmat className="btn sm pri" testid="harta-salveaza" eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={salveaza}>Salvează harta</ButonConfirmat>
+              <ButonConfirmat className="btn sm" testid="harta-genereaza" disabled={loading} eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={genereaza}>Generează schelet</ButonConfirmat>
+              <ButonConfirmat className="btn sm pri" testid="harta-salveaza" disabled={loading} eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={salveaza}>Salvează harta</ButonConfirmat>
             </>) : (<>
               <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading} onClick={genereaza}>Generează schelet</button>
               <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading} onClick={salveaza}>Salvează harta</button>

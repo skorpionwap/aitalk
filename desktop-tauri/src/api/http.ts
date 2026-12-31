@@ -43,8 +43,15 @@ function semnalTimeout(ms: number): AbortSignal | undefined {
   setTimeout(() => c.abort(), ms);
   return c.signal;
 }
-/** fetch cu timeout (15 s) și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
-async function cere(path: string, init: RequestInit = {}, timeoutMs = CERERE_TIMEOUT_MS): Promise<Json> {
+/** Cât așteptăm: nucleul are voie la git push (120 s), oprire de agenți, conectare sau sondare de modele;
+    un termen mai scurt aici raporta eșec pentru o operație care reușea. */
+export function termenPentru(path: string, metoda = "GET"): number {
+  if (/\/(dovada|verificare)/.test(path) && metoda !== "GET") return 1_830_000;
+  if (/\/git(\/|\?|$)|opreste|sondeaza|conect|instal|doctor|presetari/.test(path)) return 150_000;
+  return metoda === "GET" ? CERERE_TIMEOUT_MS : 60_000;
+}
+/** fetch cu timeout și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
+async function cere(path: string, init: RequestInit = {}, timeoutMs = termenPentru(path, init.method || "GET")): Promise<Json> {
   let r: Response;
   try {
     r = await fetch(BASE + path, { ...init, signal: semnalTimeout(timeoutMs) });
@@ -54,7 +61,9 @@ async function cere(path: string, init: RequestInit = {}, timeoutMs = CERERE_TIM
     if (e instanceof TypeError) throw new NucleuIndisponibil();
     throw e;
   }
-  const data = (await r.json().catch(() => ({}))) as Json;
+  let necitit = false;
+  const data = (await r.json().catch(() => { necitit = true; return {}; })) as Json;
+  if (r.ok && necitit) throw new NucleuIndisponibil("răspuns incomplet");
   if (!r.ok) {
     const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
     if (typeof data.cod === "string") err.cod = data.cod;
@@ -68,7 +77,7 @@ async function getJson(path: string): Promise<unknown> {
 async function getJsonOrNull(path: string): Promise<unknown | null> {
   try { return await getJson(path); } catch { return null; }
 }
-async function postJson(path: string, body: Json, timeoutMs = CERERE_TIMEOUT_MS): Promise<unknown> {
+async function postJson(path: string, body: Json, timeoutMs = termenPentru(path, "POST")): Promise<unknown> {
   return cere(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, timeoutMs);

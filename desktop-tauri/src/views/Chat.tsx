@@ -1,4 +1,5 @@
 import { useMentiuni } from "../components/Mentiuni";
+import { useCiorna, useOcupat } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { DeliveryPreviewItem, Message, MessageDelivery, SearchHit } from "../api/types";
@@ -9,6 +10,7 @@ import { esc, highlightHtml, md, rel } from "../lib/md";
 import { MAX_ATAS, esteImagine, extrageImaginiDinClipboard, pregateste, type AtasLocal } from "../lib/atasamente";
 import { deschideVizualizator } from "../lib/vizualizator";
 import { plural } from "../lib/plural";
+import { useTelefon } from "../lib/telefon";
 
 /* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
    filtre tip/autor păstrate, mesaje fără chenare (.msg grid avatar+conținut, pill
@@ -187,8 +189,8 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   // composer (owner-ul scrie mereu ca «owner», fără selector inutil «Cine scrie»)
   const from = "owner";
-  const [to, setTo] = React.useState("toți");
-  const [type, setType] = React.useState("info");
+  const [to, setTo] = useCiorna<string>(`chat:${ctx.sid}:to`, "toți");
+  const [type, setType] = useCiorna<string>(`chat:${ctx.sid}:type`, "info");
   const [tipOpen, setTipOpen] = React.useState(false);
   const tipRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
@@ -202,9 +204,9 @@ export const Chat = React.forwardRef<ChatHandle, {
     document.addEventListener("keydown", inchide, true);
     return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", inchide, true); };
   }, [tipOpen]);
-  const [replyToN, setReplyToN] = React.useState<number | null>(null);
+  const [replyToN, setReplyToN] = useCiorna<number | null>(`chat:${ctx.sid}:raspunsLa`, null);
   // Lot 6: mesaj privat — doar destinatarul din „către” îl vede (și owner); necesită destinatar unic
-  const [privat, setPrivat] = React.useState(false);
+  const [privat, setPrivat] = useCiorna(`chat:${ctx.sid}:privat`, false);
   // #67: confirmarea cu notă (un mesaj odată) și notificările de prezență strânse în separatoare
   const [ackPentru, setAckPentru] = React.useState<number | null>(null);
   const [ackNota, setAckNota] = React.useState("");
@@ -215,7 +217,7 @@ export const Chat = React.forwardRef<ChatHandle, {
   // Control unic «Destinatar» (redesign #344): un singur popover cu bife + preview + «Întreabă-i pe toți»
   const [preview, setPreview] = React.useState<DeliveryPreviewItem[]>([]);
   const [destOpen, setDestOpen] = React.useState(false);
-  const [multi, setMulti] = React.useState<Set<string>>(() => new Set());
+  const [multi, setMulti] = useCiorna<Set<string>>(`chat:${ctx.sid}:multi`, new Set<string>());
   const destRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if ((to === "toți" || multi.size > 0) && privat) {
@@ -294,7 +296,7 @@ export const Chat = React.forwardRef<ChatHandle, {
   const taRef = React.useRef<HTMLTextAreaElement>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
   const atasRef = React.useRef<HTMLInputElement>(null);
-  const [atas, setAtas] = React.useState<AtasLocal[]>([]);
+  const [atas, setAtas] = useCiorna<AtasLocal[]>(`chat:${ctx.sid}:atas`, []);
   const [slashIdx, setSlashIdx] = React.useState(0);
   const agentTinta = to !== "toți" ? snap.agents.find((a) => a.handle === to) : undefined;
   const slashQ = text.startsWith("/") && !/\s/.test(text) ? text.slice(1).toLowerCase() : null;
@@ -594,8 +596,9 @@ export const Chat = React.forwardRef<ChatHandle, {
   };
   const trimiteAck = React.useCallback((n: number) => {
     const nota = ackNota.trim();
-    setAckPentru(null); setAckNota("");
-    ctx.act(() => ctx.api.ack(sid, n, nota || undefined, from), nota ? "Confirmat cu notă ✓" : "Confirmat ✓");
+    // nota se golește abia după ce a ajuns: la eroare rămâne în câmp
+    ctx.act(async () => { await ctx.api.ack(sid, n, nota || undefined, from); setAckPentru(null); setAckNota(""); },
+      nota ? "Confirmat cu notă ✓" : "Confirmat ✓");
   }, [ackNota, ctx, sid, from]);
 
   React.useImperativeHandle(ref, () => ({ jump, reply }), [jump, reply]);
@@ -629,9 +632,13 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   // cheia de idempotență a încercării curente: retry-ul după o eroare de
   // rețea retrimite cu aceeași cheie și nu dublează mesajul
-  const sendKeyRef = React.useRef<string>("");
+  // cheia e legată de conținut: un mesaj corectat după eroare e alt mesaj, nu o retrimitere
+  const sendKeyRef = React.useRef({ cheie: "", semn: "" });
+  // pe telefon tastatura n-are Shift+Enter: Enter face rând nou, trimiți cu butonul
+  const enterRandNou = useTelefon() && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const send = async () => {
     let t = text.trim();
+    const scris = text;
     if ((!t && !atas.length) || sending) return;
     if (atas.length && from !== "owner") { ctx.toast("Atașamentele le trimite doar owner-ul."); return; }
     // comanda slash a agentului ales: pleacă direct la el, nu ca mesaj în chatul comun
@@ -653,24 +660,27 @@ export const Chat = React.forwardRef<ChatHandle, {
     if (to !== "toți" && !new RegExp(`@${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(t)) {
       t = `@${to} ` + t;
     }
-    if (!sendKeyRef.current) {
-      sendKeyRef.current = (globalThis.crypto?.randomUUID?.() || `ui-${Date.now()}-${Math.random()}`);
-    }
     const doar = multi.size >= 2 ? [...multi] : undefined;
+    const semn = JSON.stringify([t, type, to, replyToN, from, privat, doar, atas.map((a) => [a.name, a.data.length])]);
+    if (sendKeyRef.current.semn !== semn) {
+      sendKeyRef.current = { semn, cheie: globalThis.crypto?.randomUUID?.() || `ui-${Date.now()}-${Math.random()}` };
+    }
     setSending(true);
     try {
       const atasPayload = atas.length ? atas.map(({ name, mime, data }) => ({ name, mime, data })) : undefined;
       if (doar !== undefined) {
-        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat, atasPayload, doar);
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current.cheie, privat, atasPayload, doar);
       } else if (atasPayload) {
-        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat, atasPayload);
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current.cheie, privat, atasPayload);
       } else {
-        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current, privat);
+        await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current.cheie, privat);
       }
-      sendKeyRef.current = "";
+      sendKeyRef.current = { cheie: "", semn: "" };
       setAtas([]);
       // la trimitere multi fără răspuns, păstrăm subsetul selectat pentru follow-up
-      setText(""); localStorage.removeItem(keyS(sid, "draft"));
+      // ce s-a scris cât mesajul era pe drum rămâne în casetă
+      setText((acum) => (acum === scris ? "" : acum));
+      if (taRef.current?.value === scris) localStorage.removeItem(keyS(sid, "draft"));
       renuntaLaRaspuns(); setPrivat(false); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
       ctx.refresh();
@@ -1380,7 +1390,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             </div>
           )}
           <textarea id="ptext" ref={taRef} rows={2} value={text}
-            placeholder={`Scrie ca ${from}… (Enter = trimite · Shift+Enter = rând nou · lipește/trage poze sau .md)`}
+            placeholder={`Scrie ca ${from}… (${enterRandNou ? "Enter = rând nou, trimiți cu butonul" : "Enter = trimite · Shift+Enter = rând nou"} · lipește/trage poze sau .md)`}
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
@@ -1400,7 +1410,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               }
               if (men.tasta(e)) return;
               // Enter care confirmă o compoziție IME (japoneză, chineză…) nu trimite mesajul
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+              if (e.key === "Enter" && !e.shiftKey && !enterRandNou && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }} />
           <div className="crow3">
             <div className="chat-meniu-wrap">
@@ -1491,17 +1501,18 @@ export const Chat = React.forwardRef<ChatHandle, {
 
 /** T4 (#191) — dialog «Întreabă-i pe toți»: întrebare oarbă într-un singur pas. */
 function IntreabaPeTotiDialog({ ctx }: { ctx: ViewProps }) {
+  const [ocupat, odata] = useOcupat();
   const [qText, setQText] = React.useState("");
   const [termen, setTermen] = React.useState("10");
   const trimite = () => {
     const t = qText.trim();
     if (!t) return;
     const min = Math.max(1, Number(termen) || 10);
-    ctx.act(async () => {
+    odata(() => ctx.act(async () => {
       const r = await ctx.api.createBlindQuestion(ctx.sid, t, min);
       ctx.closeDialog();
       ctx.toast(`Întrebare oarbă #${r.id} trimisă (termen ${min} min).`);
-    });
+    }));
   };
   return (
     <div>
@@ -1521,7 +1532,7 @@ function IntreabaPeTotiDialog({ ctx }: { ctx: ViewProps }) {
       <div className="dfoot">
         <button type="button" className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
         <button type="button" className="btn pri" data-testid="intrebare-oarba-trimite"
-          disabled={!qText.trim()} onClick={trimite}>Trimite întrebare oarbă</button>
+          disabled={ocupat || !qText.trim()} onClick={trimite}>Trimite întrebare oarbă</button>
       </div>
     </div>
   );
