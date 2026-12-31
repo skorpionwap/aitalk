@@ -177,6 +177,11 @@ class Margini(unittest.TestCase):
             self.assertEqual(izolare.limita_comuna(4000, 2000, [3500, 3000]), 4000)  # ceilalți nu
             self.assertEqual(izolare.limita_comuna(0, 9000, [9000]), 0)              # fără plafon
 
+    def test_memoria_din_swap_se_numara(self):
+        rollup = "Rss: 999999 kB\nPss: 204800 kB\nSwap: 999999 kB\nSwapPss: 102400 kB\n"
+        with mock.patch("builtins.open", mock.mock_open(read_data=rollup)):
+            self.assertEqual(izolare.memorie_proces_mb(1), 300)
+
     def test_un_pid_refolosit_nu_e_omorat(self):
         p = subprocess.Popen(["sleep", "30"])
         self.addCleanup(p.wait)

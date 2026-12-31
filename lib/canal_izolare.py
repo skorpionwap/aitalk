@@ -261,15 +261,17 @@ def cu_marcaj(marcaj):
 
 
 def memorie_proces_mb(pid):
-    """Memoria proprie a procesului (PSS: paginile partajate se împart, nu se numără de două ori)."""
-    for cale, cheie in ((f"/proc/{pid}/smaps_rollup", "Pss:"), (f"/proc/{pid}/status", "VmRSS:")):
+    """Memoria proprie a procesului, cu tot ce a ajuns în swap sau zram (altfel un proces mare mutat acolo
+    pare mic). PSS: paginile partajate se împart, nu se numără de două ori."""
+    for cale, chei in ((f"/proc/{pid}/smaps_rollup", ("Pss:", "SwapPss:")),
+                       (f"/proc/{pid}/status", ("VmRSS:", "VmSwap:"))):
         try:
             with open(cale, encoding="ascii", errors="replace") as f:
-                for linie in f:
-                    if linie.startswith(cheie):
-                        return int(linie.split()[1]) // 1024
+                valori = [int(linie.split()[1]) for linie in f if linie.startswith(chei)]
         except (OSError, ValueError, IndexError):
             continue
+        if valori:
+            return sum(valori) // 1024
     return 0
 
 
