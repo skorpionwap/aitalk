@@ -37,7 +37,9 @@ Dezactivare: același buton («Nu mai porni portalul la boot») sau `canal acces
 Jurnalul portalului pornit de aplicație: `portal.log` în folderul de date.
 
 ## Telefon
-Sub 700 px lățime, interfața arată un singur panou odată (Chat | Lucru | Meniu) cu bară de jos. Comentariul pe
+Sub 700 px lățime, interfața arată un singur panou odată, cu bară de jos: Chat | Lucru | Plan | Fișiere | Meniu
+(Istoric și Setări sunt în Meniu). Pe «Lucru» vine întâi ce cere atenția ta, apoi câte o fereastră pe agent, una
+sub alta. Textul în direct se citește o dată pe secundă, doar cât lucrează un agent și pagina e la vedere. Comentariul pe
 selecție se face cu atingere lungă. Notificările din browser se activează din Setări și apar doar cât pagina e ascunsă.
 
 ## API

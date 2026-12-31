@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
+  AgentLive, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
 import { NoSessionsError, NucleuIndisponibil } from "./http";
@@ -807,6 +807,15 @@ export class MockApi implements CanalApi {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.status = "liber";
     this.emit();
+  }
+  async correctAgent(sid: string, handle: string, text: string): Promise<void> {
+    await this.promptAgent(sid, handle, text);
+  }
+  async agentsLive(_sid: string): Promise<Record<string, AgentLive>> {
+    return Object.fromEntries(this.snap.agents.filter((a) => a.status === "lucreaza").map((a) => [a.handle, {
+      text: "Modific vederea și verific testele…", ganduri: a.thought || "Refolosesc componentele existente, ca să nu pierd nimic.",
+      at: new Date().toISOString(),
+    }]));
   }
   async promptAgent(_sid: string, handle: string, _text: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);

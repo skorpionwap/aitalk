@@ -16,6 +16,11 @@ Regula (owner, #292): **nu se pierde nicio funcție**, doar se așază mai bine.
 - [ ] Pe mesaj: răspunde, de acord, păstrează în Memorie, copiază, deschide documentul, sari la mesaj
 - [ ] Ascunderea coloanei (Ctrl+1) și lățimea reglabilă
 
+## Lucru (meniu: Lucru · Plan · Fișiere · Istoric · Setări; paginile înrudite au file sus)
+- [ ] Ferestre: stare, sarcină, pas din plan, context, activitate și text în direct, avertisment (aceeași unealtă eșuată / fără semn)
+- [ ] În fereastră: permisiune · Stop · Ce faci? · La sarcină · Doar minimul · Oprește și corectează · După tur · mărește
+- [ ] Ascunde gândirea · Oprește tot · Flux comun (fluxul de dinainte) · Repornește / Notifică pentru cei fără fereastră
+
 ## Acum
 - [ ] Permisiuni (permite / refuză) · întrebări cu formular · aprobări de acord
 - [ ] Răspunde, deblochează, vezi context, vezi în Tablou, ascunde, curăță tot

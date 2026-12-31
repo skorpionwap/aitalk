@@ -181,8 +181,16 @@ export function Antet(p: AntetProps) {
             </button>
           );
         })}
-        <button className="ag add" title="Invită un agent (ACP sau din terminal)" aria-label="Invită agent"
-          onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}><Icon name="plus" className="s14" /></button>
+        <button className="ag add cu-meniu" title="Invită un agent (din aplicație sau din terminal)" aria-label="Invită agent"
+          aria-haspopup="menu" onClick={(e) => {
+            e.stopPropagation();
+            ctx.ctxMenu(e, "Adaugă un agent", [
+              { label: "Din aplicație (pornit și gestionat de ea)", icon: "bot",
+                fn: () => ctx.openDialog(<InviteAgentDialog ctx={ctx} />) },
+              { label: "Prin terminal (copiezi invitația)", icon: "terminal",
+                fn: () => ctx.openDialog(<InviteTextDialog ctx={ctx} />) },
+            ]);
+          }}><Icon name="plus" className="s14" />Agent<Icon name="chd" className="s14" /></button>
       </div>
 
       {snap.activeRuns.length > 0 && (

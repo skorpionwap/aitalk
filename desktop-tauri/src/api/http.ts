@@ -7,7 +7,7 @@
 // răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
-  AbsenceSummary, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
+  AbsenceSummary, AgentLive, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
   ElicitationField, AgentTerminal, Atasament, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
 } from "./types";
@@ -891,6 +891,14 @@ export class HttpApi implements CanalApi {
   }
   async promptAgent(s: string, handle: string, text: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "prompt"), { de: "owner", text });
+  }
+  async correctAgent(s: string, handle: string, text: string): Promise<void> {
+    await postJson(this.agentPath(s, handle, "corecteaza"), { de: "owner", text });
+  }
+  async agentsLive(s: string): Promise<Record<string, AgentLive>> {
+    const d = ((await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/acp/live`)) ?? {}) as Record<string, Json>;
+    return Object.fromEntries(Object.entries(d).map(([h, v]) => [h,
+      { text: str(v?.text), ganduri: str(v?.ganduri), at: str(v?.la) }]));
   }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });

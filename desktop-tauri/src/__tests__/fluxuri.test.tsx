@@ -233,7 +233,12 @@ describe("shell desktop", () => {
     const { container } = render(<App />);
     await waitFor(() => expect(screen.getByText("AITalk")).toBeTruthy());
     expect([...container.querySelectorAll(".rail .ritem[data-v] .rtxt")].map((x) => x.textContent))
-      .toEqual(["Acum", "Sarcini", "Modificări", "Documente", "Idei", "Echipa", "Istoric"]);
+      .toEqual(["Lucru", "Plan", "Fișiere", "Istoric"]);
+    // toate paginile rămân: cele înrudite stau sub aceeași intrare, cu file sus
+    for (const [grupa, file] of [["lucru", ["lucru", "echipa"]], ["plan", ["tablou", "brainstorm"]], ["fisiere", ["documente", "git"]]] as const) {
+      fireEvent.click(container.querySelector(`.rail .ritem[data-g="${grupa}"]`)!);
+      expect([...container.querySelectorAll(".file-grupa [data-fila]")].map((x) => x.getAttribute("data-fila"))).toEqual(file);
+    }
     expect(screen.getByRole("button", { name: "Setări" })).toBeTruthy();
     expect(screen.getByRole("group", { name: /Echipa: \d+ agenți activi/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /De decis: \d+/ })).toBeTruthy();
@@ -244,9 +249,11 @@ describe("shell desktop", () => {
   it("«Modificări» arată în meniu câte fișiere sunt schimbate, ca «Sarcini» și «Echipă»", async () => {
     sessionStorage.setItem("canal-mock", "1");
     const { container } = render(<App />);
-    await waitFor(() => expect(container.querySelector('.ritem[data-v="git"] .rbadge')).toBeTruthy());
+    await waitFor(() => expect(container.querySelector('.ritem[data-g="fisiere"] .rbadge')).toBeTruthy());
     const n = (await new MockApi().gitRezumat("x")).modificate;
-    expect(container.querySelector('.ritem[data-v="git"] .rbadge')!.textContent).toBe(String(n));
+    expect(container.querySelector('.ritem[data-g="fisiere"] .rbadge')!.textContent).toBe(String(n));
+    fireEvent.click(container.querySelector('.ritem[data-g="fisiere"]')!);
+    expect(container.querySelector('.file-grupa [data-fila="git"] .rbadge')!.textContent).toBe(String(n));
   });
 });
 

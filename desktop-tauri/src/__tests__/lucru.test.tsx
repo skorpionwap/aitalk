@@ -33,6 +33,7 @@ describe("Paginile «Acum» și «Echipa»", () => {
 
   it("un singur flux pentru toți; alegerea unui agent îl filtrează, «toți» revine", async () => {
     render(<AcumView ctx={await makeCtx()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Flux comun" }));
     const zona = screen.getByRole("region", { name: "Activitatea echipei" });
     await waitFor(() => expect(autori(zona).size).toBeGreaterThan(1));
     const nume = zona.querySelector(".lucru-autor")!.textContent!;
@@ -41,6 +42,29 @@ describe("Paginile «Acum» și «Echipa»", () => {
     expect(autori(zona)).toEqual(new Set([nume]));
     fireEvent.change(alege, { target: { value: "" } });
     expect(autori(zona).size).toBeGreaterThan(1);
+  });
+
+  it("câte o fereastră pe agent; corecția oprește turul, «După tur» doar trimite", async () => {
+    localStorage.removeItem("canal.lucru");
+    const ctx = await makeCtx();
+    const corecteaza = vi.spyOn(ctx.api, "correctAgent");
+    const prompt = vi.spyOn(ctx.api, "promptAgent");
+    const anuleaza = vi.spyOn(ctx.api, "cancelAgent");
+    render(<AcumView ctx={ctx} />);
+    const agent = ctx.snap.agents.find((a) => a.turDe)!;
+    const fer = screen.getByRole("region", { name: `Fereastra agentului ${agent.handle}` });
+    fireEvent.click(within(fer).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(anuleaza).toHaveBeenCalledWith(ctx.sid, agent.handle));
+    const camp = within(fer).getByLabelText(`Corecție pentru ${agent.handle}`);
+    await waitFor(() => expect((camp as HTMLInputElement).disabled).toBe(false));
+    fireEvent.change(camp, { target: { value: "altfel" } });
+    fireEvent.click(within(fer).getByRole("button", { name: "După tur" }));
+    await waitFor(() => expect(prompt).toHaveBeenCalledWith(ctx.sid, agent.handle, "altfel"));
+    expect(corecteaza).not.toHaveBeenCalled();
+    await waitFor(() => expect((camp as HTMLInputElement).disabled).toBe(false));
+    fireEvent.change(camp, { target: { value: "oprește" } });
+    fireEvent.click(within(fer).getByRole("button", { name: "Oprește și corectează" }));
+    await waitFor(() => expect(corecteaza).toHaveBeenCalledWith(ctx.sid, agent.handle, "oprește"));
   });
 
   it("sertarul arată agentul ales, cu filele lui", async () => {

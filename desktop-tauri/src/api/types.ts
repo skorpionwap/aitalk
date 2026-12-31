@@ -51,6 +51,8 @@ export interface AgentTerminal {
   exitCode: number | null; signal?: string | null; at: string; updatedAt: string; output: string;
 }
 export interface AgentEvent { id: number; type: string; text: string; at: string }
+/** Textul și gândirea turului în curs (ce a ajuns până acum), pentru ferestrele agenților. */
+export interface AgentLive { text: string; ganduri: string; at: string }
 
 export interface AgentInstance {
   handle: string; preset: Preset; appName: string; model: string;
@@ -560,6 +562,9 @@ export interface CanalApi {
   authenticateApp(preset: Preset, method: string): Promise<void>;
   authenticateAgent(sessionId: string, handle: string, methodId: string): Promise<void>;
   promptAgent(sessionId: string, handle: string, text: string): Promise<void>;
+  /** Oprește turul în curs (dacă există), apoi trimite corecția ca prompt direct. */
+  correctAgent(sessionId: string, handle: string, text: string): Promise<void>;
+  agentsLive(sessionId: string): Promise<Record<string, AgentLive>>;
   slashAgent(sessionId: string, handle: string, name: string, args?: string): Promise<void>;
   /** Cere agentului ollama local un rezumat al ultimelor `ultimele` mesaje; îl postează în chat. Întoarce numărul mesajului postat. */
   summarizeSession(sessionId: string, handle: string, ultimele?: number): Promise<{ n: number }>;
