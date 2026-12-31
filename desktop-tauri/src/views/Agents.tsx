@@ -5,7 +5,7 @@ import type { CtxMenuItem, ViewProps } from "../components/context";
 import type { AgentInstance, AgentSessionInfo, BilantReport, Participant } from "../api/types";
 import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
 import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat } from "../components/ui";
-import { InviteAgentDialog, InviteTextDialog, RemoveParticipantDialog, TransferDialog } from "../components/Dialogs";
+import { InviteAgentDialog, RemoveParticipantDialog, TransferDialog } from "../components/Dialogs";
 import { Sertar } from "../components/Sertar";
 import { cotePeProvider, fereastraTrecuta } from "../lib/cota";
 import { rel } from "../lib/md";
@@ -148,10 +148,6 @@ export function AgentsView({ ctx, fila = "agenti", onFila }: {
             <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => alege(id)}>{et}</button>
           ))}
         </div>
-        <button className="btn" onClick={() => ctx.openDialog(<InviteTextDialog ctx={ctx} />)}>
-          <Icon name="terminal" className="s14" />Invitație pentru terminal</button>
-        <button className="btn pri" onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}>
-          <Icon name="plus" className="s14" />Invită în echipă</button>
       </div>
       {tab === "aplicatii" ? <Aplicatii ctx={ctx} /> : (
         <>
@@ -472,6 +468,7 @@ export function AgentSertar({ ctx, handle, onClose }: { ctx: ViewProps; handle: 
         <span className={"vchip " + m.ton}>{m.stare}</span></>}>
       {a ? (
         <>
+          <AgentControale ctx={ctx} m={m} />
           <div className="seg-tabs" role="tablist" aria-label="Agent">
             {FILE_AGENT.map(([id, et]) => (
               <button key={id} role="tab" aria-selected={fila === id} className={fila === id ? "on" : ""}
@@ -480,31 +477,27 @@ export function AgentSertar({ ctx, handle, onClose }: { ctx: ViewProps; handle: 
           </div>
           {fila === "acum" && <AgentAcum ctx={ctx} m={m} />}
           <AgentManage ctx={ctx} agent={a} fila={fila} key={a.handle} />
-          {fila === "acum" && <AgentFinal ctx={ctx} m={m} />}
         </>
       ) : (
         <>
+          <AgentControale ctx={ctx} m={m} />
           <AgentAcum ctx={ctx} m={m} />
           <div className="note">Agent pornit din terminal: nu are setări care pot fi schimbate de aici.</div>
-          <AgentFinal ctx={ctx} m={m} />
         </>
       )}
     </Sertar>
   );
 }
 
-/** Capul filei «Acum»: acțiunile dese, contextul, sarcinile. */
-function AgentAcum({ ctx, m }: { ctx: ViewProps; m: Membru }) {
+/** Toate butoanele de control ale agentului (acțiuni, oprire, dezactivare, eliminare, rol) — mereu sus, fără scroll. */
+function AgentControale({ ctx, m }: { ctx: ViewProps; m: Membru }) {
   const { snap, sid } = ctx;
-  const { handle, a } = m;
+  const { handle, p, a } = m;
   const viu = !!a && ACTIV_STATUS.has(a.status);
   const oprit = !!a && (a.status === "oprit" || a.status === "mort" || a.status === "eroare");
-  const dezactivat = m.p?.status === "eliminat";
-  const pctCtx = a?.usage.contextUsed != null && a.usage.contextSize
-    ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
-  const frac = a ? budgetFraction(a) : null;
+  const dezactivat = p?.status === "eliminat";
   return (
-    <>
+    <div className="sertar-controale" role="group" aria-label={`Control ${handle}`}>
       <div className="etichete actiuni">
         <button className="btn sm" title="Notifică să verifice canalul"
           onClick={() => ctx.act(() => ctx.api.nudge(sid, handle), "Notificat.")}><Icon name="bell" className="s14" />Notifică</button>
@@ -523,8 +516,49 @@ function AgentAcum({ ctx, m }: { ctx: ViewProps; m: Membru }) {
             <Icon name="refresh" className="s14" />Repornește</button>
         )}
         {a && <button className="btn sm" onClick={() => ctx.openDialog(<TransferDialog ctx={ctx} from={handle} />)}>⇄ Transferă contextul</button>}
+        {viu && (
+          <ButonConfirmat className="btn sm bad" title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
+            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
+            <Icon name="power" className="s14" />Oprește</ButonConfirmat>
+        )}
+        {p && (
+          <>
+            <button className="btn sm" onClick={() => ctx.act(
+              () => ctx.api.setParticipantStatus(sid, handle, dezactivat ? "activ" : "eliminat"), "Status actualizat.")}>
+              <Icon name={dezactivat ? "play" : "pause"} className="s14" />{dezactivat ? "Reactivează" : "Dezactivează"}</button>
+            <button className="btn sm bad" title="Elimină definitiv din sesiune (mesajele rămân)"
+              onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={handle} />)}>
+              <Icon name="trash" className="s14" />Elimină definitiv</button>
+          </>
+        )}
       </div>
+      {p?.kind === "agent" && (
+        <div className="etichete">
+          <button className="btn sm" onClick={() => ctx.act(
+            () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
+            snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
+            <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
+          {snap.secretar !== handle && (
+            <button className="btn sm" title="Desemnează secretar și trece ceilalți agenți ACP pe «doar când e chemat»"
+              onClick={() => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
+                "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».")}>
+              <Icon name="star" className="s14" />Secretar + restul «chemat»</button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
+/** Capul filei «Acum»: contextul și sarcinile. */
+function AgentAcum({ ctx, m }: { ctx: ViewProps; m: Membru }) {
+  const { snap } = ctx;
+  const { handle, a } = m;
+  const pctCtx = a?.usage.contextUsed != null && a.usage.contextSize
+    ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
+  const frac = a ? budgetFraction(a) : null;
+  return (
+    <>
       {a && (
         <section className="kard">
           <div className="kard-rand"><span>Context ocupat</span><span className="mono">{a.usage.contextUsed != null
@@ -558,53 +592,6 @@ function AgentAcum({ ctx, m }: { ctx: ViewProps; m: Membru }) {
         </button>
       ))}
       {!snap.tasks.some((t) => t.lane === handle) && <div className="note">Nicio sarcină.</div>}
-    </>
-  );
-}
-
-/** Josul filei «Acum»: rolul în echipă și oprirea. */
-function AgentFinal({ ctx, m }: { ctx: ViewProps; m: Membru }) {
-  const { snap, sid } = ctx;
-  const { handle, p, a } = m;
-  const viu = !!a && ACTIV_STATUS.has(a.status);
-  const dezactivat = p?.status === "eliminat";
-  return (
-    <>
-      {p?.kind === "agent" && (
-        <>
-          <h3 className="sertar-h">Rol în echipă</h3>
-          <div className="etichete">
-            <button className="btn sm" onClick={() => ctx.act(
-              () => ctx.api.setSecretar(sid, snap.secretar === handle ? "" : handle),
-              snap.secretar === handle ? "Secretarul a fost scos." : "Secretar desemnat.")}>
-              <Icon name="star" className="s14" />{snap.secretar === handle ? "Scoate secretarul" : "Fă-l secretar"}</button>
-            {snap.secretar !== handle && (
-              <button className="btn sm" title="Desemnează secretar și trece ceilalți agenți ACP pe «doar când e chemat»"
-                onClick={() => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
-                  "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».")}>
-                <Icon name="star" className="s14" />Secretar + restul «chemat»</button>
-            )}
-          </div>
-        </>
-      )}
-      <h3 className="sertar-h">Oprire</h3>
-      <div className="etichete">
-        {viu && (
-          <ButonConfirmat className="btn sm bad" title="Închide sesiunea ACP și oprește supervizorul (a doua apăsare confirmă)"
-            onConfirm={() => ctx.act(() => ctx.api.stopAgent(sid, handle), `«${handle}» oprit (procesul s-a încheiat).`)}>
-            <Icon name="power" className="s14" />Oprește</ButonConfirmat>
-        )}
-        {p && (
-          <>
-            <button className="btn sm" onClick={() => ctx.act(
-              () => ctx.api.setParticipantStatus(sid, handle, dezactivat ? "activ" : "eliminat"), "Status actualizat.")}>
-              <Icon name={dezactivat ? "play" : "pause"} className="s14" />{dezactivat ? "Reactivează" : "Dezactivează"}</button>
-            <button className="btn sm bad" title="Elimină definitiv din sesiune (mesajele rămân)"
-              onClick={() => ctx.openDialog(<RemoveParticipantDialog ctx={ctx} handle={handle} />)}>
-              <Icon name="trash" className="s14" />Elimină definitiv</button>
-          </>
-        )}
-      </div>
     </>
   );
 }

@@ -181,7 +181,7 @@ export function Antet(p: AntetProps) {
             </button>
           );
         })}
-        <button className="ag add" title="Invită un agent ACP cu model, rol și acces" aria-label="Invită agent"
+        <button className="ag add" title="Invită un agent (ACP sau din terminal)" aria-label="Invită agent"
           onClick={() => ctx.openDialog(<InviteAgentDialog ctx={ctx} />)}><Icon name="plus" className="s14" /></button>
       </div>
 
@@ -231,8 +231,6 @@ export function Antet(p: AntetProps) {
             onClick={(e) => { e.stopPropagation(); p.setSesMenu(false); p.setOverflow(!p.overflow); }}><Icon name="dots" /></button>
           {p.overflow && (
             <div className="ctxmenu on overflow-menu" onClick={(e) => e.stopPropagation()}>
-              <button onClick={() => { p.setOverflow(false); ctx.openDialog(<InviteTextDialog ctx={ctx} />); }}>
-                <Icon name="chat" className="s15" />Invitație text (agent extern)</button>
               <button onClick={() => { p.setOverflow(false); ctx.openDialog(<NewTaskDialog ctx={ctx} />); }}>
                 <Icon name="kanban" className="s15" />Sarcină nouă</button>
               <button onClick={() => { p.setOverflow(false); ctx.openDialog(<EditGoalDialog ctx={ctx} />); }}>

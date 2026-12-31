@@ -385,7 +385,7 @@ export function FreezeDialog({ ctx }: { ctx: ViewProps }) {
   );
 }
 
-export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
+export function InviteTextDialog({ ctx, embedded = false }: { ctx: ViewProps; embedded?: boolean }) {
   const presets = ctx.snap.settings?.rolePresets || {};
   const others = ctx.snap.participants.filter((p) => p.kind !== "owner");
   const [handle, setHandle] = React.useState("");
@@ -405,7 +405,7 @@ export function InviteTextDialog({ ctx }: { ctx: ViewProps }) {
   }, [ctx.api, ctx.sid, handle, role, withState, takeFrom, completa]);
   return (
     <div>
-      <h3>Invitație pentru un agent extern</h3>
+      {!embedded && <h3>Invitație pentru un agent extern</h3>}
       <p className="ddesc">Copierea nu creează participanți fantomă — agentul intră singur cu <code className="cmd">canal intra</code> și primește automat starea curentă.</p>
       <div className="dbody">
         <div className="frow2">
@@ -923,6 +923,7 @@ export function handleAuto(preset: string, model: string, ocupate: string[]): st
 
 export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; preset0?: Preset; model0?: string }) {
   const apps = ctx.snap.apps;
+  const [modInvitatie, setModInvitatie] = React.useState<"acp" | "terminal">("acp");
   const [preset, setPreset] = React.useState<Preset>(preset0 || apps.find((a) => a.installed)?.preset || "claude");
   const app = apps.find((a) => a.preset === preset);
   const [model, setModel] = React.useState(
@@ -987,7 +988,19 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
   }, [preset, model, handleManual]);
   return (
     <div>
-      <h3>🤖 Invită agent ACP</h3>
+      <h3>🤖 Invită un agent</h3>
+      <div className="seg-tabs" role="tablist" aria-label="Mod invitare agent" style={{ marginBottom: 10 }}>
+        <button type="button" role="tab" aria-selected={modInvitatie === "acp"}
+          className={modInvitatie === "acp" ? "on" : ""}
+          onClick={() => setModInvitatie("acp")}>ACP (gestionat)</button>
+        <button type="button" role="tab" aria-selected={modInvitatie === "terminal"}
+          className={modInvitatie === "terminal" ? "on" : ""}
+          onClick={() => setModInvitatie("terminal")}>Terminal / text</button>
+      </div>
+      {modInvitatie === "terminal" ? (
+        <InviteTextDialog ctx={ctx} embedded />
+      ) : (
+      <>
       <p className="ddesc">Agentul pornește cu rolul și folderul pe care i le dai și vorbește în chatul canalului.
         Implicit are acces deplin — încrederea e în invitație. «Întreabă» rămâne opțiunea explicită
         pentru un agent de test: fiecare operație îți ajunge ție, cu refuz implicit la timeout.</p>
@@ -1127,6 +1140,8 @@ export function InviteAgentDialog({ ctx, preset0, model0 }: { ctx: ViewProps; pr
             if (ctx.openAgent) ctx.openAgent(handle.trim()); else ctx.goTab("agenti");
           }, `Agentul «${handle.trim()}» pornește…`)}>Invită și pornește</button>
       </div>
+      </>
+      )}
     </div>
   );
 }
