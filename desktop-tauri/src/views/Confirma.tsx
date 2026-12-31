@@ -2,9 +2,9 @@ import React from "react";
 
 /** Buton cu confirmare în două apăsări: prima schimbă eticheta în «Sigur?» ~4 s, a doua execută.
  *  Helper local al vederilor; de unificat cu hook-ul comun dacă apare în components/. */
-export function ButonConfirmat({ onConfirm, children, eticheta = "Sigur?", className = "btn", title, ariaLabel, ms = 4000 }: {
+export function ButonConfirmat({ onConfirm, children, eticheta = "Sigur?", className = "btn", title, ariaLabel, testid, ms = 4000 }: {
   onConfirm: () => void; children: React.ReactNode; eticheta?: string; className?: string;
-  title?: string; ariaLabel?: string; ms?: number;
+  title?: string; ariaLabel?: string; testid?: string; ms?: number;
 }) {
   const [armat, setArmat] = React.useState(false);
   React.useEffect(() => {
@@ -13,7 +13,7 @@ export function ButonConfirmat({ onConfirm, children, eticheta = "Sigur?", class
     return () => window.clearTimeout(t);
   }, [armat, ms]);
   return (
-    <button className={className + (armat ? " confirming" : "")} aria-pressed={armat} title={title}
+    <button className={className + (armat ? " confirming" : "")} aria-pressed={armat} title={title} data-testid={testid}
       aria-label={armat ? eticheta : ariaLabel}
       onClick={(e) => {
         e.stopPropagation();

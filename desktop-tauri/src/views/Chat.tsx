@@ -60,7 +60,7 @@ export function injectDoclinks(html: string, docNames: string[], rx: RegExp | nu
 }
 
 /** `[[atasament:ID:nume]]` din text devine un buton care deschide imaginea sau fișierul. */
-function injectAtasamente(html: string): string {
+export function injectAtasamente(html: string): string {
   return html.replace(/\[\[atasament:(\d+):([^\]]*)\]\]/g,
     (_m, id: string, nume: string) => `<button class="doclink" data-atas="${id}">📎 ${nume}</button>`);
 }

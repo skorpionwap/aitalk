@@ -392,7 +392,7 @@ body.rail-open{--rail-w:216px}
 .ferestre{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
 .fer{display:flex;flex-direction:column;min-width:0;height:clamp(360px,calc((100vh - 290px)/2),640px);background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .fer.atentie{border:2px solid var(--warn)}
-.fer.mare{grid-column:1/-1;order:-1;height:max(420px,calc(100vh - 220px))}
+.fer.mare{grid-column:1/-1;height:max(420px,calc(100vh - 220px))}
 .fer-cap{display:flex;align-items:center;gap:7px;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
 .fer-cap .sp{flex:1}
 .fer-cere{display:flex;flex-direction:column;gap:4px;flex:1 1 100%;min-width:0;max-height:120px;overflow:auto;overflow-wrap:anywhere}
@@ -407,6 +407,10 @@ body.rail-open{--rail-w:216px}
 .fer-linie.rau span{color:var(--bad)}
 .fer-linie.tu span{font-weight:700}
 .fer-linie.viu time{color:var(--ok);font-weight:700}
+.fer-mesaj{white-space:normal}
+.fer-mesaj .mdtext{display:block;font-family:var(--sans,inherit)}
+.fer-mesaj .mdtext p{margin:2px 0}
+.fer-mesaj .md-img{max-width:100%;max-height:160px;cursor:zoom-in}
 .fer-jos{display:flex;flex-direction:column;gap:6px;padding:7px 10px}
 .fer-rapide,.fer-scrie,.fer-restul,.fer-absent{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fer-scrie .inp{flex:1 1 160px;min-width:0}

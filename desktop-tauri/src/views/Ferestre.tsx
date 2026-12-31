@@ -3,7 +3,8 @@ import type { ViewProps } from "../components/context";
 import type { AgentInstance, AgentLive } from "../api/types";
 import { ButonConfirmat } from "./Confirma";
 import { Avatar, Icon, colorOf, numeAfisat } from "../components/ui";
-import { rel } from "../lib/md";
+import { md, rel } from "../lib/md";
+import { AtasDialog, doclinkRx, injectAtasamente, injectDoclinks } from "./Chat";
 import { avertisment, eInTur, eViu, liniiFereastra, type StareFereastra } from "../lib/ferestre";
 
 export type Detalii = Record<string, Partial<AgentInstance>>;
@@ -27,10 +28,14 @@ function useLive(ctx: ViewProps, activ: boolean, radacina: React.RefObject<HTMLE
   const { sid, api } = ctx;
   const [live, setLive] = React.useState<Record<string, AgentLive>>({});
   React.useEffect(() => {
-    if (!activ || typeof api.agentsLive !== "function") { setLive({}); return; }
+    setLive({}); // textul altei sesiuni nu are ce căuta într-un agent cu același nume
+    if (!activ || typeof api.agentsLive !== "function") return;
     let viu = true, inCurs = false;
     const citeste = () => {
-      if (inCurs || document.hidden || radacina.current?.closest('[style*="display: none"]')) return;
+      // nu citim cât fereastra nu se vede: altă pagină, lucru ascuns sau alt panou pe telefon (date mobile)
+      const corp = document.body.classList;
+      if (inCurs || document.hidden || radacina.current?.closest('[style*="display: none"]')
+        || corp.contains("work-hidden") || (corp.contains("telefon") && !corp.contains("mp-lucru"))) return;
       inCurs = true;
       api.agentsLive(sid).then((r) => { if (viu) setLive(r); }).catch(() => { /* rămâne ce aveam */ })
         .finally(() => { inCurs = false; });
@@ -52,8 +57,8 @@ const RAPIDE: [string, string][] = [
   ["Doar minimul", "Fă doar minimul cerut de sarcină, fără extinderi sau refactorizări."],
 ];
 
-function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare }: {
-  ctx: ViewProps; a: AgentInstance; d: Partial<AgentInstance>; live?: AgentLive; faraGandire: boolean; mare: boolean; onMare: () => void;
+function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare, loc }: {
+  ctx: ViewProps; a: AgentInstance; d: Partial<AgentInstance>; live?: AgentLive; faraGandire: boolean; mare: boolean; onMare: () => void; loc: number;
 }) {
   const { snap, sid, api } = ctx;
   const handle = a.handle;
@@ -66,26 +71,42 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare }: {
     .filter((l) => !faraGandire || l.fel !== "gand").slice(-60);
   const perms = snap.permissions.filter((p) => p.handle === handle);
   const cereRaspuns = snap.elicitations.some((e) => e.handle === handle) || a.status === "autentificare";
-  const alerta = avertisment(a, unelte);
+  const alerta = avertisment(a, unelte, Date.now(), live?.at);
   const stare: StareFereastra = perms.length || cereRaspuns || a.status === "asteapta-raspuns" ? "asteapta"
     : alerta ? "verifica" : inTur ? "lucreaza" : "liber";
-  const sarcina = snap.tasks.find((t) => t.lane === handle && ["in_lucru", "reluat", "blocaj", "de_verificat"].includes(t.state));
+  // sarcina deschisă a agentului: cea în lucru întâi, apoi cele blocate, reluate ori doar preluate
+  const sarcina = ["in_lucru", "blocaj", "reluat", "asteapta_descoperire", "de_verificat", "preluata"]
+    .map((st) => snap.tasks.find((t) => t.lane === handle && t.state === st)).find(Boolean);
   const plan = d.plan?.length ? d.plan : a.plan || [];
   const pas = plan.find((s) => s.status === "in_progress");
+  const numeDoc = snap.docs.map((x) => x.name);
+  const rxDoc = doclinkRx(numeDoc);
+  const html = (text: string) => injectDoclinks(injectAtasamente(md(text, false, true)), numeDoc, rxDoc);
+  const deschide = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    const doc = t.closest<HTMLElement>("[data-doc]")?.dataset.doc;
+    if (doc) { ctx.openDoc(doc); return; }
+    const atas = t.closest<HTMLElement>("[data-atas]")?.dataset.atas;
+    if (atas) ctx.openDialog(<AtasDialog ctx={ctx} id={Number(atas)} />, true);
+  };
   const pct = a.usage.contextUsed != null && a.usage.contextSize ? Math.round((a.usage.contextUsed / a.usage.contextSize) * 100) : null;
 
-  const fa = (lucru: () => Promise<void>, mesaj: string, apoi?: () => void) => {
+  const fa = (lucru: () => Promise<void>, mesaj?: string, apoi?: () => void) => {
     setBusy(true);
     void ctx.act(async () => { try { await lucru(); apoi?.(); } finally { setBusy(false); } }, mesaj);
   };
-  const corecteaza = (text: string, apoi?: () => void) => fa(
-    () => (inTur ? api.correctAgent(sid, handle, text) : api.promptAgent(sid, handle, text)),
-    inTur ? `Turul lui «${handle}» a fost oprit; corecția a plecat.` : `Trimis direct lui «${handle}».`, apoi);
+  const corecteaza = (text: string, apoi?: () => void) => fa(async () => {
+    // mesajul spune ce s-a întâmplat, nu ce credea fereastra: serverul poate să nu fi avut ce opri
+    if (!inTur) { await api.promptAgent(sid, handle, text); ctx.toast(`Trimis direct lui «${handle}».`); return; }
+    const oprit = await api.correctAgent(sid, handle, text);
+    ctx.toast(oprit ? `Turul lui «${handle}» a fost oprit; corecția a plecat.` : `«${handle}» nu avea un tur de oprit; mesajul a plecat.`);
+  }, undefined, apoi);
   const trimite = () => { const t = corectie.trim(); if (t) corecteaza(t, () => setCorectie("")); };
 
   return (
     <section className={"fer" + (stare === "asteapta" || stare === "verifica" ? " atentie" : "") + (mare ? " mare" : "")}
-      aria-label={`Fereastra agentului ${handle}`} style={{ "--c": colorOf(snap, handle) } as React.CSSProperties}>
+      aria-label={`Fereastra agentului ${handle}`}
+      style={{ "--c": colorOf(snap, handle), order: mare ? -1 : loc } as React.CSSProperties}>
       <header className="fer-cap">
         <Avatar handle={handle} color={colorOf(snap, handle)} small />
         <button className="lucru-autor" title="Deschide agentul" onClick={() => ctx.openAgent?.(handle)}>{numeAfisat(snap, handle)}</button>
@@ -103,12 +124,18 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare }: {
       </div>
       {alerta && <div className="fer-alerta" role="status"><Icon name="alert" className="s14" /> {alerta}</div>}
       {/* column-reverse: rămâne lipit de linia cea mai nouă fără cod de derulare */}
-      <div className="fer-corp" tabIndex={0} aria-label={`Activitatea lui ${handle}`}>
+      <div className="fer-corp" tabIndex={0} aria-label={`Activitatea lui ${handle}`} onClick={deschide}>
         <div>
           {linii.map((l) => (
             <div key={l.cheie} className={"fer-linie " + l.fel}>
               <time>{l.at ? new Date(l.at).toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" }) : ""}</time>
-              <span>{l.text}{l.diff && <details><summary>modificarea</summary><pre className="diff-preview">{l.diff}</pre></details>}</span>
+              {l.mesaj ? (
+                <span className="fer-mesaj">
+                  <button className="jump" data-jump={l.mesaj.n} title="Sari la mesaj în chat">#{l.mesaj.n}</button> în chat:
+                  {/* salturile și copierea codului le prinde pagina (mdClick pe rădăcină) */}
+                  <span className="mdtext" dangerouslySetInnerHTML={{ __html: html(l.mesaj.text) }} />
+                </span>
+              ) : <span>{l.text}{l.diff && <details><summary>modificarea</summary><pre className="diff-preview">{l.diff}</pre></details>}</span>}
             </div>
           ))}
           {inTur && live?.ganduri && !faraGandire && <div className="fer-linie gand viu"><time>acum</time><span>{live.ganduri.slice(-1200)}</span></div>}
@@ -127,8 +154,11 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare }: {
         <div className="fer-rapide">
           {inTur && <button className="btn sm" disabled={busy} title="Oprește turul curent"
             onClick={() => fa(() => api.cancelAgent(sid, handle), "Anulare cerută.")}><Icon name="stop" className="s14" />Stop</button>}
-          {RAPIDE.map(([eticheta, text]) => (
-            <button key={eticheta} className="btn sm" disabled={busy} title={(inTur ? "Oprește turul și trimite: " : "Trimite: ") + text}
+          {RAPIDE.map(([eticheta, text]) => (inTur && !busy
+            // în plin tur, butonul îl oprește: a doua apăsare confirmă
+            ? <ButonConfirmat key={eticheta} className="btn sm" eticheta="Oprești turul?" title={"Oprește turul și trimite: " + text}
+              onConfirm={() => corecteaza(text)}>{eticheta}</ButonConfirmat>
+            : <button key={eticheta} className="btn sm" disabled={busy} title={"Trimite: " + text}
               onClick={() => corecteaza(text)}>{eticheta}</button>
           ))}
         </div>
@@ -162,8 +192,9 @@ export function Ferestre({ ctx, detalii, faraGandire }: { ctx: ViewProps; detali
   return (
     <div ref={radacina} className="ferestre-zona">
       <div className="ferestre">
-        {[...vii].sort((x, y) => loc(x) - loc(y)).map((a) => (
-          <Fereastra key={a.handle} ctx={ctx} a={a} d={detalii[a.handle] || {}} live={live[a.handle]} faraGandire={faraGandire}
+        {/* așezarea se face din CSS: mutarea în pagină ar scoate cursorul din câmpul în care scrii */}
+        {vii.map((a) => (
+          <Fereastra key={sid + "/" + a.handle} loc={loc(a)} ctx={ctx} a={a} d={detalii[a.handle] || {}} live={live[a.handle]} faraGandire={faraGandire}
             mare={mare === a.handle} onMare={() => setMare(mare === a.handle ? null : a.handle)} />
         ))}
       </div>

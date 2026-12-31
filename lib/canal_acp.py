@@ -1837,6 +1837,13 @@ def _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj):
             c.execute("DELETE FROM message_deliveries WHERE session=? AND message_n=?", (sid, n))
         c.execute("DELETE FROM messages WHERE session=? AND pk>? AND de=?",
                   (sid, max_mesaj, handle))
+        # pornirea eșuată nu lasă în urmă un secretar care nu există
+        if "secretar" in snap and core.get_secretar(c, sid) != snap["secretar"]:
+            c.execute("UPDATE sessions SET secretar=? WHERE id=?", (snap["secretar"], sid))
+            for r in c.execute("SELECT n FROM messages WHERE session=? AND pk>? AND de='owner' AND catre=?",
+                               (sid, max_mesaj, handle)).fetchall():
+                c.execute("DELETE FROM message_deliveries WHERE session=? AND message_n=?", (sid, r["n"]))
+                c.execute("DELETE FROM messages WHERE session=? AND n=?", (sid, r["n"]))
         core.bump(c)
 
 
@@ -1861,7 +1868,7 @@ def set_trezire(c, sid, de, handle, trezire):
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
                 sarcina="", cwd=None, timeout_permisiune=120,
                 spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None,
-                trezire=None, reia_acp="", rol_preset=None):
+                trezire=None, reia_acp="", rol_preset=None, secretar=None):
     """Adaugă un agent prin ACP: supervizor detașat + invitație (handle, rol,
     sarcină) + serverul MCP al canalului. Accesul e legea permisiunilor:
     «deplin» îl acordă doar owner-ul. model/config/mod_acp se aplică după
@@ -1883,14 +1890,14 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
         return _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                                    sarcina, cwd, timeout_permisiune, spawn,
                                    model, config, mod_acp, mod_permisiune, trezire, reia_acp,
-                                   rol_preset=rol_preset)
+                                   rol_preset=rol_preset, secretar=secretar)
     finally:
         lock_f.close()
 
 
 def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                         sarcina, cwd, timeout_permisiune, spawn, model, config,
-                        mod_acp, mod_permisiune, trezire=None, reia_acp="", rol_preset=None):
+                        mod_acp, mod_permisiune, trezire=None, reia_acp="", rol_preset=None, secretar=None):
     # ── validări complete, înainte de orice scriere ──
     de = gandire._actor(c, sid, de)
     mod_explicit = mod_permisiune is not None and str(mod_permisiune).strip()
@@ -1958,7 +1965,8 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
             pass
     # ── snapshot pentru compensare dacă scrierile/spawn-ul eșuează ──
     snap = {"agent": _snapshot_rand(c, "acp_agents", "session=? AND handle=?", (sid, handle)),
-            "participant": _snapshot_rand(c, "participants", "session=? AND handle=?", (sid, handle))}
+            "participant": _snapshot_rand(c, "participants", "session=? AND handle=?", (sid, handle)),
+            "secretar": core.get_secretar(c, sid)}
     max_mesaj = c.execute("SELECT COALESCE(MAX(pk),0) FROM messages WHERE session=?",
                           (sid,)).fetchone()[0]
     try:
@@ -1993,7 +2001,8 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                       "WHERE session=? AND handle=? AND status='asteapta'",
                       (core.now(), sid, handle))
             core.bump(c)
-        if rp and rp.get("seteaza_secretar") and de == "owner":
+        numeste = bool(rp and rp.get("seteaza_secretar")) if secretar is None else secretar
+        if numeste and de == "owner":
             core.set_secretar(c, sid, handle)
     except BaseException:
         _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj)
@@ -2254,6 +2263,27 @@ def reia_livrare(c, sid, de, handle, n=None):
         return cur.rowcount
 
 
+def absorbit_de_secretar(c, sid, handle, rand):
+    """Mesaj al owner-ului către toată echipa pe care îl preia secretarul activ, deci nu-l trezește pe `handle`."""
+    chei = rand.keys()
+    if (rand["de"] if "de" in chei else "") != "owner" or ("privat" in chei and rand["privat"]):
+        return False
+    sec = core.get_secretar(c, sid)
+    if not sec or sec == handle:
+        return False
+    mesaj = {"catre": rand["catre"] if "catre" in chei else core.CATRE_TOȚI, "text": rand["text"] if "text" in chei else ""}
+    if adresare_mesaj(c, sid, mesaj, handle) != "echipa" or secretar_indisponibil(c, sid)[0] is not None:
+        return False
+    # trimis doar unora (fără secretar): n-are cine să-l preia
+    if "fara_secretar" in chei and rand["fara_secretar"]:
+        return False
+    if "message_n" in chei and not c.execute(
+            "SELECT 1 FROM message_deliveries WHERE session=? AND handle=? AND message_n=?",
+            (sid, sec, rand["message_n"])).fetchone():
+        return False
+    return True
+
+
 def motiv_trezire(c, sid, handle, rand):
     """T1: în modul «dirijat», decide dacă un mesaj trezește agentul imediat și de ce.
     Întoarce motivul (str) sau None dacă mesajul așteaptă să vină grupat."""
@@ -2264,12 +2294,7 @@ def motiv_trezire(c, sid, handle, rand):
     privat = bool(rand["privat"]) if "privat" in rand.keys() else False
     adr = adresare_mesaj(c, sid, {"catre": catre, "text": text}, handle)
     if de == "owner" and adr != "altcuiva":
-        sec = core.get_secretar(c, sid)
-        if sec and sec != handle and adr == "echipa":
-            indisp, _ = secretar_indisponibil(c, sid)
-            if indisp is None:
-                return None  # secretarul activ absoarbe mesajele owner -> toți
-        return "owner"
+        return None if absorbit_de_secretar(c, sid, handle, rand) else "owner"
     if privat:
         return "privat"
     if tip == "blocaj":
@@ -2422,7 +2447,8 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
         if _agent_fara_cota(c, sid, h):
             extra["avertisment"] = "secretar fără cotă" if e_sec else "fără cotă"
         rand_sim = {"de": de, "catre": catre, "tip": tip, "text": text or "", "raspuns_la": raspuns_la,
-                    "autor_parinte": autor_parinte, "privat": False}
+                    "autor_parinte": autor_parinte, "privat": False,
+                    "fara_secretar": doar_set is not None and sec not in doar_set}
         tr = a.get("trezire") or "mereu"
         adr = adresare_mesaj(c, sid, {"catre": catre, "text": text or ""}, h)
         e_raspuns = (autor_parinte == h)
@@ -2440,6 +2466,9 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
             m = ("secretar" if (ok and e_sec and adr == "echipa") else ("chemat" if ok else "doar chemat"))
             out.append({"handle": h, "acum": ok, "motiv": m, "context": ctx_str, **extra})
         elif tr == "mereu":
+            if absorbit_de_secretar(c, sid, h, rand_sim):
+                out.append({"handle": h, "acum": False, "motiv": "preia secretarul", "context": ctx_str, **extra})
+                continue
             m = ("secretar" if (e_sec and de == "owner" and adr == "echipa")
                  else ("destinatar" if catre == h else ("menționat" if h in mentiuni(text or "", [h]) else "chat comun")))
             out.append({"handle": h, "acum": True, "motiv": m, "context": ctx_str, **extra})
@@ -2544,6 +2573,17 @@ def cancel_agent(c, sid, de, handle):
     return _command(c, sid, de, handle, "cancel")
 
 
+def _coada(bucati, minim=LIVE_MAX * 3):
+    """Ultimele bucăți, cu rezervă largă peste LIVE_MAX ca un secret să nu fie tăiat înainte de mascare."""
+    adunat, lungime = [], 0
+    for b in reversed(bucati):
+        adunat.append(b)
+        lungime += len(b)
+        if lungime >= minim:
+            break
+    return "".join(reversed(adunat))
+
+
 def live_agenti(c, sid):
     """Textul și gândirea turului în curs, per agent. Doar pentru interfața owner-ului."""
     ensure_schema(c)
@@ -2560,28 +2600,49 @@ def corecteaza_agent(c, sid, de, handle, text, asteapta_anulare=8):
     text = (text or "").strip()
     if not text:
         raise core.CanalError("corecția are nevoie de text")
+    if de != "owner":
+        # refuză permisiuni și vorbește în numele owner-ului: nu o poate face altcineva
+        raise core.CanalError("«Oprește și corectează» îi aparține owner-ului")
     ensure_schema(c)
     rand = c.execute("SELECT tur_de, pid FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()
     if rand is None:
         raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
-    anulat = bool(rand["tur_de"]) and _pid_alive(rand["pid"], handle)
-    if anulat:
-        r = cancel_agent(c, sid, de, handle)
+    if not (bool(rand["tur_de"]) and _pid_alive(rand["pid"], handle)):
+        return {**prompt_agent(c, sid, de, handle, text=text), "tur_oprit": False}
+    # ce era deja la coadă («După tur») stă deoparte: altfel ar porni în clipa în care turul se oprește
+    la_coada = [r["id"] for r in c.execute(
+        "SELECT id FROM acp_commands WHERE session=? AND handle=? AND actiune='prompt' AND status='asteapta' "
+        "ORDER BY id", (sid, handle))]
+    for i in la_coada:
+        c.execute("UPDATE acp_commands SET status='amanata' WHERE id=? AND status='asteapta'", (i,))
+    try:
+        # «corectie» îi spune supervizorului să nu înceapă un tur de mesaje înaintea ei
+        r = _command(c, sid, de, handle, "cancel", {"corectie": True})
         # un tur care așteaptă un răspuns de la owner nu se încheie până nu-l primește
         acum = core.now()
-        c.execute("UPDATE acp_permissions SET status='refuzata', decis_de=?, decis_la=? "
-                  "WHERE session=? AND handle=? AND status='asteapta'", (de, acum, sid, handle))
+        refuzate = 0
+        for p in c.execute("SELECT id FROM acp_permissions WHERE session=? AND handle=? AND status='asteapta'",
+                           (sid, handle)).fetchall():
+            try:
+                decide_permission(c, sid, de, p["id"], False)  # lasă urmă în chat, ca orice refuz
+                refuzate += 1
+            except core.CanalError:
+                pass  # decisă între timp
         c.execute("UPDATE acp_elicitations SET status='anulata', decis_de=?, decis_la=? "
                   "WHERE session=? AND handle=? AND status='asteapta'", (de, acum, sid, handle))
         core.bump(c)
-        rezultat = wait_command(c, sid, r["id"], asteapta_anulare)
-        if rezultat["status"] != "procesata":
-            raise core.CanalError(f"«{handle}» nu a confirmat oprirea turului; corecția nu a fost trimisă. "
-                                  "Încearcă din nou.")
-        prefix = "Owner-ul ți-a oprit turul în curs și îți cere:\n\n"
-    else:
-        prefix = ""
-    return {**prompt_agent(c, sid, de, handle, text=prefix + text), "tur_oprit": anulat}
+        if wait_command(c, sid, r["id"], asteapta_anulare)["status"] != "procesata":
+            urma = f" Cererile de permisiune deschise ({refuzate}) au rămas refuzate." if refuzate else ""
+            raise core.CanalError(f"«{handle}» nu a confirmat oprirea turului; corecția nu a fost trimisă."
+                                  f"{urma} Încearcă din nou.")
+        rezultat = prompt_agent(c, sid, de, handle,
+                                text="Owner-ul ți-a oprit turul în curs și îți cere:\n\n" + text)
+    finally:
+        for i in la_coada:
+            # id nou = loc nou la coadă, în spatele corecției
+            c.execute("UPDATE acp_commands SET id=(SELECT MAX(id)+1 FROM acp_commands), status='asteapta' "
+                      "WHERE id=? AND status='amanata'", (i,))
+    return {**rezultat, "tur_oprit": True}
 
 
 def stop_agent(c, sid, de, handle):
@@ -3786,8 +3847,8 @@ class Supervisor:
             return
         self._live_la = acum
         # redactarea înaintea tăierii: un secret tăiat la jumătate n-ar mai fi recunoscut
-        live = {"text": redacteaza("".join(self._text_curent))[-LIVE_MAX:],
-                "ganduri": redacteaza("".join(self._ganduri))[-LIVE_MAX:],
+        live = {"text": redacteaza(_coada(self._text_curent))[-LIVE_MAX:],
+                "ganduri": redacteaza(_coada(self._ganduri))[-LIVE_MAX:],
                 "la": core.now()}
         try:
             self.db().execute("UPDATE acp_agents SET live_json=? WHERE session=? AND handle=?",
@@ -4178,7 +4239,13 @@ class Supervisor:
             _event(self.db(), self.sid, self.handle, "text_intermediar", intermediar,
                    date={"text": intermediar[:7000], "lungime": len(intermediar)})
         _event(self.db(), self.sid, self.handle, "prompt_gata", f"{eticheta}: stopReason={stop}")
-        if e_tacere(raspuns):
+        if stop == "cancelled":
+            # turul oprit de owner: textul neterminat rămâne în activitate, nu ajunge în chat ca răspuns
+            self._ultimul_rezultat = "tacut"
+            if raspuns:
+                _event(self.db(), self.sid, self.handle, "text_intermediar", raspuns,
+                       date={"text": raspuns[:7000], "lungime": len(raspuns), "intrerupt": True})
+        elif e_tacere(raspuns):
             # tăcere reală: agentul neadresat fără nimic material nu postează
             # «tac» în chat — rămâne doar evenimentul intern
             self._ultimul_rezultat = "tacut"
@@ -4291,7 +4358,7 @@ class Supervisor:
         sau dacă termenul amanare_max_min a expirat."""
         c = self.db()
         randuri = c.execute(
-            "SELECT m.de, m.catre, m.tip, m.text, m.privat, m.raspuns_la, p.de AS autor_parinte "
+            "SELECT d.message_n, m.de, m.catre, m.tip, m.text, m.privat, m.raspuns_la, p.de AS autor_parinte "
             "FROM message_deliveries d "
             "JOIN messages m ON m.session=d.session AND m.n=d.message_n "
             "LEFT JOIN messages p ON p.session=m.session AND p.n=m.raspuns_la "
@@ -4557,6 +4624,8 @@ class Supervisor:
         """Un lot de mesaje noi → un prompt. Rafalele se grupează scurt
         (CANAL_ACP_GRUPARE_SEC, implicit 1.5s), ca în canalul de așteptare
         al agenților CLI. Întoarce câte mesaje a livrat."""
+        if time.monotonic() < getattr(self, "_retine_livrari_pana", 0.0):
+            return 0  # urmează o corecție a owner-ului; mesajele pleacă după ea
         randuri = self._livrari_in_asteptare()
         if not randuri:
             return 0
@@ -4570,6 +4639,9 @@ class Supervisor:
             return 0
         elif ales and ales["trezire"] == "dirijat" and not self._trebuie_trezit_dirijat(ales["amanare_max_min"]):
             return 0
+        elif (not ales or (ales["trezire"] or "mereu") == "mereu") and all(
+                absorbit_de_secretar(self.db(), self.sid, self.handle, r) for r in randuri):
+            return 0  # le vede odată cu următorul mesaj care îl privește
         grupare = getattr(self, "_grupare_sec", None)
         if grupare is None:
             try:
@@ -4659,10 +4731,24 @@ class Supervisor:
             payload = {"text": row["text"]}  # compatibilitate: prompt text simplu vechi
         cl = self.client
         if actiune == "prompt":
+            self._retine_livrari_pana = 0.0
             blocuri = payload.get("continut") or [{"type": "text", "text": payload.get("text") or ""}]
-            stop = self._ruleaza_prompt(blocuri)
+            # răspunsul la o întrebare merge o singură dată: ori prin promptul acesta, ori prin canal_sync
+            intrebare = payload.get("intrebare_owner")
+            if intrebare:
+                import canal_intrebari_owner as io
+                if not io.revendica(self.db(), self.sid, intrebare):
+                    return {"sarit": "răspunsul a fost deja citit de agent"}
+            try:
+                stop = self._ruleaza_prompt(blocuri)
+            except BaseException:
+                if intrebare:
+                    io.revendica(self.db(), self.sid, intrebare, inapoi=True)
+                raise
             return {"stopReason": stop}
         if actiune == "cancel":
+            if payload.get("corectie"):
+                self._retine_livrari_pana = time.monotonic() + 10
             cl.cancel()
             _event(self.db(), self.sid, self.handle, "cancel", f"de {row['creat_de']}")
             return {"anulat": True}

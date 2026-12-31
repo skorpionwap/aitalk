@@ -67,6 +67,24 @@ describe("Paginile «Acum» și «Echipa»", () => {
     await waitFor(() => expect(corecteaza).toHaveBeenCalledWith(ctx.sid, agent.handle, "oprește"));
   });
 
+  it("ordinea ferestrelor se schimbă fără să mute câmpul în care scrii; altă sesiune = câmp gol", async () => {
+    localStorage.removeItem("canal.lucru");
+    const ctx = await makeCtx();
+    const v = render(<AcumView ctx={ctx} />);
+    const nume = () => screen.getAllByRole("region", { name: /Fereastra agentului/ }).map((x) => x.getAttribute("aria-label"));
+    const inainte = nume();
+    const agent = ctx.snap.agents.find((a) => a.turDe)!;
+    const camp = () => screen.getByLabelText(`Corecție pentru ${agent.handle}`) as HTMLInputElement;
+    camp().focus();
+    fireEvent.change(camp(), { target: { value: "neterminat" } });
+    const snap = { ...ctx.snap, agents: ctx.snap.agents.map((a) => (a.handle === agent.handle ? { ...a, status: "asteapta-raspuns" as const } : a)) };
+    v.rerender(<AcumView ctx={{ ...ctx, snap }} />);
+    expect(nume()).toEqual(inainte);
+    expect(document.activeElement).toBe(camp());
+    v.rerender(<AcumView ctx={{ ...ctx, snap, sid: "alta-sesiune" }} />);
+    expect(camp().value).toBe("");
+  });
+
   it("sertarul arată agentul ales, cu filele lui", async () => {
     const ctx = await makeCtx();
     const handle = ctx.snap.agents[0].handle;

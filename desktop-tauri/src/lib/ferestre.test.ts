@@ -1,3 +1,4 @@
+import { unresolvedReviews } from "../components/ui";
 import { describe, expect, it } from "vitest";
 import type { AgentInstance, ToolCall } from "../api/types";
 import { avertisment, liniiFereastra } from "./ferestre";
@@ -18,6 +19,9 @@ describe("avertismentul ferestrei", () => {
     expect(avertisment(agent({ ultimContact: la(6) }), [], acum)).toContain("6 min");
     expect(avertisment(agent({ ultimContact: la(6), status: "asteapta-permisiune" }), [], acum)).toBe("");
   });
+  it("cine scrie în direct nu e «fără semn»", () => {
+    expect(avertisment(agent({ ultimContact: la(6) }), [], acum, la(0))).toBe("");
+  });
   it("agent oprit sau liber: nimic", () => {
     expect(avertisment(agent({ status: "oprit" }), [], acum)).toBe("");
     expect(avertisment(agent({ turDe: "" }), [], acum)).toBe("");
@@ -30,5 +34,14 @@ describe("liniile ferestrei", () => {
       [{ id: 1, type: "consum", text: "context", at: la(0) }, { id: 2, type: "gandire", text: "mă gândesc", at: la(5) }], []);
     expect(l.map((x) => x.fel)).toEqual(["gand", "rau"]);
     expect(l[1].text).toContain("(eșuat)");
+  });
+});
+
+describe("recenzii fără sarcină", () => {
+  it("un «ok» ulterior de la owner pe aceeași țintă o închide; al altcuiva nu", () => {
+    const rev = (id: number, by: string, verdict: string) => ({ id, by, about: "dev1", verdict, text: "x", at: "", resolved: false });
+    const snap = (reviews: unknown[]) => ({ reviews }) as never;
+    expect(unresolvedReviews(snap([rev(1, "rev", "obiecții"), rev(2, "altul", "ok")]))).toHaveLength(1);
+    expect(unresolvedReviews(snap([rev(1, "rev", "obiecții"), rev(2, "owner", "ok")]))).toHaveLength(0);
   });
 });

@@ -808,8 +808,10 @@ export class MockApi implements CanalApi {
     if (a) a.status = "liber";
     this.emit();
   }
-  async correctAgent(sid: string, handle: string, text: string): Promise<void> {
+  async correctAgent(sid: string, handle: string, text: string): Promise<boolean> {
+    const inTur = this.snap.agents.some((a) => a.handle === handle && a.status === "lucreaza");
     await this.promptAgent(sid, handle, text);
+    return inTur;
   }
   async agentsLive(_sid: string): Promise<Record<string, AgentLive>> {
     return Object.fromEntries(this.snap.agents.filter((a) => a.status === "lucreaza").map((a) => [a.handle, {

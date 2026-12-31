@@ -209,8 +209,12 @@ export default function App() {
   // fiecare grupă din meniu se redeschide pe fila la care ai rămas
   const filaGrupei = React.useRef<Record<string, TabId>>({});
   const grupaActiva = grupaPaginii(tab);
-  if (grupaActiva) filaGrupei.current[grupaActiva.id] = tab;
-  const paginaGrupei = (id: string) => filaGrupei.current[id] ?? GRUPE.find((g) => g.id === id)!.pagini[0];
+  React.useEffect(() => {
+    const g = grupaPaginii(tab);
+    if (g) filaGrupei.current[g.id] = tab;
+  }, [tab]);
+  const paginaGrupei = (id: string) => (grupaActiva?.id === id ? tab
+    : filaGrupei.current[id] ?? GRUPE.find((g) => g.id === id)!.pagini[0]);
   // pe pagina Documente panoul lateral n-are voie să arate documentul a doua oară; rămâne doar Inspectorul
   const peDocumente = tab === "documente";
   const dockVizibil = dockOpen && !(peDocumente && dockCat === "docs");
@@ -1079,13 +1083,16 @@ export default function App() {
           {/* zona derulabilă: pe ferestre scunde derulează vederile + proiectele, iar «Setări» rămâne vizibil jos */}
           <div className="rail-scroll">
             {GRUPE.map((g) => {
-              const tinta = paginaGrupei(g.id);
+              // cu decizii în așteptare, «Lucru» duce la ele, ca să nu contrazică cifra de pe el
+              const tinta = g.id === "lucru" && cifre.lucru ? "lucru" : paginaGrupei(g.id);
               // cifra și punctul grupei: ale primei pagini din ea care are ceva de spus
               const cuCifra = g.pagini.find((p) => cifre[p]);
               const cuPunct = g.pagini.find((p) => dots[p] !== undefined);
               return (
                 <button key={g.id} className="ritem" data-g={g.id} data-v={tinta} aria-current={grupaActiva?.id === g.id}
-                  title={`${g.label} (${g.pagini.map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`}
+                  title={`${g.label} (${g.pagini.map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
+                    // cifra arată o singură pagină; restul se spune aici
+                    + g.pagini.filter((p) => cifre[p] && p !== cuCifra).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
                   onClick={() => goTab(tinta)}>
                   <Icon name={g.icon} />
                   <span className="rtxt">{g.label}</span>
@@ -1261,7 +1268,7 @@ export default function App() {
 
       {telefon && (
         <NavTelefon panou={panouMobil} onPick={alegePanou} necitite={chatUnread} deDecis={attTotal}
-          tab={tab} onPagina={(t) => goTab(t === "lucru" ? t : paginaGrupei(grupaPaginii(t)!.id))} />
+          tab={tab} onPagina={(t) => goTab(t === "lucru" && cifre.lucru ? "lucru" : paginaGrupei(grupaPaginii(t)!.id))} />
       )}
 
       {agentAles && <AgentSertar ctx={ctx} handle={agentAles} onClose={() => setAgentAles(null)} />}

@@ -410,6 +410,16 @@ Validare după capabilitățile anunțate: `text` și `resource_link` mereu;
 comanda ajunge în `eroare`). Răspunsul agentului ajunge în canal ca mesaj;
 gândurile/tool call-urile/consumul ajung ca evenimente (vezi mai jos).
 
+### `POST …/acp/agenti/{handle}/corecteaza` `{de: "owner", text}` — «Oprește și corectează»
+Doar owner-ul (refuză permisiuni și vorbește în numele lui). Dacă rulează un tur: îl anulează, refuză cererile de permisiune și formularele lui deschise, apoi pune corecția ca
+prompt direct, înaintea celor deja la coadă. Fără tur în curs se poartă ca `prompt`. Răspunsul are `tur_oprit`.
+
+### `GET /api/v1/sesiuni/{s}/acp/live`
+`{handle: {text, ganduri, la}}` — textul și gândirea turului în curs (ultimele 4000 de caractere, secretele mascate),
+doar pentru agenții care au ceva de arătat. Se golește la sfârșitul turului. Nu apare în datele pe care le citesc agenții.
+
+Un tur anulat nu își mai postează textul neterminat în chat; rămâne în activitatea agentului (`text_intermediar`).
+
 ### `POST …/acp/agenti/{handle}/comanda-slash` `{de, nume, argumente?, asteapta?}`
 Trimite `/nume argumente` ca prompt. Dacă lista de comenzi anunțate e cunoscută
 și `nume` nu e în ea → eroare 400 cu lista disponibilă.
@@ -725,3 +735,7 @@ odată cu livrarea lor (R7).
   diacritice) când SQLite îl suportă; răspunsul are câmpul aditiv `motor: "fts5" | "scanare"`;
   rezultate identice cu scanarea clasică, care rămâne fallback. Indexul e întreținut la fiecare
   postare și se reconstruiește singur dacă e desincron.
+
+### Harta proiectului: scriere în fișier
+`POST /api/v1/sesiuni/{s}/harta` cu `scrie_fisier: true` e doar pentru owner, numai în folderul de proiect al sesiunii;
+dacă `PROJECT_MAP.md` există deja, cere și `suprascrie: true`.

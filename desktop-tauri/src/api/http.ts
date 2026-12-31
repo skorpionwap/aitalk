@@ -892,8 +892,9 @@ export class HttpApi implements CanalApi {
   async promptAgent(s: string, handle: string, text: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "prompt"), { de: "owner", text });
   }
-  async correctAgent(s: string, handle: string, text: string): Promise<void> {
-    await postJson(this.agentPath(s, handle, "corecteaza"), { de: "owner", text });
+  async correctAgent(s: string, handle: string, text: string): Promise<boolean> {
+    const r = (await postJson(this.agentPath(s, handle, "corecteaza"), { de: "owner", text })) as Json | null;
+    return !!r?.tur_oprit;
   }
   async agentsLive(s: string): Promise<Record<string, AgentLive>> {
     const d = ((await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/acp/live`)) ?? {}) as Record<string, Json>;
@@ -1023,11 +1024,11 @@ export class HttpApi implements CanalApi {
   }
   async saveProjectMap(s: string, content: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
-      { de: "owner", content, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
+      { de: "owner", content, scrie_fisier: scrieFisier, suprascrie: scrieFisier })) as import("./types").ProjectMapData;
   }
   async generateProjectMap(s: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
-      { de: "owner", genereaza: true, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
+      { de: "owner", genereaza: true, scrie_fisier: scrieFisier, suprascrie: scrieFisier })) as import("./types").ProjectMapData;
   }
   async restartAgentContinue(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "reporneste"), { de: "owner" });

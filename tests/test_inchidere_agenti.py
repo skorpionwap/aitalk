@@ -50,8 +50,10 @@ class Baza(unittest.TestCase):
         sid = sid or self.sid
         acp.start_agent(self.c, sid, "owner", handle, comanda=f"{sys.executable} {self.fake}")
         self.addCleanup(self._omoara, sid, handle)
-        self.asteapta(lambda: (a := acp.get_agent(self.c, sid, handle))["status"] == "activ"
-                      and not a["tur_de"], "agentul nu a ajuns liber")
+        # «activ, fără tur» apare și în clipa dinaintea invitației: liber = primul tur chiar s-a încheiat
+        self.asteapta(lambda: (a := acp.get_agent(self.c, sid, handle))["status"] == "activ" and not a["tur_de"]
+                      and self.c.execute("SELECT 1 FROM acp_events WHERE session=? AND handle=? AND tip='prompt_gata'",
+                                         (sid, handle)).fetchone(), "agentul nu a ajuns liber")
         return acp.get_agent(self.c, sid, handle)["pid"]
 
     def _omoara(self, sid, handle):

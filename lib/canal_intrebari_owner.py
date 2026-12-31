@@ -187,7 +187,7 @@ def _trezeste_agent(c, sid, q):
             f"Răspuns: {formateaza_raspuns(q)}\n"
             "Continuă lucrul ținând cont de acest răspuns."
         )
-        acp._command(c, sid, "owner", q["de"], "prompt", {"text": text})
+        acp._command(c, sid, "owner", q["de"], "prompt", {"text": text, "intrebare_owner": q["id"]})
         return True
     except Exception:
         return False
@@ -237,6 +237,14 @@ def raspunde(c, sid, iid, de, selectate=None, custom="", actiune="raspunde", tre
     return {**nou, "agent_trezit": trezit}
 
 
+def revendica(c, sid, iid, inapoi=False):
+    """Marchează răspunsul ca ajuns la agent. Întoarce False dacă ajunsese deja (pe celălalt drum)."""
+    ensure_schema(c)
+    nou, vechi = (0, 1) if inapoi else (1, 0)
+    return c.execute("UPDATE intrebari_owner SET citit_de_agent=? WHERE id=? AND session=? AND citit_de_agent=?",
+                     (nou, int(iid), sid, vechi)).rowcount == 1
+
+
 def raspunsuri_noi(c, sid, handle, marcheaza=True):
     """Răspunsurile noi primite de la owner pentru `handle` (pentru `canal_sync`)."""
     core.get_session(c, sid)
@@ -246,7 +254,6 @@ def raspunsuri_noi(c, sid, handle, marcheaza=True):
         "AND citit_de_agent=0 ORDER BY id ASC",
         (sid, str(handle))))
     if marcheaza and randuri:
-        ids = [int(r["id"]) for r in randuri]
         with core._tx(c):
-            c.executemany("UPDATE intrebari_owner SET citit_de_agent=1 WHERE id=?", [(i,) for i in ids])
+            randuri = [r for r in randuri if revendica(c, sid, r["id"])]
     return [_view(r) for r in randuri]

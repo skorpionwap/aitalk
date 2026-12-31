@@ -282,7 +282,8 @@ TOOLS = [
     {"name": "canal_intreaba_owner",
      "description": "Pune o întrebare interactivă direct owner-ului în ecranul «Acum → Cere atenția ta» (NU apare în chat!). "
                     "Folosește-o pentru întrebări scurte, Da/Nu, alegere simplă sau multiplă; owner-ul poate adăuga și "
-                    "răspuns personalizat. Când răspunde, primești răspunsul direct (și în `canal_sync` → `raspunsuri_owner`).",
+                    "răspuns personalizat. Când răspunde, primești răspunsul direct (și în `canal_sync` → `raspunsuri_owner`). "
+                    "Acțiuni: intreaba (pui întrebarea) | stare (răspunsul la una, după id) | lista (întrebările tale).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["intreaba", "stare", "lista"]},
                                                      "id": _num("id-ul întrebării (la «stare»)"),
@@ -955,8 +956,11 @@ def tool_intreaba_owner(c, a):
             permite_custom=True if a.get("permite_custom") is None else bool(a.get("permite_custom")),
             detalii=a.get("detalii") or "")
     if act == "stare":
-        _handle(c, a, sid)
-        return io.ia(c, sid, _numar(a.get("id"), "id"))
+        me = _handle(c, a, sid)
+        q = io.ia(c, sid, _numar(a.get("id"), "id"))
+        if q["de"] == me and q["stare"] != "asteapta":
+            io.revendica(c, sid, q["id"])  # l-a citit: nu-l mai primește și ca prompt
+        return q
     if act == "lista":
         me = _handle(c, a, sid)
         return {"intrebari": io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)}
@@ -1170,8 +1174,8 @@ TOOL_FUNCS = {
     "canal_rezervari": tool_rezervari,
     "canal_rulari": tool_rulari,
     "canal_sesiune": tool_sesiune,
-    "canal_intrebari": tool_intrebari,
     "canal_intreaba_owner": tool_intreaba_owner,
+    "canal_intrebari": tool_intrebari,
     "canal_brainstorm": tool_brainstorm,
     "canal_acp": tool_acp,
 }

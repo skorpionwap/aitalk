@@ -674,8 +674,18 @@ def handle(c, method, path, query, body, port=8766):
         return 200, proiecte.get_harta(c, pdir)
     if rest == ["harta"] and method == "POST":
         de_h = _cere_de(d, "actualizarea hărții proiectului")
-        pdir = d.get("project_dir") or next_mod.session_project_dir(c, sid)
+        pdir = next_mod.session_project_dir(c, sid)
+        cerut = (d.get("project_dir") or "").strip()
+        if cerut and os.path.realpath(os.path.expanduser(cerut)) != os.path.realpath(pdir or ""):
+            raise core.CanalError("harta se scrie doar pentru folderul de proiect al sesiunii")
         scrie_f = _bool(d.get("scrie_fisier"))
+        if scrie_f:
+            _cere_owner(d, "scrierea în PROJECT_MAP.md")
+            fisier = os.path.join(pdir or "", "PROJECT_MAP.md")
+            if os.path.islink(fisier):
+                raise core.CanalError("PROJECT_MAP.md e un link spre alt loc: nu scriu prin el")
+            if os.path.isfile(fisier) and not _bool(d.get("suprascrie")):
+                raise core.CanalError("PROJECT_MAP.md există deja în folder: confirmă suprascrierea")
         if _bool(d.get("genereaza")):
             return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f)
         return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f)
@@ -738,7 +748,8 @@ def _acp(c, sid, rest, method, q, d):
             model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
             mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"),
-            rol_preset=d.get("rol_preset"))
+            rol_preset=d.get("rol_preset"),
+            secretar=_bool(d.get("secretar")) if "secretar" in d else None)
         if _bool(d.get("secretar")):
             core.set_secretar(c, sid, d.get("pe"))
             if _bool(d.get("trece_ceilalti_chemat")):

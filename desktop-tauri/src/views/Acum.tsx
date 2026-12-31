@@ -927,7 +927,7 @@ export function AcumView({ ctx }: { ctx: ViewProps }) {
   return (
     <div className="view on pagina lat" data-v="acum" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="cap">
-        <h1>Lucru</h1>
+        <h1>Acum</h1>
         <span className="sub">{coada.length ? `${coada.length} ${coada.length === 1 ? "lucru te așteaptă" : "lucruri te așteaptă"}` : "ești la zi"}</span>
         <div className="seg-tabs" role="tablist" aria-label="Cum arată echipa">
           {([["ferestre", "Ferestre"], ["flux", "Flux comun"]] as const).map(([id, nume]) => (

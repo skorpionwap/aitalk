@@ -49,6 +49,28 @@ class LiveSiCorectie(baza.Baza):
             "SELECT status FROM acp_commands WHERE session=? AND handle='viu' AND actiune='prompt'",
             (self.sid,)).fetchone()["status"] == "in_lucru", "corecția a rămas în coadă")
 
+    def test_turul_oprit_nu_posteaza_text_neterminat_in_chat(self):
+        self.porneste("cancel")
+        self.asteapta(lambda: acp.live_agenti(self.c, self.sid).get("viu"), "primul tur nu a pornit")
+        acp.cancel_agent(self.c, self.sid, "owner", "viu")
+        self.asteapta(lambda: self.c.execute(
+            "SELECT 1 FROM acp_events WHERE session=? AND handle='viu' AND tip='prompt_gata'", (self.sid,)).fetchone(),
+            "turul nu s-a încheiat")
+        time.sleep(0.5)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM messages WHERE session=? AND de='viu'",
+                                        (self.sid,)).fetchone()[0], 0)
+
+    def test_corectia_trece_in_fata_prompturilor_puse_la_coada(self):
+        self.porneste("cancel")
+        self.asteapta(lambda: acp.live_agenti(self.c, self.sid).get("viu"), "primul tur nu a pornit")
+        acp.prompt_agent(self.c, self.sid, "owner", "viu", text="după tur")
+        acp.corecteaza_agent(self.c, self.sid, "owner", "viu", "întâi asta")
+        texte = [json.loads(x["text"])["text"] for x in self.c.execute(
+            "SELECT text FROM acp_commands WHERE session=? AND handle='viu' AND actiune='prompt' ORDER BY id",
+            (self.sid,))]
+        self.assertIn("întâi asta", texte[0])
+        self.assertEqual(texte[1], "după tur")
+
     def test_corectie_fara_text_si_agent_necunoscut(self):
         acp.ensure_schema(self.c)
         with self.assertRaises(core.CanalError):

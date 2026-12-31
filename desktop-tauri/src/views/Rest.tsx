@@ -477,16 +477,24 @@ function HartaProiectPanel({ ctx, projName }: { ctx: ViewProps; projName: string
           placeholder="Apasă «Generează schelet» sau scrie aici structura proiectului, comenzile de build/test și capcanele…"
           value={content} onChange={(e) => setContent(e.target.value)} />
         <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading}
-            onClick={() => ctx.act(async () => {
+          {(() => {
+            const genereaza = () => ctx.act(async () => {
               const h = await ctx.api.generateProjectMap(ctx.sid, scrieFisier);
               setContent(h.content); setSursa(h.sursa);
-            }, "Scheletul hărții a fost generat.")}>Generează schelet</button>
-          <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading}
-            onClick={() => ctx.act(async () => {
+            }, "Scheletul hărții a fost generat.");
+            const salveaza = () => ctx.act(async () => {
               const h = await ctx.api.saveProjectMap(ctx.sid, content, scrieFisier);
               setSursa(h.sursa);
-            }, "Harta proiectului a fost salvată.")}>Salvează harta</button>
+            }, "Harta proiectului a fost salvată.");
+            // cu «scrie în fișier» bifat, a doua apăsare confirmă suprascrierea
+            return scrieFisier ? (<>
+              <ButonConfirmat className="btn sm" testid="harta-genereaza" eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={genereaza}>Generează schelet</ButonConfirmat>
+              <ButonConfirmat className="btn sm pri" testid="harta-salveaza" eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={salveaza}>Salvează harta</ButonConfirmat>
+            </>) : (<>
+              <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading} onClick={genereaza}>Generează schelet</button>
+              <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading} onClick={salveaza}>Salvează harta</button>
+            </>);
+          })()}
           <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, color: "var(--dim2)" }}>
             <input type="checkbox" checked={scrieFisier} onChange={(e) => setScrieFisier(e.target.checked)} />
             Scrie și în PROJECT_MAP.md din folder
