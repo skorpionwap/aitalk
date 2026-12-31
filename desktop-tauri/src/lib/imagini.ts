@@ -1,6 +1,7 @@
 // Imaginile din markdown (`![alt](atasament:ID)` și `![alt](cale/din/proiect.png)`) se randează ca <img> fără src
 // (md.ts); aici se încarcă prin API (data URI, deci merge și prin portalul de la distanță) oriunde apar în pagină.
 import type { CanalApi } from "../api/types";
+import { deschideVizualizator, type ElementImagine } from "./vizualizator";
 
 let ctx: { api: CanalApi; sid: string } | null = null;
 /** Sesiunea și API-ul din care se citesc imaginile; apelat de shell la fiecare schimbare. */
@@ -31,7 +32,7 @@ function eroare(img: HTMLImageElement, motiv: string) {
   img.replaceWith(s);
 }
 
-/** Încarcă imaginile încă negătite din `radacina`; click pe o imagine o mărește/o micșorează. */
+/** Încarcă imaginile încă negătite din `radacina`; click pe o imagine deschide vizualizatorul interactiv. */
 export function hidrateazaImagini(radacina: ParentNode = document) {
   radacina.querySelectorAll<HTMLImageElement>("img[data-atas-img],img[data-img-cale]").forEach((img) => {
     if (img.dataset.stare) return;
@@ -42,7 +43,20 @@ export function hidrateazaImagini(radacina: ParentNode = document) {
     incarca(c, atas ? "atas" : "cale", (atas ?? cale) as string).then((src) => {
       img.src = src;
       img.dataset.stare = "gata";
-      img.addEventListener("click", () => img.classList.toggle("zoom"));
+      img.title = img.title || `${img.alt || "Imagine"} — clic pentru zoom și instrumente`;
+      img.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const container = img.closest(".docpane, .doc-rapid, #log, .sertar, .view") || document.body;
+        const toate = [...container.querySelectorAll<HTMLImageElement>("img[data-stare='gata'][src]")];
+        const lista: ElementImagine[] = (toate.length ? toate : [img]).map((el) => ({
+          src: el.src,
+          alt: el.alt || "imagine",
+          nume: el.dataset.imgCale ? el.dataset.imgCale.split("/").pop() : (el.alt || "imagine"),
+        }));
+        const idx = Math.max(0, toate.indexOf(img));
+        deschideVizualizator(lista, idx);
+      });
     }).catch((e) => eroare(img, (e as Error).message || "nu s-a putut încărca"));
   });
 }

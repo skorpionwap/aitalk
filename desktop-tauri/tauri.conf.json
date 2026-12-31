@@ -18,7 +18,8 @@
         "width": 1440,
         "height": 920,
         "minWidth": 1024,
-        "minHeight": 640
+        "minHeight": 640,
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -47,7 +48,7 @@
           "gtk3",
           "python3"
         ],
-        "release": "34",
+        "release": "35",
         "obsoletes": [
           "canal-agenti"
         ],

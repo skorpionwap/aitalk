@@ -6,7 +6,8 @@ import { Avatar, Icon, SPRITE, TIPS, colorOf, isOwner, isOperationalNoise, mdCli
 import { NewDocDialog, NewTaskDialog } from "../components/Dialogs";
 import { ComentariuSelectie } from "../components/ComentariuSelectie";
 import { esc, highlightHtml, md, rel } from "../lib/md";
-import { MAX_ATAS, esteImagine, pregateste, type AtasLocal } from "../lib/atasamente";
+import { MAX_ATAS, esteImagine, extrageImaginiDinClipboard, pregateste, type AtasLocal } from "../lib/atasamente";
+import { deschideVizualizator } from "../lib/vizualizator";
 import { plural } from "../lib/plural";
 
 /* Coloana de chat — anatomia din prototipul aprobat: antet .chat-h cu „Canal #n”,
@@ -77,11 +78,23 @@ export function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
     <div>
       <h3>{a?.name ?? "Atașament"}</h3>
       {eroare && <div className="ddesc">{eroare}</div>}
-      {a?.kind === "imagine" && <img className="atas-img" alt={a.name} src={`data:${a.mime};base64,${a.data}`} />}
+      {a?.kind === "imagine" && (
+        <button type="button" className="atas-img-btn" title="Deschide în vizualizatorul cu zoom și instrumente"
+          onClick={() => deschideVizualizator([{ src: `data:${a.mime};base64,${a.data}`, alt: a.name, nume: a.name, mime: a.mime }])}>
+          <img className="atas-img" alt={a.name} src={`data:${a.mime};base64,${a.data}`} />
+        </button>
+      )}
       {a && a.kind !== "imagine" && (continut === null
         ? <div className="ddesc" role="alert">Conținutul atașamentului nu s-a putut decoda.</div>
         : <pre className="atas-txt">{continut}</pre>)}
-      <div className="dfoot"><button className="btn pri" onClick={ctx.closeDialog}>Închide</button></div>
+      <div className="dfoot">
+        {a?.kind === "imagine" && (
+          <button className="btn" onClick={() => deschideVizualizator([{ src: `data:${a.mime};base64,${a.data}`, alt: a.name, nume: a.name, mime: a.mime }])}>
+            Zoom și instrumente
+          </button>
+        )}
+        <button className="btn pri" onClick={ctx.closeDialog}>Închide</button>
+      </div>
     </div>
   );
 }
@@ -930,9 +943,57 @@ export const Chat = React.forwardRef<ChatHandle, {
     ...(hideOps ? [{ id: "zgomot", text: "fără zgomot", scoate: () => { setHideOps(false); localStorage.setItem("canal.hideOps", "0"); } }] : []),
   ];
 
+  const dragDepthRef = React.useRef(0);
+  const areFisiere = (dt: DataTransfer | null | undefined) => {
+    if (!dt) return false;
+    return Array.from(dt.types ?? []).includes("Files") || (dt.files?.length ?? 0) > 0;
+  };
+  const trateazaDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setDrag(false);
+    const toate = Array.from(e.dataTransfer?.files ?? []);
+    // un singur document: deschidem dialogul lui; mai multe (sau imagini): toate devin atașamente
+    if (toate.length === 1 && !esteImagine(toate[0])) {
+      const f = toate[0];
+      ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
+    } else if (toate.length) void adaugaAtas(toate);
+  };
+  const trateazaPaste = (e: React.ClipboardEvent) => {
+    const poze = extrageImaginiDinClipboard(e.clipboardData);
+    if (poze.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      void adaugaAtas(poze);
+    }
+  };
+
   return (
-    <section className={"chat" + (compact ? " compact" : "")} ref={chatRef} aria-label="Canalul sesiunii"
-      style={{ position: "relative", "--chat-marime": marime + "px" } as React.CSSProperties}>
+    <section className={"chat" + (compact ? " compact" : "") + (drag ? " chat-pane drop" : "")} ref={chatRef} aria-label="Canalul sesiunii"
+      style={{ position: "relative", "--chat-marime": marime + "px" } as React.CSSProperties}
+      onPaste={(e) => {
+        if ((e.target as HTMLElement).closest?.("textarea, input")) return;
+        trateazaPaste(e);
+      }}
+      onDragEnter={(e) => {
+        if (!areFisiere(e.dataTransfer)) return;
+        e.preventDefault();
+        dragDepthRef.current++;
+        setDrag(true);
+      }}
+      onDragOver={(e) => {
+        if (!areFisiere(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDrag(true);
+      }}
+      onDragLeave={(e) => {
+        if (!areFisiere(e.dataTransfer)) return;
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDrag(false);
+      }}
+      onDrop={(e) => void trateazaDrop(e)}>
       <div className="chat-h" style={{ position: "relative", overflow: "visible" }}
         onContextMenu={(e) => {
           if ((e.target as HTMLElement).closest("input, textarea") || !agentRezumat) return;
@@ -1170,18 +1231,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       <ComentariuSelectie snap={snap} msgs={msgs} sid={sid} from={from} log={logRef}
         api={ctx.api} toast={ctx.toast} refresh={ctx.refresh} />
 
-      <footer className={`composer${drag ? " drop" : ""}`}
-        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-        onDragLeave={() => setDrag(false)}
-        onDrop={async (e) => {
-          e.preventDefault(); setDrag(false);
-          const toate = Array.from(e.dataTransfer.files);
-          // un singur document: deschidem dialogul lui; mai multe (sau imagini): toate devin atașamente
-          if (toate.length === 1 && !esteImagine(toate[0])) {
-            const f = toate[0];
-            ctx.openDialog(<NewDocDialog ctx={ctx} presetName={f.name} presetText={await f.text()} from={from} />, true);
-          } else if (toate.length) void adaugaAtas(toate);
-        }}>
+      <footer className={`composer${drag ? " drop" : ""}`}>
         <div className="cbox">
           <div className="crow2">
             <div ref={destRef} className="cdrop">
@@ -1330,7 +1380,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             </div>
           )}
           <textarea id="ptext" ref={taRef} rows={2} value={text}
-            placeholder={`Scrie ca ${from}… (Enter = trimite · Shift+Enter = rând nou · trage un .md aici)`}
+            placeholder={`Scrie ca ${from}… (Enter = trimite · Shift+Enter = rând nou · lipește/trage poze sau .md)`}
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
@@ -1338,10 +1388,7 @@ export const Chat = React.forwardRef<ChatHandle, {
               localStorage.setItem(keyS(sid, "draft"), e.target.value);
               men.urmareste(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
-            onPaste={(e) => {
-              const poze = Array.from(e.clipboardData?.files ?? []).filter(esteImagine);
-              if (poze.length) { e.preventDefault(); void adaugaAtas(poze); }
-            }}
+            onPaste={trateazaPaste}
             onBlur={(e) => { if (!e.relatedTarget) men.inchide(); }}
             onKeyDown={(e) => {
               if (sugestii.length) {

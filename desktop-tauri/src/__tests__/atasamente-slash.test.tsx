@@ -44,6 +44,36 @@ describe("atașamente în chat", () => {
     fireEvent.change(input, { target: { files: [new File(["MZ"], "x.exe")] } });
     await waitFor(() => expect(ctx.toast).toHaveBeenCalledWith(expect.stringContaining("se atașează imagini")));
   });
+
+  it("lipirea (paste) dintr-un clipboard doar cu items (fără files) atașează imaginea", async () => {
+    const api = new MockApi();
+    const ctx = await ctxDe(api);
+    render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+    const ta = screen.getByPlaceholderText(/Scrie ca/);
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "", { type: "image/png" });
+    fireEvent.paste(ta, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "file", type: "image/png", getAsFile: () => png }],
+      },
+    });
+    await waitFor(() => expect(screen.getByLabelText("Atașamente")).toBeTruthy());
+    expect(screen.getByText(/captura-.*\.png/)).toBeTruthy();
+  });
+
+  it("drag & drop cu o imagine fără MIME (doar extensie .png) o atașează în loc să deschidă dialog de document", async () => {
+    const api = new MockApi();
+    const ctx = await ctxDe(api);
+    const { container } = render(<Chat ctx={ctx} onUnread={vi.fn()} />);
+    const chat = container.querySelector("section.chat") as HTMLElement;
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "schema.png", { type: "" });
+    fireEvent.dragEnter(chat, { dataTransfer: { types: ["Files"], files: [png] } });
+    fireEvent.dragOver(chat, { dataTransfer: { types: ["Files"], files: [png] } });
+    expect(chat.classList.contains("drop")).toBe(true);
+    fireEvent.drop(chat, { dataTransfer: { types: ["Files"], files: [png] } });
+    await waitFor(() => expect(screen.getByText("schema.png")).toBeTruthy());
+    expect(ctx.openDialog).not.toHaveBeenCalled();
+  });
 });
 
 describe("comenzi slash în chat", () => {

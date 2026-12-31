@@ -79,13 +79,41 @@ describe("încărcarea imaginilor", () => {
     await waitFor(() => expect(container.querySelectorAll("img[src]").length).toBe(2));
     expect(spy).toHaveBeenCalledTimes(1);
   });
-  it("click pe imagine o mărește și o micșorează", async () => {
+  it("click pe imagine deschide vizualizatorul interactiv cu instrumente (zoom, rotire, fundal, închidere)", async () => {
     const { container } = render(<Md text="![z](z/z.png)" />);
     hidrateazaImagini(container);
     await waitFor(() => expect(container.querySelector("img[src]")).not.toBeNull());
     const img = container.querySelector("img") as HTMLImageElement;
-    fireEvent.click(img); expect(img.classList.contains("zoom")).toBe(true);
-    fireEvent.click(img); expect(img.classList.contains("zoom")).toBe(false);
+    fireEvent.click(img);
+    const dlg = document.querySelector(".imgv-overlay") as HTMLElement;
+    expect(dlg).not.toBeNull();
+    expect(dlg.getAttribute("role")).toBe("dialog");
+    const pct = dlg.querySelector('[data-testid="imgv-zoom-pct"]') as HTMLButtonElement;
+    expect(pct.textContent).toBe("100%");
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-zoom-in"]') as HTMLButtonElement);
+    expect(pct.textContent).toBe("125%");
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-1to1"]') as HTMLButtonElement);
+    expect(pct.textContent).toBe("100%");
+    fireEvent.wheel(dlg.querySelector(".imgv-stage") as HTMLElement, { deltaY: -120 });
+    expect(Number.parseInt(pct.textContent || "0", 10)).toBeGreaterThan(100);
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-rot-r"]') as HTMLButtonElement);
+    expect(dlg.querySelector(".imgv-meta")?.textContent).toContain("90°");
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-bg"]') as HTMLButtonElement);
+    expect(dlg.dataset.fundal).toBe("checker");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".imgv-overlay")).toBeNull();
+  });
+  it("galerie: prev/next navighează între mai multe imagini din același container", async () => {
+    const { container } = render(<Md text={"![prima](a.png)\n\n![adoua](b.png)"} />);
+    hidrateazaImagini(container);
+    await waitFor(() => expect(container.querySelectorAll("img[src]").length).toBe(2));
+    fireEvent.click(container.querySelectorAll("img")[0]);
+    const dlg = document.querySelector(".imgv-overlay") as HTMLElement;
+    expect(dlg.querySelector(".imgv-meta")?.textContent).toContain("1 / 2");
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-next"]') as HTMLButtonElement);
+    expect(dlg.querySelector(".imgv-meta")?.textContent).toContain("2 / 2");
+    fireEvent.click(dlg.querySelector('[data-testid="imgv-close"]') as HTMLButtonElement);
+    expect(document.querySelector(".imgv-overlay")).toBeNull();
   });
   it("observatorul încarcă imaginile apărute ulterior, oriunde în pagină", async () => {
     const oprire = pornesteImagini();

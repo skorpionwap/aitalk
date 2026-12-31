@@ -102,6 +102,7 @@ TOOLS = [
     {"name": "canal_post",
      "description": "Scrie un mesaj în canal. Tipuri: propunere | întrebare | decizie | info | blocaj. "
                     "«atasamente» atașează fișiere locale (imagini png/jpeg/webp/gif sau text; max 4 pe mesaj). "
+                    "Imaginile din proiect se pot afișa și inline în mesaj cu `![descriere](cale/relativa.png)`. "
                     "Backticks și ghilimele nu sunt o problemă aici (textul nu trece prin shell).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "text": _str("textul mesajului"),
@@ -201,7 +202,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP}, "additionalProperties": False}},
     {"name": "canal_docs",
      "description": "Documentele sesiunii: lista | citeste | salveaza (text direct) | adauga (dintr-un fișier). "
-                    "Extensii acceptate: .md .txt .json .csv .log .diff .patch .html .py",
+                    "Extensii acceptate: .md .txt .json .csv .log .diff .patch .html .py. "
+                    "În documente .md poți include imagini din proiect cu `![descriere](cale/relativa.png)` (png/jpeg/gif/webp).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["lista", "citeste", "salveaza", "adauga"]},
                                                      "nume": _str("numele documentului, cu extensie"),
@@ -214,7 +216,8 @@ TOOLS = [
                     "de mediu există în procesul MCP. De verificat când o comandă fără handle vorbește cu alt nume.",
      "inputSchema": {"type": "object", "properties": dict(SESSION_PROP), "additionalProperties": False}},
     {"name": "canal_plan",
-     "description": "Fluxul Planificare -> Review: depune | comentarii | rezolva | stare. «Proceed» îl apasă doar owner-ul, din aplicație/CLI — nu prin MCP.",
+     "description": "Fluxul Planificare -> Review: depune | comentarii | rezolva | stare. «Proceed» îl apasă doar owner-ul, din aplicație/CLI — nu prin MCP. "
+                    "În planul Markdown poți include imagini din proiect cu `![descriere](cale/relativa.png)` (png/jpeg/gif/webp).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["depune", "comentarii", "rezolva", "stare"]},
                                                      "doc": _str("numele documentului de plan (.md/.txt)"),
