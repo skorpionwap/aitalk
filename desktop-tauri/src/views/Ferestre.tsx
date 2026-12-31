@@ -72,6 +72,7 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare, loc }: {
   const perms = snap.permissions.filter((p) => p.handle === handle);
   const cereRaspuns = snap.elicitations.some((e) => e.handle === handle) || a.status === "autentificare";
   const alerta = avertisment(a, unelte, Date.now(), live?.at);
+  const memorie = live?.memorieMb ?? a.memorieMb ?? 0;
   const stare: StareFereastra = perms.length || cereRaspuns || a.status === "asteapta-raspuns" ? "asteapta"
     : alerta ? "verifica" : inTur ? "lucreaza" : "liber";
   // sarcina deschisă a agentului: cea în lucru întâi, apoi cele blocate, reluate ori doar preluate
@@ -114,6 +115,7 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare, loc }: {
         {a.turDe && <span className="note">tur din {rel(a.turDe)}</span>}
         <span className="sp" />
         {pct != null && <span className="note" title="Context ocupat">context {pct}%</span>}
+        {memorie > 0 && <span className="fer-mem" title="Memoria folosită de agent și de tot ce a pornit">{memorie >= 1024 ? `${(memorie / 1024).toFixed(1)} GB` : `${memorie} MB`}</span>}
         <button className="ibtn" aria-pressed={mare} title={mare ? "Micșorează" : "Mărește fereastra"}
           aria-label={mare ? `Micșorează fereastra ${handle}` : `Mărește fereastra ${handle}`} onClick={onMare}>⤢</button>
       </header>

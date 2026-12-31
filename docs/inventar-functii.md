@@ -54,3 +54,8 @@ Regula (owner, #292): **nu se pierde nicio funcție**, doar se așază mai bine.
 - [ ] Fișiere rezervate (eliberează unul / toate) · fișiere modificate fără rezervare
 - [ ] Proiecte (înregistrează, scoate) · arhiva sesiunilor șterse (vezi, deschide document, șterge)
 - [ ] Memoria de proiect (adaugă, șterge) · skill (vezi, editează) · conectare aplicații
+
+## Adăugate în sesiunea de review și reparații
+- Lucru → Terminal: shell real în folderul proiectului, butoane pentru uneltele CLI instalate, taste speciale pe telefon.
+- Setări → Diagnostic → Protecția memoriei: plafon pe agent; memoria folosită apare în fereastra agentului.
+- Setări → Acces la distanță: comutator pentru terminalul de la distanță (implicit închis).

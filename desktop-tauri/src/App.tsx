@@ -29,6 +29,7 @@ import { DocsView } from "./views/Docs";
 import { DocRapid } from "./views/DocRapid";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, SetariView } from "./views/Rest";
+import { TerminalView } from "./views/Terminal";
 import { GitView } from "./views/Git";
 import { setMentionNames } from "./lib/md";
 import { pornesteImagini, setContextImagini } from "./lib/imagini";
@@ -61,15 +62,17 @@ const RAIL: { id: TabId; label: string; icon: string }[] = [
 const RAIL_TABS: TabId[] = [...RAIL.map((r) => r.id), "control"];
 /** Meniul din stânga: paginile înrudite stau sub aceeași intrare, cu file sus. */
 const GRUPE: { id: string; label: string; icon: string; pagini: TabId[] }[] = [
-  { id: "lucru", label: "Lucru", icon: "bolt", pagini: ["lucru", "echipa"] },
+  { id: "lucru", label: "Lucru", icon: "bolt", pagini: ["lucru", "echipa", "terminal"] },
   { id: "plan", label: "Plan", icon: "kanban", pagini: ["tablou", "brainstorm"] },
   { id: "fisiere", label: "Fișiere", icon: "file", pagini: ["documente", "git"] },
   { id: "istoric", label: "Istoric", icon: "pulse", pagini: ["activitate"] },
 ];
 const NUME_FILA: Partial<Record<TabId, string>> = {
-  lucru: "Acum", echipa: "Echipa", tablou: "Sarcini", brainstorm: "Idei", documente: "Documente", git: "Modificări",
+  lucru: "Acum", echipa: "Echipa", terminal: "Terminal", tablou: "Sarcini", brainstorm: "Idei", documente: "Documente", git: "Modificări",
 };
 const grupaPaginii = (t: TabId) => GRUPE.find((g) => g.pagini.includes(t));
+/** « (Alt+N)», doar pentru paginile care au scurtătură. */
+const altDe = (t: TabId) => (ORDINE_ALT.includes(t) ? ` (Alt+${ORDINE_ALT.indexOf(t) + 1})` : "");
 /** Alt+1..8 urmează exact ordinea din rail (Setări e ultima). */
 export const ORDINE_ALT: TabId[] = RAIL_TABS;
 
@@ -82,7 +85,7 @@ const params = new URLSearchParams(location.search);
 
 interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean; inspector: boolean }
 const TAB_IDS: readonly TabId[] = ["lucru", "documente", "aplicatii", "acum", "agenti", "docs", "tablou", "brainstorm",
-  "activitate", "consum", "git", "control", "echipa"];
+  "activitate", "consum", "git", "control", "echipa", "terminal"];
 /** Citește `canal.layout` și normalizează: `tab` necunoscut → «lucru»; chat și zonă de lucru nu pot fi ambele ascunse. */
 export const loadLayout = (): Layout => {
   const implicit: Layout = { tab: "lucru", chatHidden: false, workHidden: false, inspector: false };
@@ -963,7 +966,7 @@ export default function App() {
 
   const pane = (id: TabId, node: React.ReactNode) => visited.has(id) || tab === id ? (
     <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>
-      <VedereErrorBoundary nume={RAIL.find((r) => r.id === id)?.label || (id === "control" ? "Setări" : id)}>{node}</VedereErrorBoundary>
+      <VedereErrorBoundary nume={RAIL.find((r) => r.id === id)?.label || NUME_FILA[id] || (id === "control" ? "Setări" : id)}>{node}</VedereErrorBoundary>
     </div>
   ) : null;
   const workBody = (
@@ -975,6 +978,7 @@ export default function App() {
       {pane("activitate", <ActivitateView ctx={ctx} />)}
       {pane("echipa", <AgentsView ctx={ctx} fila={filaEchipa} onFila={setFilaEchipa} />)}
       {pane("git", <GitView ctx={ctx} />)}
+      {pane("terminal", <TerminalView ctx={ctx} activ={tab === "terminal" && !layout.workHidden} />)}
       {pane("control", <SetariView key={sid} ctx={ctx} onSessionDeleted={() => {
         localStorage.removeItem("canal.s");
         const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
@@ -1090,7 +1094,7 @@ export default function App() {
               const cuPunct = g.pagini.find((p) => dots[p] !== undefined);
               return (
                 <button key={g.id} className="ritem" data-g={g.id} data-v={tinta} aria-current={grupaActiva?.id === g.id}
-                  title={`${g.label} (${g.pagini.map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
+                  title={`${g.label} (${g.pagini.filter((p) => ORDINE_ALT.includes(p)).map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
                     // cifra arată o singură pagină; restul se spune aici
                     + g.pagini.filter((p) => cifre[p] && p !== cuCifra).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
                   onClick={() => goTab(tinta)}>
@@ -1150,7 +1154,7 @@ export default function App() {
               <div className="seg-tabs" role="tablist" aria-label={`Paginile din ${grupaActiva.label}`}>
                 {grupaActiva.pagini.map((p) => (
                   <button key={p} role="tab" data-fila={p} aria-selected={tab === p} className={tab === p ? "on" : ""}
-                    title={`${NUME_FILA[p]} (Alt+${ORDINE_ALT.indexOf(p) + 1})`} onClick={() => goTab(p)}>
+                    title={`${NUME_FILA[p]}${altDe(p)}`} onClick={() => goTab(p)}>
                     {NUME_FILA[p]}{cifre[p] && <span className={"rbadge" + (dots[p] ? " " + dots[p] : "")}>{cifre[p]}</span>}
                   </button>
                 ))}
@@ -1351,6 +1355,7 @@ function CmdK({ ctx, actiuni, onClose }: { ctx: ViewProps; actiuni: PaletaIntrar
   const k = q.trim().toLowerCase();
   const list: PaletaIntrare[] = [];
   for (const r of [...RAIL.map((x) => ({ ...x, label: NUME_FILA[x.id] ?? x.label })),
+    { id: "terminal" as TabId, label: "Terminal", icon: "terminal" },
     { id: "control" as TabId, label: "Setări", icon: "sliders" }]) {
     if (!k || r.label.toLowerCase().includes(k)) {
       list.push({ lbl: r.label, sub: "vedere", icon: r.icon, fn: () => ctx.goTab(r.id) });

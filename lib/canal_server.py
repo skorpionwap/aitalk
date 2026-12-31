@@ -31,6 +31,7 @@ import canal_gandire as gandire  # noqa: E402
 import canal_identitate as ident  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
+import canal_terminal as terminal  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
@@ -262,7 +263,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self._cors()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # pagina închisă cât aștepta un răspuns (terminal, stare): nu e o eroare
 
     def _trusted(self):
         # Decizie explicită a owner-ului («fără parole»): server personal pe 127.0.0.1
@@ -281,6 +285,15 @@ class Handler(BaseHTTPRequestHandler):
         return (origin is None
                 or origin == "http://" + (self.headers.get("Host") or "")
                 or self._origin_permis(origin, self._cale()))
+
+    def _terminal_oprit(self):
+        """Terminalul rulează orice comandă: de la distanță merge doar dacă owner-ul l-a deschis din Setări."""
+        if "/terminale" not in self._cale():
+            return False
+        host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
+        if self.headers.get(distanta.ANTET_CONT) is None and host in HOSTS:
+            return False
+        return not distanta.citeste_config().get("terminal")
 
     def do_OPTIONS(self):
         if not self._trusted():
@@ -387,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._trusted():
             return self._json(403, {"error": "doar de pe acest calculator"})
+        if self._terminal_oprit():
+            return self._json(403, {"error": "terminalul e închis de la distanță (se deschide din Setări, pe calculator)"})
         u = urllib.parse.urlsplit(self.path)
         if not u.path.startswith("/api/") and self._web(u.path):
             return
@@ -481,6 +496,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._trusted():
             return self._json(403, {"error": "origin refuzat"})
+        if self._terminal_oprit():
+            return self._json(403, {"error": "terminalul e închis de la distanță (se deschide din Setări, pe calculator)"})
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             return self._json(415, {"error": "application/json"})
         try:
@@ -496,6 +513,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
             cale = self._cale()
+            if cale == "/api/v1/acces-distanta" and "terminal" in d and self.headers.get(distanta.ANTET_CONT) is not None:
+                return self._json(403, {"error": "terminalul de la distanță se permite doar de pe calculator"})
             if cale in ("/api/opreste", "/api/v1/opreste"):
                 if d.get("de") != "owner":
                     return self._json(403, {"error": "oprirea nucleului cere declarația "
@@ -513,6 +532,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(409, {"error": str(e)})
                 finally:
                     c.close()
+                terminal.inchide_toate()
                 self._json(200, {"ok": True, "agenti_opriti": opriti, "agenti_ramasi": ramasi})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
@@ -540,7 +560,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.close()
                     raise
                 c.close()
-                _notify()
+                if "/terminale/" not in u.path:  # o tastă în terminal nu reîncarcă toată interfața
+                    _notify()
                 return self._json(cod, obiect)
             try:
                 if cale == "/api/session":
@@ -556,6 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not del_sid:
                         raise core.CanalError("lipsește id-ul sesiunii «s»")
                     acp.inchide_agenti(c, del_sid, forteaza=bool(d.get("forteaza")))
+                    terminal.inchide_toate(del_sid)
                     core.delete_session(c, del_sid)
                     ident.unbind_session(del_sid)
                     r = {"ok": True, "deleted": del_sid}
@@ -583,6 +605,7 @@ class Handler(BaseHTTPRequestHandler):
                     if "closed" in d:
                         if d.get("closed"):
                             acp.inchide_agenti(c, sid, forteaza=bool(d.get("forteaza")))
+                            terminal.inchide_toate(sid)
                         core.close_session(c, sid, reopen=not bool(d.get("closed")))
                     r = {"ok": True}
                 elif cale == "/api/participant":

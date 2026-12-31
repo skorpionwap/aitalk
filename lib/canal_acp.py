@@ -48,7 +48,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_atasamente as atasamente  # noqa: E402
-import canal_core as core  # noqa: E402
+import canal_core as core
+import canal_izolare as izolare  # noqa: E402
 import canal_gandire as gandire  # noqa: E402
 import canal_rulari as rulari  # noqa: E402
 
@@ -163,6 +164,7 @@ _MIGRARI = [
     ("acp_terminals", "iesire", "TEXT NOT NULL DEFAULT ''"),
     # textul și gândirea turului în curs, pentru ferestrele din interfața owner-ului
     ("acp_agents", "live_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "memorie_mb", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 LIVE_PAS_SEC = 0.7
@@ -919,6 +921,7 @@ class AcpClient:
                 else rulari.marcheaza_origin(mediu_curat()),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", bufsize=1, start_new_session=True)
+            izolare.prioritate(self.proc.pid, izolare.SCOR_AGENT)
         except FileNotFoundError:
             raise AcpError(f"binarul ACP «{exe}» nu s-a găsit — instalează unealta sau dă --comanda custom")
         except OSError as e:
@@ -1539,6 +1542,8 @@ def agenti_cu_activitate(c, sid):
         e = c.execute("SELECT ts FROM acp_events WHERE session=? AND handle=? ORDER BY id DESC LIMIT 1",
                       cheie).fetchone()
         a["ultim_contact"] = e["ts"] if e else ""
+        if not a["supervizor_viu"]:
+            a["memorie_mb"] = 0
     return agenti
 
 
@@ -2014,9 +2019,10 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                             if os.environ.get("CANAL_PORT") else {})}))
         try:
             with open(log_path, "ab") as log:
+                # în cutia lui de memorie, separat de aplicație, dacă sistemul poate (vezi canal_izolare)
                 proc = subprocess.Popen(
-                    [sys.executable, os.path.join(HERE, "canal_acp.py"), "serve",
-                     "--sesiune", sid, "--handle", handle],
+                    izolare.comanda_izolata([sys.executable, os.path.join(HERE, "canal_acp.py"), "serve",
+                                             "--sesiune", sid, "--handle", handle], env),
                     env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     start_new_session=True)
         except OSError as e:
@@ -2588,9 +2594,9 @@ def live_agenti(c, sid):
     """Textul și gândirea turului în curs, per agent. Doar pentru interfața owner-ului."""
     ensure_schema(c)
     out = {}
-    for r in c.execute("SELECT handle, pid, live_json FROM acp_agents WHERE session=? AND live_json<>''", (sid,)):
+    for r in c.execute("SELECT handle, pid, live_json, memorie_mb FROM acp_agents WHERE session=? AND live_json<>''", (sid,)):
         if _pid_alive(r["pid"], r["handle"]):
-            out[r["handle"]] = _loads(r["live_json"], {})
+            out[r["handle"]] = {**_loads(r["live_json"], {}), "memorie_mb": r["memorie_mb"]}
     return out
 
 
@@ -3238,6 +3244,7 @@ class TerminalManager:
                                         stderr=subprocess.STDOUT, start_new_session=True)
             except OSError as e:
                 raise AcpError(f"terminalul nu a pornit: {e}")
+            izolare.prioritate(proc.pid, izolare.SCOR_COMANDA)
             try:
                 pk = core.run_start(sup.db(), sup.sid, sup.handle, "acp-terminal", redacteaza(linie)[:300],
                                     pid=proc.pid, ppid=os.getpid())
@@ -4985,6 +4992,31 @@ class Supervisor:
         _event(self.db(), self.sid, self.handle, "reluare", f"conversația ACP {tinta} reluată ({sursa})")
         return tinta
 
+    def _paznic_memorie(self):
+        try:
+            while not self._stop.wait(izolare.PAZNIC_SEC):
+                try:
+                    self._pas_paznic()
+                except Exception as e:  # noqa: BLE001 — paznicul nu are voie să oprească agentul
+                    print(f"[canal_acp] paznic de memorie: {e}", file=sys.stderr)
+        finally:
+            self._close_thread_db()
+
+    def _pas_paznic(self):
+        limita = izolare.limita_agent_mb()
+        proc = getattr(self.client, "proc", None)
+        total, oprit = izolare.verifica_plafon(os.getpid(), limita, proc.pid if proc else None)
+        if abs(total - getattr(self, "_memorie_mb", -100)) >= 20:
+            self._memorie_mb = total
+            self.db().execute("UPDATE acp_agents SET memorie_mb=? WHERE session=? AND handle=?",
+                              (total, self.sid, self.handle))
+        if oprit:
+            _pid, comanda, mb = oprit
+            text = (f"«{self.handle}» a depășit plafonul de memorie ({total} din {limita} MB): am oprit procesul "
+                    f"cel mai lacom ({mb} MB): {redacteaza(comanda)[:160]}")
+            _event(self.db(), self.sid, self.handle, "memorie", text)
+            self._post("🧠 " + text, tip="info")
+
     def _deschide_sesiune(self):
         """session/new cu MCP injectat; la auth_required așteaptă autentificarea owner-ului
         (comenzi autentifica/deconecteaza/auth_stare/stop), apoi reîncearcă."""
@@ -5098,6 +5130,7 @@ class Supervisor:
 
     def run(self):
         self._elibereaza_terminale_pierdute()
+        izolare.prioritate(os.getpid(), izolare.SCOR_SUPERVIZOR)
         cmd = json.loads(self.agent["comanda"] or "[]")
         self.client = AcpClient(cmd, self.cwd, on_update=self._on_update,
                                 on_permission=self._on_permission,
@@ -5118,6 +5151,10 @@ class Supervisor:
             poller = threading.Thread(target=self._poller_comenzi, daemon=True)
             poller.start()
             self._inregistreaza_fir(poller)
+            # fir separat: în timpul unui tur bucla principală e ocupată, iar atunci crește memoria
+            paznic = threading.Thread(target=self._paznic_memorie, daemon=True)
+            paznic.start()
+            self._inregistreaza_fir(paznic)
             acp_sid = self._deschide_sesiune()
             if self._stop.is_set() or not acp_sid:
                 _set_status(self.db(), self.sid, self.handle, "oprit",

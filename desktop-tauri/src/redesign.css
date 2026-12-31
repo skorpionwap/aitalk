@@ -395,6 +395,7 @@ body.rail-open{--rail-w:216px}
 .fer.mare{grid-column:1/-1;height:max(420px,calc(100vh - 220px))}
 .fer-cap{display:flex;align-items:center;gap:7px;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
 .fer-cap .sp{flex:1}
+.fer-cap .lucru-autor{width:auto;flex:0 1 auto;min-width:0}
 .fer-cere{display:flex;flex-direction:column;gap:4px;flex:1 1 100%;min-width:0;max-height:120px;overflow:auto;overflow-wrap:anywhere}
 .fer-sarcina{display:flex;flex-direction:column;padding:5px 10px;font-size:13px}
 .fer-link{border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
@@ -439,3 +440,17 @@ body.rail-open{--rail-w:216px}
   .fer-scrie .inp{flex-basis:100%;min-height:44px}
   .fer-scrie .btn{flex:1 1 auto;min-height:44px}
 }
+
+/* ── terminal ── */
+.term-pagina{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding:10px 12px}
+.term-antet{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.term-antet h1{margin:0 8px 0 0;font-size:18px}
+.term-cwd{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--dim2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.term-file{display:flex;flex-wrap:wrap;gap:6px}
+.term-file .on{border-color:var(--accent);font-weight:600}
+.term-gazda{flex:1;min-height:180px;background:#000;border-radius:var(--r,8px);padding:6px;overflow:hidden}
+.term-taste{display:flex;flex-wrap:wrap;gap:6px}
+.term-eroare{color:var(--bad);font-size:13px}
+.term-gol{color:var(--dim);font-size:13.5px}
+.fer-mem{font-family:var(--mono);font-size:11.5px;color:var(--dim2)}
+@media (max-width:700px){.term-pagina{padding:8px}.term-taste .btn{min-height:40px;flex:1}.term-cwd{margin-left:0}}

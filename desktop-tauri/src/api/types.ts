@@ -52,7 +52,10 @@ export interface AgentTerminal {
 }
 export interface AgentEvent { id: number; type: string; text: string; at: string }
 /** Textul și gândirea turului în curs (ce a ajuns până acum), pentru ferestrele agenților. */
-export interface AgentLive { text: string; ganduri: string; at: string }
+export interface AgentLive { text: string; ganduri: string; at: string; memorieMb?: number }
+export interface TerminalInfo { id: string; titlu: string; cwd: string; pornit: string; cod: number | null; memorieMb: number }
+export interface ListaTerminale { terminale: TerminalInfo[]; clienti: string[]; cwd: string }
+export interface MemorieStare { ramMb: number; limitaAgentMb: number; implicitMb: number; cutiiSistem: boolean; detalii: string }
 
 export interface AgentInstance {
   handle: string; preset: Preset; appName: string; model: string;
@@ -60,6 +63,8 @@ export interface AgentInstance {
   status: AgentStatus; acpSessionId?: string; task?: string; startedAt?: string;
   configOptions: ConfigOption[]; slashCommands: SlashCommand[];
   plan: PlanStep[]; toolCalls: ToolCall[]; thought?: string;
+  /** memoria folosită de agent și de tot ce a pornit */
+  memorieMb?: number;
   usage: Usage; budgetPercent?: number; budgetWarning?: string;
   permissionMode?: PermissionMode;
   /** Lot 6: „mereu” = se trezește la orice mesaj; „chemat” = doar la @mențiune,
@@ -113,6 +118,8 @@ export interface SessionSignals {
 }
 
 export interface StareAccesDistanta {
+  /** terminalul din aplicație e permis și de la distanță */
+  terminal?: boolean;
   /** Tailscale e instalat pe calculatorul care rulează portalul */
   tailscale: boolean;
   activ: boolean;
@@ -700,6 +707,16 @@ export interface CanalApi {
   getAccesDistanta(): Promise<StareAccesDistanta>;
   setAccesDistanta(activ: boolean): Promise<StareAccesDistanta>;
   setPortalPermanent(pornit: boolean): Promise<StareAccesDistanta>;
+  setTerminalDistanta(permis: boolean): Promise<StareAccesDistanta>;
+  getMemorie(): Promise<MemorieStare>;
+  setLimitaMemorie(mb: number): Promise<MemorieStare>;
+  listTerminals(sessionId: string): Promise<ListaTerminale>;
+  openTerminal(sessionId: string, client?: string): Promise<TerminalInfo>;
+  /** Așteaptă ieșire nouă după poziția `deLa` (`date` e base64). */
+  readTerminal(sessionId: string, id: string, deLa: number): Promise<{ date: string; panaLa: number; cod: number | null }>;
+  writeTerminal(sessionId: string, id: string, date: string): Promise<void>;
+  resizeTerminal(sessionId: string, id: string, cols: number, rows: number): Promise<void>;
+  closeTerminal(sessionId: string, id: string): Promise<void>;
 }
 
 /** Fazele sesiunii — aceleași ca în nucleu (core.update_session). */

@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentLive, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
+  AgentLive, TerminalInfo, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
 import { NoSessionsError, NucleuIndisponibil } from "./http";
@@ -1440,8 +1440,30 @@ export class MockApi implements CanalApi {
   }
   async stopPortal(): Promise<void> { this.oprit = true; this.emit(); }
   private distanta = { activ: false, boot: false };
+  private term = { limita: 7168, iesire: new Map<string, string>(), lista: [] as TerminalInfo[] };
+  async getMemorie() {
+    return { ramMb: 16000, limitaAgentMb: this.term.limita, implicitMb: 7168, cutiiSistem: true,
+      detalii: "demo: fiecare agent și terminal în cutia lui" };
+  }
+  async setLimitaMemorie(mb: number) { this.term.limita = mb; return this.getMemorie(); }
+  async listTerminals() { return { terminale: [...this.term.lista], clienti: ["claude", "codex"], cwd: "/proiect/demo" }; }
+  async openTerminal(_s: string, client = "") {
+    const t = { id: "t" + (this.term.iesire.size + 1), titlu: client || "bash", cwd: "/proiect/demo", pornit: now(0), cod: null, memorieMb: 8 };
+    this.term.lista.push(t);
+    this.term.iesire.set(t.id, "demo: fără portal, comenzile nu rulează\r\n$ ");
+    return t;
+  }
+  async readTerminal(_s: string, id: string, deLa: number) {
+    const tot = new TextEncoder().encode(this.term.iesire.get(id) ?? "");
+    return { date: btoa(String.fromCharCode(...tot.slice(deLa))), panaLa: tot.length, cod: null };
+  }
+  async writeTerminal(_s: string, id: string, date: string) { this.term.iesire.set(id, (this.term.iesire.get(id) ?? "") + date); }
+  async resizeTerminal() {}
+  async closeTerminal(_s: string, id: string) { this.term.lista = this.term.lista.filter((t) => t.id !== id); }
+  private distTerminal = false;
+  async setTerminalDistanta(permis: boolean) { this.distTerminal = permis; return this.getAccesDistanta(); }
   async getAccesDistanta() {
-    return { tailscale: true, activ: this.distanta.activ,
+    return { terminal: this.distTerminal, tailscale: true, activ: this.distanta.activ,
       url: this.distanta.activ ? "https://calculator.exemplu.ts.net" : null,
       cont: this.distanta.activ ? "owner@exemplu.test" : null,
       portal_permanent: this.distanta.boot, linger: this.distanta.boot ? false : null,

@@ -7,7 +7,7 @@
 // răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
-  AbsenceSummary, AgentLive, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
+  AbsenceSummary, AgentLive, ListaTerminale, MemorieStare, TerminalInfo, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
   ElicitationField, AgentTerminal, Atasament, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
 } from "./types";
@@ -78,6 +78,15 @@ export const REZUMAT_TIMEOUT_MS = 270000;
 
 /** Opțiune de config ACP: select (opțiuni plate sau grupate {group,name,options[]})
  *  sau boolean (currentValue true/false — pleacă înapoi ca boolean, nu "true"). */
+const mapTerminalUi = (t: Json): TerminalInfo => ({
+  id: str(t.id), titlu: str(t.titlu), cwd: str(t.cwd), pornit: str(t.pornit),
+  cod: typeof t.cod === "number" ? t.cod : null, memorieMb: num(t.memorie_mb),
+});
+const mapMemorie = (d: Json): MemorieStare => ({
+  ramMb: num(d.ram_mb), limitaAgentMb: num(d.limita_agent_mb), implicitMb: num(d.implicit_mb),
+  cutiiSistem: !!d.cutii_sistem, detalii: str(d.detalii),
+});
+
 export function mapConfig(c: Json): ConfigOption {
   const type = str(c.type) === "boolean" ? "boolean" as const : "select" as const;
   const options: ConfigOption["options"] = [];
@@ -298,6 +307,7 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     turDe: a.tur_de ? str(a.tur_de) : undefined,
     unealta: a.unealta ? str(a.unealta) : undefined,
     ultimContact: a.ultim_contact ? str(a.ultim_contact) : undefined,
+    memorieMb: num(a.memorie_mb) || undefined,
     capabilities: a.capabilitati ? capList(a.capabilitati as Json) : [],
     authMethods: arr(a.metode_autentificare).map((m) => ({
       id: str(m.id), name: str(m.name ?? m.id), type: m.type ? str(m.type) : undefined,
@@ -899,7 +909,7 @@ export class HttpApi implements CanalApi {
   async agentsLive(s: string): Promise<Record<string, AgentLive>> {
     const d = ((await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/acp/live`)) ?? {}) as Record<string, Json>;
     return Object.fromEntries(Object.entries(d).map(([h, v]) => [h,
-      { text: str(v?.text), ganduri: str(v?.ganduri), at: str(v?.la) }]));
+      { text: str(v?.text), ganduri: str(v?.ganduri), at: str(v?.la), memorieMb: num(v?.memorie_mb) || undefined }]));
   }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
@@ -1472,6 +1482,38 @@ export class HttpApi implements CanalApi {
   }
   async stopPortal(forteaza = false): Promise<void> {
     await postJson("/api/v1/opreste", { de: "owner", forteaza });
+  }
+  async getMemorie(): Promise<MemorieStare> {
+    return mapMemorie(await getJson("/api/v1/memorie") as Json);
+  }
+  async setLimitaMemorie(mb: number): Promise<MemorieStare> {
+    return mapMemorie(await postJson("/api/v1/memorie", { de: "owner", limita_agent_mb: mb }) as Json);
+  }
+  private termPath(s: string, id = "", actiune = "") {
+    return `/api/v1/sesiuni/${enc(s)}/terminale${id ? "/" + enc(id) : ""}${actiune ? "/" + actiune : ""}`;
+  }
+  async listTerminals(s: string): Promise<ListaTerminale> {
+    const d = await getJson(this.termPath(s)) as Json;
+    return { terminale: arr(d.terminale).map(mapTerminalUi), clienti: (Array.isArray(d.clienti) ? d.clienti : []).map((x) => str(x)), cwd: str(d.cwd) };
+  }
+  async openTerminal(s: string, client = ""): Promise<TerminalInfo> {
+    return mapTerminalUi(await postJson(this.termPath(s), { de: "owner", client }) as Json);
+  }
+  async readTerminal(s: string, id: string, deLa: number) {
+    const d = await getJson(`${this.termPath(s, id)}?de_la=${deLa}&asteapta=10`) as Json;
+    return { date: str(d.date), panaLa: num(d.pana_la), cod: typeof d.cod === "number" ? d.cod : null };
+  }
+  async writeTerminal(s: string, id: string, date: string): Promise<void> {
+    await postJson(this.termPath(s, id, "scrie"), { de: "owner", date });
+  }
+  async resizeTerminal(s: string, id: string, cols: number, rows: number): Promise<void> {
+    await postJson(this.termPath(s, id, "marime"), { de: "owner", cols, rows });
+  }
+  async closeTerminal(s: string, id: string): Promise<void> {
+    await postJson(this.termPath(s, id, "inchide"), { de: "owner" });
+  }
+  async setTerminalDistanta(permis: boolean): Promise<StareAccesDistanta> {
+    return await postJson("/api/v1/acces-distanta", { de: "owner", terminal: permis }) as StareAccesDistanta;
   }
   async getAccesDistanta(): Promise<StareAccesDistanta> {
     return await getJson("/api/v1/acces-distanta") as StareAccesDistanta;

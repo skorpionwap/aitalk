@@ -739,3 +739,17 @@ odată cu livrarea lor (R7).
 ### Harta proiectului: scriere în fișier
 `POST /api/v1/sesiuni/{s}/harta` cu `scrie_fisier: true` e doar pentru owner, numai în folderul de proiect al sesiunii;
 dacă `PROJECT_MAP.md` există deja, cere și `suprascrie: true`.
+
+## Terminalul din aplicație și protecția memoriei
+- `GET /api/v1/sesiuni/{s}/terminale` → `{terminale, clienti, cwd}`; `POST` `{de: "owner", client?, cols, rows}` deschide un
+  shell (PTY) în folderul proiectului; `client` = una dintre uneltele instalate anunțate în `clienti`.
+- `GET …/terminale/{id}?de_la=N&asteapta=10` → `{date (base64), pana_la, cod}` (așteaptă ieșire nouă, cel mult 20 s).
+- `POST …/terminale/{id}/scrie|marime|inchide` `{de: "owner", …}`.
+- De la distanță rutele de terminal sunt închise până când owner-ul le permite, de pe calculator
+  (`POST /api/v1/acces-distanta` `{de: "owner", terminal: true}`).
+- `GET|POST /api/v1/memorie` → plafonul de memorie pe agent (`{de: "owner", limita_agent_mb}`; 0 = fără).
+
+Fiecare agent și terminal pornește într-o cutie `systemd --user` proprie (slice `aitalk-agenti`), dacă sistemul are
+systemd de utilizator. Oriunde pe Linux: build-urile au prioritate mare la oprire (`oom_score_adj`), iar supervizorul
+oprește procesul cel mai lacom când arborele agentului trece de plafon. Variabile: `AITALK_MEM_AGENT_MB`
+(doar dacă nu s-a salvat nimic în Setări), `AITALK_FARA_SYSTEMD=1`.

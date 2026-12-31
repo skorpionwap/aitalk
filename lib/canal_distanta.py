@@ -234,7 +234,7 @@ def text_unitate():
              f"ExecStart={_q(sys.executable)} {_q(script)} --port {PORT_PORTAL}",
              f"WorkingDirectory={_q(radacina)}"]
     linii += [f"Environment={_q(f'{k}={v}')}" for k, v in sorted(mediu.items())]
-    linii += ["Restart=on-failure", "RestartSec=10", "", "[Install]", "WantedBy=default.target", ""]
+    linii += ["OOMPolicy=continue", "Restart=on-failure", "RestartSec=10", "", "[Install]", "WantedBy=default.target", ""]
     return "\n".join(linii)
 
 
@@ -299,6 +299,12 @@ def boot(activ):
 
 
 # ───────────────────────── stare pentru Setări ─────────────────────────
+def permite_terminal(activ):
+    """Terminalul din aplicație rulează orice comandă: de la distanță e închis până îl deschide owner-ul."""
+    _scrie_config({**citeste_config(), "terminal": bool(activ)})
+    return stare()
+
+
 def stare():
     cfg = citeste_config()
     cod, _, _ = _rula([_tailscale(), "version"], timeout=8)
@@ -313,6 +319,7 @@ def stare():
         "portal_permanent": boot_pornit,
         "linger": linger_activ() if boot_pornit else None,
         "comanda_linger": None,
+        "terminal": bool(cfg.get("terminal")),
     }
     if boot_pornit and not st["linger"]:
         st["comanda_linger"] = "sudo loginctl enable-linger " + shlex.quote(_utilizator())

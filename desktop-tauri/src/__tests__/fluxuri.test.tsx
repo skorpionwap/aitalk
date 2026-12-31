@@ -235,7 +235,7 @@ describe("shell desktop", () => {
     expect([...container.querySelectorAll(".rail .ritem[data-v] .rtxt")].map((x) => x.textContent))
       .toEqual(["Lucru", "Plan", "Fișiere", "Istoric"]);
     // toate paginile rămân: cele înrudite stau sub aceeași intrare, cu file sus
-    for (const [grupa, file] of [["lucru", ["lucru", "echipa"]], ["plan", ["tablou", "brainstorm"]], ["fisiere", ["documente", "git"]]] as const) {
+    for (const [grupa, file] of [["lucru", ["lucru", "echipa", "terminal"]], ["plan", ["tablou", "brainstorm"]], ["fisiere", ["documente", "git"]]] as const) {
       fireEvent.click(container.querySelector(`.rail .ritem[data-g="${grupa}"]`)!);
       expect([...container.querySelectorAll(".file-grupa [data-fila]")].map((x) => x.getAttribute("data-fila"))).toEqual(file);
     }

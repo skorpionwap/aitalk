@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(HERE, "lib"))
 sys.dont_write_bytecode = True
 import canal_acp as acp  # noqa: E402
 import canal_core as core  # noqa: E402
+import canal_izolare as izolare  # noqa: E402
 import canal_bilant as bilant_mod  # noqa: E402
 import canal_digest as dgst  # noqa: E402
 import canal_doctor as doctor  # noqa: E402
@@ -997,6 +998,7 @@ def cmd_serial(a):
             proc = subprocess.Popen(cmdline, **({"stdout": subprocess.PIPE, "stderr": subprocess.PIPE} if captez else {}))
             coada, fire = _dubleaza_iesirea(proc) if captez else (None, [])
             pid = proc.pid
+            izolare.prioritate(pid, izolare.SCOR_COMANDA)  # la lipsă de memorie, build-ul cade primul
             if pk is not None:
                 c.execute("UPDATE runs SET pid=? WHERE pk=?", (pid, pk))  # jurnalul scrie pid-ul: «în curs» = proces viu
             code = proc.wait()

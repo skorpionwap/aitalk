@@ -20,7 +20,7 @@ export function NavTelefon({ panou, onPick, necitite, deDecis = 0, tab, onPagina
   return (
     <nav className="mnav" aria-label="Navigare telefon">
       {b(panou === "chat", "chat", "Chat", () => onPick("chat"), necitite)}
-      {b(pagina && (tab === "lucru" || tab === "echipa"), "bolt", "Lucru", () => mergi("lucru"), deDecis)}
+      {b(pagina && (tab === "lucru" || tab === "echipa" || tab === "terminal"), "bolt", "Lucru", () => mergi("lucru"), deDecis)}
       {b(pagina && (tab === "tablou" || tab === "brainstorm"), "kanban", "Plan", () => mergi("tablou"))}
       {b(pagina && (tab === "documente" || tab === "git"), "file", "Fișiere", () => mergi("documente"))}
       {b(panou === "meniu", "dots", "Meniu", () => onPick("meniu"))}

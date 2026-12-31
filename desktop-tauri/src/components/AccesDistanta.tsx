@@ -66,6 +66,16 @@ export function AccesDistanta({ api, remote = IN_REMOTE }: { api: CanalApi; remo
           )}
         </div>
 
+        {st && (
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
+            <input type="checkbox" checked={!!st.terminal} disabled={ocupat || remote}
+              title={remote ? "Se schimbă doar de pe calculator." : undefined}
+              onChange={(e) => ruleaza(() => api.setTerminalDistanta(e.target.checked))} />
+            <span>Permite și terminalul de la distanță. Cu el poți rula orice comandă pe calculator, de pe orice
+              dispozitiv cu contul tău. Implicit e închis.</span>
+          </label>
+        )}
+
         <hr style={{ width: "100%", border: 0, borderTop: "1px solid var(--line)" }} />
         <div>
           <b>Portal la boot</b>

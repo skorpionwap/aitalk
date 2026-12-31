@@ -27,6 +27,8 @@ import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
 import canal_intrebari_owner as intrebari_owner  # noqa: E402
+import canal_izolare as izolare  # noqa: E402
+import canal_terminal as terminal  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rute_noi as rute_noi  # noqa: E402
@@ -255,9 +257,18 @@ def handle(c, method, path, query, body, port=8766):
                 return 200, distanta.porneste_distanta() if _bool(d.get("activ")) else distanta.opreste_distanta()
             if "portal_permanent" in d:
                 return 200, distanta.boot(_bool(d.get("portal_permanent")))
+            if "terminal" in d:
+                return 200, distanta.permite_terminal(_bool(d.get("terminal")))
         except distanta.DistantaEroare as e:
             raise core.CanalError(str(e))
         raise core.CanalError("trimite «activ» sau «portal_permanent»")
+
+    # ── protecția memoriei (Setări) ──
+    if seg == ["memorie"] and method == "GET":
+        return 200, izolare.stare()
+    if seg == ["memorie"] and method == "POST":
+        _cere_owner(d, "schimbarea limitei de memorie")
+        return 200, izolare.seteaza_limita(d.get("limita_agent_mb"))
 
     # ── proiecte și arhiva sesiunilor șterse ──
     if seg == ["proiecte"] and method == "GET":
@@ -328,6 +339,29 @@ def handle(c, method, path, query, body, port=8766):
         return 200, core.search_messages(c, sid, q.get("q") or "", autor=q.get("autor") or "",
                                          tip=q.get("tip") or "", limit=_int(q.get("limita"), 50),
                                          before=_int(q.get("inainte_de")), pentru="owner")
+    # ── terminalele owner-ului (accesul de la distanță e păzit în canal_server) ──
+    if rest[:1] == ["terminale"]:
+        if len(rest) == 1 and method == "GET":
+            return 200, terminal.lista(c, sid)
+        if len(rest) == 1 and method == "POST":
+            _cere_owner(d, "deschiderea unui terminal")
+            return 201, terminal.porneste(c, sid, d.get("client"), _int(d.get("cols"), 80), _int(d.get("rows"), 24))
+        if len(rest) == 2 and method == "GET":
+            return 200, terminal.ia(sid, rest[1]).citeste(_int(q.get("de_la")), float(_int(q.get("asteapta"))))
+        if len(rest) == 3 and method == "POST":
+            _cere_owner(d, "folosirea terminalului")
+            if rest[2] == "scrie":
+                text = d.get("date")
+                if not isinstance(text, str) or len(text) > 100_000:
+                    raise core.CanalError("«date» trebuie să fie text, cel mult 100000 de caractere")
+                terminal.ia(sid, rest[1]).scrie(text)
+                return 200, {"ok": True}
+            if rest[2] == "marime":
+                terminal.ia(sid, rest[1]).marime(_int(d.get("cols"), 80), _int(d.get("rows"), 24))
+                return 200, {"ok": True}
+            if rest[2] == "inchide":
+                return 200, terminal.inchide(sid, rest[1])
+        raise _RutaNecunoscuta("/" + "/".join(rest))
     if len(rest) == 2 and rest[0] == "fir" and method == "GET":
         return 200, {"mesaje": core.thread(c, sid, _int(rest[1]), pentru="owner")}
     # ── comentarii pe documente + review adunat ──
@@ -368,6 +402,7 @@ def handle(c, method, path, query, body, port=8766):
         # apoi agenții: dacă unul e ocupat, nu se schimbă nimic din sesiune
         if "closed" in d and _bool(d.get("closed")):
             acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+            terminal.inchide_toate(sid)
         if goal is not None or pdir is not None:
             core.update_session(c, sid, goal=goal, project_dir=pdir)  # atomic, ca și mesajul de sistem
         with core._tx(c):  # restul, într-un singur commit
@@ -389,11 +424,13 @@ def handle(c, method, path, query, body, port=8766):
         opriti = []
         if not _bool(d.get("redeschide")):
             opriti = acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+            terminal.inchide_toate(sid)
         core.close_session(c, sid, reopen=_bool(d.get("redeschide")))
         return 200, {"ok": True, "agenti_opriti": opriti}
     if rest == ["sterge"] and method == "POST":
         _cere_owner(d, "ștergerea sesiunii")
         acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+        terminal.inchide_toate(sid)
         arhiva = core.delete_session(c, sid)
         try:
             import canal_identitate as ident
