@@ -963,7 +963,11 @@ def tool_intreaba_owner(c, a):
         return q
     if act == "lista":
         me = _handle(c, a, sid)
-        return {"intrebari": io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)}
+        intrebari = io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)
+        for q in intrebari:
+            if q["stare"] != "asteapta":
+                io.revendica(c, sid, q["id"])  # răspunsul l-a văzut aici: nu-l mai primește și ca prompt
+        return {"intrebari": intrebari}
     raise core.CanalError(f"acțiune necunoscută pentru canal_intreaba_owner: {act!r}")
 
 

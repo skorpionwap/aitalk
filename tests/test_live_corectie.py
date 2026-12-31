@@ -71,6 +71,17 @@ class LiveSiCorectie(baza.Baza):
         self.assertIn("întâi asta", texte[0])
         self.assertEqual(texte[1], "după tur")
 
+    def test_un_prompt_ramas_deoparte_revine_la_coada(self):
+        self.porneste("cancel")
+        self.asteapta(lambda: acp.live_agenti(self.c, self.sid).get("viu"), "primul tur nu a pornit")
+        r = acp.prompt_agent(self.c, self.sid, "owner", "viu", text="după tur")
+        # exact ce lasă în urmă un portal oprit în mijlocul corecției
+        self.c.execute("UPDATE acp_commands SET status='amanata', procesat_la='2000-01-01T00:00:00+00:00' "
+                       "WHERE id=?", (r["id"],))
+        acp.cancel_agent(self.c, self.sid, "owner", "viu")
+        self.asteapta(lambda: self.c.execute("SELECT status FROM acp_commands WHERE id=?", (r["id"],))
+                      .fetchone()["status"] in ("in_lucru", "procesata"), "promptul a rămas «amanata»")
+
     def test_corectie_fara_text_si_agent_necunoscut(self):
         acp.ensure_schema(self.c)
         with self.assertRaises(core.CanalError):

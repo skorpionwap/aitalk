@@ -83,7 +83,7 @@ const mapTerminalUi = (t: Json): TerminalInfo => ({
   cod: typeof t.cod === "number" ? t.cod : null, memorieMb: num(t.memorie_mb),
 });
 const mapMemorie = (d: Json): MemorieStare => ({
-  ramMb: num(d.ram_mb), limitaAgentMb: num(d.limita_agent_mb), implicitMb: num(d.implicit_mb),
+  ramMb: num(d.ram_mb), limitaAgentMb: num(d.limita_agent_mb), implicitMb: num(d.implicit_mb), limitaTotalaMb: num(d.limita_totala_mb),
   cutiiSistem: !!d.cutii_sistem, detalii: str(d.detalii),
 });
 
@@ -1501,7 +1501,7 @@ export class HttpApi implements CanalApi {
   }
   async readTerminal(s: string, id: string, deLa: number) {
     const d = await getJson(`${this.termPath(s, id)}?de_la=${deLa}&asteapta=10`) as Json;
-    return { date: str(d.date), panaLa: num(d.pana_la), cod: typeof d.cod === "number" ? d.cod : null };
+    return { date: str(d.date), panaLa: num(d.pana_la), cod: typeof d.cod === "number" ? d.cod : null, pierdut: !!d.pierdut };
   }
   async writeTerminal(s: string, id: string, date: string): Promise<void> {
     await postJson(this.termPath(s, id, "scrie"), { de: "owner", date });

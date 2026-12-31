@@ -55,7 +55,7 @@ export interface AgentEvent { id: number; type: string; text: string; at: string
 export interface AgentLive { text: string; ganduri: string; at: string; memorieMb?: number }
 export interface TerminalInfo { id: string; titlu: string; cwd: string; pornit: string; cod: number | null; memorieMb: number }
 export interface ListaTerminale { terminale: TerminalInfo[]; clienti: string[]; cwd: string }
-export interface MemorieStare { ramMb: number; limitaAgentMb: number; implicitMb: number; cutiiSistem: boolean; detalii: string }
+export interface MemorieStare { ramMb: number; limitaAgentMb: number; implicitMb: number; limitaTotalaMb: number; cutiiSistem: boolean; detalii: string }
 
 export interface AgentInstance {
   handle: string; preset: Preset; appName: string; model: string;
@@ -713,7 +713,7 @@ export interface CanalApi {
   listTerminals(sessionId: string): Promise<ListaTerminale>;
   openTerminal(sessionId: string, client?: string): Promise<TerminalInfo>;
   /** Așteaptă ieșire nouă după poziția `deLa` (`date` e base64). */
-  readTerminal(sessionId: string, id: string, deLa: number): Promise<{ date: string; panaLa: number; cod: number | null }>;
+  readTerminal(sessionId: string, id: string, deLa: number): Promise<{ date: string; panaLa: number; cod: number | null; pierdut?: boolean }>;
   writeTerminal(sessionId: string, id: string, date: string): Promise<void>;
   resizeTerminal(sessionId: string, id: string, cols: number, rows: number): Promise<void>;
   closeTerminal(sessionId: string, id: string): Promise<void>;

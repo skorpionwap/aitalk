@@ -30,6 +30,7 @@ import canal_core as core  # noqa: E402
 import canal_izolare as izolare  # noqa: E402
 
 MAX_TERMINALE = 8
+MAX_INCHEIATE = 4          # terminale terminate păstrate ca să li se mai vadă ieșirea
 TAMPON_MAX = 256 * 1024
 ASTEPTARE_MAX = 20.0
 # unelte de linie de comandă oferite ca butoane, dacă sunt instalate
@@ -52,6 +53,8 @@ class Terminal:
         self.fd = principal
         self.marime(cols, rows)
         punte = [sys.executable, os.path.abspath(__file__), *argv]
+        self.marcaj = f"AITALK_TERMINAL={self.id}"  # moștenit de tot ce pornește de aici
+        env = dict(env, AITALK_TERMINAL=self.id)
         try:
             self.proc = subprocess.Popen(izolare.comanda_izolata(punte, env), cwd=cwd, env=env, stdin=secundar,
                                          stdout=secundar, stderr=secundar, start_new_session=True, close_fds=True)
@@ -62,6 +65,19 @@ class Terminal:
             os.close(secundar)
         izolare.prioritate(self.proc.pid, izolare.SCOR_TERMINAL_UI)
         threading.Thread(target=self._citeste, daemon=True).start()
+        threading.Thread(target=self._pazeste, daemon=True).start()
+
+    def _pazeste(self):
+        """Același paznic ca la agenți: peste plafon oprește procesul cel mai lacom din terminal."""
+        while True:
+            with self.cond:
+                if self.cond.wait_for(lambda: self.cod is not None, izolare.PAZNIC_SEC):
+                    return
+            limita = izolare.limita_agent_mb()
+            total, oprit = izolare.verifica_plafon(self.proc.pid, limita, self.proc.pid)
+            if oprit:
+                self._adauga(f"\r\n[memorie: {total} din {limita} MB; am oprit procesul cel mai lacom, "
+                             f"{oprit[2]} MB]\r\n".encode())
 
     def _citeste(self):
         while True:
@@ -71,16 +87,19 @@ class Terminal:
                 bucata = b""
             if not bucata:
                 break
-            with self.cond:
-                self.tampon += bucata
-                prea = len(self.tampon) - TAMPON_MAX
-                if prea > 0:
-                    del self.tampon[:prea]
-                    self.inceput += prea
-                self.cond.notify_all()
+            self._adauga(bucata)
         cod = self.proc.wait()
         with self.cond:
             self.cod = cod
+            self.cond.notify_all()
+
+    def _adauga(self, bucata):
+        with self.cond:
+            self.tampon += bucata
+            prea = len(self.tampon) - TAMPON_MAX
+            if prea > 0:
+                del self.tampon[:prea]
+                self.inceput += prea
             self.cond.notify_all()
 
     def citeste(self, de_la, asteapta):
@@ -94,7 +113,7 @@ class Terminal:
             start = max(0, de_la - self.inceput)
             date = bytes(self.tampon[start:])
             return {"date": base64.b64encode(date).decode("ascii"), "pana_la": self.inceput + len(self.tampon),
-                    "cod": self.cod}
+                    "cod": self.cod, "pierdut": 0 < de_la < self.inceput}
 
     def scrie(self, text):
         if self.cod is not None:
@@ -115,8 +134,9 @@ class Terminal:
 
     def inchide(self):
         # shell-ul și tot ce a pornit, inclusiv joburile cu grup propriu
-        tinte = izolare.descendenti(self.proc.pid)
+        tinte = set(izolare.descendenti(self.proc.pid))
         for semnal in (signal.SIGHUP, signal.SIGKILL):
+            tinte.update(izolare.cu_marcaj(self.marcaj))  # și demonii reparentați
             for pid in [*tinte, self.proc.pid]:
                 if self.proc.poll() is not None and pid == self.proc.pid:
                     continue
@@ -170,6 +190,9 @@ def porneste(c, sid, client="", cols=80, rows=24):
     with _LACAT:
         if sum(1 for t in _TERMINALE.values() if t.cod is None) >= MAX_TERMINALE:
             raise core.CanalError(f"sunt deja {MAX_TERMINALE} terminale deschise: închide unul")
+        incheiate = [t for t in _TERMINALE.values() if t.cod is not None]
+        for vechi in incheiate[:max(0, len(incheiate) - MAX_INCHEIATE)]:
+            _TERMINALE.pop(vechi.id).inchide()
         t = Terminal(sid, client or os.path.basename(shell), argv, _cwd(c, sid), env, cols, rows)
         _TERMINALE[t.id] = t
     return t.vedere()

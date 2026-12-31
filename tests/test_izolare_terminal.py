@@ -1,6 +1,7 @@
 """Protecția memoriei și terminalul din aplicație, cu procese reale."""
 import base64
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -54,7 +55,8 @@ class Memorie(Baza):
 
     def test_fara_systemd_comanda_ramane_neschimbata_cu_el_primeste_plafon(self):
         self.assertEqual(izolare.comanda_izolata(["x", "y"], {}), ["x", "y"])
-        with mock.patch.object(izolare, "systemd_disponibil", return_value=True):
+        with mock.patch.object(izolare, "systemd_disponibil", return_value=True), \
+                mock.patch.object(izolare, "plafoneaza_slice"):
             cmd = izolare.comanda_izolata(["x", "y"], {}, limita_mb=1000)
         self.assertEqual(cmd[:4], ["systemd-run", "--user", "--scope", "--quiet"])
         self.assertIn("MemoryMax=1200M", cmd)
@@ -126,12 +128,63 @@ class Terminal(Baza):
         self.assertFalse(os.path.exists(f"/proc/{pid}") and
                          open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] != "Z")
 
+    def test_terminalele_incheiate_nu_se_aduna(self):
+        for _ in range(terminal.MAX_INCHEIATE + 3):
+            t = self.cere("POST", "")
+            self.cere("POST", f"/{t['id']}/scrie", date="exit\n")
+            termen = time.time() + 10
+            while time.time() < termen and terminal.ia(self.sid, t["id"]).cod is None:
+                time.sleep(0.05)
+        self.assertLessEqual(len(self.cere("GET", "")["terminale"]), terminal.MAX_INCHEIATE + 1)
+
+    def test_paznicul_opreste_procesul_lacom_din_terminal(self):
+        with mock.patch.object(izolare, "PAZNIC_SEC", 0.3), \
+                mock.patch.object(izolare, "limita_agent_mb", return_value=150):
+            t = self.cere("POST", "")
+            self.cere("POST", f"/{t['id']}/scrie",
+                      date=f"{sys.executable} -c \"b=bytearray(300*1024*1024); import time; time.sleep(60)\"; echo VIU-$((2+3))\n")
+            out = self.pana_la(t["id"], b"VIU-5")  # shell-ul supraviețuiește
+        self.assertIn("am oprit procesul".encode(), out)
+
+    def test_inchiderea_omoara_si_un_demon_desprins(self):
+        t = self.cere("POST", "")
+        self.cere("POST", f"/{t['id']}/scrie", date="setsid -f sleep 62; echo PLECAT-$((3+4))\n")
+        self.pana_la(t["id"], b"PLECAT-7")
+        marcaj = f"AITALK_TERMINAL={t['id']}"
+        termen = time.time() + 5
+        while time.time() < termen and len(izolare.cu_marcaj(marcaj)) < 2:
+            time.sleep(0.1)
+        ale = izolare.cu_marcaj(marcaj)
+        self.assertGreaterEqual(len(ale), 2)
+        self.cere("POST", f"/{t['id']}/inchide")
+        time.sleep(0.5)
+        self.assertEqual(izolare.cu_marcaj(marcaj), [])
+
     def test_doar_owner_si_doar_unelte_instalate(self):
         with self.assertRaises(core.CanalError):
             api.handle(self.c, "POST", f"/api/v1/sesiuni/{self.sid}/terminale", {}, {"de": "dev"})
         with self.assertRaisesRegex(core.CanalError, "instalate"):
             self.cere("POST", "", client="rm -rf /")
 
+
+
+class Margini(unittest.TestCase):
+    def test_plafonul_comun_strange_doar_cel_mai_mare(self):
+        with mock.patch.object(izolare, "ram_total_mb", return_value=10000):
+            self.assertEqual(izolare.limita_totala_mb(4000), 7000)
+            self.assertEqual(izolare.limita_comuna(4000, 3000, [2000]), 4000)        # încap toți
+            self.assertEqual(izolare.limita_comuna(4000, 3500, [3000, 2000]), 2000)  # cel mai mare cedează
+            self.assertEqual(izolare.limita_comuna(4000, 2000, [3500, 3000]), 4000)  # ceilalți nu
+            self.assertEqual(izolare.limita_comuna(0, 9000, [9000]), 0)              # fără plafon
+
+    def test_un_pid_refolosit_nu_e_omorat(self):
+        p = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertFalse(izolare.omoara(p.pid, b"1"))  # alt moment de start = alt proces
+        self.assertIsNone(p.poll())
+        self.assertTrue(izolare.omoara(p.pid, izolare._pornit_la(p.pid)))
+        self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
 
 if __name__ == "__main__":
     unittest.main()

@@ -752,5 +752,6 @@ dacă `PROJECT_MAP.md` există deja, cere și `suprascrie: true`.
 
 Fiecare agent și terminal pornește într-o cutie `systemd --user` proprie (slice `aitalk-agenti`), dacă sistemul are
 systemd de utilizator. Oriunde pe Linux: build-urile au prioritate mare la oprire (`oom_score_adj`), iar supervizorul
-oprește procesul cel mai lacom când arborele agentului trece de plafon. Variabile: `AITALK_MEM_AGENT_MB`
+oprește procesul cel mai lacom când arborele agentului trece de plafon. Toți agenții la un loc au un plafon comun
+(70% din RAM; la depășire cedează cel mai mare). Terminalele au același paznic. Variabile: `AITALK_MEM_AGENT_MB`
 (doar dacă nu s-a salvat nimic în Setări), `AITALK_FARA_SYSTEMD=1`.

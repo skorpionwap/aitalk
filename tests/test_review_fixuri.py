@@ -43,6 +43,16 @@ class RaspunsUnic(Baza):
         self.assertEqual(io.raspunsuri_noi(self.c, self.sid, "dev"), [])
 
 
+class RaspunsVazutInLista(Baza):
+    def test_lista_cu_toate_nu_mai_lasa_al_doilea_drum(self):
+        import canal_mcp as mcp
+        core.join(self.c, self.sid, "dev")
+        q = io.intreaba(self.c, self.sid, "dev", "Șterg?", tip="da_nu")
+        io.raspunde(self.c, self.sid, q["id"], "owner", selectate=["da"], trezeste=False)
+        mcp.tool_intreaba_owner(self.c, {"actiune": "lista", "toate": True, "sesiune": self.sid, "handle": "dev"})
+        self.assertFalse(io.revendica(self.c, self.sid, q["id"]))  # promptul din coadă se va sări
+
+
 class Secretar(Baza):
     def test_mereu_nu_e_trezit_de_ce_preia_secretarul(self):
         self.agent("sec")

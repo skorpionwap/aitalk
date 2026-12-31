@@ -13,6 +13,20 @@ const TASTE: [string, string, string][] = [
   ["↓", "\x1b[B", "Comanda următoare"], ["Esc", "\x1b", "Escape"], ["Ctrl+D", "\x04", "Închide intrarea"],
 ];
 
+/** O lipire mare pleacă în bucăți (serverul primește cel mult 100.000 de caractere odată), fără să rupă
+ *  un caracter format din două jumătăți. */
+export function inBucati(text: string, max = 50000): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length;) {
+    let gata = Math.min(i + max, text.length);
+    const ultim = text.charCodeAt(gata - 1);
+    if (gata < text.length && ultim >= 0xd800 && ultim <= 0xdbff) gata -= 1;
+    out.push(text.slice(i, gata));
+    i = gata;
+  }
+  return out;
+}
+
 const octeti = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 function Ecran({ ctx, t, onIesit }: { ctx: ViewProps; t: TerminalInfo; onIesit: () => void }) {
@@ -22,8 +36,10 @@ function Ecran({ ctx, t, onIesit }: { ctx: ViewProps; t: TerminalInfo; onIesit: 
   const [eroare, setEroare] = React.useState("");
   // tastele pleacă pe rând: două cereri paralele ar putea ajunge inversate
   const scrie = React.useCallback((date: string) => {
-    coada.current = coada.current.then(() => api.writeTerminal(sid, t.id, date))
-      .catch((e: Error) => setEroare(e.message));
+    for (const bucata of inBucati(date)) {
+      coada.current = coada.current.then(() => api.writeTerminal(sid, t.id, bucata))
+        .catch((e: Error) => setEroare(e.message));
+    }
   }, [api, sid, t.id]);
 
   React.useEffect(() => {
@@ -58,6 +74,7 @@ function Ecran({ ctx, t, onIesit }: { ctx: ViewProps; t: TerminalInfo; onIesit: 
           const r = await api.readTerminal(sid, t.id, deLa);
           if (!viu) break;
           setEroare("");
+          if (r.pierdut) x.write("\r\n[… o parte din ieșire s-a pierdut: a curs mai repede decât s-a putut afișa]\r\n");
           if (r.date) x.write(octeti(r.date));
           deLa = r.panaLa;
           if (r.cod !== null) {

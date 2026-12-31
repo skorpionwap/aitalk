@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TerminalView } from "../views/Terminal";
+import { inBucati, TerminalView } from "../views/Terminal";
 import { MockApi } from "../api/mock";
 import type { ViewProps } from "../components/context";
 
@@ -51,5 +51,14 @@ describe("Terminal", () => {
     const n = citeste.mock.calls.length;
     await new Promise((r) => setTimeout(r, 500));
     expect(citeste.mock.calls.length).toBe(n);
+  });
+});
+
+describe("lipire mare în terminal", () => {
+  it("pleacă în bucăți, fără să rupă un caracter din două jumătăți", () => {
+    const text = "a".repeat(9) + "😀" + "b".repeat(12);
+    const bucati = inBucati(text, 10);
+    expect(bucati.join("")).toBe(text);
+    expect(bucati.every((b) => b.length <= 10 && !/[\ud800-\udbff]$/.test(b))).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-"""Izolarea proceselor grele: agenții ACP, build-urile și terminalele nu au voie să dărâme aplicația.
+"""Izolarea proceselor grele, ca agenții ACP, build-urile și terminalele să nu dărâme aplicația.
 
 Trei straturi, de la cel mai tare la cel care merge oriunde pe Linux:
 1. `systemd-run --user --scope`: fiecare agent/terminal stă în cutia lui de memorie, separată de aplicație, cu
@@ -11,6 +11,7 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 
 import canal_core as core
 
@@ -20,7 +21,8 @@ SCOR_AGENT = 600
 SCOR_COMANDA = 800       # build-urile și comenzile pornite de agent: primele sacrificate
 SLICE = "aitalk-agenti.slice"
 PAZNIC_SEC = float(os.environ.get("AITALK_MEM_PAZNIC_SEC") or 3)
-_PROBA = {}
+_PROBA = {}              # XDG_RUNTIME_DIR → (rezultat, când); expiră: starea sistemului se poate schimba
+PROBA_SEC = 30.0
 
 
 def ram_total_mb():
@@ -40,6 +42,21 @@ def _cale_config():
 
 def limita_implicita_mb():
     return max(1024, ram_total_mb() * 45 // 100) if ram_total_mb() else 0
+
+
+def limita_totala_mb(limita_agent=None):
+    """Cât pot folosi toți agenții la un loc: 70% din RAM (cel puțin cât unul singur). 0 = fără."""
+    limita = limita_agent_mb() if limita_agent is None else limita_agent
+    return max(limita, ram_total_mb() * 70 // 100) if limita else 0
+
+
+def limita_comuna(limita, al_meu, altii):
+    """Plafonul valabil acum pentru un agent. Dacă toți la un loc trec de total, îl strânge doar pe cel
+    mai mare (altfel toți ar opri câte un proces deodată)."""
+    total = limita_totala_mb(limita)
+    if total and al_meu and al_meu + sum(altii) > total and al_meu >= max(altii, default=0):
+        return max(512, total - sum(altii))
+    return limita
 
 
 def limita_agent_mb():
@@ -71,21 +88,34 @@ def seteaza_limita(mb):
 
 
 def systemd_disponibil(env=None):
-    """Probă reală, o dată pe proces: există systemd-run și chiar poate deschide o cutie pentru acest utilizator."""
+    """Probă reală, reluată după PROBA_SEC: există systemd-run și chiar poate deschide o cutie pentru acest utilizator."""
     if os.environ.get("AITALK_FARA_SYSTEMD"):
         return False
     env = dict(os.environ if env is None else env)
     cheie = env.get("XDG_RUNTIME_DIR", "")
-    if cheie not in _PROBA:
+    if cheie not in _PROBA or time.monotonic() - _PROBA[cheie][1] > PROBA_SEC:
         exe = shutil.which("systemd-run")
         try:
-            _PROBA[cheie] = bool(exe) and subprocess.run(
+            merge = bool(exe) and subprocess.run(
                 [exe, "--user", "--scope", "--quiet", "--collect", "--", "true"], env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 timeout=5).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            _PROBA[cheie] = False
-    return _PROBA[cheie]
+            merge = False
+        _PROBA[cheie] = (merge, time.monotonic())
+    return _PROBA[cheie][0]
+
+
+def plafoneaza_slice(env, limita_mb):
+    """Zidul comun: slice-ul tuturor cutiilor nu trece de total, oricâți agenți ar rula."""
+    total = limita_totala_mb(limita_mb)
+    valori = ([f"MemoryHigh={total}M", f"MemoryMax={total * 11 // 10}M"] if total
+              else ["MemoryHigh=infinity", "MemoryMax=infinity"])
+    try:
+        subprocess.run(["systemctl", "--user", "set-property", "--runtime", SLICE, *valori], env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass  # rămâne plafonul pe cutie și paznicul
 
 
 def comanda_izolata(argv, env=None, limita_mb=None):
@@ -93,6 +123,7 @@ def comanda_izolata(argv, env=None, limita_mb=None):
     if not systemd_disponibil(env):
         return list(argv)
     limita = limita_agent_mb() if limita_mb is None else limita_mb
+    plafoneaza_slice(env, limita)
     prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--slice={SLICE}"]
     if limita:
         # MemoryHigh încetinește și recuperează; MemoryMax e zidul
@@ -138,6 +169,55 @@ def descendenti(radacina):
     return out
 
 
+def _pornit_la(pid):
+    """Momentul de start al procesului: deosebește un pid refolosit de cel pe care l-am măsurat."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def omoara(pid, pornit, semnal=signal.SIGKILL):
+    """Trimite semnalul doar procesului văzut la scanare (pidfd ține identitatea fixă, unde există)."""
+    try:
+        fd = os.pidfd_open(pid) if hasattr(os, "pidfd_open") else None
+    except OSError:
+        return False
+    try:
+        if pornit is None or _pornit_la(pid) != pornit:
+            return False
+        if fd is None:
+            os.kill(pid, semnal)
+        else:
+            signal.pidfd_send_signal(fd, semnal)
+        return True
+    except OSError:
+        return False
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def cu_marcaj(marcaj):
+    """Procesele care au `marcaj` (NUME=valoare) în mediu: și demonii desprinși de arbore."""
+    cautat = marcaj.encode()
+    out = []
+    try:
+        intrari = os.listdir("/proc")
+    except OSError:
+        return out
+    for d in intrari:
+        if d.isdigit() and int(d) != os.getpid():
+            try:
+                with open(f"/proc/{d}/environ", "rb") as f:
+                    if cautat in f.read().split(b"\0"):
+                        out.append(int(d))
+            except OSError:
+                continue
+    return out
+
+
 def memorie_proces_mb(pid):
     """Memoria proprie a procesului (PSS: paginile partajate se împart, nu se numără de două ori)."""
     for cale, cheie in ((f"/proc/{pid}/smaps_rollup", "Pss:"), (f"/proc/{pid}/status", "VmRSS:")):
@@ -163,7 +243,10 @@ def _nume(pid):
 def verifica_plafon(radacina, limita_mb, pid_agent=None):
     """Măsoară arborele; peste plafon oprește procesul cel mai lacom (întâi ce a pornit agentul, la urmă agentul).
     Întoarce (total_mb, None) sau (total_mb, (pid, comandă, mb))."""
-    mem = {p: memorie_proces_mb(p) for p in descendenti(radacina)}
+    mem, porniri = {}, {}
+    for p in descendenti(radacina):
+        porniri[p] = _pornit_la(p)
+        mem[p] = memorie_proces_mb(p)
     total = memorie_proces_mb(radacina) + sum(mem.values())
     if not limita_mb or total <= limita_mb or not mem:
         return total, None
@@ -172,16 +255,14 @@ def verifica_plafon(radacina, limita_mb, pid_agent=None):
     if tinta is None or (altii[tinta] < max(100, limita_mb // 10) and pid_agent in mem):
         tinta = max(mem, key=mem.get)
     info = (tinta, _nume(tinta), mem[tinta])
-    try:
-        os.kill(tinta, signal.SIGKILL)
-    except OSError:
+    if not omoara(tinta, porniri[tinta]):
         return total, None
     return total, info
 
 
 def stare():
     sistem = systemd_disponibil()
-    return {"ram_mb": ram_total_mb(), "limita_agent_mb": limita_agent_mb(), "implicit_mb": limita_implicita_mb(),
+    return {"ram_mb": ram_total_mb(), "limita_agent_mb": limita_agent_mb(), "limita_totala_mb": limita_totala_mb(), "implicit_mb": limita_implicita_mb(),
             "cutii_sistem": sistem,
             "detalii": ("fiecare agent și terminal rulează în cutia lui de memorie, separată de aplicație" if sistem else
                         "systemd de utilizator nu e disponibil: protecția vine din paznicul de memorie și din "

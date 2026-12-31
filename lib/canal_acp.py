@@ -630,6 +630,7 @@ def classify_tool(tool_call):
 #              la invitare (agent de test/necunoscut) sau implicitul când un
 #              non-owner pornește un agent — deplin îl acordă doar owner-ul.
 # Valorile vechi din bază («auto», «plan») se tratează «intreaba».
+AMANATE_MAX_SEC = 60  # mult peste cât așteaptă o corecție anularea turului
 MODURI_PERMISIUNE = ("intreaba", "deplin")
 
 # Răspunsul exact prin care un agent trezit de un mesaj neadresat alege
@@ -2003,7 +2004,7 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
             # supervizor nu execută prompturi vechi, adresate altei generații
             c.execute("UPDATE acp_commands SET status='expirata', procesat_la=?, "
                       "eroare='expirată la repornirea agentului (generație nouă)' "
-                      "WHERE session=? AND handle=? AND status='asteapta'",
+                      "WHERE session=? AND handle=? AND status IN ('asteapta','amanata')",
                       (core.now(), sid, handle))
             core.bump(c)
         numeste = bool(rp and rp.get("seteaza_secretar")) if secretar is None else secretar
@@ -2620,7 +2621,9 @@ def corecteaza_agent(c, sid, de, handle, text, asteapta_anulare=8):
         "SELECT id FROM acp_commands WHERE session=? AND handle=? AND actiune='prompt' AND status='asteapta' "
         "ORDER BY id", (sid, handle))]
     for i in la_coada:
-        c.execute("UPDATE acp_commands SET status='amanata' WHERE id=? AND status='asteapta'", (i,))
+        # procesat_la = de când stă deoparte: dacă portalul moare aici, supervizorul o repune (vezi _repune_amanate)
+        c.execute("UPDATE acp_commands SET status='amanata', procesat_la=? WHERE id=? AND status='asteapta'",
+                  (core.now(), i))
     try:
         # «corectie» îi spune supervizorului să nu înceapă un tur de mesaje înaintea ei
         r = _command(c, sid, de, handle, "cancel", {"corectie": True})
@@ -2634,9 +2637,13 @@ def corecteaza_agent(c, sid, de, handle, text, asteapta_anulare=8):
                 refuzate += 1
             except core.CanalError:
                 pass  # decisă între timp
-        c.execute("UPDATE acp_elicitations SET status='anulata', decis_de=?, decis_la=? "
-                  "WHERE session=? AND handle=? AND status='asteapta'", (de, acum, sid, handle))
+        formulare = c.execute("UPDATE acp_elicitations SET status='anulata', decis_de=?, decis_la=? "
+                              "WHERE session=? AND handle=? AND status='asteapta'",
+                              (de, acum, sid, handle)).rowcount
         core.bump(c)
+        if formulare > 0:
+            core.post(c, sid, de, f"Am închis {formulare} formular(e) deschise de «{handle}», ca să-i opresc turul.",
+                      sistem=True)
         if wait_command(c, sid, r["id"], asteapta_anulare)["status"] != "procesata":
             urma = f" Cererile de permisiune deschise ({refuzate}) au rămas refuzate." if refuzate else ""
             raise core.CanalError(f"«{handle}» nu a confirmat oprirea turului; corecția nu a fost trimisă."
@@ -2646,7 +2653,7 @@ def corecteaza_agent(c, sid, de, handle, text, asteapta_anulare=8):
     finally:
         for i in la_coada:
             # id nou = loc nou la coadă, în spatele corecției
-            c.execute("UPDATE acp_commands SET id=(SELECT MAX(id)+1 FROM acp_commands), status='asteapta' "
+            c.execute("UPDATE acp_commands SET id=(SELECT MAX(id)+1 FROM acp_commands), status='asteapta', procesat_la='' "
                       "WHERE id=? AND status='amanata'", (i,))
     return {**rezultat, "tur_oprit": True}
 
@@ -4298,6 +4305,15 @@ class Supervisor:
         return raspuns[:LIMITA_CHAT] + f"…\n\n📄 Textul întreg ({len(raspuns)} caractere): `{nume}`"
 
     # — comenzi din coadă —
+    def _repune_amanate(self):
+        """O corecție întreruptă (portal oprit la mijloc) lasă prompturi «amanata»: le întoarce la coadă."""
+        limita = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=AMANATE_MAX_SEC)).isoformat(timespec="seconds")
+        cur = self.db().execute(
+            "UPDATE acp_commands SET status='asteapta', procesat_la='' "
+            "WHERE session=? AND handle=? AND status='amanata' AND procesat_la<?", (self.sid, self.handle, limita))
+        if cur.rowcount:
+            core.bump(self.db())
+
     def _revendica(self, row):
         if (row["ts"] or "") < self._pornit_la:
             # comandă dintr-o generație anterioară (B-M7): expiră, nu se execută
@@ -4755,7 +4771,7 @@ class Supervisor:
             return {"stopReason": stop}
         if actiune == "cancel":
             if payload.get("corectie"):
-                self._retine_livrari_pana = time.monotonic() + 10
+                self._retine_livrari_pana = time.monotonic() + 30
             cl.cancel()
             _event(self.db(), self.sid, self.handle, "cancel", f"de {row['creat_de']}")
             return {"anulat": True}
@@ -5004,6 +5020,12 @@ class Supervisor:
 
     def _pas_paznic(self):
         limita = izolare.limita_agent_mb()
+        altii = [r["memorie_mb"] for r in self.db().execute(
+            "SELECT session, handle, pid, memorie_mb FROM acp_agents WHERE memorie_mb>0")
+            if (r["session"], r["handle"]) != (self.sid, self.handle) and _pid_alive(r["pid"], r["handle"])]
+        comun = izolare.limita_comuna(limita, getattr(self, "_memorie_mb", 0), altii)
+        plafon_comun = comun != limita
+        limita = comun
         proc = getattr(self.client, "proc", None)
         total, oprit = izolare.verifica_plafon(os.getpid(), limita, proc.pid if proc else None)
         if abs(total - getattr(self, "_memorie_mb", -100)) >= 20:
@@ -5012,7 +5034,8 @@ class Supervisor:
                               (total, self.sid, self.handle))
         if oprit:
             _pid, comanda, mb = oprit
-            text = (f"«{self.handle}» a depășit plafonul de memorie ({total} din {limita} MB): am oprit procesul "
+            care = "partea lui din plafonul comun al agenților" if plafon_comun else "plafonul de memorie"
+            text = (f"«{self.handle}» a depășit {care} ({total} din {limita} MB): am oprit procesul "
                     f"cel mai lacom ({mb} MB): {redacteaza(comanda)[:160]}")
             _event(self.db(), self.sid, self.handle, "memorie", text)
             self._post("🧠 " + text, tip="info")
@@ -5201,6 +5224,7 @@ class Supervisor:
                     break
                 if not self.client.alive():
                     raise AcpError("procesul agentului ACP s-a închis neașteptat")
+                self._repune_amanate()
                 rows = self.db().execute(
                     "SELECT * FROM acp_commands WHERE session=? AND handle=? AND status='asteapta' "
                     "ORDER BY id", (self.sid, self.handle)).fetchall()

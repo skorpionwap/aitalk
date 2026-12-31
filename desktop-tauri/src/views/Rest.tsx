@@ -520,7 +520,8 @@ function ProtectieMemorie({ ctx }: { ctx: ViewProps }) {
         <span className="cnt">{st.cutiiSistem ? "cutii separate" : "paznic"}</span></summary>
       <div className="pbody" style={{ display: "grid", gap: 8, maxWidth: 640, fontSize: 13 }}>
         <p style={{ margin: 0, color: "var(--dim)" }}>{st.detalii}. Peste plafon se oprește procesul cel mai lacom
-          (de regulă build-ul), iar în chat apare ce s-a întâmplat.</p>
+          (de regulă build-ul), iar în chat apare ce s-a întâmplat.
+          {st.limitaTotalaMb > 0 && ` Toți agenții la un loc: cel mult ${st.limitaTotalaMb} MB.`}</p>
         <label style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           Plafon pe agent (MB, 0 = fără)
           <input className="inp" type="number" min={0} step={256} style={{ width: 120 }} value={mb}

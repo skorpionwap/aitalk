@@ -1442,7 +1442,7 @@ export class MockApi implements CanalApi {
   private distanta = { activ: false, boot: false };
   private term = { limita: 7168, iesire: new Map<string, string>(), lista: [] as TerminalInfo[] };
   async getMemorie() {
-    return { ramMb: 16000, limitaAgentMb: this.term.limita, implicitMb: 7168, cutiiSistem: true,
+    return { ramMb: 16000, limitaAgentMb: this.term.limita, implicitMb: 7168, limitaTotalaMb: 11200, cutiiSistem: true,
       detalii: "demo: fiecare agent și terminal în cutia lui" };
   }
   async setLimitaMemorie(mb: number) { this.term.limita = mb; return this.getMemorie(); }
