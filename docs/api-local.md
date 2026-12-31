@@ -746,7 +746,8 @@ dacă `PROJECT_MAP.md` există deja, cere și `suprascrie: true`.
 - `GET …/terminale/{id}?de_la=N&asteapta=10` → `{date (base64), pana_la, cod}` (așteaptă ieșire nouă, cel mult 20 s).
 - `POST …/terminale/{id}/scrie|marime|inchide` `{de: "owner", …}`.
 - De la distanță rutele de terminal sunt închise până când owner-ul le permite, de pe calculator
-  (`POST /api/v1/acces-distanta` `{de: "owner", terminal: true}`).
+  (`POST /api/v1/acces-distanta` `{de: "owner", terminal: true}`). Terminalele agenților (`…/acp/agenti/{h}/terminale`)
+  nu sunt atinse de acest blocaj.
 - `GET|POST /api/v1/memorie` → plafonul de memorie pe agent (`{de: "owner", limita_agent_mb}`; 0 = fără).
 
 Fiecare agent și terminal pornește într-o cutie `systemd --user` proprie (slice `aitalk-agenti`), dacă sistemul are

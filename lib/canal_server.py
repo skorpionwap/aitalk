@@ -286,9 +286,16 @@ class Handler(BaseHTTPRequestHandler):
                 or origin == "http://" + (self.headers.get("Host") or "")
                 or self._origin_permis(origin, self._cale()))
 
+    def _segmente(self):
+        """Ruta exact cum o vede `canal_api`: fără segmente goale, fiecare decodat o singură dată.
+        O pază pe textul brut s-ar ocoli cu `%74erminale` sau `//`."""
+        return [urllib.parse.unquote(x) for x in self._cale().split("/") if x]
+
     def _terminal_oprit(self):
         """Terminalul rulează orice comandă: de la distanță merge doar dacă owner-ul l-a deschis din Setări."""
-        if "/terminale" not in self._cale():
+        seg = self._segmente()
+        # doar terminalele owner-ului: …/sesiuni/{s}/terminale; cele ale agentului rămân vizibile
+        if not (seg[:3] == ["api", "v1", "sesiuni"] and seg[4:5] == ["terminale"]):
             return False
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]")
         if self.headers.get(distanta.ANTET_CONT) is None and host in HOSTS:
@@ -513,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(d, dict):
                 raise ValueError("obiect așteptat")
             cale = self._cale()
-            if cale == "/api/v1/acces-distanta" and "terminal" in d and self.headers.get(distanta.ANTET_CONT) is not None:
+            if self._segmente() == ["api", "v1", "acces-distanta"] and "terminal" in d and self.headers.get(distanta.ANTET_CONT) is not None:
                 return self._json(403, {"error": "terminalul de la distanță se permite doar de pe calculator"})
             if cale in ("/api/opreste", "/api/v1/opreste"):
                 if d.get("de") != "owner":

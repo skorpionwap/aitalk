@@ -100,12 +100,18 @@ class Terminal:
         if self.cod is not None:
             raise core.CanalError("terminalul s-a închis")
         date = text.encode("utf-8")
-        while date:
-            date = date[os.write(self.fd, date):]
+        try:
+            while date:
+                date = date[os.write(self.fd, date):]
+        except OSError:
+            raise core.CanalError("terminalul s-a închis")
 
     def marime(self, cols, rows):
         cols, rows = max(20, min(int(cols or 80), 400)), max(5, min(int(rows or 24), 200))
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        try:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        except OSError:
+            pass  # închis între timp: nu mai are ce redimensiona
 
     def inchide(self):
         # shell-ul și tot ce a pornit, inclusiv joburile cu grup propriu
