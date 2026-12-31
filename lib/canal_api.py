@@ -746,6 +746,8 @@ def _acp(c, sid, rest, method, q, d):
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))
+    if rest == ["live"] and method == "GET":
+        return 200, acp.live_agenti(c, sid)
     if len(rest) < 2 or rest[0] != "agenti":
         raise _RutaNecunoscuta("/acp/" + "/".join(rest))
     handle_agent = rest[1]
@@ -816,6 +818,8 @@ def _acp(c, sid, rest, method, q, d):
         return _command_response(acp.slash_agent(
             c, sid, de, handle_agent, d.get("nume"), d.get("argumente") or "",
             asteapta=asteapta))
+    if sub == ["corecteaza"]:
+        return _command_response(acp.corecteaza_agent(c, sid, de, handle_agent, d.get("text")))
     if sub == ["anuleaza"]:
         return _command_response(acp.cancel_agent(c, sid, de, handle_agent))
     if sub == ["opreste"]:

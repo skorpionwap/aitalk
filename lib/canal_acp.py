@@ -161,7 +161,12 @@ _MIGRARI = [
     ("acp_commands", "rezultat_json", "TEXT NOT NULL DEFAULT ''"),
     ("acp_commands", "eroare", "TEXT NOT NULL DEFAULT ''"),
     ("acp_terminals", "iesire", "TEXT NOT NULL DEFAULT ''"),
+    # textul și gândirea turului în curs, pentru ferestrele din interfața owner-ului
+    ("acp_agents", "live_json", "TEXT NOT NULL DEFAULT ''"),
 ]
+
+LIVE_PAS_SEC = 0.7
+LIVE_MAX = 4000
 
 
 def ensure_schema(c):
@@ -1476,6 +1481,8 @@ def agent_view(c, d, brut=False):
     d["cota"] = _loads(d.get("cota_json"), {}) or None
     d["titlu"] = redacteaza(d.get("titlu") or "")
     d["detalii"] = redacteaza(d.get("detalii") or "")
+    # textul în direct se citește doar prin ruta owner-ului (live_agenti), nu odată cu agentul
+    d.pop("live_json", None)
     # comanda (--api-key în argumente) și configul dorit nu ajung în clar la alți agenți;
     # `brut=True` doar pentru repornire/supervizor, care au nevoie de valorile reale
     if brut:
@@ -2535,6 +2542,46 @@ def slash_agent(c, sid, de, handle, nume, argumente="", asteapta=0):
 
 def cancel_agent(c, sid, de, handle):
     return _command(c, sid, de, handle, "cancel")
+
+
+def live_agenti(c, sid):
+    """Textul și gândirea turului în curs, per agent. Doar pentru interfața owner-ului."""
+    ensure_schema(c)
+    out = {}
+    for r in c.execute("SELECT handle, pid, live_json FROM acp_agents WHERE session=? AND live_json<>''", (sid,)):
+        if _pid_alive(r["pid"], r["handle"]):
+            out[r["handle"]] = _loads(r["live_json"], {})
+    return out
+
+
+def corecteaza_agent(c, sid, de, handle, text, asteapta_anulare=8):
+    """«Oprește și corectează»: oprește turul în curs, apoi trimite corecția ca prompt direct.
+    Corecția intră în coadă abia după ce anularea a fost executată, altfel ar putea fi ea cea anulată."""
+    text = (text or "").strip()
+    if not text:
+        raise core.CanalError("corecția are nevoie de text")
+    ensure_schema(c)
+    rand = c.execute("SELECT tur_de, pid FROM acp_agents WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    if rand is None:
+        raise core.CanalError(f"nu există agent ACP «{handle}» în sesiune")
+    anulat = bool(rand["tur_de"]) and _pid_alive(rand["pid"], handle)
+    if anulat:
+        r = cancel_agent(c, sid, de, handle)
+        # un tur care așteaptă un răspuns de la owner nu se încheie până nu-l primește
+        acum = core.now()
+        c.execute("UPDATE acp_permissions SET status='refuzata', decis_de=?, decis_la=? "
+                  "WHERE session=? AND handle=? AND status='asteapta'", (de, acum, sid, handle))
+        c.execute("UPDATE acp_elicitations SET status='anulata', decis_de=?, decis_la=? "
+                  "WHERE session=? AND handle=? AND status='asteapta'", (de, acum, sid, handle))
+        core.bump(c)
+        rezultat = wait_command(c, sid, r["id"], asteapta_anulare)
+        if rezultat["status"] != "procesata":
+            raise core.CanalError(f"«{handle}» nu a confirmat oprirea turului; corecția nu a fost trimisă. "
+                                  "Încearcă din nou.")
+        prefix = "Owner-ul ți-a oprit turul în curs și îți cere:\n\n"
+    else:
+        prefix = ""
+    return {**prompt_agent(c, sid, de, handle, text=prefix + text), "tur_oprit": anulat}
 
 
 def stop_agent(c, sid, de, handle):
@@ -3657,6 +3704,8 @@ class Supervisor:
                                                      continut.get("data"), "imagine")
                 if marcaj:
                     self._text_curent.append(f"\n\n{marcaj}\n\n")
+            if not self._replay:
+                self._publica_live()
         elif fel == "user_message_chunk":
             if self._replay:
                 continut = upd.get("content") or {}
@@ -3666,6 +3715,7 @@ class Supervisor:
             continut = upd.get("content") or {}
             if continut.get("type") == "text" and not self._replay:
                 self._ganduri.append(continut.get("text") or "")
+                self._publica_live()
         elif self._replay and fel in ("tool_call", "tool_call_update", "plan", "plan_update",
                                       "plan_removed", "usage_update", "session_info_update"):
             # istoricul reluat (session/load) nu produce evenimente noi și nici rânduri
@@ -3678,6 +3728,8 @@ class Supervisor:
                 if limite is not None:
                     limite.append(len(self._text_curent))
             self._tool_call(upd, fel)
+            if not self._replay:
+                self._publica_live(forta=True)  # textul rămas în pragul de timp apare odată cu unealta
         elif fel == "plan":
             intrari = upd.get("entries") or []
             rezumat = "; ".join(f"{e.get('status', '')}: {e.get('content', '')}" for e in intrari[:8])
@@ -3722,6 +3774,26 @@ class Supervisor:
         elif fel:
             _event(c, self.sid, self.handle, fel, json.dumps(upd, ensure_ascii=False)[:500],
                    date=upd)
+
+    def _publica_live(self, forta=False):
+        """Textul și gândirea turului în curs, cu secretele mascate, cel mult o dată la LIVE_PAS_SEC.
+        Fără core.bump: interfața le citește separat, ca să nu reîncarce toată sesiunea la fiecare bucată."""
+        activ = getattr(self, "_prompt_activ", None)
+        if activ is None or not activ.is_set():
+            return
+        acum = time.monotonic()
+        if not forta and acum - getattr(self, "_live_la", 0.0) < LIVE_PAS_SEC:
+            return
+        self._live_la = acum
+        # redactarea înaintea tăierii: un secret tăiat la jumătate n-ar mai fi recunoscut
+        live = {"text": redacteaza("".join(self._text_curent))[-LIVE_MAX:],
+                "ganduri": redacteaza("".join(self._ganduri))[-LIVE_MAX:],
+                "la": core.now()}
+        try:
+            self.db().execute("UPDATE acp_agents SET live_json=? WHERE session=? AND handle=?",
+                              (json.dumps(live, ensure_ascii=False), self.sid, self.handle))
+        except Exception as e:  # noqa: BLE001 — fereastra în direct nu are voie să oprească turul
+            print(f"[canal_acp] avertisment text în direct: {e}", file=sys.stderr)
 
     def _tool_call(self, upd, fel):
         c = self.db()
@@ -4132,7 +4204,9 @@ class Supervisor:
 
     def _marcheaza_tur(self, de_cand):
         c = self.db()
-        c.execute("UPDATE acp_agents SET tur_de=? WHERE session=? AND handle=?", (de_cand, self.sid, self.handle))
+        # orice început sau sfârșit de tur golește textul în direct al turului dinainte
+        c.execute("UPDATE acp_agents SET tur_de=?, live_json='' WHERE session=? AND handle=?",
+                  (de_cand, self.sid, self.handle))
         core.touch(c, self.sid, self.handle)  # «văzut ultima dată» în echipă: și când tace
         core.bump(c)
 
