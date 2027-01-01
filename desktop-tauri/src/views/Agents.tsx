@@ -822,6 +822,8 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
               <label className="camp">Aplicație:
                 <select value={a.preset} onChange={(e) => edit({ preset: e.target.value as AgentInstance["preset"] },
                   "Aplicația s-a schimbat; opțiunile ei apar după repornire.")}>
+                  {/* comanda proprie nu e în lista aplicațiilor: fără rândul ei, câmpul ar arăta prima aplicație */}
+                  {!snap.apps.some((app) => app.preset === a.preset) && <option value={a.preset}>{a.appName || a.preset}</option>}
                   {snap.apps.map((app) => (
                     <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
                       {app.name}{app.installed ? "" : " (neinstalat)"}
