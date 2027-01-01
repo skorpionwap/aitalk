@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS runs(
 # migrare ad-hoc: coloane adăugate după prima versiune (nu ștergem bazele existente)
 MIGRATIONS = [
     ("messages", "privat", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "bs", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "bs_fel", "TEXT NOT NULL DEFAULT ''"),
     ("participants", "last_read_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "last_board_n", "INTEGER NOT NULL DEFAULT 0"),
     ("participants", "status", "TEXT NOT NULL DEFAULT 'activ'"),
@@ -908,7 +910,7 @@ def consultant_ultim_contact(c, sid=None):
 
 
 def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-         idempotency_key=None, sistem=False, privat=False, doar=None):
+         idempotency_key=None, sistem=False, privat=False, doar=None, bs=0, bs_fel=""):
     """Postează în chatul comun.
     Cu `doar` (mulțime de handle-uri), mesajul se vede de toți, dar îi trezește numai pe aceia. Cu `idempotency_key`, retrimiterea cu aceeași
     cheie (același autor, aceeași sesiune) întoarce mesajul existent, fără
@@ -919,7 +921,12 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     trezesc pe nimeni — altfel fiecare anunț ar produce o furtună de prompturi.
 
     Cu `privat`, mesajul îl văd doar autorul, destinatarul și owner-ul, și îl
-    trezește doar pe destinatar. Răspunsul la un mesaj privat rămâne privat."""
+    trezește doar pe destinatar. Răspunsul la un mesaj privat rămâne privat.
+
+    `bs` leagă mesajul de un brainstorming, iar `bs_fel` spune ce e: «anunt» (se vede în chat),
+    «cerere» (numai în firul brainstormingului) — amândouă trezesc indiferent de setarea de
+    trezire — sau «fir» (răspuns în fir, fără trezire forțată). Răspunsul la un mesaj al unui
+    brainstorming deschis rămâne în firul lui."""
     get_session(c, sid)
     # fără participanți-fantome (E6) și fără participanți eliminați
     de = _actor(c, sid, de)
@@ -935,7 +942,8 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
         _asigura_coloane_livrari(c)
         cols = {r[1] for r in c.execute("PRAGMA table_info(messages)")}
         for col, decl in (("idempotency_key", "TEXT"), ("sistem", "INTEGER NOT NULL DEFAULT 0"),
-                          ("privat", "INTEGER NOT NULL DEFAULT 0")):
+                          ("privat", "INTEGER NOT NULL DEFAULT 0"), ("bs", "INTEGER NOT NULL DEFAULT 0"),
+                          ("bs_fel", "TEXT NOT NULL DEFAULT ''")):
             if col not in cols:
                 c.execute(f"ALTER TABLE messages ADD COLUMN {col} {decl}")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency "
@@ -955,6 +963,11 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
             # un mesaj privat al altora «nu există»: nici existența lui nu se divulgă
             if not tata or (tata["privat"] and de not in (tata["de"], tata["catre"], "owner")):
                 raise CanalError(f"mesajul #{raspuns_la} nu există în această sesiune")
+            if not bs and not privat and not tata["privat"]:
+                parinte = c.execute("SELECT bs FROM messages WHERE session=? AND n=?", (sid, raspuns_la)).fetchone()[0]
+                # «brainstorms» există sigur dacă părintele e legat de unul
+                if parinte and c.execute("SELECT 1 FROM brainstorms WHERE id=? AND faza<>'inchis'", (parinte,)).fetchone():
+                    bs, bs_fel = parinte, "fir"
             if tata["privat"]:
                 privat = True
                 if de == tata["de"]:
@@ -965,9 +978,10 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
             raise CanalError("un mesaj privat are nevoie de un singur destinatar, altul decât tine")
         n = _next_n(c, "messages", sid)
         ts = now()
-        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem,privat) "
-                  "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                  (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0, 1 if privat else 0))
+        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem,privat,"
+                  "bs,bs_fel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0, 1 if privat else 0,
+                   int(bs or 0), bs_fel if bs else ""))
         _fts_adauga(c, sid, n, text)  # C6: indexul de căutare (tăcut când FTS5 lipsește)
         c.execute("UPDATE participants SET last_seen=? WHERE session=? AND handle=?", (ts, sid, de))
         livrari = []
@@ -1012,7 +1026,8 @@ def messages(c, sid, after=0, last=0, pentru=None):
                          (sid, *cine, last))
     else:
         rows = c.execute(f"SELECT * FROM messages WHERE session=? AND n>? AND {vad} ORDER BY n", (sid, after, *cine))
-    return [{k: r[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la", "text", "privat")} for r in rows]
+    return [{k: r[k] for k in ("n", "ts", "de", "catre", "tip", "raspuns_la", "text", "privat", "bs", "bs_fel")}
+            for r in rows]
 
 
 def _fara_diacritice(t):

@@ -72,6 +72,8 @@ Scurtături: `Ctrl+K` caută sau fă ceva · `Alt+1…8` ecranele · `Ctrl+1` do
 ### Idei
 ![O dezbatere pe faze](docs/capturi/idei.png)
 
+Brainstormingul are fir propriu, separat de chat: la fiecare fază toți agenții participanți sunt chemați, oricum ar fi setată trezirea, iar tu vezi cine lipsește și le poți cere din nou.
+
 ### De pe telefon
 Butonul «Acces la distanță» (în «⋯» sau Setări) publică aplicația în rețeaua ta Tailscale, pe HTTPS, doar pentru contul tău.
 De acolo poți face tot ce faci pe calculator. Detalii: [docs/acces-la-distanta.md](docs/acces-la-distanta.md).

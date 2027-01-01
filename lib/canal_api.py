@@ -529,7 +529,8 @@ def handle(c, method, path, query, body, port=8766):
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
             privat=_bool(d.get("privat")),
-            doar=d.get("doar") if isinstance(d.get("doar"), list) else None)
+            doar=d.get("doar") if isinstance(d.get("doar"), list) else None,
+            bs=_int(d.get("brainstorm")) or 0)
         except Exception:
             atasamente.sterge_nefolosite(c, sid, marcaje)
             raise
@@ -1003,6 +1004,9 @@ def _brainstorm(c, sid, rest, method, q, d):
         return 201, {"id": gandire.add_premortem(c, bid, de, text)}
     if actiune == "pozitie":
         return 201, {"id": gandire.change_position(c, bid, de, text)}
+    if actiune == "recheama":
+        _cere_owner(d, "rechemarea celor care lipsesc")
+        return 200, gandire.recheama(c, bid, de)
     if actiune == "abandoneaza":
         return 200, gandire.abandon_brainstorm(c, bid, de, d.get("motiv") or "")
     if actiune == "unifica":

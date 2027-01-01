@@ -265,13 +265,16 @@ function mapLivrari(raw: unknown): MessageDelivery[] | undefined {
   }));
 }
 
+/** Cererile și răspunsurile unui brainstorming stau în firul lui, nu în chat. */
+const inFir = (m: Json) => m.bs_fel === "cerere" || m.bs_fel === "fir";
+
 /** Mesajul în forma nucleului (n/de/catre/tip/raspuns_la/ts) → forma UI. */
 function coreMsg(m: Json): Message {
   return {
     n: num(m.n), from: str(m.de), to: str(m.catre, "toți"), type: str(m.tip, "info"),
     text: str(m.text), at: str(m.ts),
     replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
-    acks: [], privat: Boolean(m.privat),
+    acks: [], privat: Boolean(m.privat), inFir: inFir(m),
     livrari: mapLivrari(m.livrari),
   };
 }
@@ -453,6 +456,7 @@ export class HttpApi implements CanalApi {
           faza: str((b.pas_urmator as Json).faza), eticheta: str((b.pas_urmator as Json).eticheta),
         } : null,
         auto: Boolean(b.auto),
+        fir: arr(b.fir).map((m) => ({ n: num(m.n), from: str(m.de), to: str(m.catre, "toți"), text: str(m.text), at: str(m.ts) })),
         counter: (b.contor ?? undefined) as Record<string, number> | undefined,
         items: arr(b.itemi).map((i) => ({
           id: num(i.id), author: str(i.autor), type: str(i.tip),
@@ -510,7 +514,7 @@ export class HttpApi implements CanalApi {
         text: str(m.text), at: str(m.ts),
         replyTo: typeof m.raspuns_la === "number" ? m.raspuns_la : undefined,
         acks: acksByMsg.get(num(m.n)) ?? [],
-        privat: Boolean(m.privat),
+        privat: Boolean(m.privat), inFir: inFir(m),
         livrari: mapLivrari(m.livrari),
       })),
       events: arr(st.events).map((e) => ({
@@ -1431,6 +1435,12 @@ export class HttpApi implements CanalApi {
   async brainstormAuto(s: string, brainstormId: number, auto: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/auto`,
       { de: "owner", auto });
+  }
+  async brainstormPost(s: string, brainstormId: number, text: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje`, { de: "owner", text, brainstorm: brainstormId });
+  }
+  async brainstormRecall(s: string, brainstormId: number): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/recheama`, { de: "owner" });
   }
   async brainstormAbandon(s: string, brainstormId: number, reason = ""): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/brainstorming/${brainstormId}/abandoneaza`, { de: "owner", motiv: reason });

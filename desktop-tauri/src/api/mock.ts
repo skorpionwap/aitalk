@@ -1390,6 +1390,12 @@ export class MockApi implements CanalApi {
       ? { stare: "gata", necunoscute: [], text: "FAMILIA: Pagină proprie — ideile #1, #2 — aceeași direcție.\nDUPLICATE: #1 = #2\nGOLURI: niciunul" }
       : { stare: "gata", necunoscute: [], decizie: "Mergem cu pagina nouă.", motiv: "Cere cel mai puțin (#1).", minoritate: "niciun dezacord" };
   }
+  async brainstormPost(_sid: string, _id: number, text: string): Promise<void> {
+    const bs = this.snap.brainstorm;
+    if (bs) bs.fir = [...(bs.fir ?? []), { n: (bs.fir?.length ?? 0) + 1, from: "owner", to: "toți", text, at: now(0) }];
+    this.emit();
+  }
+  async brainstormRecall(_sid: string, _id: number): Promise<void> { this.emit(); }
   async brainstormAbandon(_sid: string, id: number): Promise<void> {
     const b = this.snap.brainstorms.find((x) => x.id === id);
     if (b) b.phase = "inchis";

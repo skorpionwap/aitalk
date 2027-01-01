@@ -351,10 +351,13 @@ export const Chat = React.forwardRef<ChatHandle, {
   // mesajele vizibile = paginile vechi + fereastra din snapshot, deduplicate și sortate
   const msgs = React.useMemo(() => {
     const map = new Map<number, Message>();
-    for (const m of [...older, ...snap.messages]) map.set(m.n, m);
+    // firul unui brainstorming se citește în «Idei», nu printre mesajele din chat
+    for (const m of [...older, ...snap.messages]) if (!m.inFir) map.set(m.n, m);
     return [...map.values()].sort((a, b) => a.n - b.n);
   }, [older, snap.messages]);
 
+  // încărcate, cu tot cu firele de brainstorming: numai ce lipsește de aici mai e «mai vechi»
+  const incarcate = React.useMemo(() => new Set([...older, ...snap.messages].map((m) => m.n)).size, [older, snap.messages]);
   const msgsRef = React.useRef<Message[]>([]);
   msgsRef.current = msgs;
   const maxN = msgs.length ? Math.max(...msgs.map((m) => m.n)) : 0;
@@ -395,7 +398,7 @@ export const Chat = React.forwardRef<ChatHandle, {
   React.useEffect(() => {
     if (prevMax.current < 0) { prevMax.current = maxN; return; }
     if (maxN > prevMax.current) {
-      const added = snap.messages.filter((m) => m.n > prevMax.current).length;
+      const added = snap.messages.filter((m) => !m.inFir && m.n > prevMax.current).length;
       const dinainte = prevMax.current;
       prevMax.current = maxN;
       if (away) { setUnseen((u) => { if (!u) setSeparator(dinainte); return u + added; }); }
@@ -489,7 +492,9 @@ export const Chat = React.forwardRef<ChatHandle, {
   }, [ensureLoaded, ctx.toast]);
 
   const loadOlder = async () => {
-    const oldest = msgs.length ? msgs[0].n : 0;
+    // cel mai vechi încărcat, fie și din firul unui brainstorming: altfel pagina s-ar cere la nesfârșit
+    const toate = [...older, ...snap.messages].map((m) => m.n);
+    const oldest = toate.length ? Math.min(...toate) : 0;
     if (!oldest || olderBusy) return;
     setOlderBusy(true);
     try {
@@ -1146,10 +1151,10 @@ export const Chat = React.forwardRef<ChatHandle, {
           if (atBottom && !document.hidden) { setAway(false); scheduleSeen(); }
           else setAway(true);
         }}>
-        {snap.counts.c > msgs.length && (
+        {snap.counts.c > incarcate && (
           <button className="btn sm" style={{ margin: "8px auto", display: "block" }} disabled={olderBusy}
             onClick={loadOlder}>
-            {olderBusy ? "Se încarcă…" : `↑ Încarcă mai vechi (rămân ${snap.counts.c - msgs.length})`}
+            {olderBusy ? "Se încarcă…" : `↑ Încarcă mai vechi (rămân ${snap.counts.c - incarcate})`}
           </button>
         )}
         <div className="turnrail" aria-label="Navigare între mesaje">

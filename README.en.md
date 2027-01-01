@@ -73,6 +73,8 @@ Shortcuts: `Ctrl+K` search or run · `Alt+1…8` screens · `Ctrl+1` work only �
 ### Ideas
 ![A phased discussion](docs/capturi/idei.png)
 
+Brainstorming has its own thread, separate from the chat: at every phase all participating agents are called, whatever their wake-up setting, and you can see who is missing and ask them again.
+
 ### From your phone
 «Acces la distanță» (in «⋯» or Settings) publishes the app inside your Tailscale network, over HTTPS, for your account only.
 From there you can do everything you can do on the computer. Details: [docs/acces-la-distanta.md](docs/acces-la-distanta.md) (Romanian).

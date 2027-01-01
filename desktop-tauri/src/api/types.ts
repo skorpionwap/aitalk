@@ -202,6 +202,8 @@ export interface Message {
   acks: { by: string; note?: string }[];
   /** Lot 6: mesaj privat — îl vede doar autorul, destinatarul și owner-ul. */
   privat?: boolean;
+  /** ține de firul unui brainstorming: nu apare în chat */
+  inFir?: boolean;
   /** doar pe elementele din `atentieVechi`: întrebarea e adresată owner-ului (nu se caută „@owner” în text — e tăiat). */
   pentruOwner?: boolean;
   /** L2/L4: starea livrării acestui mesaj per agent ACP. */
@@ -405,6 +407,8 @@ export interface Brainstorm {
   /** Lot 10: dezvăluire automată când au depus toți (implicit oprit). */
   auto?: boolean;
   items: BrainstormItem[]; predictions: Prediction[];
+  /** discuția și cererile pe faze, separate de chat */
+  fir?: { n: number; from: string; to: string; text: string; at: string }[];
   calibration: { author: string; brier: number; scored: number; avgProb?: number; realFreq?: number }[];
   decision?: string;
 }
@@ -709,6 +713,10 @@ export interface CanalApi {
   brainstormAuto(sessionId: string, brainstormId: number, auto: boolean): Promise<void>;
   /** închide un brainstorming fără decizie (duplicat, început greșit) */
   brainstormAbandon(sessionId: string, brainstormId: number, reason?: string): Promise<void>;
+  /** scrie în firul brainstormingului (al owner-ului: îi trezește pe toți participanții) */
+  brainstormPost(sessionId: string, brainstormId: number, text: string): Promise<void>;
+  /** cere din nou contribuția celor care lipsesc în faza curentă */
+  brainstormRecall(sessionId: string, brainstormId: number): Promise<void>;
   /** mută contribuțiile lui `from` în `into` și închide `from` */
   brainstormMerge(sessionId: string, from: number, into: number): Promise<void>;
   setFreeze(reason: string | null): Promise<void>;

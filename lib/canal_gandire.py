@@ -192,8 +192,45 @@ def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii=""
         linii.append("⚠ Mai sunt deschise: " + ", ".join(f"#{x['id']} «{x['titlu']}»" for x in deschise)
                      + f". Agenții lucrează în cel mai nou (#{bid}) până închizi sau unifici celelalte.")
     linii.append("Faza: `incadrare`. Urmează generarea oarbă sigilată (`canal brainstorm faza --la generare`).")
-    core.post(c, sid, de, "\n".join(linii), tip="info")
+    _anunta(c, sid, de, bid, "\n".join(linii))
     return {"id": bid, "memento": memento, **_bs(c, bid)}
+
+
+# ce i se cere fiecărui agent la intrarea într-o fază (merge în firul brainstormingului)
+DE_FACUT = {
+    "generare": "Depune ideea ta: canal_brainstorm, actiune «propune». Nu o repeta în răspuns: ceilalți n-o văd încă.",
+    "cartografiere": "Ideile sunt vizibile: citește-le (canal_brainstorm, actiune «stare»). Acum nu ai ce depune.",
+    "atac": "Citește ideile («stare») și atacă-le constructiv pe ale celorlalți: «contraargument» sau «steelman».",
+    "polenizare": "Combină cel puțin două idei într-un «hibrid».",
+    "sinteza": "Dacă varianta câștigătoare nu e a ta, scrie «sinteza».",
+    "decizie": "Dacă nu ești de acord cu direcția, depune raportul minoritar («minoritate»). Decide owner-ul.",
+}
+# fazele în care se vede cine a depus și cine lipsește
+TIPURI_FAZA = {"generare": ("propunere",), "atac": ("contraargument", "steelman"), "polenizare": ("hibrid",)}
+
+
+def _anunta(c, sid, de, bid, text):
+    """Anunț vizibil în chat (deschidere, închidere) care îi trezește pe toți participanții."""
+    core.post(c, sid, de, text, tip="info", bs=bid, bs_fel="anunt", doar=set(agenti_care_depun(c, sid)))
+
+
+def _cere(c, sid, de, bid, text, cui=None):
+    """Cerere în firul brainstormingului: nu apare în chat și trezește indiferent de setarea de trezire."""
+    core.post(c, sid, de, text, tip="info", bs=bid, bs_fel="cerere",
+              doar=set(agenti_care_depun(c, sid) if cui is None else cui))
+
+
+def recheama(c, bid, de):
+    """«Cere din nou»: numai celor care n-au depus încă în faza curentă."""
+    bs = _bs(c, bid)
+    if _actor(c, bs["session"], de) != "owner":
+        raise core.CanalError("pe cei care lipsesc îi cheamă din nou doar owner-ul")
+    lipsa = depuneri(c, bid)["lipsesc"]
+    if bs["faza"] not in TIPURI_FAZA or not lipsa:
+        raise core.CanalError("nu mai lipsește nimeni în faza asta")
+    _cere(c, bs["session"], "owner", bid,
+          f"🧠 Brainstorming #{bid}, faza `{bs['faza']}`: mai aștept contribuția ta. {DE_FACUT[bs['faza']]}", lipsa)
+    return {"id": bid, "chemati": len(lipsa)}
 
 
 def set_brainstorm_phase(c, bid, de, faza):
@@ -240,7 +277,8 @@ def set_brainstorm_phase(c, bid, de, faza):
     text = f"🧠 Brainstorming #{bid}: faza `{bs['faza']}` → `{faza}`."
     if dezvaluite:
         text += f" Dezvăluire simultană: {dezvaluite} propuneri sigilate sunt acum vizibile tuturor."
-    core.post(c, bs["session"], de, text, tip="info")
+    if faza in DE_FACUT:
+        _cere(c, bs["session"], de, bid, f"{text}\n{DE_FACUT[faza]}")
     return {"id": bid, "faza": faza, "dezvaluite": dezvaluite}
 
 
@@ -278,7 +316,8 @@ def submit_proposal(c, bid, de, text, dovada_convingere=""):
             semnatar = "owner" if bs["anonim"] else de
             core.post(c, bs["session"], semnatar,
                       f"🔒 Brainstorming #{bid}: propunere sigilată depusă (item #{iid}). "
-                      "Conținutul se dezvăluie simultan la cartografiere.", tip="info")
+                      "Conținutul se dezvăluie simultan la cartografiere.", tip="info",
+                      bs=bid, bs_fel="fir", doar=set())  # nimic de citit: nu trezește pe nimeni
         _avanseaza_automat(c, bid)
     except Exception as e:  # noqa: BLE001
         print(f"avertisment: propunerea #{iid} e salvată, dar pasul următor a eșuat: {e}", file=sys.stderr)
@@ -311,7 +350,8 @@ def agenti_care_depun(c, sid):
 def depuneri(c, bid):
     """Cine dintre agenții activi a depus o idee și cine lipsește."""
     activi = agenti_care_depun(c, _bs(c, bid)["session"])
-    autori = {i["autor"] for i in _items(c, bid, tip="propunere")}
+    tipuri = TIPURI_FAZA.get(_bs(c, bid)["faza"], ("propunere",))
+    autori = {i["autor"] for i in _items(c, bid) if i["tip"] in tipuri}
     return {"depus": [h for h in activi if h in autori], "lipsesc": [h for h in activi if h not in autori]}
 
 
@@ -579,6 +619,7 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
         print(f"[canal] avertisment memorie brainstorm #{bid}: {e}", file=sys.stderr)
     try:
         core.post(c, bs["session"], de,
+              bs=bid, bs_fel="anunt", doar=set(agenti_care_depun(c, bs["session"])), text=
               f"🧠 Brainstorming #{bid} închis. Decizie: {decizie.strip()}"
               + (f"\nMotiv: {motiv.strip()}" if motiv else "")
               + (f"\nRaport minoritar păstrat: {len(minoritare)} (în memorie #{mem_id})." if minoritare else ""),
@@ -597,8 +638,15 @@ def brainstorm_state(c, bid, pentru=None, sid=None):
     if bs["anonim"] and bs["faza"] not in ("polenizare", "sinteza", "decizie", "inchis"):
         d = {"depus": None, "lipsesc": None}  # la anonim, numele ar trăda autorii: doar numărul
     return {**bs, "itemi": itemi, "contor": disagreement_counter(c, bid),
-            "depuneri": {**d, **numar}, "pas_urmator": pas_urmator(bs),
+            "depuneri": {**d, **numar}, "pas_urmator": pas_urmator(bs), "fir": fir(c, bs["session"], bid),
             "consens": consensus_check(c, bs["session"], bid=bid)}
+
+
+def fir(c, sid, bid, ultimele=200):
+    """Firul brainstormingului: cererile și răspunsurile care nu apar în chat."""
+    rows = c.execute("SELECT n,ts,de,catre,text FROM messages WHERE session=? AND bs=? AND bs_fel IN ('cerere','fir') "
+                     "AND privat=0 ORDER BY n DESC LIMIT ?", (sid, bid, ultimele)).fetchall()
+    return [{k: r[k] for k in ("n", "ts", "de", "catre", "text")} for r in reversed(rows)]
 
 
 def list_brainstorms(c, sid):
@@ -622,7 +670,7 @@ def abandon_brainstorm(c, bid, de, motiv=""):
         c.execute("UPDATE brainstorms SET faza='inchis', decizie_motiv=?, decis_de=?, decis_la=? WHERE id=?",
                   (f"abandonat: {motiv}", de, core.now(), bid))
         core.bump(c)
-    core.post(c, bs["session"], de, f"🧠 Brainstorming #{bid} «{bs['titlu']}» închis fără decizie: {motiv}.", tip="info")
+    _anunta(c, bs["session"], de, bid, f"🧠 Brainstorming #{bid} «{bs['titlu']}» închis fără decizie: {motiv}.")
     return {"id": bid, "faza": "inchis"}
 
 
@@ -653,10 +701,9 @@ def merge_brainstorm(c, sid, de, sursa, tinta):
         c.execute("UPDATE brainstorms SET faza='inchis', decizie_motiv=?, decis_de='owner', decis_la=? WHERE id=?",
                   (f"unificat în #{tinta}", core.now(), sursa))
         core.bump(c)
-    core.post(c, sid, "owner",
+    _anunta(c, sid, "owner", tinta,
               f"🧠 Brainstorming #{sursa} «{s_['titlu']}» a fost unificat în #{tinta} «{t_['titlu']}»: {mutate} contribuții mutate. "
-              f"Continuați în #{tinta}." + (" Propunerile sigilate ale lui au fost dezvăluite." if dezvaluire and mutate else ""),
-              tip="info")
+              f"Continuați în #{tinta}." + (" Propunerile sigilate ale lui au fost dezvăluite." if dezvaluire and mutate else ""))
     return {"sursa": sursa, "tinta": tinta, "mutate": mutate}
 
 

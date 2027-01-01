@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS acp_preset_probe(
 # coloane adăugate aditiv peste bazele existente (nu ștergem nimic)
 # Când se trezește un agent: la orice mesaj, doar când e chemat, sau «dirijat» (T1)
 TREZIRI = ("mereu", "chemat", "dirijat")
+# mesajele de brainstorming care trezesc agentul oricum ar fi setat (anunțuri și cereri pe faze)
+TREZESC_BS = ("anunt", "cerere")
 
 _MIGRARI = [
     ("acp_agents", "tur_de", "TEXT NOT NULL DEFAULT ''"),  # de când rulează turul curent; gol = stă
@@ -2285,6 +2287,8 @@ def reia_livrare(c, sid, de, handle, n=None):
 def absorbit_de_secretar(c, sid, handle, rand):
     """Mesaj al owner-ului către toată echipa pe care îl preia secretarul activ, deci nu-l trezește pe `handle`."""
     chei = rand.keys()
+    if "bs_fel" in chei and rand["bs_fel"] in TREZESC_BS:
+        return False
     if (rand["de"] if "de" in chei else "") != "owner" or ("privat" in chei and rand["privat"]):
         return False
     sec = core.get_secretar(c, sid)
@@ -2506,7 +2510,7 @@ def previzualizare_livrare(c, sid, catre, text, tip="info", de="owner", raspuns_
 
 
 def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
-                  idempotency_key=None, privat=False, doar=None):
+                  idempotency_key=None, privat=False, doar=None, bs=0):
     """Drumul unic de postare în chatul comun — UI (API v1), MCP, legacy
     `/api/post` (extensia) și CLI trec toți pe aici: aceleași gărzi
     (decizie doar owner, garda de fază, acordul scump), aceeași idempotență,
@@ -2519,12 +2523,24 @@ def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
     avertisment = gandire.phase_guard(c, sid, de, text or "", tip=tip)
     if gandire.active_brainstorm(c, sid):
         gandire.agreement_guard(text or "", de=de)
+    bs_fel = ""
+    if bs and not privat:
+        # scris în firul brainstormingului: de la owner e o cerere (trezește); al unui agent, doar pe cei vizați
+        gandire.check_brainstorm_session(c, bs, sid)
+        bs_fel = "cerere" if de == "owner" else "fir"
+        if doar is None:
+            un = catre and catre != core.CATRE_TOȚI
+            if de == "owner":
+                doar = {catre} if un else set(gandire.agenti_care_depun(c, sid))
+            else:
+                nume = [p["handle"] for p in core.participants(c, sid)]
+                doar = set(mentiuni(text or "", nume)) | ({catre} if un else set())
     r = core.post(c, sid, de, text, catre or core.CATRE_TOȚI, tip, raspuns_la,
-                  idempotency_key=idempotency_key, privat=privat, doar=doar)
+                  idempotency_key=idempotency_key, privat=privat, doar=doar, bs=bs if bs_fel else 0, bs_fel=bs_fel)
     if avertisment:
         r["avertisment"] = avertisment
     # Avertizare dacă owner scrie către toți fără mențiune explicită, dar secretarul desemnat e indisponibil
-    if (de == "owner" and not privat and doar is None and not r.get("duplicat")
+    if (de == "owner" and not privat and doar is None and not bs_fel and not r.get("duplicat")
             and (catre or core.CATRE_TOȚI) == core.CATRE_TOȚI):
         participanti = [p["handle"] for p in core.participants(c, sid) if p.get("status") != "eliminat"]
         if not mentiuni(text or "", participanti):
@@ -3734,9 +3750,13 @@ class Supervisor:
         try:
             # într-un tur pornit de un mesaj privat, tot ce postează supervizorul rămâne privat
             privat = getattr(self, "_privat_catre", None)
+            doar = getattr(self, "_destinatari_local", set()) if self._e_local() else None
+            bs = 0 if privat else getattr(self, "_bs_tur", 0)
+            if bs:
+                # în fir, un răspuns îi trezește numai pe cei pomeniți: altfel agenții s-ar chema în lanț
+                doar = set(mentiuni(text, [p["handle"] for p in core.participants(self.db(), self.sid)]))
             core.post(self.db(), self.sid, self.handle, redacteaza(text), catre=privat or "toți", tip=tip,
-                      sistem=sistem, privat=bool(privat),
-                      doar=getattr(self, "_destinatari_local", set()) if self._e_local() else None)
+                      sistem=sistem, privat=bool(privat), doar=doar, bs=bs, bs_fel="fir" if bs else "")
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
@@ -4389,7 +4409,7 @@ class Supervisor:
     # — canalul de așteptare: livrările de mesaje noi —
     def _livrari_in_asteptare(self, limita=50, cele_noi=False):
         randuri = self.db().execute(
-            "SELECT d.message_n, d.incercari, m.de, m.catre, m.tip, m.raspuns_la, m.text, m.privat "
+            "SELECT d.message_n, d.incercari, m.de, m.catre, m.tip, m.raspuns_la, m.text, m.privat, m.bs, m.bs_fel "
             "FROM message_deliveries d JOIN messages m "
             "ON m.session=d.session AND m.n=d.message_n "
             "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit') "
@@ -4696,7 +4716,10 @@ class Supervisor:
         # se citește la fiecare tur: owner-ul poate schimba alegerea cât agentul rulează
         ales = self.db().execute("SELECT trezire, amanare_max_min FROM acp_agents WHERE session=? AND handle=?",
                                  (self.sid, self.handle)).fetchone()
-        if self._e_local():
+        cerere_bs = not self._e_local() and any(r["bs_fel"] in TREZESC_BS for r in randuri)
+        if cerere_bs:
+            pass  # un brainstorming așteaptă de la toți participanții: setarea de trezire nu se aplică
+        elif self._e_local():
             if not self._pentru_local(randuri):
                 return 0
         elif not getattr(getattr(self, "client", None), "session_id", True):
@@ -4708,7 +4731,7 @@ class Supervisor:
         elif (not ales or (ales["trezire"] or "mereu") == "mereu") and all(
                 absorbit_de_secretar(self.db(), self.sid, self.handle, r) for r in randuri):
             return 0  # le vede odată cu următorul mesaj care îl privește
-        cele_noi = bool(ales) and ales["trezire"] in ("chemat", "dirijat")
+        cele_noi = not cerere_bs and bool(ales) and ales["trezire"] in ("chemat", "dirijat")
         if cele_noi:
             randuri = self._livrari_in_asteptare(cele_noi=True)
         grupare = getattr(self, "_grupare_sec", None)
@@ -4725,6 +4748,13 @@ class Supervisor:
         privat_de = next((r["de"] for r in randuri if r["privat"]), None)
         randuri = [r for r in randuri
                    if (r["privat"] and r["de"] == privat_de) or (privat_de is None and not r["privat"])]
+        # firul unui brainstorming și chatul nu se amestecă într-un tur: răspunsul merge într-un singur loc
+        if not self._e_local() and randuri:
+            bs = next((r["bs"] for r in randuri if r["bs_fel"] in TREZESC_BS), None)
+            if bs is None:
+                bs = randuri[0]["bs"] if randuri[0]["bs_fel"] == "fir" else 0
+            randuri = [r for r in randuri
+                       if (r["bs"] == bs and r["bs_fel"]) or (not bs and r["bs_fel"] != "fir")]
         if self._e_local():
             randuri = self._pentru_local(randuri)[:1]  # o cerere pe tur: o singură acțiune
             if not randuri:
@@ -4749,6 +4779,12 @@ class Supervisor:
         self._ultimul_rezultat = "raspuns"
         try:
             self._privat_catre = privat_de
+            self._bs_tur = randuri[0]["bs"] if not self._e_local() and randuri[0]["bs_fel"] else 0
+            if self._bs_tur:
+                prompt += (f"\n\nAcesta e firul brainstormingului #{self._bs_tur}, separat de chat: răspunsul tău "
+                           "final apare acolo, nu în chat, așa că nu folosi canal_post. Contribuțiile le depui cu "
+                           f"canal_brainstorm. După ce ai depus, răspunde exact {TACERE}, afară de cazul în care ai "
+                           "o întrebare sau o obiecție pentru owner.")
             ids_atas = atasamente.ids_din(r["text"] for r in randuri)
             bloc = {"type": "text", "text": atasamente.curata(prompt)}
             if self._e_local():
@@ -4782,6 +4818,7 @@ class Supervisor:
             return len(numere)
         finally:
             self._privat_catre = None
+            self._bs_tur = 0
         rezultat = getattr(self, "_ultimul_rezultat", "raspuns") or "raspuns"
         self.db().execute(
             f"UPDATE message_deliveries SET status='livrat', rezultat=?, motiv='', reia_dupa='', detalii='', actualizat=? "

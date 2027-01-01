@@ -74,6 +74,9 @@ polenizare → sinteză → decizie → închis) cu **rundă oarbă sigilată** 
 dezvăluie simultan; sigilatele nu curg prin snapshot/API/MCP, nici prin `dovada_convingere` sau anunțuri), **roluri rotative**
 declarate în mesaj (rolurile de proces cu putere nu se auto-atribuie), **predicții cu calibrare**
 (Brier) și **hook-uri de gândire** (consens prematur, ecou, contor de dezacord, memento de memorie).
+**Firul separat:** în chat apar doar deschiderea și închiderea. Cererile pe faze și discuția stau în ecranul «Idei»; cererile
+și mesajele owner-ului îi trezesc pe toți participanții (indiferent de mereu/chemat/dirijat și de secretar), iar răspunsurile
+agenților rămân în fir și trezesc numai pe cine e pomenit.
 Documentele conceptuale sunt în `docs/perspectiva-brainstorming-muse.md` și `docs/CLAUDE-conceptual.md`; regulile, în `REGULI.md` §9.
 
 ```bash

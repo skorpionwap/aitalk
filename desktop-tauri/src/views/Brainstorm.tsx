@@ -144,6 +144,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   const [elementBrut, scrieElement] = useCiorna(cheieElement);
   const element = citesteElement(elementBrut);
   const schimbaElement = (p: Partial<ElementNou>) => scrieElement(JSON.stringify({ ...element, ...p }));
+  const [mesajFir, setMesajFir] = useCiorna(`canal.bs.fir.${sid}.${bs?.id ?? 0}`);
   const [decision, setDecision] = useCiorna(`canal.bs.decizie.${sid}.${bs?.id ?? 0}`);
   const [faraContra, setFaraContra] = React.useState(false);
   const [confirmaInchidere, setConfirmaInchidere] = React.useState(false);
@@ -363,8 +364,10 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
   // ── avansarea în fază ──
   const dep = bs.depuneri;
   const laGenerare = bs.phase === "generare";
+  // fazele în care se așteaptă ceva de la fiecare
+  const cuContributii = laGenerare || bs.phase === "atac" || bs.phase === "polenizare";
   const lipsescNume = dep?.lipsesc?.length ? dep.lipsesc.join(", ") : "";
-  const depuneriIncomplete = laGenerare && !!dep
+  const depuneriIncomplete = cuContributii && !!dep
     && (!!dep.lipsesc?.length || (dep.depus == null && dep.depuse < dep.asteptate));
   const depusi = dep?.depus != null ? (dep.depus?.length ?? dep.depuse) : dep?.depuse;
   const pas = bs.pasUrmator ?? (nextPhase && !inchis
@@ -464,14 +467,18 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
     sari("bs-decizie");
   };
   const discuta = (i: BrainstormItem) => {
-    window.dispatchEvent(new CustomEvent("canal-compose", {
-      detail: { text: `Despre ideea #${i.id} din «${bs.title}»: „${primaLinie(i.text)}” — ` },
-    }));
+    setMesajFir(`Despre ideea #${i.id}: „${primaLinie(i.text)}” — `);
+    sari("bs-discutie");
+    requestAnimationFrame(() => (radacina.current?.querySelector("#bs-discutie textarea") as HTMLTextAreaElement | null)?.focus({ preventScroll: true }));
+  };
+  const trimiteInFir = () => {
+    const text = mesajFir.trim();
+    if (!text) return;
+    odata(() => ctx.act(async () => { await ctx.api.brainstormPost(sid, bs.id, text); setMesajFir(""); }, "Trimis în brainstorming."));
   };
   const notifica = () => {
     const cine = dep?.lipsesc ?? [];
-    ctx.act(async () => { await Promise.all(cine.map((h) => ctx.api.nudge(sid, h))); },
-      `Notificare trimisă: ${cine.join(", ")}.`);
+    ctx.act(() => ctx.api.brainstormRecall(sid, bs.id), `Am cerut din nou: ${cine.join(", ")}.`);
   };
 
   const rand = (i: BrainstormItem, copil: boolean, drum: Set<number>): React.ReactNode => {
@@ -525,7 +532,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
                 <button className="btn ghost sm" title="Începe un hibrid cu această idee ca părinte"
                   onClick={() => incepeElement({ tip: "hibrid", parinti: parintiDeCombinat(i.id) })}>Combină</button>
               )}
-              <button className="btn ghost sm" onClick={() => discuta(i)}>Discută în chat</button>
+              <button className="btn ghost sm" onClick={() => discuta(i)}>Discută</button>
               {dezvaluit && <button className="btn ghost sm" onClick={() => alegeDecizie(i)}>Alege ca decizie</button>}
             </div>
           </div>
@@ -558,9 +565,9 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           onClick={() => schimbaProblema(!problemaDeschisa, true)}>
           <Icon name="file" />
         </button>
-        {laGenerare && !!dep?.lipsesc?.length && (
-          <button className="btn sm" title={`Trimite o notificare: ${lipsescNume}`} onClick={notifica}>
-            Notifică pe cei care lipsesc
+        {cuContributii && !!dep?.lipsesc?.length && (
+          <button className="btn sm" title={`Cere-le din nou contribuția: ${lipsescNume}`} onClick={notifica}>
+            Cere din nou celor care lipsesc
           </button>
         )}
         {!inchis && (
@@ -618,6 +625,7 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
         <button onClick={() => sari("bs-problema")}>Problema</button>
         <button onClick={() => sari("bs-propuneri")}>Propuneri ({principal.length})</button>
         <button onClick={() => sari("bs-sinteza")}>Sinteză</button>
+        <button onClick={() => sari("bs-discutie")}>Discuție ({bs.fir?.length ?? 0})</button>
         {(bs.predictions.length > 0 || bs.calibration.length > 0) && <button onClick={() => sari("bs-predictii")}>Predicții</button>}
         {!inchis && <button onClick={() => sari("bs-decizie")}>Decizie</button>}
         <span className="bs-sp" />
@@ -860,6 +868,34 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
           </div>
         </details>
       )}
+
+      {/* ── firul brainstormingului: cererile pe faze și discuția, separate de chat ── */}
+      <details className="panel" id="bs-discutie" open>
+        <summary>
+          <span className="lbl"><Icon name="chat" className="s14" />Discuție</span>
+          <span className="cnt">{bs.fir?.length ? `${bs.fir.length} mesaje` : "încă nimic"}</span>
+        </summary>
+        <div className="pbody">
+          {(bs.fir ?? []).map((m) => (
+            <div key={m.n} className="item">
+              <Avatar handle={m.from} color={colorOf(snap, m.from)} />
+              <div className="itmain">
+                <div className="ithead"><b>{m.from}</b>{m.to !== "toți" && <span className="vb">→ {m.to}</span>}<time>{rel(m.at)}</time></div>
+                <div className="atxt mdtext" dangerouslySetInnerHTML={{ __html: md(m.text, false, true) }} />
+              </div>
+            </div>
+          ))}
+          {!inchis && (
+            <div className="row">
+              <textarea className="bs-ta" rows={2} aria-label="Mesaj în brainstorming"
+                placeholder="Scrie în brainstorming (Enter = trimite); nu apare în chat" value={mesajFir}
+                onChange={(e) => setMesajFir(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); trimiteInFir(); } }} />
+              <button className="btn pri" disabled={!mesajFir.trim()} onClick={trimiteInFir}>Trimite</button>
+            </div>
+          )}
+        </div>
+      </details>
 
       {/* ── decizia owner-ului: pliată până la sinteză ── */}
       {!inchis && (
