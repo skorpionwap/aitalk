@@ -499,8 +499,10 @@ def revino(c, sid, cale, punct, confirmat):
             if cod != 0:
                 raise core.CanalError("nu am putut reveni: " + err.strip()[:300])
         else:  # nu exista în punct: a apărut după el
-            cale_abs = os.path.realpath(os.path.join(radacina, x))
-            if os.path.commonpath([cale_abs, os.path.realpath(radacina)]) != os.path.realpath(radacina):
+            # fără realpath pe ultimul nume: un link apărut după punct se șterge el, nu fișierul spre care duce
+            cale_abs = os.path.join(radacina, x)
+            parinte = os.path.realpath(os.path.dirname(cale_abs))
+            if os.path.commonpath([parinte, os.path.realpath(radacina)]) != os.path.realpath(radacina):
                 raise core.CanalError("cale în afara proiectului")
             try:
                 os.remove(cale_abs)

@@ -7,9 +7,9 @@
 // răsfoire foldere la /api/v1/rasfoieste și salvarea skill-urilor la /api/v1/skill.
 // Componentele văd doar tipurile din types.ts; maparea RO→tipuri e aici.
 import type {
-  AbsenceSummary, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
+  AbsenceSummary, AgentLive, ListaTerminale, MemorieStare, TerminalInfo, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
+  ElicitationField, AgentTerminal, Atasament, EchipaSalvata, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -43,8 +43,16 @@ function semnalTimeout(ms: number): AbortSignal | undefined {
   setTimeout(() => c.abort(), ms);
   return c.signal;
 }
-/** fetch cu timeout (15 s) și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
-async function cere(path: string, init: RequestInit = {}, timeoutMs = CERERE_TIMEOUT_MS): Promise<Json> {
+/** Cât așteptăm: nucleul are voie la git push (120 s), oprire de agenți, conectare sau sondare de modele;
+    un termen mai scurt aici raporta eșec pentru o operație care reușea. */
+export function termenPentru(path: string, metoda = "GET"): number {
+  if (/\/(dovada|verificare)/.test(path) && metoda !== "GET") return 1_830_000;
+  const ruta = path.replace(/\/sesiuni\/[^/?]+/, ""); // un id de sesiune cu «git» în nume nu schimbă termenul
+  if (/\/(git|opreste|sondeaza|conect\w*|instal\w*|doctor|presetari)(\/|\?|$)/.test(ruta)) return 150_000;
+  return metoda === "GET" ? CERERE_TIMEOUT_MS : 60_000;
+}
+/** fetch cu timeout și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
+async function cere(path: string, init: RequestInit = {}, timeoutMs = termenPentru(path, init.method || "GET")): Promise<Json> {
   let r: Response;
   try {
     r = await fetch(BASE + path, { ...init, signal: semnalTimeout(timeoutMs) });
@@ -54,7 +62,9 @@ async function cere(path: string, init: RequestInit = {}, timeoutMs = CERERE_TIM
     if (e instanceof TypeError) throw new NucleuIndisponibil();
     throw e;
   }
-  const data = (await r.json().catch(() => ({}))) as Json;
+  let necitit = false;
+  const data = (await r.json().catch(() => { necitit = true; return {}; })) as Json;
+  if (r.ok && necitit) throw new NucleuIndisponibil("răspuns incomplet");
   if (!r.ok) {
     const err = new Error(str(data.error, `${path} → ${r.status}`)) as Error & { cod?: string };
     if (typeof data.cod === "string") err.cod = data.cod;
@@ -68,7 +78,7 @@ async function getJson(path: string): Promise<unknown> {
 async function getJsonOrNull(path: string): Promise<unknown | null> {
   try { return await getJson(path); } catch { return null; }
 }
-async function postJson(path: string, body: Json, timeoutMs = CERERE_TIMEOUT_MS): Promise<unknown> {
+async function postJson(path: string, body: Json, timeoutMs = termenPentru(path, "POST")): Promise<unknown> {
   return cere(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, timeoutMs);
@@ -78,6 +88,15 @@ export const REZUMAT_TIMEOUT_MS = 270000;
 
 /** Opțiune de config ACP: select (opțiuni plate sau grupate {group,name,options[]})
  *  sau boolean (currentValue true/false — pleacă înapoi ca boolean, nu "true"). */
+const mapTerminalUi = (t: Json): TerminalInfo => ({
+  id: str(t.id), titlu: str(t.titlu), cwd: str(t.cwd), pornit: str(t.pornit),
+  cod: typeof t.cod === "number" ? t.cod : null, memorieMb: num(t.memorie_mb),
+});
+const mapMemorie = (d: Json): MemorieStare => ({
+  ramMb: num(d.ram_mb), limitaAgentMb: num(d.limita_agent_mb), implicitMb: num(d.implicit_mb), limitaTotalaMb: num(d.limita_totala_mb),
+  cutiiSistem: !!d.cutii_sistem, detalii: str(d.detalii),
+});
+
 export function mapConfig(c: Json): ConfigOption {
   const type = str(c.type) === "boolean" ? "boolean" as const : "select" as const;
   const options: ConfigOption["options"] = [];
@@ -298,6 +317,7 @@ export function mapAgent(a: Json, consum?: Json): AgentInstance {
     turDe: a.tur_de ? str(a.tur_de) : undefined,
     unealta: a.unealta ? str(a.unealta) : undefined,
     ultimContact: a.ultim_contact ? str(a.ultim_contact) : undefined,
+    memorieMb: num(a.memorie_mb) || undefined,
     capabilities: a.capabilitati ? capList(a.capabilitati as Json) : [],
     authMethods: arr(a.metode_autentificare).map((m) => ({
       id: str(m.id), name: str(m.name ?? m.id), type: m.type ? str(m.type) : undefined,
@@ -508,6 +528,7 @@ export class HttpApi implements CanalApi {
       })),
       ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
       secretar: sess.secretar ? str(sess.secretar) : undefined,
+      consilier: sess.consilier ? str(sess.consilier) : undefined,
       consultantUltimContact: st.consultant_ultim_contact ? str(st.consultant_ultim_contact) : undefined,
       // important pe sarcină se mapează la rândul tasks (jos)
       tasks: arr(st.tasks).map((t) => ({
@@ -892,6 +913,15 @@ export class HttpApi implements CanalApi {
   async promptAgent(s: string, handle: string, text: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "prompt"), { de: "owner", text });
   }
+  async correctAgent(s: string, handle: string, text: string): Promise<boolean> {
+    const r = (await postJson(this.agentPath(s, handle, "corecteaza"), { de: "owner", text })) as Json | null;
+    return !!r?.tur_oprit;
+  }
+  async agentsLive(s: string): Promise<Record<string, AgentLive>> {
+    const d = ((await getJsonOrNull(`/api/v1/sesiuni/${enc(s)}/acp/live`)) ?? {}) as Record<string, Json>;
+    return Object.fromEntries(Object.entries(d).map(([h, v]) => [h,
+      { text: str(v?.text), ganduri: str(v?.ganduri), at: str(v?.la), memorieMb: num(v?.memorie_mb) || undefined }]));
+  }
   async slashAgent(s: string, handle: string, name: string, args = ""): Promise<void> {
     await postJson(this.agentPath(s, handle, "comanda-slash"), { de: "owner", nume: name, argumente: args });
   }
@@ -1002,6 +1032,22 @@ export class HttpApi implements CanalApi {
       ...(treceCeilaltiChemat ? { trece_ceilalti_chemat: true } : {}),
     });
   }
+  async setConsilier(s: string, handle: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/consilier`, { de: "owner", handle: handle || "" });
+  }
+  async cereSfat(s: string, despre: string, intrebare: string, consilier: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/sfat`, { de: "owner", despre, intrebare, consilier });
+  }
+  async echipaSalvata(s: string): Promise<EchipaSalvata> {
+    return (await getJson(`/api/v1/sesiuni/${enc(s)}/echipa`)) as EchipaSalvata;
+  }
+  async salveazaEchipa(s: string): Promise<EchipaSalvata> {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa`, { de: "owner" })) as EchipaSalvata;
+  }
+  async pornesteEchipa(s: string) {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa/porneste`, { de: "owner" })) as
+      { pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] };
+  }
   async setTaskImportant(s: string, task: string, activ: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/important`,
       { de: "owner", activ });
@@ -1015,11 +1061,11 @@ export class HttpApi implements CanalApi {
   }
   async saveProjectMap(s: string, content: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
-      { de: "owner", content, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
+      { de: "owner", content, scrie_fisier: scrieFisier, suprascrie: scrieFisier })) as import("./types").ProjectMapData;
   }
   async generateProjectMap(s: string, scrieFisier = false): Promise<import("./types").ProjectMapData> {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/harta`,
-      { de: "owner", genereaza: true, scrie_fisier: scrieFisier })) as import("./types").ProjectMapData;
+      { de: "owner", genereaza: true, scrie_fisier: scrieFisier, suprascrie: scrieFisier })) as import("./types").ProjectMapData;
   }
   async restartAgentContinue(s: string, handle: string): Promise<void> {
     await postJson(this.agentPath(s, handle, "reporneste"), { de: "owner" });
@@ -1463,6 +1509,38 @@ export class HttpApi implements CanalApi {
   }
   async stopPortal(forteaza = false): Promise<void> {
     await postJson("/api/v1/opreste", { de: "owner", forteaza });
+  }
+  async getMemorie(): Promise<MemorieStare> {
+    return mapMemorie(await getJson("/api/v1/memorie") as Json);
+  }
+  async setLimitaMemorie(mb: number): Promise<MemorieStare> {
+    return mapMemorie(await postJson("/api/v1/memorie", { de: "owner", limita_agent_mb: mb }) as Json);
+  }
+  private termPath(s: string, id = "", actiune = "") {
+    return `/api/v1/sesiuni/${enc(s)}/terminale${id ? "/" + enc(id) : ""}${actiune ? "/" + actiune : ""}`;
+  }
+  async listTerminals(s: string): Promise<ListaTerminale> {
+    const d = await getJson(this.termPath(s)) as Json;
+    return { terminale: arr(d.terminale).map(mapTerminalUi), clienti: (Array.isArray(d.clienti) ? d.clienti : []).map((x) => str(x)), cwd: str(d.cwd) };
+  }
+  async openTerminal(s: string, client = ""): Promise<TerminalInfo> {
+    return mapTerminalUi(await postJson(this.termPath(s), { de: "owner", client }) as Json);
+  }
+  async readTerminal(s: string, id: string, deLa: number) {
+    const d = await getJson(`${this.termPath(s, id)}?de_la=${deLa}&asteapta=10`) as Json;
+    return { date: str(d.date), panaLa: num(d.pana_la), cod: typeof d.cod === "number" ? d.cod : null, pierdut: !!d.pierdut };
+  }
+  async writeTerminal(s: string, id: string, date: string): Promise<void> {
+    await postJson(this.termPath(s, id, "scrie"), { de: "owner", date });
+  }
+  async resizeTerminal(s: string, id: string, cols: number, rows: number): Promise<void> {
+    await postJson(this.termPath(s, id, "marime"), { de: "owner", cols, rows });
+  }
+  async closeTerminal(s: string, id: string): Promise<void> {
+    await postJson(this.termPath(s, id, "inchide"), { de: "owner" });
+  }
+  async setTerminalDistanta(permis: boolean): Promise<StareAccesDistanta> {
+    return await postJson("/api/v1/acces-distanta", { de: "owner", terminal: permis }) as StareAccesDistanta;
   }
   async getAccesDistanta(): Promise<StareAccesDistanta> {
     return await getJson("/api/v1/acces-distanta") as StareAccesDistanta;

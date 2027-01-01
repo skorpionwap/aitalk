@@ -149,7 +149,10 @@ export function unresolvedReviews(snap: Snapshot) {
   const out: Snapshot["reviews"] = [];
   for (const r of snap.reviews) {
     if (r.verdict === "ok" || r.by === "owner") continue;
-    const fixed = r.task && snap.reviews.some((o) => o.task === r.task && o.id > r.id && o.verdict === "ok");
+    // fără sarcină: o închide un «ok» ulterior pe aceeași țintă, dat de owner sau de cel care a obiectat
+    const fixed = snap.reviews.some((o) => o.id > r.id && o.verdict === "ok" && (r.task
+      ? o.task === r.task
+      : !o.task && o.about === r.about && (o.by === "owner" || o.by === r.by)));
     if (!fixed) out.push(r);
   }
   return out;

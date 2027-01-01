@@ -102,6 +102,7 @@ describe("#9 dialoguri accesibile", () => {
     const opener = await screen.findByRole("button", { name: /Invită agent/ });
     opener.focus();
     fireEvent.click(opener);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Din aplicație/ }));
     const dlg = await screen.findByRole("dialog");
     expect(dlg.getAttribute("aria-modal")).toBe("true");
     const lab = dlg.getAttribute("aria-labelledby");

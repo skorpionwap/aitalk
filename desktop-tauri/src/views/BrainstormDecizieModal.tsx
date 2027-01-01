@@ -1,3 +1,4 @@
+import { useOcupat } from "../lib/ciorne";
 import React from "react";
 import type { Brainstorm, BrainstormItem } from "../api/types";
 import type { ViewProps } from "../components/context";
@@ -72,7 +73,7 @@ export function BrainstormDecizieModal({
     return pref;
   });
   const [seGenereaza, setSeGenereaza] = React.useState(false);
-  const anulat = React.useRef(false);
+  const rulare = React.useRef(0); // un număr nou oprește bucla veche
 
   const [sinteza, setSinteza] = React.useState<SintezaSalvata | null>(() => citesteJson(`${cheieBaza}.sinteza`, null));
   const [decizie, setDecizie] = React.useState(initialDecision);
@@ -104,7 +105,7 @@ export function BrainstormDecizieModal({
   React.useEffect(() => {
     scrieJson(`${cheieBaza}.com`, comentarii);
   }, [cheieBaza, comentarii]);
-  React.useEffect(() => () => { anulat.current = true; }, []);
+  React.useEffect(() => () => { rulare.current++; }, []);
 
   const actualizeazaDecizie = (val: string) => {
     setDecizie(val);
@@ -119,12 +120,12 @@ export function BrainstormDecizieModal({
 
   const genereaza = async () => {
     if (!sintetizator) return;
-    anulat.current = false;
+    const eu = ++rulare.current;
     setSeGenereaza(true);
     try {
       const n = await api.brainstormAsistentCere(sid, bs.id, sintetizator, "decizie");
       const termen = Date.now() + 180_000;
-      while (!anulat.current && Date.now() < termen) {
+      while (rulare.current === eu && Date.now() < termen) {
         await new Promise((r) => setTimeout(r, 2000));
         const r = await api.brainstormAsistentRaspuns(sid, bs.id, sintetizator, n, "decizie");
         if (r.stare === "asteapta") continue;
@@ -148,11 +149,11 @@ export function BrainstormDecizieModal({
         ctx.toast("Sinteza pentru decizie e gata." + avert);
         return;
       }
-      if (!anulat.current) ctx.toast("Nu a venit niciun răspuns la timp.");
+      if (rulare.current === eu) ctx.toast("Nu a venit niciun răspuns la timp.");
     } catch (e) {
       ctx.toast((e as Error).message);
     } finally {
-      setSeGenereaza(false);
+      if (rulare.current === eu) setSeGenereaza(false);
     }
   };
 
@@ -204,14 +205,17 @@ export function BrainstormDecizieModal({
     decizie.trim() || note.trim() || comentarii.length || intrebariLista.some((_, idx) => (raspunsuri[String(idx)] || "").trim())
   );
 
+  const decisPentru = React.useRef<number | string | null>(null);
+  const [ocupat, odata] = useOcupat();
   const trimitePlan = async (siInchide: boolean) => {
     if (!agentPlan) return;
-    if (siInchide) {
+    if (siInchide && decisPentru.current !== bs.id) {
       if (cuContra) await api.brainstormDecide(sid, bs.id, decizie.trim());
       else await api.brainstormDecide(sid, bs.id, decizie.trim(), "", true);
-      onDecisionChange("");
+      decisPentru.current = bs.id; // dacă trimiterea eșuează, la reîncercare nu mai decidem o dată
     }
     await api.postMessage(sid, construiesteMesajPlan(), "propunere", agentPlan);
+    if (siInchide) onDecisionChange("");
     ctx.closeDialog();
   };
 
@@ -258,7 +262,7 @@ export function BrainstormDecizieModal({
           {seGenereaza ? "Se generează…" : sinteza ? "Regenerează sinteza" : "Generează sinteza"}
         </button>
         {seGenereaza && (
-          <button className="btn ghost sm" onClick={() => { anulat.current = true; setSeGenereaza(false); }}>
+          <button className="btn ghost sm" onClick={() => { rulare.current++; setSeGenereaza(false); }}>
             Renunț
           </button>
         )}
@@ -380,13 +384,13 @@ export function BrainstormDecizieModal({
 
       <div className="dfoot bsm-foot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Închide</button>
-        <button className="btn" disabled={!agentPlan || !areCeTrimite}
-          onClick={() => ctx.act(() => trimitePlan(false), `Trimis lui ${agentPlan} pentru scrierea planului.`)}>
+        <button className="btn" disabled={ocupat || !agentPlan || !areCeTrimite}
+          onClick={() => odata(() => ctx.act(() => trimitePlan(false), `Trimis lui ${agentPlan} pentru scrierea planului.`))}>
           Trimite pentru plan
         </button>
-        <button className="btn pri" disabled={!agentPlan || !decizie.trim() || !!piedicaDecizie}
+        <button className="btn pri" disabled={ocupat || !agentPlan || !decizie.trim() || !!piedicaDecizie}
           title={piedicaDecizie || undefined}
-          onClick={() => ctx.act(() => trimitePlan(true), `Decizie salvată și trimisă lui ${agentPlan} pentru plan.`)}>
+          onClick={() => odata(() => ctx.act(() => trimitePlan(true), `Decizie salvată și trimisă lui ${agentPlan} pentru plan.`))}>
           Decide și trimite pentru plan
         </button>
       </div>

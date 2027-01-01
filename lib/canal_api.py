@@ -15,6 +15,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
 import canal_atasamente as atasamente  # noqa: E402
+import canal_sfat as sfat  # noqa: E402
 import canal_conectare as conectare  # noqa: E402
 import canal_asist_bs as asist_bs  # noqa: E402
 import canal_rezumat as rezumat  # noqa: E402
@@ -27,6 +28,8 @@ import canal_gandire as gandire  # noqa: E402
 import canal_invitatie as inv  # noqa: E402
 import canal_distanta as distanta  # noqa: E402
 import canal_intrebari_owner as intrebari_owner  # noqa: E402
+import canal_izolare as izolare  # noqa: E402
+import canal_terminal as terminal  # noqa: E402
 import canal_next as next_mod  # noqa: E402
 import canal_plan as plan_mod  # noqa: E402
 import canal_rute_noi as rute_noi  # noqa: E402
@@ -91,7 +94,8 @@ def session_view(c, sid):
             "phase": s["phase"] if "phase" in s.keys() and s["phase"] else "implementare",
             "project_dir": next_mod.session_project_dir(c, sid),
             "closed": bool(s["closed_at"]), "created_at": s["created_at"],
-            "secretar": core.get_secretar(c, sid)}
+            "secretar": core.get_secretar(c, sid),
+            "consilier": core.get_consilier(c, sid)}
 
 
 def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
@@ -133,6 +137,8 @@ def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
         "elicitari_in_asteptare": acp.list_elicitations(c, sid),
         "intrebari_owner": intrebari_owner.lista(c, sid),
         "brainstorming": gandire.list_brainstorms(c, sid),
+        "predictii_deschise": gandire.list_predictions(c, sid, doar_deschise=True),
+        "calibrare": gandire.calibration(c, sid),
         # runda oarbă rămâne sigilată în snapshot pentru ORICE client (pentru=None):
         # propunerile sigilate apar doar ca existență, fără text/autor la anonim
         "brainstorming_activ": (gandire.brainstorm_state(c, bs_activ["id"], pentru=None, sid=sid)
@@ -255,9 +261,18 @@ def handle(c, method, path, query, body, port=8766):
                 return 200, distanta.porneste_distanta() if _bool(d.get("activ")) else distanta.opreste_distanta()
             if "portal_permanent" in d:
                 return 200, distanta.boot(_bool(d.get("portal_permanent")))
+            if "terminal" in d:
+                return 200, distanta.permite_terminal(_bool(d.get("terminal")))
         except distanta.DistantaEroare as e:
             raise core.CanalError(str(e))
         raise core.CanalError("trimite «activ» sau «portal_permanent»")
+
+    # ── protecția memoriei (Setări) ──
+    if seg == ["memorie"] and method == "GET":
+        return 200, izolare.stare()
+    if seg == ["memorie"] and method == "POST":
+        _cere_owner(d, "schimbarea limitei de memorie")
+        return 200, izolare.seteaza_limita(d.get("limita_agent_mb"))
 
     # ── proiecte și arhiva sesiunilor șterse ──
     if seg == ["proiecte"] and method == "GET":
@@ -328,6 +343,29 @@ def handle(c, method, path, query, body, port=8766):
         return 200, core.search_messages(c, sid, q.get("q") or "", autor=q.get("autor") or "",
                                          tip=q.get("tip") or "", limit=_int(q.get("limita"), 50),
                                          before=_int(q.get("inainte_de")), pentru="owner")
+    # ── terminalele owner-ului (accesul de la distanță e păzit în canal_server) ──
+    if rest[:1] == ["terminale"]:
+        if len(rest) == 1 and method == "GET":
+            return 200, terminal.lista(c, sid)
+        if len(rest) == 1 and method == "POST":
+            _cere_owner(d, "deschiderea unui terminal")
+            return 201, terminal.porneste(c, sid, d.get("client"), _int(d.get("cols"), 80), _int(d.get("rows"), 24))
+        if len(rest) == 2 and method == "GET":
+            return 200, terminal.ia(sid, rest[1]).citeste(_int(q.get("de_la")), float(_int(q.get("asteapta"))))
+        if len(rest) == 3 and method == "POST":
+            _cere_owner(d, "folosirea terminalului")
+            if rest[2] == "scrie":
+                text = d.get("date")
+                if not isinstance(text, str) or len(text) > 100_000:
+                    raise core.CanalError("«date» trebuie să fie text, cel mult 100000 de caractere")
+                terminal.ia(sid, rest[1]).scrie(text)
+                return 200, {"ok": True}
+            if rest[2] == "marime":
+                terminal.ia(sid, rest[1]).marime(_int(d.get("cols"), 80), _int(d.get("rows"), 24))
+                return 200, {"ok": True}
+            if rest[2] == "inchide":
+                return 200, terminal.inchide(sid, rest[1])
+        raise _RutaNecunoscuta("/" + "/".join(rest))
     if len(rest) == 2 and rest[0] == "fir" and method == "GET":
         return 200, {"mesaje": core.thread(c, sid, _int(rest[1]), pentru="owner")}
     # ── comentarii pe documente + review adunat ──
@@ -351,6 +389,21 @@ def handle(c, method, path, query, body, port=8766):
         if sec and _bool(d.get("trece_ceilalti_chemat")):
             out["trecuti_pe_chemat"] = acp.trece_ceilalti_pe_chemat(c, sid, "owner", sec)
         return 200, out
+    if rest == ["consilier"] and method == "POST":
+        _cere_owner(d, "alegerea consilierului")
+        return 200, {"consilier": core.set_consilier(c, sid, d.get("handle"))}
+    if rest == ["sfat"] and method == "POST":
+        _cere_owner(d, "cererea de sfat din interfață")
+        return 201, sfat.cere_sfat(c, sid, "owner", d.get("intrebare"), despre=d.get("despre"),
+                                   consilier=d.get("consilier"))
+    if rest == ["echipa"] and method == "GET":
+        return 200, sfat.echipa_salvata(c, sid)
+    if rest == ["echipa"] and method == "POST":
+        _cere_owner(d, "salvarea echipei")
+        return 200, sfat.salveaza_echipa(c, sid)
+    if rest == ["echipa", "porneste"] and method == "POST":
+        _cere_owner(d, "pornirea echipei salvate")
+        return 200, sfat.porneste_echipa(c, sid)
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         # întâi se validează TOT (tipuri, fază, folder): o intrare greșită nu lasă efecte parțiale
@@ -368,6 +421,7 @@ def handle(c, method, path, query, body, port=8766):
         # apoi agenții: dacă unul e ocupat, nu se schimbă nimic din sesiune
         if "closed" in d and _bool(d.get("closed")):
             acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+            terminal.inchide_toate(sid)
         if goal is not None or pdir is not None:
             core.update_session(c, sid, goal=goal, project_dir=pdir)  # atomic, ca și mesajul de sistem
         with core._tx(c):  # restul, într-un singur commit
@@ -389,11 +443,13 @@ def handle(c, method, path, query, body, port=8766):
         opriti = []
         if not _bool(d.get("redeschide")):
             opriti = acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+            terminal.inchide_toate(sid)
         core.close_session(c, sid, reopen=_bool(d.get("redeschide")))
         return 200, {"ok": True, "agenti_opriti": opriti}
     if rest == ["sterge"] and method == "POST":
         _cere_owner(d, "ștergerea sesiunii")
         acp.inchide_agenti(c, sid, forteaza=_bool(d.get("forteaza")))
+        terminal.inchide_toate(sid)
         arhiva = core.delete_session(c, sid)
         try:
             import canal_identitate as ident
@@ -460,17 +516,24 @@ def handle(c, method, path, query, body, port=8766):
         de = _cere_de(d, "operația")
         rl = d.get("raspuns_la")
         text = d.get("text")
+        marcaje = []
         if d.get("atasamente"):
             if de != "owner":
                 raise core.CanalError("atașamentele le trimite doar owner-ul")
-            text = ((text or "").rstrip() + "\n" + " ".join(atasamente.salveaza(c, sid, de, d.get("atasamente")))).strip()
-        r = acp.post_in_canal(
+            marcaje = atasamente.salveaza(c, sid, de, d.get("atasamente"))
+            text = ((text or "").rstrip() + "\n" + " ".join(marcaje)).strip()
+        try:
+            r = acp.post_in_canal(
             c, sid, de, text, catre=d.get("catre") or "toți",
             tip=d.get("tip") or "info",
             raspuns_la=int(rl) if isinstance(rl, (int, float)) and not isinstance(rl, bool) and rl > 0 else None,
             idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"),
             privat=_bool(d.get("privat")),
             doar=d.get("doar") if isinstance(d.get("doar"), list) else None)
+        except Exception:
+            atasamente.sterge_nefolosite(c, sid, marcaje)
+            raise
+        atasamente.sterge_nefolosite(c, sid, marcaje)  # la retrimitere cu aceeași cheie, mesajul e cel vechi
         return 201, r
     if len(rest) == 2 and rest[0] == "atasamente" and method == "GET":
         return 200, atasamente.ia(c, sid, _int(rest[1]))
@@ -674,11 +737,23 @@ def handle(c, method, path, query, body, port=8766):
         return 200, proiecte.get_harta(c, pdir)
     if rest == ["harta"] and method == "POST":
         de_h = _cere_de(d, "actualizarea hărții proiectului")
-        pdir = d.get("project_dir") or next_mod.session_project_dir(c, sid)
+        pdir = next_mod.session_project_dir(c, sid)
+        cerut = (d.get("project_dir") or "").strip()
+        if cerut and os.path.realpath(os.path.expanduser(cerut)) != os.path.realpath(pdir or ""):
+            raise core.CanalError("harta se scrie doar pentru folderul de proiect al sesiunii")
         scrie_f = _bool(d.get("scrie_fisier"))
+        if scrie_f:
+            _cere_owner(d, "scrierea în PROJECT_MAP.md")
+            fisier = os.path.join(pdir or "", "PROJECT_MAP.md")
+            if os.path.islink(fisier):
+                raise core.CanalError("PROJECT_MAP.md e un link spre alt loc: nu scriu prin el")
+            if os.path.isfile(fisier) and not _bool(d.get("suprascrie")):
+                raise core.CanalError("PROJECT_MAP.md există deja în folder: confirmă suprascrierea")
         if _bool(d.get("genereaza")):
-            return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f)
-        return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f)
+            return 200, proiecte.genereaza_harta(c, pdir, by=de_h, scrie_fisier=scrie_f,
+                                                 suprascrie=_bool(d.get("suprascrie")))
+        return 200, proiecte.set_harta(c, pdir, d.get("content") or "", by=de_h, scrie_fisier=scrie_f,
+                                       suprascrie=_bool(d.get("suprascrie")))
 
     # ── consum / rulări / doctor / documente ──
     if rest == ["consum"] and method == "GET":
@@ -738,7 +813,8 @@ def _acp(c, sid, rest, method, q, d):
             model=d.get("model"),
             config=d.get("config"), mod_acp=d.get("mod_acp"),
             mod_permisiune=d.get("mod_permisiune"), trezire=d.get("trezire"),
-            rol_preset=d.get("rol_preset"))
+            rol_preset=d.get("rol_preset"),
+            secretar=_bool(d.get("secretar")) if "secretar" in d else None)
         if _bool(d.get("secretar")):
             core.set_secretar(c, sid, d.get("pe"))
             if _bool(d.get("trece_ceilalti_chemat")):
@@ -746,6 +822,8 @@ def _acp(c, sid, rest, method, q, d):
         return 201, r
     if len(rest) == 2 and rest[0] == "comenzi" and method == "GET":
         return 200, acp.get_command(c, sid, _int(rest[1]))
+    if rest == ["live"] and method == "GET":
+        return 200, acp.live_agenti(c, sid)
     if len(rest) < 2 or rest[0] != "agenti":
         raise _RutaNecunoscuta("/acp/" + "/".join(rest))
     handle_agent = rest[1]
@@ -816,6 +894,8 @@ def _acp(c, sid, rest, method, q, d):
         return _command_response(acp.slash_agent(
             c, sid, de, handle_agent, d.get("nume"), d.get("argumente") or "",
             asteapta=asteapta))
+    if sub == ["corecteaza"]:
+        return _command_response(acp.corecteaza_agent(c, sid, de, handle_agent, d.get("text")))
     if sub == ["anuleaza"]:
         return _command_response(acp.cancel_agent(c, sid, de, handle_agent))
     if sub == ["opreste"]:

@@ -1,3 +1,4 @@
+import { useOcupat } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { BrainstormItem } from "../api/types";
@@ -100,6 +101,7 @@ const cheieProblema = (sid: string) => `canal.bs.problema.${sid}`;
 function CounterArgumentDialog({ ctx, bsId, target }: {
   ctx: ViewProps; bsId: number; target: number;
 }) {
+  const [, odata] = useOcupat();
   const [text, setText] = React.useState("");
   const [evidence, setEvidence] = React.useState("");
   return (
@@ -118,16 +120,17 @@ function CounterArgumentDialog({ ctx, bsId, target }: {
       </div>
       <div className="dfoot">
         <button className="btn ghost" onClick={ctx.closeDialog}>Anulează</button>
-        <button className="btn pri" disabled={!text.trim()} onClick={() => ctx.act(async () => {
+        <button className="btn pri" disabled={!text.trim()} onClick={() => odata(() => ctx.act(async () => {
           await ctx.api.brainstormAddItem(ctx.sid, bsId, "contraargument", text.trim(), target, evidence || undefined);
           ctx.closeDialog();
-        }, "Contraargument publicat în brainstorming.")}>Publică contraargumentul</button>
+        }, "Contraargument publicat în brainstorming."))}>Publică contraargumentul</button>
       </div>
     </div>
   );
 }
 
 export function BrainstormView({ ctx }: { ctx: ViewProps }) {
+  const [, odata] = useOcupat();
   const { snap, sid } = ctx;
   const bs = snap.brainstorm;
   const [title, setTitle] = React.useState("");
@@ -276,14 +279,14 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
               </label>
             </div>
             <div className="row">
-              <button className="btn pri" disabled={!title.trim()} onClick={() => ctx.act(
+              <button className="btn pri" disabled={!title.trim()} onClick={() => odata(() => ctx.act(
                 async () => {
                   await ctx.api.brainstormCreate(sid, title.trim(), problem, constraints, criteria,
                     { level, threshold, anonymous });
                   setTitle(""); setProblem(""); setConstraints(""); setCriteria("");
                   setLevel("complet"); setThreshold("mare"); setAnonymous(false);
                 },
-                `Brainstorming ${level} pornit — faza de încadrare.`)}><Icon name="bulb" />Pornește brainstormingul</button>
+                `Brainstorming ${level} pornit — faza de încadrare.`))}><Icon name="bulb" />Pornește brainstormingul</button>
             </div>
             {snap.brainstorms.length > 0 && (
               <div className="bs-anterioare">
@@ -776,12 +779,12 @@ export function BrainstormView({ ctx }: { ctx: ViewProps }) {
                 <div className="row">
                   <input className="inp bs-grow" placeholder="Dovadă care te-ar convinge de contrariu (obligatorie la raport minoritar)"
                     value={element.dovada} onChange={(e) => schimbaElement({ dovada: e.target.value })} />
-                  <button className="btn pri" disabled={!!lipsesteLaElement} title={lipsesteLaElement} onClick={() => ctx.act(async () => {
+                  <button className="btn pri" disabled={!!lipsesteLaElement} title={lipsesteLaElement} onClick={() => odata(() => ctx.act(async () => {
                     const argumente = [sid, bs.id, tipElement, element.text.trim(), tintaElement, element.dovada || undefined] as const;
                     if (parintiElement) await ctx.api.brainstormAddItem(...argumente, parintiElement);
                     else await ctx.api.brainstormAddItem(...argumente);
                     scrieElement(""); setFormular(false);
-                  }, "Item adăugat.")}>Adaugă</button>
+                  }, "Item adăugat."))}>Adaugă</button>
                   <button className="btn ghost" onClick={() => { scrieElement(""); setFormular(false); }}>Anulează</button>
                 </div>
                 {!!element.text.trim() && !!lipsesteLaElement && <div className="bs-note">{lipsesteLaElement}</div>}

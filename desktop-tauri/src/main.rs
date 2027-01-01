@@ -154,6 +154,52 @@ impl Drop for ServerGuard {
     }
 }
 
+/// Fiecare aplicație deschisă ține un lacăt partajat: la închidere, cine nu poate lua lacătul exclusiv
+/// știe că mai e o fereastră AITalk deschisă și nu-i oprește agenții.
+#[cfg(unix)]
+mod ferestre {
+    use std::fs::{File, OpenOptions};
+    use std::os::unix::io::AsRawFd;
+    use std::path::{Path, PathBuf};
+
+    extern "C" {
+        fn flock(fd: i32, operation: i32) -> i32;
+    }
+    const LOCK_SH: i32 = 1;
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+    const LOCK_UN: i32 = 8;
+
+    pub fn inscrie(cale: &Path) -> Option<File> {
+        let f = OpenOptions::new().create(true).truncate(false).write(true).open(cale).ok()?;
+        (unsafe { flock(f.as_raw_fd(), LOCK_SH | LOCK_NB) } == 0).then_some(f)
+    }
+
+    /// Își retrage lacătul și spune dacă era ultima. Închiderile se serializează prin «poartă»: două
+    /// ferestre închise în aceeași clipă nu se mai văd una pe alta. Poarta se ține până se termină oprirea.
+    pub fn pleaca(f: &File, cale: &Path) -> (bool, Option<File>) {
+        let poarta = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(PathBuf::from(format!("{}.inchidere", cale.display())))
+            .ok()
+            .filter(|p| unsafe { flock(p.as_raw_fd(), LOCK_EX) } == 0);
+        unsafe { flock(f.as_raw_fd(), LOCK_UN) };
+        let ultima = unsafe { flock(f.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0;
+        // lăsat liber: o aplicație pornită cât ne închidem trebuie să se poată înscrie
+        unsafe { flock(f.as_raw_fd(), LOCK_UN) };
+        (ultima, poarta)
+    }
+
+    pub fn cale_lacat() -> std::path::PathBuf {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").or_else(|| std::env::var_os("HOME"));
+        dir.map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(".aitalk-ferestre.lock")
+    }
+}
+
 /// La închiderea aplicației se oprește tot portalul: agenții ACP (și cei ocupați),
 /// apoi serverul, chiar dacă l-a pornit altcineva (`./canal start`).
 fn stop_portal() {
@@ -516,6 +562,14 @@ fn main() {
     install_signal_handlers();
     // nucleul se pornește în setup, unde avem AppHandle (resource_dir/app_data_dir)
     let guard = ServerGuard::new();
+    #[cfg(unix)]
+    let lacat = ferestre::cale_lacat();
+    #[cfg(unix)]
+    let fereastra = ferestre::inscrie(&lacat);
+    #[cfg(unix)]
+    if fereastra.is_none() {
+        eprintln!("AITalk: nu pot ține lacătul {} — închiderea unei ferestre va opri agenții", lacat.display());
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -585,7 +639,17 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("eroare la construirea aplicației Tauri")
-        .run(|app, event| {
+        .run(move |app, event| {
+            #[cfg(unix)]
+            let pleaca = || match fereastra.as_ref() {
+                Some(f) => {
+                    let (ultima, poarta) = ferestre::pleaca(f, &lacat);
+                    (!ultima, poarta)
+                }
+                None => (false, None),
+            };
+            #[cfg(not(unix))]
+            let pleaca = || (false, None::<std::fs::File>);
             // ExitRequested (închidere fereastră/meniu Ieși/exit programatic,
             // inclusiv din paznicul de semnale) și Exit: oprirea nucleului e
             // idempotentă, iar begin_exit blochează restart-urile ulterioare
@@ -595,7 +659,8 @@ fn main() {
                     // o singură dată (ExitRequested e urmat de Exit). Stă aici, nu în
                     // begin_exit, ca testele să nu atingă nucleul real.
                     if !state.is_exiting() && is_canal_server() {
-                        if portal_permanent() {
+                        let (alta_fereastra, _poarta) = pleaca();
+                        if portal_permanent() || alta_fereastra {
                             state.detach();
                         } else {
                             stop_portal();
@@ -612,6 +677,18 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
+
+    #[test]
+    fn doar_ultima_fereastra_opreste_portalul() {
+        let cale = std::env::temp_dir().join(format!("aitalk-test-{}.lock", std::process::id()));
+        let prima = ferestre::inscrie(&cale).expect("lacăt");
+        let a_doua = ferestre::inscrie(&cale).expect("al doilea lacăt");
+        assert!(!ferestre::pleaca(&a_doua, &cale).0);
+        // a doua și-a retras lacătul deși procesul încă trăiește: prima e acum ultima
+        assert!(ferestre::pleaca(&prima, &cale).0);
+        let _ = std::fs::remove_file(format!("{}.inchidere", cale.display()));
+        let _ = std::fs::remove_file(cale);
+    }
 
     /// Lider cu descendent în același grup (ca nucleul Python cu supervizori
     /// ACP): stop_child trebuie să omoare grupul întreg, nu doar liderul.

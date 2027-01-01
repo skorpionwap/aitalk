@@ -1,3 +1,4 @@
+import { useCiorna } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "../components/context";
 import type { AbsenceSummary, AgentInstance, IntrebareOwner } from "../api/types";
@@ -6,6 +7,7 @@ import { EditGoalDialog, FreezeDialog, ProceedByDocDialog, RequestChangesDialog 
 import { kb, md, rel } from "../lib/md";
 import { elicitationContent } from "../api/http";
 import { coadaDecizii, FEL_DECIZIE, type Decizie } from "../lib/coada";
+import { Ferestre, OpresteTot, useDetalii, type Detalii } from "./Ferestre";
 import "../lucru.css";
 
 /* Pagina «Acum»: un singur rând de decizii (una câte una, cu tastele A, R, L, →), ce lucrează echipa
@@ -133,7 +135,7 @@ function CardIntrebareOwner({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { 
   const { sid } = ctx;
   const q: IntrebareOwner = d.q;
   const [selectate, setSelectate] = React.useState<string[]>([]);
-  const [custom, setCustom] = React.useState("");
+  const [custom, setCustom] = useCiorna(`acum:${sid}:${d.cheie}:custom`, "");
   const [busy, setBusy] = React.useState(false);
 
   const trimite = (sel: string[], txt = custom) => {
@@ -273,7 +275,7 @@ function CardMesajAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fe
   const { sid } = ctx;
   const m = d.m;
   const blocaj = d.fel === "blocaj";
-  const [raspuns, setRaspuns] = React.useState("");
+  const [raspuns, setRaspuns] = useCiorna(`acum:${sid}:${d.cheie}:raspuns`, "");
   const [busy, setBusy] = React.useState(false);
 
   const trimite = () => {
@@ -321,7 +323,7 @@ function CardMesajAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fe
 function CardRecenzieAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "recenzie" }> }) {
   const { sid } = ctx;
   const r = d.r;
-  const [nota, setNota] = React.useState("");
+  const [nota, setNota] = useCiorna(`acum:${sid}:${d.cheie}:nota`, "");
   const [busy, setBusy] = React.useState(false);
 
   const aproba = () => {
@@ -364,7 +366,7 @@ function CardRecenzieAtentie({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, {
 function CardSarcinaBlocata({ ctx, d }: { ctx: ViewProps; d: Extract<Decizie, { fel: "sarcina" }> }) {
   const { sid } = ctx;
   const t = d.t;
-  const [nota, setNota] = React.useState("");
+  const [nota, setNota] = useCiorna(`acum:${sid}:${d.cheie}:nota`, "");
   const [busy, setBusy] = React.useState(false);
 
   const schimba = (stare: "reluat" | "abandonat", mesaj: string) => {
@@ -725,21 +727,12 @@ function TextActivitate({ fel, text, diff }: { fel: Fel; text: string; diff?: st
 
 /** O singură activitate pentru toți agenții, cea mai nouă sus: gândire, plan, unelte cu
  *  modificările lor, evenimente ACP și mesajele din canal. */
-function Activitate({ ctx }: { ctx: ViewProps }) {
+function Activitate({ ctx, detalii, faraGandire }: { ctx: ViewProps; detalii: Detalii; faraGandire: boolean }) {
   const { snap, sid } = ctx;
-  const [detalii, setDetalii] = React.useState<Record<string, Partial<AgentInstance>>>({});
   const [cine, setCine] = React.useState("");
   const [fel, setFel] = React.useState<Fel | "">("");
   const [cate, setCate] = React.useState(15);
   React.useEffect(() => { setCine(""); setCate(15); }, [sid]);
-
-  React.useEffect(() => {
-    let viu = true;
-    Promise.all(snap.agents.map((a) => ctx.api.agentDetail(sid, a.handle)
-      .then((d) => [a.handle, d] as const).catch(() => [a.handle, {}] as const)))
-      .then((perechi) => { if (viu) setDetalii(Object.fromEntries(perechi)); });
-    return () => { viu = false; };
-  }, [ctx.api, sid, snap]);
 
   const linii: Linie[] = [];
   for (const a of snap.agents) {
@@ -774,7 +767,7 @@ function Activitate({ ctx }: { ctx: ViewProps }) {
   }
 
   const autori = [...new Set(linii.map((l) => l.cine))].sort();
-  const alese = linii.filter((l) => (!cine || l.cine === cine) && (!fel || l.fel === fel))
+  const alese = linii.filter((l) => (!cine || l.cine === cine) && (!fel || l.fel === fel) && (!faraGandire || l.fel !== "gandire"))
     .sort((x, y) => Number(!!y.viu) - Number(!!x.viu) || String(y.at).localeCompare(String(x.at)));
 
   return (
@@ -814,15 +807,34 @@ function Activitate({ ctx }: { ctx: ViewProps }) {
 }
 
 /** Coloana din dreapta: scopul, rulările, progresul, documentele, subagenții. */
+type Fisa = "scop" | "rulari" | "progres" | "documente" | "subagenti";
+
+/** Fișele sesiunii: strânse într-un rând de butoane; cea aleasă se deschide dedesubt. */
 function Context({ ctx }: { ctx: ViewProps }) {
   const { snap } = ctx;
   const pr = progress(snap.tasks);
   const docs = [...snap.docs].sort((a, b) => String(b.mtime).localeCompare(String(a.mtime)));
   const [goalTot, setGoalTot] = React.useState(false);
   const goalLung = (snap.session.goal || "").length > 220;
+  const [fisa, setFisa] = React.useState<Fisa | null>(null);
+  const clasa = (f: Fisa) => "kard" + (fisa === f ? "" : " strans");
+  const rulare = snap.activeRuns[0];
+  const ultima = snap.runs[0];
+  const picat = !!ultima?.endedAt && ultima.exitCode !== 0;
+  const buton = (f: Fisa, titlu: string, val: React.ReactNode, ton = "") => (
+    <button type="button" className={"fisa-b" + (fisa === f ? " on" : "") + (ton ? " " + ton : "")} aria-expanded={fisa === f}
+      onClick={() => setFisa(fisa === f ? null : f)}><b>{titlu}</b> {val}</button>
+  );
   return (
-    <aside className="acum-dreapta" aria-label="Sesiunea pe scurt">
-      <section className="kard">
+    <aside className="fise" aria-label="Sesiunea pe scurt">
+      <div className="fise-rand">
+        {buton("scop", "Scop", `${pr.done}/${pr.n} · ${pr.pct}%`)}
+        {buton("rulari", "Rulează", rulare ? `${rulare.who || "extern"} · ${rulare.what || "build"}` : "nimic", rulare || snap.freeze ? "warn" : "")}
+        {buton("progres", "Teste", !ultima ? "—" : !ultima.endedAt ? "în curs" : picat ? `✖ ${ultima.by}` : `✔ ${ultima.by}`, picat ? "warn" : "")}
+        {buton("documente", "Documente", `${snap.docs.length}${ctx.unreadDocs.size ? ` · ${ctx.unreadDocs.size} noi` : ""}`)}
+        {snap.subagents.length > 0 && buton("subagenti", "Subagenți", snap.subagents.length)}
+      </div>
+      <section className={clasa("scop")}>
         <div className="kard-cap"><h2>Scopul sesiunii</h2><span className="sp" />
           <button className="btn ghost sm" onClick={() => ctx.openDialog(<EditGoalDialog ctx={ctx} />)}>Editează</button></div>
         <div className={`atxt${goalLung && !goalTot ? " mdtext clamp-sm" : ""}`}>{snap.session.goal || "(nespecificat)"}</div>
@@ -832,7 +844,7 @@ function Context({ ctx }: { ctx: ViewProps }) {
         <button className="leg" onClick={() => ctx.goTab("tablou")}>{pr.done} din {pr.n} sarcini gata · {pr.pct}% →</button>
       </section>
 
-      <section className="kard">
+      <section className={clasa("rulari")}>
         <div className="kard-cap"><h2>Rulează acum ({snap.activeRuns.length})</h2><span className="sp" />
           {snap.activeRuns.length > 0 && <span className="vchip warn">protecție build activă</span>}</div>
         {snap.activeRuns.map((ar, i) => (
@@ -847,7 +859,7 @@ function Context({ ctx }: { ctx: ViewProps }) {
           <Icon name={snap.freeze ? "play" : "pause"} className="s14" /> {snap.freeze ? "Deblochează build" : "Îngheață build"}</button>
       </section>
 
-      <section className="kard">
+      <section className={clasa("progres")}>
         <div className="kard-cap"><h2>Progres plan &amp; rulări teste</h2></div>
         <div className="seg" role="img" aria-label={`Progres sarcini: ${pr.done} făcute, ${pr.wip} în lucru, ${pr.blk} blocate`}>
           {snap.tasks.map((t) => (
@@ -868,7 +880,7 @@ function Context({ ctx }: { ctx: ViewProps }) {
         {!snap.runs.length && <div className="note">Nicio rulare prin `canal serial` încă.</div>}
       </section>
 
-      <section className="kard">
+      <section className={clasa("documente")}>
         <div className="kard-cap"><h2>Ultimele documente</h2><span className="sp" />
           <button className="btn ghost sm" onClick={() => ctx.goTab("documente")}>Toate ({snap.docs.length}) →</button></div>
         {docs.slice(0, 5).map((d) => (
@@ -891,7 +903,7 @@ function Context({ ctx }: { ctx: ViewProps }) {
       </section>
 
       {snap.subagents.length > 0 && (
-        <section className="kard">
+        <section className={clasa("subagenti")}>
           <div className="kard-cap"><h2>Subagenți activi ({snap.subagents.length})</h2></div>
           {snap.subagents.map((sa, i) => (
             <div key={i} className="kard-rand-col">
@@ -909,19 +921,37 @@ function Context({ ctx }: { ctx: ViewProps }) {
 
 export function AcumView({ ctx }: { ctx: ViewProps }) {
   const { coada } = coadaDecizii(ctx.snap, ctx.dismissed);
+  const detalii = useDetalii(ctx);
+  const [mod, setMod] = React.useState<"ferestre" | "flux">(() => (localStorage.getItem("canal.lucru") === "flux" ? "flux" : "ferestre"));
+  const [faraGandire, setFaraGandire] = React.useState(() => localStorage.getItem("canal.faraGandire") === "1");
+  const alege = (m: "ferestre" | "flux") => { setMod(m); localStorage.setItem("canal.lucru", m); };
   return (
-    <div className="view on pagina" data-v="acum" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
+    <div className="view on pagina lat" data-v="acum" onClick={mdClick(ctx.jumpMsg, ctx.toast)}>
       <div className="cap">
         <h1>Acum</h1>
         <span className="sub">{coada.length ? `${coada.length} ${coada.length === 1 ? "lucru te așteaptă" : "lucruri te așteaptă"}` : "ești la zi"}</span>
+        <div className="seg-tabs" role="tablist" aria-label="Cum arată echipa">
+          {([["ferestre", "Ferestre"], ["flux", "Flux comun"]] as const).map(([id, nume]) => (
+            <button key={id} role="tab" aria-selected={mod === id} className={mod === id ? "on" : ""} onClick={() => alege(id)}>{nume}</button>
+          ))}
+        </div>
+        <span className="sp" />
+        <button className="btn ghost sm" aria-pressed={faraGandire} onClick={() => {
+          setFaraGandire(!faraGandire); localStorage.setItem("canal.faraGandire", faraGandire ? "0" : "1");
+        }}>{faraGandire ? "Arată gândirea" : "Ascunde gândirea"}</button>
+        <OpresteTot ctx={ctx} />
       </div>
-      <div className="acum-grila">
-        <div className="acum-stanga">
+      <Context ctx={ctx} />
+      <div className="lucru-grila">
+        <div className="lucru-atentie">
           <DeCandAiPlecatCard key={ctx.sid} ctx={ctx} />
           <Coada ctx={ctx} />
-          <Activitate ctx={ctx} />
         </div>
-        <Context ctx={ctx} />
+        <div className="lucru-principal">
+          {mod === "ferestre"
+            ? <Ferestre ctx={ctx} detalii={detalii} faraGandire={faraGandire} />
+            : <Activitate ctx={ctx} detalii={detalii} faraGandire={faraGandire} />}
+        </div>
       </div>
     </div>
   );

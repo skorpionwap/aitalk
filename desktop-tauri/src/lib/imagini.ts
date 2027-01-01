@@ -26,6 +26,7 @@ function incarca(c: { api: CanalApi; sid: string }, tip: "atas" | "cale", ref: s
 }
 
 function eroare(img: HTMLImageElement, motiv: string) {
+  if (img.dataset.imgOptional) { img.remove(); return; }
   const s = document.createElement("span");
   s.className = "md-img-eroare";
   s.textContent = `🖼 ${img.alt || "imagine"} — ${motiv}`;

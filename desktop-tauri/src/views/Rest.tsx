@@ -2,7 +2,7 @@ import { AccesDistanta } from "../components/AccesDistanta";
 import React from "react";
 import { ButonConfirmat } from "./Confirma";
 import type { ViewProps } from "../components/context";
-import { SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, MemoryItem, MemoryState } from "../api/types";
+import { SESSION_PHASES, ArhivaEntry, ArhivaDetaliu, MemoryItem, MemoryState, MemorieStare } from "../api/types";
 import { Avatar, Fmt, Icon, VL, colorOf, mdClick } from "../components/ui";
 import {
   AddMemoryDialog, DeleteSessionDialog, FolderPicker, FreezeDialog, InviteTextDialog, ProiecteManageDialog, SkillDialog,
@@ -336,6 +336,7 @@ export function SetariView({ ctx, onSessionDeleted }: { ctx: ViewProps; onSessio
           {tab === "distanta" && <AccesDistanta api={ctx.api} />}
         </div>
         <div className={"set-pane" + (tab === "diagnostic" ? "" : " off")}>
+        {tab === "diagnostic" && <ProtectieMemorie ctx={ctx} />}
         <details className="panel" open>
           <summary><span className="lbl"><Icon name="pulse" className="s14" />Doctor &amp; registru ACP</span>
             <span className="cnt">{snap.doctor.filter((d) => d.ok === false).length} erori · {snap.doctor.filter((d) => d.ok === null).length} avertismente</span>
@@ -477,21 +478,60 @@ function HartaProiectPanel({ ctx, projName }: { ctx: ViewProps; projName: string
           placeholder="Apasă «Generează schelet» sau scrie aici structura proiectului, comenzile de build/test și capcanele…"
           value={content} onChange={(e) => setContent(e.target.value)} />
         <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading}
-            onClick={() => ctx.act(async () => {
+          {(() => {
+            const genereaza = () => ctx.act(async () => {
               const h = await ctx.api.generateProjectMap(ctx.sid, scrieFisier);
               setContent(h.content); setSursa(h.sursa);
-            }, "Scheletul hărții a fost generat.")}>Generează schelet</button>
-          <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading}
-            onClick={() => ctx.act(async () => {
+            }, "Scheletul hărții a fost generat.");
+            const salveaza = () => ctx.act(async () => {
               const h = await ctx.api.saveProjectMap(ctx.sid, content, scrieFisier);
               setSursa(h.sursa);
-            }, "Harta proiectului a fost salvată.")}>Salvează harta</button>
+            }, "Harta proiectului a fost salvată.");
+            // cu «scrie în fișier» bifat, a doua apăsare confirmă suprascrierea
+            return scrieFisier ? (<>
+              <ButonConfirmat className="btn sm" testid="harta-genereaza" disabled={loading} eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={genereaza}>Generează schelet</ButonConfirmat>
+              <ButonConfirmat className="btn sm pri" testid="harta-salveaza" disabled={loading} eticheta="Suprascrii PROJECT_MAP.md?" onConfirm={salveaza}>Salvează harta</ButonConfirmat>
+            </>) : (<>
+              <button type="button" className="btn sm" data-testid="harta-genereaza" disabled={loading} onClick={genereaza}>Generează schelet</button>
+              <button type="button" className="btn sm pri" data-testid="harta-salveaza" disabled={loading} onClick={salveaza}>Salvează harta</button>
+            </>);
+          })()}
           <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, color: "var(--dim2)" }}>
             <input type="checkbox" checked={scrieFisier} onChange={(e) => setScrieFisier(e.target.checked)} />
             Scrie și în PROJECT_MAP.md din folder
           </label>
         </div>
+      </div>
+    </details>
+  );
+}
+
+/** Plafonul de memorie al unui agent, cu tot ce pornește el (build-uri, teste, servere). */
+function ProtectieMemorie({ ctx }: { ctx: ViewProps }) {
+  const [st, setSt] = React.useState<MemorieStare | null>(null);
+  const [mb, setMb] = React.useState("");
+  React.useEffect(() => {
+    void ctx.api.getMemorie().then((s) => { setSt(s); setMb(String(s.limitaAgentMb)); }).catch(() => {});
+  }, [ctx.api]);
+  if (!st) return null;
+  return (
+    <details className="panel" open style={{ marginBottom: 12 }}>
+      <summary><span className="lbl">Protecția memoriei</span>
+        <span className="cnt">{st.cutiiSistem ? "cutii separate" : "paznic"}</span></summary>
+      <div className="pbody" style={{ display: "grid", gap: 8, maxWidth: 640, fontSize: 13 }}>
+        <p style={{ margin: 0, color: "var(--dim)" }}>{st.detalii}. Peste plafon se oprește procesul cel mai lacom
+          (de regulă build-ul), iar în chat apare ce s-a întâmplat.
+          {st.limitaTotalaMb > 0 && ` Toți agenții la un loc: cel mult ${st.limitaTotalaMb} MB.`}</p>
+        <label style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          Plafon pe agent (MB, 0 = fără)
+          <input className="inp" type="number" min={0} step={256} style={{ width: 120 }} value={mb}
+            aria-label="Plafon de memorie pe agent" onChange={(e) => setMb(e.target.value)} />
+          <button type="button" className="btn sm" disabled={mb === "" || Number(mb) === st.limitaAgentMb}
+            onClick={() => ctx.act(async () => {
+              const s = await ctx.api.setLimitaMemorie(Number(mb)); setSt(s); setMb(String(s.limitaAgentMb));
+            }, "Plafonul de memorie a fost salvat.")}>Salvează</button>
+          <span style={{ color: "var(--dim2)" }}>calculator: {st.ramMb} MB · implicit: {st.implicitMb} MB</span>
+        </label>
       </div>
     </details>
   );

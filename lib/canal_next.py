@@ -65,7 +65,11 @@ def ensure_schema(c):
         for col in de_adaugat:
             if c.in_transaction:
                 raise core.CanalError("migrarea coloanelor cere o conexiune fără tranzacție deschisă")
-            c.execute(f"ALTER TABLE {tabel} ADD COLUMN {col}")
+            try:
+                c.execute(f"ALTER TABLE {tabel} ADD COLUMN {col}")
+            except core.sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e):  # l-a adăugat alt proces între timp
+                    raise
 
 
 def session_project_dir(c, sid=None):
@@ -421,29 +425,29 @@ def watchdog_dirty_files(c, sid, root=None):
     root = root or session_project_dir(c, sid)
     resv = core.reservations(c, sid)
     reserved_map = {os.path.normpath(r["path"]).replace("\\", "/"): r["handle"] for r in resv}
-    if not os.path.isdir(os.path.join(root, ".git")):
-        return {"git": False, "dirty_files": [], "unreserved_dirty": [], "reserved_map": reserved_map}
+    fara_git = {"git": False, "dirty_files": [], "unreserved_dirty": [], "reserved_map": reserved_map}
     try:
-        proc = subprocess.run(
-            ["git", "-C", root, "status", "--porcelain", "-uall"],
-            capture_output=True, text=True, timeout=3, check=False
-        )
+        # și într-un worktree («.git» e fișier) sau într-un subfolder al depozitului
+        sus = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=3, check=False)
+        proc = subprocess.run(["git", "-C", root, "status", "--porcelain", "-z", "-uall", "--", "."],
+                              capture_output=True, timeout=3, check=False)
     except (OSError, subprocess.SubprocessError):
-        return {"git": False, "dirty_files": [], "unreserved_dirty": [], "reserved_map": reserved_map}
-    if proc.returncode != 0:
-        return {"git": False, "dirty_files": [], "unreserved_dirty": [], "reserved_map": reserved_map}
+        return fara_git
+    if sus.returncode != 0 or proc.returncode != 0:
+        return fara_git
 
     dirty = []
     unreserved = []
-    for raw in proc.stdout.splitlines():
+    bucati = iter(proc.stdout.decode("utf-8", "surrogateescape").split("\0"))
+    for raw in bucati:
         if len(raw) < 4:
             continue
         code = raw[:2]
-        path_part = raw[3:].strip()
-        if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1].strip()
-        path_part = path_part.strip('"')
-        norm = os.path.normpath(path_part).replace("\\", "/")
+        if "R" in code or "C" in code:
+            next(bucati, None)  # numele vechi vine separat
+        cale = os.path.relpath(os.path.join(sus.stdout.strip(), raw[3:]), os.path.realpath(root))
+        norm = os.path.normpath(cale).replace("\\", "/")
         if norm.startswith("data/") or "/__pycache__/" in norm or norm.startswith("__pycache__/"):
             continue
         owner_h = reserved_map.get(norm)

@@ -363,3 +363,95 @@ body.rail-open{--rail-w:216px}
   .sus-buton{right:12px}
   .chat-meniu.sus{left:-6px}
 }
+
+/* ══ meniul pe grupe: filele paginilor înrudite ══ */
+.file-grupa{display:flex;flex:none;padding:8px 14px 0;overflow-x:auto}
+.file-grupa .seg-tabs button{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 14px;font-size:13px}
+.file-grupa .rbadge{position:static;margin:0}
+.team .ag.add.cu-meniu{display:inline-flex;align-items:center;gap:4px;width:auto;padding:0 10px;border-radius:99px;white-space:nowrap;font-size:12.5px;font-weight:600}
+
+/* ══ «Lucru»: atenția în stânga, ferestrele agenților alături ══ */
+.view.pagina[data-v="acum"]{container-type:inline-size;padding-inline:14px}
+.view[data-v="acum"]>.cap .sp{flex:1}
+.fise{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.fise-rand{display:flex;flex-wrap:wrap;gap:6px}
+.fisa-b{min-height:32px;padding:0 11px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--txt);font-size:12.5px;cursor:pointer}
+.fisa-b.on{border-color:var(--a);background:var(--panel2)}
+.fisa-b.warn{border-color:var(--warn)}
+.fise>.kard{max-width:720px}
+.fise>.kard.strans{display:none}
+.lucru-grila{display:grid;grid-template-columns:minmax(290px,360px) minmax(0,1fr);gap:14px;align-items:start}
+.lucru-atentie,.lucru-principal{display:flex;flex-direction:column;gap:12px;min-width:0}
+.lucru-atentie{position:sticky;top:52px;max-height:calc(100vh - 140px);overflow-y:auto}
+@container (max-width:900px){
+  .lucru-grila{grid-template-columns:minmax(0,1fr)}
+  .lucru-atentie{position:static;max-height:none;overflow:visible}
+}
+
+.ferestre-zona{display:flex;flex-direction:column;gap:12px;min-width:0}
+.ferestre{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
+.fer{display:flex;flex-direction:column;min-width:0;height:clamp(360px,calc((100vh - 290px)/2),640px);background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.fer.atentie{border:2px solid var(--warn)}
+.fer.mare{grid-column:1/-1;height:max(420px,calc(100vh - 220px))}
+.fer-cap{display:flex;align-items:center;gap:7px;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.fer-cap .sp{flex:1}
+.fer-cap .lucru-autor{width:auto;flex:0 1 auto;min-width:0}
+.fer-cere{display:flex;flex-direction:column;gap:4px;flex:1 1 100%;min-width:0;max-height:120px;overflow:auto;overflow-wrap:anywhere}
+.fer-sarcina{display:flex;flex-direction:column;padding:5px 10px;font-size:13px}
+.fer-link{border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.fer-alerta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 10px;font-size:12.5px;background:color-mix(in srgb,var(--warn) 14%,var(--panel))}
+.fer-corp{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column-reverse;padding:6px 10px;background:var(--panel2);border-block:1px solid var(--line);font-family:var(--mono);font-size:12.5px;line-height:1.5}
+.fer-linie{display:grid;grid-template-columns:42px minmax(0,1fr);gap:6px;overflow-wrap:anywhere;white-space:pre-wrap}
+.fer-linie time{color:var(--dim)}
+.fer-linie.gand span{color:var(--dim);font-style:italic}
+.fer-linie.unealta span{color:var(--a-text,var(--a))}
+.fer-linie.rau span{color:var(--bad)}
+.fer-linie.tu span{font-weight:700}
+.fer-linie.viu time{color:var(--ok);font-weight:700}
+.fer-mesaj{white-space:normal}
+.fer-mesaj .mdtext{display:block;font-family:var(--sans,inherit)}
+.fer-mesaj .mdtext p{margin:2px 0}
+.fer-mesaj .md-img{max-width:100%;max-height:160px;cursor:zoom-in}
+.fer-jos{display:flex;flex-direction:column;gap:6px;padding:7px 10px}
+.fer-rapide,.fer-scrie,.fer-restul,.fer-absent{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fer-scrie .inp{flex:1 1 160px;min-width:0}
+.fer-restul{gap:14px}
+
+/* ── telefon (acces la distanță): o coloană, întâi ce așteaptă de la tine, apoi ferestrele ── */
+@media (max-width:700px){
+  .file-grupa{padding:8px 12px 0}
+  /* antetul paginii nu rămâne lipit și nu repetă numele din bara de jos */
+  .view.pagina[data-v="acum"]>.cap{position:static;gap:6px;margin-bottom:6px}
+  .view[data-v="acum"]>.cap h1,.view[data-v="acum"]>.cap .sub{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .view[data-v="acum"]>.cap .sp{display:none}
+  .view[data-v="acum"]>.cap>.btn.ghost{order:2}
+  .view[data-v="acum"]>.cap>.btn.bad{margin-left:auto}
+  .fer-cap .ibtn{display:none}
+  .file-grupa .seg-tabs button{height:40px}
+  .team .ag.add.cu-meniu{min-height:36px;height:36px}
+  .fisa-b{min-height:40px}
+  .fise-rand{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .fisa-b{flex:none}
+  .fer,.fer.mare{height:min(70dvh,560px)}
+  .fer-cap{flex-wrap:wrap}
+  .fer-rapide{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .fer-rapide .btn{flex:none;min-height:40px}
+  .fer-perm .btn{flex:1 1 auto;min-height:44px}
+  .fer-scrie .inp{flex-basis:100%;min-height:44px}
+  .fer-scrie .btn{flex:1 1 auto;min-height:44px}
+}
+
+/* ── terminal ── */
+.term-pagina{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding:10px 12px}
+.term-antet{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.term-antet h1{margin:0 8px 0 0;font-size:18px}
+.term-cwd{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--dim2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.term-file{display:flex;flex-wrap:wrap;gap:6px}
+.term-file .on{border-color:var(--accent);font-weight:600}
+.term-gazda{flex:1;min-height:180px;background:#000;border-radius:var(--r,8px);padding:6px;overflow:hidden}
+.term-taste{display:flex;flex-wrap:wrap;gap:6px}
+.term-eroare{color:var(--bad);font-size:13px}
+.term-gol{color:var(--dim);font-size:13.5px}
+.fer-mem{font-family:var(--mono);font-size:11.5px;color:var(--dim2)}
+@media (max-width:700px){.term-pagina{padding:8px}.term-taste .btn{min-height:40px;flex:1}.term-cwd{margin-left:0}}
+.echipa-salvata{margin:0 0 10px;align-items:center}

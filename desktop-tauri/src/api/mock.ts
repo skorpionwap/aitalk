@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
+  AgentLive, TerminalInfo, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, EchipaSalvata, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
 import { NoSessionsError, NucleuIndisponibil } from "./http";
@@ -808,6 +808,17 @@ export class MockApi implements CanalApi {
     if (a) a.status = "liber";
     this.emit();
   }
+  async correctAgent(sid: string, handle: string, text: string): Promise<boolean> {
+    const inTur = this.snap.agents.some((a) => a.handle === handle && a.status === "lucreaza");
+    await this.promptAgent(sid, handle, text);
+    return inTur;
+  }
+  async agentsLive(_sid: string): Promise<Record<string, AgentLive>> {
+    return Object.fromEntries(this.snap.agents.filter((a) => a.status === "lucreaza").map((a) => [a.handle, {
+      text: "Modific vederea și verific testele…", ganduri: a.thought || "Refolosesc componentele existente, ca să nu pierd nimic.",
+      at: new Date().toISOString(),
+    }]));
+  }
   async promptAgent(_sid: string, handle: string, _text: string): Promise<void> {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.status = "lucreaza";
@@ -899,6 +910,28 @@ export class MockApi implements CanalApi {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.trezire = trezire;
     this.emit();
+  }
+  private echipaMock: EchipaSalvata = { agenti: [], secretar: "", consilier: "" };
+  async setConsilier(_sid: string, handle: string): Promise<void> {
+    this.snap.consilier = handle || "";
+    this.emit();
+  }
+  async cereSfat(sid: string, despre: string, intrebare: string, consilier: string): Promise<void> {
+    await this.setConsilier(sid, consilier);
+    await this.postMessage(sid, `🧭 Cerere de sfat despre munca lui ${despre}\n\n${intrebare}`, "întrebare", consilier);
+  }
+  async echipaSalvata(_sid: string): Promise<EchipaSalvata> {
+    return this.echipaMock;
+  }
+  async salveazaEchipa(_sid: string): Promise<EchipaSalvata> {
+    this.echipaMock = {
+      agenti: this.snap.agents.map((a) => ({ handle: a.handle, preset: String(a.preset), model: a.model || "", rol: a.role || "" })),
+      secretar: this.snap.secretar || "", consilier: this.snap.consilier || "",
+    };
+    return this.echipaMock;
+  }
+  async pornesteEchipa(_sid: string) {
+    return { pornite: [], sarite: this.echipaMock.agenti.map((a) => a.handle), esuate: [] };
   }
   async setSecretar(_sid: string, handle: string, treceCeilaltiChemat = false): Promise<void> {
     this.snap.secretar = handle || "";
@@ -1429,8 +1462,30 @@ export class MockApi implements CanalApi {
   }
   async stopPortal(): Promise<void> { this.oprit = true; this.emit(); }
   private distanta = { activ: false, boot: false };
+  private term = { limita: 7168, iesire: new Map<string, string>(), lista: [] as TerminalInfo[] };
+  async getMemorie() {
+    return { ramMb: 16000, limitaAgentMb: this.term.limita, implicitMb: 7168, limitaTotalaMb: 11200, cutiiSistem: true,
+      detalii: "demo: fiecare agent și terminal în cutia lui" };
+  }
+  async setLimitaMemorie(mb: number) { this.term.limita = mb; return this.getMemorie(); }
+  async listTerminals() { return { terminale: [...this.term.lista], clienti: ["claude", "codex"], cwd: "/proiect/demo" }; }
+  async openTerminal(_s: string, client = "") {
+    const t = { id: "t" + (this.term.iesire.size + 1), titlu: client || "bash", cwd: "/proiect/demo", pornit: now(0), cod: null, memorieMb: 8 };
+    this.term.lista.push(t);
+    this.term.iesire.set(t.id, "demo: fără portal, comenzile nu rulează\r\n$ ");
+    return t;
+  }
+  async readTerminal(_s: string, id: string, deLa: number) {
+    const tot = new TextEncoder().encode(this.term.iesire.get(id) ?? "");
+    return { date: btoa(String.fromCharCode(...tot.slice(deLa))), panaLa: tot.length, cod: null };
+  }
+  async writeTerminal(_s: string, id: string, date: string) { this.term.iesire.set(id, (this.term.iesire.get(id) ?? "") + date); }
+  async resizeTerminal() {}
+  async closeTerminal(_s: string, id: string) { this.term.lista = this.term.lista.filter((t) => t.id !== id); }
+  private distTerminal = false;
+  async setTerminalDistanta(permis: boolean) { this.distTerminal = permis; return this.getAccesDistanta(); }
   async getAccesDistanta() {
-    return { tailscale: true, activ: this.distanta.activ,
+    return { terminal: this.distTerminal, tailscale: true, activ: this.distanta.activ,
       url: this.distanta.activ ? "https://calculator.exemplu.ts.net" : null,
       cont: this.distanta.activ ? "owner@exemplu.test" : null,
       portal_permanent: this.distanta.boot, linger: this.distanta.boot ? false : null,

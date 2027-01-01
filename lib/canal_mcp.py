@@ -92,7 +92,7 @@ TOOLS = [
                     "Cu «complet»: true aduce textul integral. «max_caractere» plafonează tot răspunsul "
                     "(tăiere din cele mai vechi; răspunsul spune «mai_sunt_caractere» + «continua_cu_pana_la»). "
                     "Nu avansează cursorul de citire.",
-     "inputSchema": {"type": "object", "properties": {**SESSION_PROP,
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "ultimele": _num("câte mesaje, cele mai noi la urmă (implicit 20; max 200)"),
                                                      "dupa": _num("doar mesajele cu numărul > N (fără «ultimele» = toate de după N)"),
                                                      "pana_la": _num("doar mesajele cu numărul ≤ N"),
@@ -114,6 +114,13 @@ TOOLS = [
                                                                     "description": "căi de fișiere din proiect de atașat (max 4)"},
                                                      "idempotency_key": _str("cheie de idempotență: retrimiterea cu aceeași cheie nu dublează mesajul")},
                      "required": ["text"], "additionalProperties": False}},
+    {"name": "canal_sfat",
+     "description": "Cere sfat consilierului ales de owner: întrebarea pleacă privat, iar sarcina ta, fișierele "
+                    "modificate și ultimele comenzi se atașează singure. Folosește-o " + core.CAND_CERI_SFAT +
+                    ". Apoi încheie turul: răspunsul te trezește.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "intrebare": _str("ce vrei să afli, cu alegerea la care te gândești")},
+                     "required": ["intrebare"], "additionalProperties": False}},
     {"name": "canal_board",
      "description": "Tabloul de sarcini: acțiuni sarcina | stare | nota | predare | recenzie | subagent | important | ack | "
                     "verificare | lista. «verificare» + «sub» (marcheaza | preluare | preda | dovada | verdict) e fluxul de "
@@ -130,7 +137,9 @@ TOOLS = [
                                                      "depinde_de": _str("la «sarcina»: id-uri de dependențe separate prin virgulă"),
                                                      "nume": _str("la «subagent»: numele subagentului"),
                                                      "fisiere": {"type": "array", "items": {"type": "string"}, "description": "la «subagent»: fișiere permise; la «verificare preda»: fișierele livrate"},
-                                                     "stare": {"type": "string", "enum": list(core.STARI)},
+                                                     "stare": {"type": "string", "enum": [*core.STARI, "pornit", "terminat"],
+                                                               "description": "stare de sarcină; la «subagent»: pornit | terminat"},
+                                                     "risc": _str("la «sarcina»: nivelul de risc"),
                                                      "despre": _str("la «recenzie»: handle sau task:<id>; la «predare»: handle-ul noului titular"),
                                                      "verdict": {"type": "string", "enum": ["ok", "obiecții", "de_corectat"]},
                                                      "mesaj": _num("la «ack»: numărul mesajului (#n)"),
@@ -282,7 +291,8 @@ TOOLS = [
     {"name": "canal_intreaba_owner",
      "description": "Pune o întrebare interactivă direct owner-ului în ecranul «Acum → Cere atenția ta» (NU apare în chat!). "
                     "Folosește-o pentru întrebări scurte, Da/Nu, alegere simplă sau multiplă; owner-ul poate adăuga și "
-                    "răspuns personalizat. Când răspunde, primești răspunsul direct (și în `canal_sync` → `raspunsuri_owner`).",
+                    "răspuns personalizat. Când răspunde, primești răspunsul direct (și în `canal_sync` → `raspunsuri_owner`). "
+                    "Acțiuni: intreaba (pui întrebarea) | stare (răspunsul la una, după id) | lista (întrebările tale).",
      "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
                                                      "actiune": {"type": "string", "enum": ["intreaba", "stare", "lista"]},
                                                      "id": _num("id-ul întrebării (la «stare»)"),
@@ -585,6 +595,15 @@ def tool_post(c, a):
 
 _MIME_IMAGINI = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                  ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def tool_sfat(c, a):
+    import canal_sfat as sfat
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    r = sfat.cere_sfat(c, sid, me, a.get("intrebare"))
+    return {"ok": True, "sesiune": sid, "n": r["n"], "consilier": r["consilier"],
+            "urmeaza": "încheie turul; răspunsul consilierului vine ca mesaj și te trezește"}
 
 
 def _atasamente_din_fisiere(c, sid, de, cai):
@@ -955,11 +974,18 @@ def tool_intreaba_owner(c, a):
             permite_custom=True if a.get("permite_custom") is None else bool(a.get("permite_custom")),
             detalii=a.get("detalii") or "")
     if act == "stare":
-        _handle(c, a, sid)
-        return io.ia(c, sid, _numar(a.get("id"), "id"))
+        me = _handle(c, a, sid)
+        q = io.ia(c, sid, _numar(a.get("id"), "id"))
+        if q["de"] == me and q["stare"] != "asteapta":
+            io.revendica(c, sid, q["id"])  # l-a citit: nu-l mai primește și ca prompt
+        return q
     if act == "lista":
         me = _handle(c, a, sid)
-        return {"intrebari": io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)}
+        intrebari = io.lista(c, sid, doar_asteapta=not bool(a.get("toate")), de=me)
+        for q in intrebari:
+            if q["stare"] != "asteapta":
+                io.revendica(c, sid, q["id"])  # răspunsul l-a văzut aici: nu-l mai primește și ca prompt
+        return {"intrebari": intrebari}
     raise core.CanalError(f"acțiune necunoscută pentru canal_intreaba_owner: {act!r}")
 
 
@@ -1151,6 +1177,7 @@ TOOL_FUNCS = {
     "canal_asteapta": tool_asteapta,
     "canal_read": tool_read,
     "canal_post": tool_post,
+    "canal_sfat": tool_sfat,
     "canal_board": tool_board,
     "canal_reserve": tool_reserve,
     "canal_release": tool_release,
@@ -1170,8 +1197,8 @@ TOOL_FUNCS = {
     "canal_rezervari": tool_rezervari,
     "canal_rulari": tool_rulari,
     "canal_sesiune": tool_sesiune,
-    "canal_intrebari": tool_intrebari,
     "canal_intreaba_owner": tool_intreaba_owner,
+    "canal_intrebari": tool_intrebari,
     "canal_brainstorm": tool_brainstorm,
     "canal_acp": tool_acp,
 }

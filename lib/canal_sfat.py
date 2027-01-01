@@ -1,0 +1,197 @@
+"""«Cere sfat» (consilierul sesiunii) și «Salvează echipa».
+
+Consilierul e un singur agent ales de owner, ca secretarul. Cererea de sfat e un mesaj obișnuit din canal,
+la care se atașează singure sarcina celui care cere, fișierele modificate și ultimele comenzi; răspunsul
+vine tot ca mesaj, deci cine întreabă doar încheie turul și e trezit de supervizor.
+
+Echipa salvată ține, pe folder de proiect, agenții cu unealta, modelul și rolul lor, ca să pornească iar
+dintr-o singură apăsare."""
+
+import json
+import subprocess
+
+import canal_acp as acp
+import canal_atasamente as atasamente
+import canal_core as core
+import canal_unelte_local as unelte
+
+MAX_DIFF = 6000
+MAX_COMENZI = 5
+MAX_IESIRE = 600
+
+
+def _sarcini(c, sid, handle):
+    tasks, _ = core.derive(core.board_events(c, sid))
+    ale_lui = [f"{t['task']} — {t.get('titlu') or ''} [{t['stare']}]" for t in tasks
+               if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
+    a = acp.get_agent(c, sid, handle)
+    if a and (a.get("sarcina") or "").strip():
+        ale_lui.insert(0, a["sarcina"].strip()[:500])
+    return ale_lui[:6]
+
+
+def _modificari(c, sid, handle):
+    """(lista de fișiere, diff-ul plafonat) din folderul agentului; goale fără git."""
+    a = acp.get_agent(c, sid, handle)
+    radacina = (a or {}).get("cwd") or core.session_root(c, sid)
+    try:
+        cod, stare = unelte._git(radacina, "status", "--porcelain", "--untracked-files=normal")
+        if cod != 0:
+            return "", ""
+        fisiere = [l for l in stare.splitlines() if l.strip()][:30]
+        _, nume = unelte._git(radacina, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only",
+                              "-z", "HEAD")
+        permise = [n for n in nume.split("\0") if n and not atasamente._SECRET.search(n)]
+        diff = ""
+        if permise:
+            _, diff = unelte._git(radacina, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative",
+                                  "HEAD", "--", *permise[:30])
+    except (OSError, subprocess.SubprocessError):
+        return "", ""
+    if len(diff) > MAX_DIFF:
+        diff = diff[:MAX_DIFF] + "\n(… diff tăiat; cere fișierul întreg dacă e nevoie)"
+    return "\n".join(fisiere), acp.redacteaza(diff)
+
+
+def _comenzi(c, sid, handle):
+    rows = c.execute("SELECT titlu,status,raw_output FROM acp_tool_calls WHERE session=? AND handle=? "
+                     "AND kind='execute' ORDER BY actualizat DESC, rowid DESC LIMIT ?",
+                     (sid, handle, MAX_COMENZI)).fetchall()
+    out = []
+    for r in reversed(rows):
+        linie = f"$ {r['titlu']}  [{r['status'] or 'în curs'}]"
+        iesire = (r["raw_output"] or "").strip()
+        if iesire and r["status"] == "failed":
+            linie += "\n" + iesire[-MAX_IESIRE:]
+        out.append(linie)
+    return "\n".join(out)
+
+
+def _context(c, sid, handle):
+    parti = []
+    sarcini = _sarcini(c, sid, handle)
+    if sarcini:
+        parti.append("**Sarcina:**\n" + "\n".join(f"- {s}" for s in sarcini))
+    fisiere, diff = _modificari(c, sid, handle)
+    if fisiere:
+        parti.append(f"**Fișiere modificate:**\n```\n{fisiere}\n```")
+    if diff.strip():
+        parti.append(f"**Modificările:**\n```diff\n{diff.replace('```', chr(39) * 3)}\n```")
+    comenzi = _comenzi(c, sid, handle)
+    if comenzi:
+        parti.append(f"**Ultimele comenzi:**\n```\n{comenzi.replace('```', chr(39) * 3)}\n```")
+    return "\n\n".join(parti)
+
+
+def cere_sfat(c, sid, de, intrebare="", despre=None, consilier=None):
+    """Trimite consilierului o cerere de sfat cu contextul lui `despre` (implicit al celui care cere).
+    Agentul o trimite privat; owner-ul o poate cere despre un agent, și atunci răspunsul merge la acela.
+    `consilier` (doar de la owner) alege consilierul și îl ține minte."""
+    acp.ensure_schema(c)
+    if consilier and de == "owner":
+        core.set_consilier(c, sid, consilier)
+    sfatuitor = core.get_consilier(c, sid)
+    if not sfatuitor:
+        raise core.CanalError("owner-ul n-a ales încă un consilier — întreabă-l pe cine vrea" if de != "owner"
+                              else "alege întâi consilierul")
+    despre = (despre or "").strip() or ("" if de == "owner" else de)
+    if despre == sfatuitor:
+        raise core.CanalError(f"«{sfatuitor}» e chiar consilierul: nu își poate cere sfat lui însuși")
+    intrebare = (intrebare or "").strip()
+    if not intrebare and not despre:
+        raise core.CanalError("scrie întrebarea")
+    context = _context(c, sid, despre) if despre else ""
+    antet = "🧭 **Cerere de sfat**" + (f" despre munca lui {despre}" if despre and despre != de else "")
+    text = antet + "\n\n" + (intrebare or "Verifică abordarea de mai jos și spune ce ai face altfel.")
+    if context:
+        text += "\n\n" + context
+    if de == "owner":
+        if despre:
+            text += f"\n\nRăspunde-i direct lui @{despre}, scurt: ce e greșit sau riscant și ce să facă."
+        return {"consilier": sfatuitor,
+                **acp.post_in_canal(c, sid, de, text, catre=sfatuitor, tip="întrebare", doar={sfatuitor})}
+    text += "\n\nRăspunde la acest mesaj, scurt: ce e greșit sau riscant și ce să fac."
+    return {"consilier": sfatuitor,
+            **acp.post_in_canal(c, sid, de, text, catre=sfatuitor, tip="întrebare", privat=True)}
+
+
+# — echipa salvată —
+
+def _cheie(c, sid):
+    return "echipa:" + (core.session_root(c, sid) or "")
+
+
+def _citeste(c, sid):
+    # a proiectului; dacă proiectul n-are una, ultima salvată oriunde
+    for cheie in (_cheie(c, sid), "echipa:ultima"):
+        r = c.execute("SELECT value FROM meta WHERE key=?", (cheie,)).fetchone()
+        if r:
+            try:
+                return json.loads(r[0])
+            except ValueError:
+                pass
+    return None
+
+
+def echipa_salvata(c, sid):
+    """Rezumatul echipei care ar porni (fără comenzi); {"agenti": []} dacă nu e nimic salvat."""
+    e = _citeste(c, sid) or {}
+    return {"ts": e.get("ts", ""), "secretar": e.get("secretar", ""), "consilier": e.get("consilier", ""),
+            "agenti": [{"handle": a["handle"], "preset": a["preset"], "rol": a.get("rol", ""),
+                        "model": a.get("model") or "", "trezire": a.get("trezire", ""),
+                        "mod_permisiune": a.get("mod_permisiune", "")} for a in e.get("agenti", [])]}
+
+
+def salveaza_echipa(c, sid):
+    acp.ensure_schema(c)
+    rows = c.execute("SELECT a.* FROM acp_agents a JOIN participants p ON p.session=a.session AND "
+                     "p.handle=a.handle WHERE a.session=? AND p.status<>'eliminat' ORDER BY a.ts, a.rowid",
+                     (sid,)).fetchall()
+    if not rows:
+        raise core.CanalError("nu e niciun agent de salvat în sesiune")
+    agenti = []
+    for r in rows:
+        dorita = json.loads(r["config_dorita_json"] or "{}")
+        agenti.append({"handle": r["handle"], "preset": r["preset"], "rol": r["rol"], "trezire": r["trezire"],
+                       "comanda": json.loads(r["comanda"] or "[]") if r["preset"] == "custom" else None,
+                       "model": dorita.get("model"), "config": dorita.get("config") or {},
+                       "mod_acp": dorita.get("mod_acp") or "", "mod_permisiune": r["mod_permisiune"],
+                       "timeout_permisiune": r["timeout_permisiune"]})
+    date = {"ts": core.now(), "secretar": core.get_secretar(c, sid), "consilier": core.get_consilier(c, sid),
+            "agenti": agenti}
+    val = json.dumps(date, ensure_ascii=False)
+    with core._tx(c):
+        for cheie in (_cheie(c, sid), "echipa:ultima"):
+            c.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (cheie, val))
+        core.bump(c)
+    return echipa_salvata(c, sid)
+
+
+def porneste_echipa(c, sid, spawn=True):
+    """Pornește agenții salvați. Cei care rulează deja sunt lăsați în pace; unul care nu pornește
+    nu-i oprește pe ceilalți (motivul apare în «esuate»)."""
+    acp.ensure_schema(c)
+    e = _citeste(c, sid)
+    if not e or not e.get("agenti"):
+        raise core.CanalError("nu există o echipă salvată")
+    pornite, sarite, esuate = [], [], []
+    for a in e["agenti"]:
+        h = a["handle"]
+        if acp._agent_ruleaza(acp.get_agent(c, sid, h)):
+            sarite.append(h)
+            continue
+        try:
+            acp.start_agent(c, sid, "owner", h, preset=a["preset"] if a["preset"] != "custom" else "claude",
+                            comanda=a.get("comanda") or None, rol=a.get("rol"), model=a.get("model"),
+                            config=a.get("config") or None, mod_acp=a.get("mod_acp") or None,
+                            mod_permisiune=a.get("mod_permisiune"), trezire=a.get("trezire"),
+                            timeout_permisiune=a.get("timeout_permisiune") or 120, spawn=spawn,
+                            secretar=False)
+            pornite.append(h)
+        except core.CanalError as ex:
+            esuate.append({"handle": h, "motiv": str(ex)})
+    for cheie, seteaza in (("secretar", core.set_secretar), ("consilier", core.set_consilier)):
+        if e.get(cheie) and e[cheie] in pornite + sarite:
+            seteaza(c, sid, e[cheie])
+    return {"pornite": pornite, "sarite": sarite, "esuate": esuate}

@@ -158,8 +158,8 @@ class TestSecretarDispecer(Baza):
                      "privat": 0, "raspuns_la": None}
         dr = sup._drepturi_local(rand_toti)
         self.assertEqual(dr["nivel"], "tot")
-        self.assertEqual(dr["delegabili"], ["dev-chemat"])
-        self.assertNotIn("dev-mereu", dr["delegabili"])
+        # secretarul preia mesajul și pentru «mereu»: netrezit, deci i se poate delega
+        self.assertEqual(sorted(dr["delegabili"]), ["dev-chemat", "dev-mereu"])
 
         # promptul Ollama-secretar când are delegabili ÎI PERMITE să delege, nu îl pune pe [[tac]] (#2)
         prompt_loc, _ = sup._prompt_local([rand_toti])
@@ -167,13 +167,13 @@ class TestSecretarDispecer(Baza):
         self.assertIn("dev-chemat", prompt_loc)
         self.assertNotIn("nu te apuca de ea", prompt_loc)
 
-        # dacă toți ceilalți sunt pe «mereu», delegabili e gol și nivelul nu devine «tot»
-        acp.set_trezire(self.c, self.sid, "owner", "dev-chemat", "mereu")
+        # fără colegi porniți, delegabili e gol și nivelul nu devine «tot»
+        self.c.execute("UPDATE acp_agents SET status='oprit' WHERE session=? AND handle<>'loc'", (self.sid,))
         dr2 = sup._drepturi_local(rand_toti)
         self.assertEqual(dr2["delegabili"], [])
         self.assertNotEqual(dr2["nivel"], "tot")
         prompt_loc2, _ = sup._prompt_local([rand_toti])
-        self.assertIn("[[tac]]", prompt_loc2)
+        self.assertIn("nu există colegi disponibili", prompt_loc2)
 
 
 if __name__ == "__main__":

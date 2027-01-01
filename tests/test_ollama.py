@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -388,7 +389,9 @@ class UnelteSecretarNoi(unittest.TestCase):
 
     def test_trimite_agentului_refuza_recenzia_catre_autor(self):
         core.add_task(self.c, self.sid, "dev1", "BOOT-3", "Fix radio", pista="dev1")
-        acp.start_agent(self.c, self.sid, "owner", "rev2", preset="zcode", model="glm-x", spawn=False)
+        # testul nu cere unealta instalată: verificarea din PATH e simulată (spawn=False, nu pornește nimic)
+        with mock.patch.object(acp.shutil, "which", return_value="/usr/bin/true"):
+            acp.start_agent(self.c, self.sid, "owner", "rev2", preset="zcode", model="glm-x", spawn=False)
         r = self.fa("trimite_agentului", {"agent": "dev1", "mesaj": "Recenzie încrucișată pe BOOT-3",
                                           "motiv": "delegare secretar"})
         self.assertIn("autorul sarcinii BOOT-3", r)

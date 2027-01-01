@@ -101,7 +101,11 @@ export function MeniuContextual({ x, y, title, items, onClose }: {
         ? <hr key={i} role="separator" />
         : (
           <button key={i} role="menuitem" className={item.danger ? "danger" : ""}
-            onClick={() => { onClose(); item.fn?.(); }}>
+            onClick={() => {
+              // focusul se întoarce pe buton înaintea acțiunii: un dialog deschis din meniu îl reține și revine la el
+              if (opener.current?.isConnected) opener.current.focus?.();
+              onClose(); item.fn?.();
+            }}>
             {item.icon && <span>{SPRITE[item.icon] ? <Icon name={item.icon} className="s14" /> : item.icon}</span>}<span style={{ flex: 1 }}>{item.label}</span>
             {item.hint && <span className="kbd">{item.hint}</span>}
           </button>

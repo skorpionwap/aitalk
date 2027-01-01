@@ -82,7 +82,11 @@ def ensure_schema(c):
     if "quote" not in cols:
         if c.in_transaction:
             raise core.CanalError("migrarea coloanei quote cere o conexiune fără tranzacție deschisă")
-        c.execute("ALTER TABLE plan_comments ADD COLUMN quote TEXT NOT NULL DEFAULT ''")
+        try:
+            c.execute("ALTER TABLE plan_comments ADD COLUMN quote TEXT NOT NULL DEFAULT ''")
+        except core.sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):  # l-a adăugat alt proces între timp
+                raise
 
 
 def slugify_heading(text):
@@ -587,6 +591,8 @@ def request_changes(c, sid, doc_name, author="owner", version=None, summary=None
         row = _get_version_row(c, sid, doc_name, version)
         if row["status"] == "aprobat":
             raise core.CanalError("planul este deja aprobat (Proceed)")
+        if row["status"] not in ("in_revizie", "modificari_cerute"):
+            raise core.CanalError(f"versiunea v{row['version']} e «{row['status']}»: modificări se cer doar pe cea curentă")
         open_cm = c.execute(
             "SELECT * FROM plan_comments WHERE session=? AND doc_name=? AND version=? AND status='deschis' ORDER BY id ASC",
             (sid, row["doc_name"], row["version"])

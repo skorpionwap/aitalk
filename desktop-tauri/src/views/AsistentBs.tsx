@@ -14,7 +14,7 @@ export function AsistentBs({ ctx, bid, onDecizie }:
   const [ce, setCe] = React.useState<"harta" | "decizie" | null>(null);
   const [harta, setHarta] = React.useState<{ text: string; necunoscute: number[] } | null>(null);
   const [minoritate, setMinoritate] = React.useState("");
-  const anulat = React.useRef(false);
+  const rulare = React.useRef(0); // un număr nou oprește bucla veche
 
   React.useEffect(() => {
     if (agent && agenti.some((a) => a.handle === agent)) return;
@@ -24,11 +24,11 @@ export function AsistentBs({ ctx, bid, onDecizie }:
 
   const cere = async (tip: "harta" | "decizie") => {
     if (!agent) return;
-    anulat.current = false; setCe(tip);
+    const eu = ++rulare.current; setCe(tip);
     try {
       const n = await api.brainstormAsistentCere(sid, bid, agent, tip);
       const termen = Date.now() + 180_000;
-      while (!anulat.current && Date.now() < termen) {
+      while (rulare.current === eu && Date.now() < termen) {
         await new Promise((r) => setTimeout(r, 2000));
         const r = await api.brainstormAsistentRaspuns(sid, bid, agent, n, tip);
         if (r.stare === "asteapta") continue;
@@ -44,9 +44,9 @@ export function AsistentBs({ ctx, bid, onDecizie }:
         }
         return;
       }
-      if (!anulat.current) ctx.toast("Nu a venit niciun răspuns la timp.");
+      if (rulare.current === eu) ctx.toast("Nu a venit niciun răspuns la timp.");
     } catch (e) { ctx.toast((e as Error).message); }
-    finally { setCe(null); }
+    finally { if (rulare.current === eu) setCe(null); }
   };
 
   return (
@@ -68,7 +68,7 @@ export function AsistentBs({ ctx, bid, onDecizie }:
           <button className="btn" disabled={!agent || !!ce} onClick={() => void cere("decizie")}
             title="Scrie un proiect de decizie în formularul de mai jos; decizi tot tu">Schițează decizia</button>
           {ce && <><span className="cnt">se scrie…</span>
-            <button className="btn ghost sm" onClick={() => { anulat.current = true; setCe(null); }}>Renunț</button></>}
+            <button className="btn ghost sm" onClick={() => { rulare.current++; setCe(null); }}>Renunț</button></>}
         </div>
         <p className="bs-asist-nota">Doar o schiță: poate lega greșit ideile. Verifică numerele citate înainte să te sprijini pe ea.</p>
         {harta && (

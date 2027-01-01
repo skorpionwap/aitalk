@@ -51,6 +51,11 @@ export interface AgentTerminal {
   exitCode: number | null; signal?: string | null; at: string; updatedAt: string; output: string;
 }
 export interface AgentEvent { id: number; type: string; text: string; at: string }
+/** Textul și gândirea turului în curs (ce a ajuns până acum), pentru ferestrele agenților. */
+export interface AgentLive { text: string; ganduri: string; at: string; memorieMb?: number }
+export interface TerminalInfo { id: string; titlu: string; cwd: string; pornit: string; cod: number | null; memorieMb: number }
+export interface ListaTerminale { terminale: TerminalInfo[]; clienti: string[]; cwd: string }
+export interface MemorieStare { ramMb: number; limitaAgentMb: number; implicitMb: number; limitaTotalaMb: number; cutiiSistem: boolean; detalii: string }
 
 export interface AgentInstance {
   handle: string; preset: Preset; appName: string; model: string;
@@ -58,6 +63,8 @@ export interface AgentInstance {
   status: AgentStatus; acpSessionId?: string; task?: string; startedAt?: string;
   configOptions: ConfigOption[]; slashCommands: SlashCommand[];
   plan: PlanStep[]; toolCalls: ToolCall[]; thought?: string;
+  /** memoria folosită de agent și de tot ce a pornit */
+  memorieMb?: number;
   usage: Usage; budgetPercent?: number; budgetWarning?: string;
   permissionMode?: PermissionMode;
   /** Lot 6: „mereu” = se trezește la orice mesaj; „chemat” = doar la @mențiune,
@@ -111,6 +118,8 @@ export interface SessionSignals {
 }
 
 export interface StareAccesDistanta {
+  /** terminalul din aplicație e permis și de la distanță */
+  terminal?: boolean;
   /** Tailscale e instalat pe calculatorul care rulează portalul */
   tailscale: boolean;
   activ: boolean;
@@ -447,6 +456,8 @@ export interface Snapshot {
   ownerNume?: string;
   /** Lot 11: handle-ul secretarului (răspunde primul la întrebări simple, notează decizii). */
   secretar?: string;
+  /** Consilierul sesiunii: agentul căruia i se cere sfat. */
+  consilier?: string;
   /** P5: timestamp-ul ultimului ping de la extensia Chrome Consilier Web. */
   consultantUltimContact?: string;
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
@@ -517,6 +528,11 @@ export type GitRaspunsMesaj =
 
 /** Imagine sau fișier text trimis odată cu un mesaj; `data` e base64. */
 export interface Atasament { name: string; mime: string; data: string }
+export interface EchipaSalvata {
+  agenti: { handle: string; preset: string; model: string; rol: string }[];
+  secretar: string;
+  consilier: string;
+}
 export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" | "fisier"; size: number }
 
 /** Asistentul din dezbatere (harta ideilor după sens, proiect de decizie). */
@@ -560,6 +576,9 @@ export interface CanalApi {
   authenticateApp(preset: Preset, method: string): Promise<void>;
   authenticateAgent(sessionId: string, handle: string, methodId: string): Promise<void>;
   promptAgent(sessionId: string, handle: string, text: string): Promise<void>;
+  /** Oprește turul în curs (dacă există), apoi trimite corecția ca prompt direct. Întoarce dacă a oprit un tur. */
+  correctAgent(sessionId: string, handle: string, text: string): Promise<boolean>;
+  agentsLive(sessionId: string): Promise<Record<string, AgentLive>>;
   slashAgent(sessionId: string, handle: string, name: string, args?: string): Promise<void>;
   /** Cere agentului ollama local un rezumat al ultimelor `ultimele` mesaje; îl postează în chat. Întoarce numărul mesajului postat. */
   summarizeSession(sessionId: string, handle: string, ultimele?: number): Promise<{ n: number }>;
@@ -634,6 +653,13 @@ export interface CanalApi {
   setOwnerNume(nume: string): Promise<string>;
   /** Lot 11: alege/scoate secretarul sesiunii (owner-only; handle gol scoate). */
   setSecretar(sessionId: string, handle: string, treceCeilaltiChemat?: boolean): Promise<void>;
+  /** Alege/scoate consilierul (handle gol scoate). */
+  setConsilier(sessionId: string, handle: string): Promise<void>;
+  /** Cere sfat despre munca unui agent; `consilier` îl alege și îl ține minte. */
+  cereSfat(sessionId: string, despre: string, intrebare: string, consilier: string): Promise<void>;
+  echipaSalvata(sessionId: string): Promise<EchipaSalvata>;
+  salveazaEchipa(sessionId: string): Promise<EchipaSalvata>;
+  pornesteEchipa(sessionId: string): Promise<{ pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] }>;
   /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
   /** Risc pe sarcină (mic | mediu | mare); mediu/mare activează verificarea. */
@@ -695,6 +721,16 @@ export interface CanalApi {
   getAccesDistanta(): Promise<StareAccesDistanta>;
   setAccesDistanta(activ: boolean): Promise<StareAccesDistanta>;
   setPortalPermanent(pornit: boolean): Promise<StareAccesDistanta>;
+  setTerminalDistanta(permis: boolean): Promise<StareAccesDistanta>;
+  getMemorie(): Promise<MemorieStare>;
+  setLimitaMemorie(mb: number): Promise<MemorieStare>;
+  listTerminals(sessionId: string): Promise<ListaTerminale>;
+  openTerminal(sessionId: string, client?: string): Promise<TerminalInfo>;
+  /** Așteaptă ieșire nouă după poziția `deLa` (`date` e base64). */
+  readTerminal(sessionId: string, id: string, deLa: number): Promise<{ date: string; panaLa: number; cod: number | null; pierdut?: boolean }>;
+  writeTerminal(sessionId: string, id: string, date: string): Promise<void>;
+  resizeTerminal(sessionId: string, id: string, cols: number, rows: number): Promise<void>;
+  closeTerminal(sessionId: string, id: string): Promise<void>;
 }
 
 /** Fazele sesiunii — aceleași ca în nucleu (core.update_session). */

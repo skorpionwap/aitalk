@@ -1,3 +1,5 @@
+import { NucleuIndisponibil } from "../api/http";
+import { useOcupat } from "../lib/ciorne";
 import React from "react";
 import type { ViewProps } from "./context";
 import type { PlanDetail, PermissionMode, Preset, Proiect, Trezire } from "../api/types";
@@ -25,6 +27,7 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
   ctx: ViewProps; onCreated: (id: string, invita?: boolean) => void;
   initial?: { name: string; pb: string; proj: string; goal: string; alegere?: string; numeProiect?: string };
 }) {
+  const [creez, odata] = useOcupat();
   const pbs = ctx.snap.settings?.playbooks || {};
   const [pas, setPas] = React.useState(1);
   const [name, setName] = React.useState(initial?.name || "");
@@ -144,7 +147,7 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
         {pas > 1 && <button className="btn" onClick={() => setPas(pas - 1)}>← Înapoi</button>}
         {pas < 3 && <button className="btn pri" disabled={pas === 2 && !scopOk}
           onClick={() => setPas(pas + 1)}>Continuă →</button>}
-        {pas === 3 && <button className="btn pri" disabled={!scopOk} onClick={async () => {
+        {pas === 3 && <button className="btn pri" disabled={!scopOk || creez} onClick={() => odata(async () => {
           try {
             if (alegere === PROIECT_NOU) {
               if (!proj.trim()) { ctx.toast("Proiectul nou are nevoie de un folder existent."); return; }
@@ -154,7 +157,7 @@ export function NewSessionDialog({ ctx, onCreated, initial }: {
             const id = await ctx.api.createSession(name, goal, dir, pb);
             ctx.closeDialog(); onCreated(id, invita);
           } catch (e) { ctx.toast((e as Error).message); }
-        }}>Creează sesiunea</button>}
+        })}>Creează sesiunea</button>}
       </div>
     </div>
   );
@@ -886,7 +889,7 @@ export function StopPortalDialog({ ctx, onStopped }: { ctx: ViewProps; onStopped
     try { await ctx.api.stopPortal(forteaza); }
     catch (e) {
       // fetch care cade (TypeError) = serverul a închis deja; un refuz vine ca răspuns cu mesaj
-      if (!(e instanceof TypeError)) { setRefuz((e as Error).message); setBusy(false); return; }
+      if (!(e instanceof NucleuIndisponibil || e instanceof TypeError)) { setRefuz((e as Error).message); setBusy(false); return; }
     }
     ctx.closeDialog();
     onStopped();

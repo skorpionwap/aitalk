@@ -15,11 +15,17 @@ export function useAccesDistanta(api: CanalApi) {
     let viu = true;
     api.getAccesDistanta().then((s) => { if (viu) { setSt(s); setEroare(""); } })
       .catch((e: Error) => { if (viu) setEroare(e.message); });
-    return () => { viu = false; };
+    // butonul din antet și panoul din Setări arată aceeași stare
+    const altul = (e: Event) => { if (viu) setSt((e as CustomEvent<StareAccesDistanta>).detail); };
+    window.addEventListener("acces-distanta", altul);
+    return () => { viu = false; window.removeEventListener("acces-distanta", altul); };
   }, [api]);
   const ruleaza = async (fn: () => Promise<StareAccesDistanta>) => {
     setOcupat(true); setEroare("");
-    try { setSt(await fn()); } catch (e) { setEroare((e as Error).message); } finally { setOcupat(false); }
+    try {
+      const s = await fn();
+      setSt(s); window.dispatchEvent(new CustomEvent("acces-distanta", { detail: s }));
+    } catch (e) { setEroare((e as Error).message); } finally { setOcupat(false); }
   };
   return { st, eroare, ocupat, ruleaza };
 }
@@ -65,6 +71,17 @@ export function AccesDistanta({ api, remote = IN_REMOTE }: { api: CanalApi; remo
             </button>
           )}
         </div>
+
+        {st && (
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
+            <input type="checkbox" checked={!!st.terminal} disabled={ocupat || remote}
+              title={remote ? "Se schimbă doar de pe calculator." : undefined}
+              onChange={(e) => ruleaza(() => api.setTerminalDistanta(e.target.checked))} />
+            <span>Permite și terminalul de la distanță. Cu el poți rula orice comandă pe calculator, de pe orice
+              dispozitiv cu contul tău. Implicit e închis. Atenție: și fără el, de la distanță poți porni agenți, iar ei
+              pot rula comenzi.</span>
+          </label>
+        )}
 
         <hr style={{ width: "100%", border: 0, borderTop: "1px solid var(--line)" }} />
         <div>

@@ -7,6 +7,7 @@ import { PERMISSION_MODES, budgetFraction, budgetLevel } from "../api/types";
 import { Avatar, Icon, ST, STATUS_LABEL, colorOf, numeAfisat } from "../components/ui";
 import { InviteAgentDialog, RemoveParticipantDialog, TransferDialog } from "../components/Dialogs";
 import { Sertar } from "../components/Sertar";
+import { EchipaSalvataBara, SfatDialog } from "../components/Sfat";
 import { cotePeProvider, fereastraTrecuta } from "../lib/cota";
 import { rel } from "../lib/md";
 
@@ -112,6 +113,11 @@ export function actiuniMembru(ctx: ViewProps, m: Membru): (CtxMenuItem | "---")[
       ...(snap.secretar !== handle ? [{ icon: "star", label: "Secretar + restul «chemat»",
         fn: () => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
           "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».") }] : []),
+      { icon: "users", label: snap.consilier === handle ? "Scoate consilierul" : "Fă-l consilier",
+        fn: () => ctx.act(() => ctx.api.setConsilier(sid, snap.consilier === handle ? "" : handle),
+          snap.consilier === handle ? "Consilierul a fost scos." : "Consilier ales.") },
+      ...(a && snap.consilier !== handle ? [{ icon: "bell", label: "Cere sfat…",
+        fn: () => ctx.openDialog(<SfatDialog ctx={ctx} despre={handle} />) }] : []),
     ] : []),
     ...(viu ? [{ label: "Anulează turul curent", icon: "stop", fn: () => ctx.act(() => ctx.api.cancelAgent(sid, handle), "Anulare cerută.") }] : []),
     ...(a ? [{ label: "Transferă contextul", icon: "users", fn: () => ctx.openDialog(<TransferDialog ctx={ctx} from={handle} />) }] : []),
@@ -163,6 +169,7 @@ export function AgentsView({ ctx, fila = "agenti", onFila }: {
               </div>
             </div>
           )}
+          <EchipaSalvataBara ctx={ctx} />
           <Tabel ctx={ctx} membri={membri} />
           <Cote ctx={ctx} />
           <Costuri ctx={ctx} />
@@ -220,6 +227,7 @@ function Rand({ ctx, m, secretar }: { ctx: ViewProps; m: Membru; secretar: boole
         <div className="etichete">
           <span className={"vchip " + m.ton}>{m.stare}</span>
           {secretar && <span className="vb ok" title="Secretarul sesiunii: răspunde primul la întrebările simple, notează decizii">⭐ secretar</span>}
+          {snap.consilier === handle && <span className="vb ok" title="Consilierul sesiunii: agentului acestuia i se cere sfat">🧭 consilier</span>}
           {m.necitite > 0 && <span className="vb warn">{m.necitite} necitite</span>}
           {a?.turDe && (
             <span className="vb" title={`Tur pornit ${rel(a.turDe)}${a.unealta ? ` · unealtă: ${a.unealta}` : ""}`}>
@@ -543,6 +551,15 @@ function AgentControale({ ctx, m }: { ctx: ViewProps; m: Membru }) {
               onClick={() => ctx.act(() => ctx.api.setSecretar(sid, handle, true),
                 "Secretar desemnat; ceilalți agenți au fost trecuți pe «doar când e chemat».")}>
               <Icon name="star" className="s14" />Secretar + restul «chemat»</button>
+          )}
+          <button className="btn sm" onClick={() => ctx.act(
+            () => ctx.api.setConsilier(sid, snap.consilier === handle ? "" : handle),
+            snap.consilier === handle ? "Consilierul a fost scos." : "Consilier ales.")}>
+            <Icon name="users" className="s14" />{snap.consilier === handle ? "Scoate consilierul" : "Fă-l consilier"}</button>
+          {a && snap.consilier !== handle && (
+            <button className="btn sm" title="Cere consilierului o părere despre munca lui"
+              onClick={() => ctx.openDialog(<SfatDialog ctx={ctx} despre={handle} />)}>
+              <Icon name="bell" className="s14" />Cere sfat</button>
           )}
         </div>
       )}

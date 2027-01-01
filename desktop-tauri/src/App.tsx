@@ -29,6 +29,7 @@ import { DocsView } from "./views/Docs";
 import { DocRapid } from "./views/DocRapid";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, SetariView } from "./views/Rest";
+import { TerminalView } from "./views/Terminal";
 import { GitView } from "./views/Git";
 import { setMentionNames } from "./lib/md";
 import { pornesteImagini, setContextImagini } from "./lib/imagini";
@@ -48,9 +49,9 @@ export function grupeazaSesiuniPerProiect<T extends { id: string; closed: boolea
   return grupeaza(sessions, numePt);
 }
 
-/** Paginile din meniu, în ordinea din rail (Setări stă separat, jos). */
+/** Toate paginile, în ordinea scurtăturilor Alt+1..7 (Setări stă separat, jos). */
 const RAIL: { id: TabId; label: string; icon: string }[] = [
-  { id: "lucru", label: "Acum", icon: "bolt" },
+  { id: "lucru", label: "Lucru", icon: "bolt" },
   { id: "tablou", label: "Sarcini", icon: "kanban" },
   { id: "git", label: "Modificări", icon: "git" },
   { id: "documente", label: "Documente", icon: "file" },
@@ -59,6 +60,19 @@ const RAIL: { id: TabId; label: string; icon: string }[] = [
   { id: "activitate", label: "Istoric", icon: "pulse" },
 ];
 const RAIL_TABS: TabId[] = [...RAIL.map((r) => r.id), "control"];
+/** Meniul din stânga: paginile înrudite stau sub aceeași intrare, cu file sus. */
+const GRUPE: { id: string; label: string; icon: string; pagini: TabId[] }[] = [
+  { id: "lucru", label: "Lucru", icon: "bolt", pagini: ["lucru", "echipa", "terminal"] },
+  { id: "plan", label: "Plan", icon: "kanban", pagini: ["tablou", "brainstorm"] },
+  { id: "fisiere", label: "Fișiere", icon: "file", pagini: ["documente", "git"] },
+  { id: "istoric", label: "Istoric", icon: "pulse", pagini: ["activitate"] },
+];
+const NUME_FILA: Partial<Record<TabId, string>> = {
+  lucru: "Acum", echipa: "Echipa", terminal: "Terminal", tablou: "Sarcini", brainstorm: "Idei", documente: "Documente", git: "Modificări",
+};
+const grupaPaginii = (t: TabId) => GRUPE.find((g) => g.pagini.includes(t));
+/** « (Alt+N)», doar pentru paginile care au scurtătură. */
+const altDe = (t: TabId) => (ORDINE_ALT.includes(t) ? ` (Alt+${ORDINE_ALT.indexOf(t) + 1})` : "");
 /** Alt+1..8 urmează exact ordinea din rail (Setări e ultima). */
 export const ORDINE_ALT: TabId[] = RAIL_TABS;
 
@@ -71,7 +85,7 @@ const params = new URLSearchParams(location.search);
 
 interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean; inspector: boolean }
 const TAB_IDS: readonly TabId[] = ["lucru", "documente", "aplicatii", "acum", "agenti", "docs", "tablou", "brainstorm",
-  "activitate", "consum", "git", "control", "echipa"];
+  "activitate", "consum", "git", "control", "echipa", "terminal"];
 /** Citește `canal.layout` și normalizează: `tab` necunoscut → «lucru»; chat și zonă de lucru nu pot fi ambele ascunse. */
 export const loadLayout = (): Layout => {
   const implicit: Layout = { tab: "lucru", chatHidden: false, workHidden: false, inspector: false };
@@ -195,6 +209,15 @@ export default function App() {
   const [proiecteNume, setProiecteNume] = React.useState<Record<string, string>>({});
 
   const tab = layout.tab;
+  // fiecare grupă din meniu se redeschide pe fila la care ai rămas
+  const filaGrupei = React.useRef<Record<string, TabId>>({});
+  const grupaActiva = grupaPaginii(tab);
+  React.useEffect(() => {
+    const g = grupaPaginii(tab);
+    if (g) filaGrupei.current[g.id] = tab;
+  }, [tab]);
+  const paginaGrupei = (id: string) => (grupaActiva?.id === id ? tab
+    : filaGrupei.current[id] ?? GRUPE.find((g) => g.id === id)!.pagini[0]);
   // pe pagina Documente panoul lateral n-are voie să arate documentul a doua oară; rămâne doar Inspectorul
   const peDocumente = tab === "documente";
   const dockVizibil = dockOpen && !(peDocumente && dockCat === "docs");
@@ -478,7 +501,8 @@ export default function App() {
 
   React.useEffect(() => {
     if (!sid || !bootReady) return;
-    localStorage.setItem("canal.s", sid);
+    // datele de demonstrație nu înlocuiesc sesiunea aleasă de tine
+    if (activeApi === api) localStorage.setItem("canal.s", sid);
     const alreadyLoaded = loadedRef.current?.api === activeApi
       && loadedRef.current?.sid === sid;
     if (!alreadyLoaded) initialLoad.current = true;
@@ -874,6 +898,7 @@ export default function App() {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.style.userSelect = "";
+      document.body.classList.remove("dock-resizing");
     };
     document.body.style.userSelect = "none";
     document.body.classList.add("dock-resizing");
@@ -943,7 +968,7 @@ export default function App() {
 
   const pane = (id: TabId, node: React.ReactNode) => visited.has(id) || tab === id ? (
     <div key={`${sid}:${id}`} style={{ display: tab === id ? "contents" : "none" }}>
-      <VedereErrorBoundary nume={RAIL.find((r) => r.id === id)?.label || (id === "control" ? "Setări" : id)}>{node}</VedereErrorBoundary>
+      <VedereErrorBoundary nume={RAIL.find((r) => r.id === id)?.label || NUME_FILA[id] || (id === "control" ? "Setări" : id)}>{node}</VedereErrorBoundary>
     </div>
   ) : null;
   const workBody = (
@@ -955,6 +980,7 @@ export default function App() {
       {pane("activitate", <ActivitateView ctx={ctx} />)}
       {pane("echipa", <AgentsView ctx={ctx} fila={filaEchipa} onFila={setFilaEchipa} />)}
       {pane("git", <GitView ctx={ctx} />)}
+      {pane("terminal", <TerminalView ctx={ctx} activ={tab === "terminal" && !layout.workHidden} />)}
       {pane("control", <SetariView key={sid} ctx={ctx} onSessionDeleted={() => {
         localStorage.removeItem("canal.s");
         const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
@@ -1062,19 +1088,28 @@ export default function App() {
           </button>
           {/* zona derulabilă: pe ferestre scunde derulează vederile + proiectele, iar «Setări» rămâne vizibil jos */}
           <div className="rail-scroll">
-            {RAIL.map((r) => (
-              <button key={r.id} className="ritem" data-v={r.id} aria-current={tab === r.id}
-                title={`${r.label} (Alt+${ORDINE_ALT.indexOf(r.id) + 1})`}
-                onClick={() => goTab(r.id)}>
-                <Icon name={r.icon} />
-                <span className="rtxt">{r.label}</span>
-                {cifre[r.id] && <span className={"rbadge" + (dots[r.id] ? " " + dots[r.id] : "")}>{cifre[r.id]}</span>}
-                {dots[r.id] !== undefined && (
-                  <span className={"rdot" + (dots[r.id] ? " " + dots[r.id] : "")}
-                    title={r.id === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
-                )}
-              </button>
-            ))}
+            {GRUPE.map((g) => {
+              // cu decizii în așteptare, «Lucru» duce la ele, ca să nu contrazică cifra de pe el
+              const tinta = g.id === "lucru" && cifre.lucru ? "lucru" : paginaGrupei(g.id);
+              // cifra și punctul grupei: ale primei pagini din ea care are ceva de spus
+              const cuCifra = g.pagini.find((p) => cifre[p]);
+              const cuPunct = g.pagini.find((p) => dots[p] !== undefined);
+              return (
+                <button key={g.id} className="ritem" data-g={g.id} data-v={tinta} aria-current={grupaActiva?.id === g.id}
+                  title={`${g.label} (${g.pagini.filter((p) => ORDINE_ALT.includes(p)).map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
+                    // cifra arată o singură pagină; restul se spune aici
+                    + g.pagini.filter((p) => cifre[p] && p !== cuCifra).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
+                  onClick={() => goTab(tinta)}>
+                  <Icon name={g.icon} />
+                  <span className="rtxt">{g.label}</span>
+                  {cuCifra && <span className={"rbadge" + (dots[cuCifra] ? " " + dots[cuCifra] : "")}>{cifre[cuCifra]}</span>}
+                  {cuPunct && (
+                    <span className={"rdot" + (dots[cuPunct] ? " " + dots[cuPunct] : "")}
+                      title={cuPunct === "lucru" ? "Ceva te așteaptă" : "Un agent peste 80% din context"} />
+                  )}
+                </button>
+              );
+            })}
             {railOpen || telefon ? panouProiecte : (
               <>
                 <button className="ritem fly-buton" aria-expanded={flyProiecte} title="Proiecte și sesiuni"
@@ -1116,6 +1151,18 @@ export default function App() {
               {chatUnread > 0 && <span className="sb-n">{plural(chatUnread, "mesaj nou", "mesaje noi")}</span>}
             </div>
           )}
+          {grupaActiva && grupaActiva.pagini.length > 1 && !wideRead && (
+            <div className="file-grupa">
+              <div className="seg-tabs" role="tablist" aria-label={`Paginile din ${grupaActiva.label}`}>
+                {grupaActiva.pagini.map((p) => (
+                  <button key={p} role="tab" data-fila={p} aria-selected={tab === p} className={tab === p ? "on" : ""}
+                    title={`${NUME_FILA[p]}${altDe(p)}`} onClick={() => goTab(p)}>
+                    {NUME_FILA[p]}{cifre[p] && <span className={"rbadge" + (dots[p] ? " " + dots[p] : "")}>{cifre[p]}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="views" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div className="workbody" ref={corpRef} style={{ flex: 1, minHeight: 0, overflowY: "auto",
               display: tab === "docs" || wideRead ? "flex" : undefined, flexDirection: "column", position: "relative" }}
@@ -1150,7 +1197,12 @@ export default function App() {
                     </div>
                   )}
                 </>
-              ) : workBody}
+              ) : null}
+              {/* rămâne montată sub documentul extins, ca să nu piardă ce ai început să scrii
+                  (pe pagina Documente nu: acolo ar fi două cititoare ale aceluiași document) */}
+              {!(wideRead && docName && tab === "docs") && (
+                <div style={{ display: wideRead && docName ? "none" : "contents" }}>{workBody}</div>
+              )}
             </div>
           </div>
           {deRulatSus && (
@@ -1227,7 +1279,7 @@ export default function App() {
 
       {telefon && (
         <NavTelefon panou={panouMobil} onPick={alegePanou} necitite={chatUnread} deDecis={attTotal}
-          tab={tab} onPagina={goTab} />
+          tab={tab} onPagina={(t) => goTab(t === "lucru" && cifre.lucru ? "lucru" : paginaGrupei(grupaPaginii(t)!.id))} />
       )}
 
       {agentAles && <AgentSertar ctx={ctx} handle={agentAles} onClose={() => setAgentAles(null)} />}
@@ -1309,7 +1361,9 @@ function CmdK({ ctx, actiuni, onClose }: { ctx: ViewProps; actiuni: PaletaIntrar
 
   const k = q.trim().toLowerCase();
   const list: PaletaIntrare[] = [];
-  for (const r of [...RAIL, { id: "control" as TabId, label: "Setări", icon: "sliders" }]) {
+  for (const r of [...RAIL.map((x) => ({ ...x, label: NUME_FILA[x.id] ?? x.label })),
+    { id: "terminal" as TabId, label: "Terminal", icon: "terminal" },
+    { id: "control" as TabId, label: "Setări", icon: "sliders" }]) {
     if (!k || r.label.toLowerCase().includes(k)) {
       list.push({ lbl: r.label, sub: "vedere", icon: r.icon, fn: () => ctx.goTab(r.id) });
     }

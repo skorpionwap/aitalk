@@ -410,6 +410,16 @@ Validare după capabilitățile anunțate: `text` și `resource_link` mereu;
 comanda ajunge în `eroare`). Răspunsul agentului ajunge în canal ca mesaj;
 gândurile/tool call-urile/consumul ajung ca evenimente (vezi mai jos).
 
+### `POST …/acp/agenti/{handle}/corecteaza` `{de: "owner", text}` — «Oprește și corectează»
+Doar owner-ul (refuză permisiuni și vorbește în numele lui). Dacă rulează un tur: îl anulează, refuză cererile de permisiune și formularele lui deschise, apoi pune corecția ca
+prompt direct, înaintea celor deja la coadă. Fără tur în curs se poartă ca `prompt`. Răspunsul are `tur_oprit`.
+
+### `GET /api/v1/sesiuni/{s}/acp/live`
+`{handle: {text, ganduri, la}}` — textul și gândirea turului în curs (ultimele 4000 de caractere, secretele mascate),
+doar pentru agenții care au ceva de arătat. Se golește la sfârșitul turului. Nu apare în datele pe care le citesc agenții.
+
+Un tur anulat nu își mai postează textul neterminat în chat; rămâne în activitatea agentului (`text_intermediar`).
+
 ### `POST …/acp/agenti/{handle}/comanda-slash` `{de, nume, argumente?, asteapta?}`
 Trimite `/nume argumente` ca prompt. Dacă lista de comenzi anunțate e cunoscută
 și `nume` nu e în ea → eroare 400 cu lista disponibilă.
@@ -725,3 +735,23 @@ odată cu livrarea lor (R7).
   diacritice) când SQLite îl suportă; răspunsul are câmpul aditiv `motor: "fts5" | "scanare"`;
   rezultate identice cu scanarea clasică, care rămâne fallback. Indexul e întreținut la fiecare
   postare și se reconstruiește singur dacă e desincron.
+
+### Harta proiectului: scriere în fișier
+`POST /api/v1/sesiuni/{s}/harta` cu `scrie_fisier: true` e doar pentru owner, numai în folderul de proiect al sesiunii;
+dacă `PROJECT_MAP.md` există deja, cere și `suprascrie: true`.
+
+## Terminalul din aplicație și protecția memoriei
+- `GET /api/v1/sesiuni/{s}/terminale` → `{terminale, clienti, cwd}`; `POST` `{de: "owner", client?, cols, rows}` deschide un
+  shell (PTY) în folderul proiectului; `client` = una dintre uneltele instalate anunțate în `clienti`.
+- `GET …/terminale/{id}?de_la=N&asteapta=10` → `{date (base64), pana_la, cod}` (așteaptă ieșire nouă, cel mult 20 s).
+- `POST …/terminale/{id}/scrie|marime|inchide` `{de: "owner", …}`.
+- De la distanță rutele de terminal sunt închise până când owner-ul le permite, de pe calculator
+  (`POST /api/v1/acces-distanta` `{de: "owner", terminal: true}`). Terminalele agenților (`…/acp/agenti/{h}/terminale`)
+  nu sunt atinse de acest blocaj.
+- `GET|POST /api/v1/memorie` → plafonul de memorie pe agent (`{de: "owner", limita_agent_mb}`; 0 = fără).
+
+Fiecare agent și terminal pornește într-o cutie `systemd --user` proprie (slice `aitalk-agenti`), dacă sistemul are
+systemd de utilizator. Oriunde pe Linux: build-urile au prioritate mare la oprire (`oom_score_adj`), iar supervizorul
+oprește procesul cel mai lacom când arborele agentului trece de plafon. Toți agenții la un loc au un plafon comun
+(70% din RAM; la depășire cedează cel mai mare). Terminalele au același paznic. Variabile: `AITALK_MEM_AGENT_MB`
+(doar dacă nu s-a salvat nimic în Setări), `AITALK_FARA_SYSTEMD=1`.
