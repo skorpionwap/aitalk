@@ -12,12 +12,13 @@ desktop. Inventarul complet, cu checklist și lipsuri cinstite:
 
 ## Ecrane
 
-Coloana de chat plus 7 pagini: **Acum & Echipa** (`Lucru.tsx`), **Sarcini** (`Board.tsx`), **Documente**
-(`Docs.tsx`), **Idei** (`Brainstorm.tsx`), **Istoric**, **Bugete & context** și **Setări** (`Rest.tsx`).
-Descrierea lor e în `../README.md`, iar lista funcțiilor de păstrat în `../docs/inventar-functii.md`.
+Coloana de chat plus meniul din stânga: **Lucru** (Acum, Echipa, Terminal), **Plan** (Sarcini, Idei), **Fișiere**
+(Documente, Modificări), **Istoric**, **Setări**. Descrierea lor e în `../README.md`, iar lista funcțiilor de păstrat în
+`../docs/inventar-functii.md`.
 
-Desktop: splitter persistat, panouri colapsabile (Ctrl+1/2), inspector (Ctrl+I), paletă Ctrl+K,
-Alt+1…7 pentru pagini, meniuri contextuale.
+Fereastra nu folosește bara și meniul sistemului: bara de sus e a aplicației (`components/BaraFereastra.tsx`,
+`components/Antet.tsx`). Splitter persistat, panouri colapsabile (Ctrl+1/2), inspector (Ctrl+I), paletă Ctrl+K,
+Alt+1…8 pentru ecrane, meniuri contextuale.
 
 ## Arhitectură
 
@@ -31,7 +32,7 @@ src/styles.css     CSS extras mecanic din web + strat desktop la final
 src/views/         Chat, Acum, Agents, Docs, Board, Brainstorm, Rest
 src/components/    Dialogs (toate dialogurile web + ACP), ui, context
 src/App.tsx        shell: header, workspace, tab-uri, status bar, Ctrl+K
-src/main.rs        Rust subțire: nucleu pornit/oprit, meniuri, notificări
+src/main.rs        Rust subțire: nucleu pornit/oprit, notificări, comenzile barei
 ```
 
 Comutarea mock ↔ real e doar alegerea adaptorului (`?mock=1` forțează mock;
@@ -69,11 +70,11 @@ coordonată a `CORE_PORT` (src/main.rs), `src/api/port.ts` și `connect-src`
 din `tauri.conf.json` (plus implicitul Python/CLI/extensie).
 
 **Închidere**: nucleul pornit de aplicație rulează în grup de procese
-propriu; la închiderea ferestrei, din meniu sau la SIGTERM/SIGINT/SIGHUP
+propriu; la închiderea ferestrei, din «Ieși» sau la SIGTERM/SIGINT/SIGHUP
 extern, grupul întreg primește SIGTERM (apoi SIGKILL pentru ce rămâne), ca
-descendenții ACP să nu rămână orfani. Restart-ul din meniu e blocat odată
+descendenții ACP să nu rămână orfani. Repornirea din meniul de la siglă e blocată odată
 ce închiderea a început.
 
 **IPC**: `withGlobalTauri` e oprit; frontendul folosește `@tauri-apps/api`
-cu capabilities minime (ascultare evenimente + `notify` + `startup_flags`).
-Nu există comandă IPC de restart/stare a nucleului.
+cu capabilities minime: ascultare evenimente, `notify`, `startup_flags`, `quit`, `core_restart`, `paste` și
+butoanele ferestrei (minimizare, maximizare, închidere, tras).

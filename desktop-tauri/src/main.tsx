@@ -4,6 +4,7 @@ import { IN_REMOTE } from "./api/port";
 import { inregistreazaSw } from "./lib/pwa";
 import "./styles.css";
 import App from "./App";
+import { ButoaneFereastra } from "./components/BaraFereastra";
 import "./prototip.css";
 import "./finisaj.css";
 import "./redesign.css";
@@ -33,6 +34,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
+    <ButoaneFereastra />
     <ErrorBoundary>
       <App />
     </ErrorBoundary>

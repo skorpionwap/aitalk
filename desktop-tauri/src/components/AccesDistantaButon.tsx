@@ -6,9 +6,15 @@ import { Icon } from "./ui";
 
 /* Butonul din antet (în locul vechiului «Telefon»): pornește și oprește accesul la distanță prin Tailscale.
  * Detaliile (portal la boot, notificări) sunt în Setări → Acces la distanță. */
-export function AccesDistantaButon({ api, remote = IN_REMOTE }: { api: CanalApi; remote?: boolean }) {
+export function AccesDistantaButon({ api, remote = IN_REMOTE, doarCandPornit, deschis: dinAfara, setDeschis: puneDinAfara }: {
+  api: CanalApi; remote?: boolean;
+  /** În antet butonul apare doar cât accesul e pornit; altfel fereastra lui se deschide din «⋯». */
+  doarCandPornit?: boolean; deschis?: boolean; setDeschis?: (v: boolean) => void;
+}) {
   const { st, eroare, ocupat, ruleaza } = useAccesDistanta(api);
-  const [deschis, setDeschis] = React.useState(false);
+  const [propriu, setPropriu] = React.useState(false);
+  const deschis = dinAfara ?? propriu;
+  const setDeschis = puneDinAfara ?? setPropriu;
   const radacina = React.useRef<HTMLSpanElement>(null);
 
   React.useEffect(() => {
@@ -18,19 +24,19 @@ export function AccesDistantaButon({ api, remote = IN_REMOTE }: { api: CanalApi;
     document.addEventListener("mousedown", inchide);
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", inchide); document.removeEventListener("keydown", esc); };
-  }, [deschis]);
+  }, [deschis, setDeschis]);
 
   const stare = st ? (st.activ ? "pornit" : "oprit") : "";
   return (
     <span className="overflow-wrap" ref={radacina}>
-      <button className={"tag acces-buton" + (st?.activ ? " pornit" : "")} aria-expanded={deschis}
+      {(!doarCandPornit || st?.activ) && <button className={"tag acces-buton" + (st?.activ ? " pornit" : "")} aria-expanded={deschis}
         title={`Acces la distanță${stare ? ": " + stare : ""} — AITalk de pe alte dispozitive, prin Tailscale`}
         aria-label={"Acces la distanță" + (stare ? ": " + stare : "")}
         onClick={() => setDeschis(!deschis)}>
         {/* pe ferestre mai înguste rămâne doar iconița; starea se vede din culoare și din tooltip */}
         <Icon name="phone" className="s14" />
         <span>Acces la distanță{stare ? ": " + stare : ""}</span>
-      </button>
+      </button>}
       {deschis && (
         <div className="sesmenu on" role="dialog" aria-label="Acces la distanță"
           style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 320, padding: 12 }}>
