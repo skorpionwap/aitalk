@@ -39,36 +39,44 @@ afterEach(() => {
 });
 
 describe("R8 UI: editarea unui agent ACP oprit, aplicată la «Repornește» (#120)", () => {
-  it("butonul «Editează» apare la agentul oprit, arată ce se aplică la repornire și salvează modelul nou", async () => {
+  it("la agentul oprit setările sunt active, se salvează pe loc și nu se dublează «Repornește»", async () => {
     const ctx = await makeCtx();
     const oprit = {
       ...ctx.snap.agents[0],
       handle: "claude-oprit",
       status: "oprit" as const,
       model: "claude-opus-4-5",
-      configDorita: { model: "claude-opus-4-5" },
+      configDorita: { model: "claude-sonnet-4-5", config: { gandire: "high" } },
+      configOptions: [
+        { id: "model", label: "Model", type: "select" as const, value: "claude-opus-4-5",
+          options: [{ value: "claude-opus-4-5", label: "Opus" }, { value: "claude-sonnet-4-5", label: "Sonnet" }] },
+        { id: "gandire", label: "Nivel de gândire", type: "select" as const, value: "low",
+          options: [{ value: "low", label: "mic" }, { value: "high", label: "mare" }] },
+      ],
     };
     ctx.snap = { ...ctx.snap, agents: [oprit] };
+    const spyConfig = vi.spyOn(ctx.api, "setAgentConfig").mockResolvedValue();
     const spyEdit = vi.spyOn(ctx.api, "editAgent").mockResolvedValue();
-    const spyRestart = vi.spyOn(ctx.api, "restartAgentContinue").mockResolvedValue();
 
     render(<AgentManage ctx={ctx} agent={oprit} />);
 
-    // arată ce se aplică la repornire
-    expect(screen.getByTestId("la-repornire-claude-oprit").textContent).toContain("claude-opus-4-5");
+    expect(screen.queryByRole("button", { name: /Editează/ })).toBeNull();
+    // listele arată alegerea salvată pentru repornire și se pot schimba
+    const model = screen.getByLabelText(/^Model:/) as HTMLSelectElement;
+    const gandire = screen.getByLabelText(/Nivel de gândire/) as HTMLSelectElement;
+    expect([model.value, gandire.value, model.disabled, gandire.disabled]).toEqual(["claude-sonnet-4-5", "high", false, false]);
+    fireEvent.change(gandire, { target: { value: "low" } });
+    await waitFor(() => expect(spyConfig).toHaveBeenCalledWith(ctx.sid, "claude-oprit", "gandire", "low"));
 
-    // deschide formularul «Editează»
-    fireEvent.click(screen.getByRole("button", { name: /^Editează$/i }));
-    const modelSel = screen.getByLabelText(/Model \(la repornire\)/i) as HTMLSelectElement;
-    fireEvent.change(modelSel, { target: { value: "claude-sonnet-4-5" } });
-
-    fireEvent.click(screen.getByRole("button", { name: /Salvează și repornește/i }));
-    await waitFor(() => expect(spyEdit).toHaveBeenCalledWith(
-      ctx.sid, "claude-oprit", expect.objectContaining({ model: "claude-sonnet-4-5" })));
-    await waitFor(() => expect(spyRestart).toHaveBeenCalledWith(ctx.sid, "claude-oprit"));
+    const rol = screen.getByLabelText(/^Rol:/);
+    fireEvent.change(rol, { target: { value: "reviewer" } });
+    fireEvent.blur(rol);
+    await waitFor(() => expect(spyEdit).toHaveBeenCalledWith(ctx.sid, "claude-oprit", { rol: "reviewer" }));
+    // repornirea are un singur buton, sus în panou, nu încă unul lângă câmpuri
+    expect(screen.queryByRole("button", { name: /Repornește/ })).toBeNull();
   });
 
-  it("butonul «Editează» NU apare la un agent pornit; motivul refuzului de model apare lângă modelul real", async () => {
+  it("la un agent pornit nu apar câmpurile de repornire; motivul refuzului de model apare lângă modelul real", async () => {
     const ctx = await makeCtx();
     const pornit = {
       ...ctx.snap.agents[0],
@@ -79,7 +87,8 @@ describe("R8 UI: editarea unui agent ACP oprit, aplicată la «Repornește» (#1
     ctx.snap = { ...ctx.snap, agents: [pornit] };
 
     render(<AgentManage ctx={ctx} agent={pornit} />);
-    expect(screen.queryByRole("button", { name: /^Editează$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Repornește$/ })).toBeNull();
+    expect(screen.queryByLabelText(/^Folder:/)).toBeNull();
     expect(screen.getByText(/model gpt-6-luna/i)).toBeTruthy();
     expect(screen.getByText(/gpt-6\.3-astra.*nu e permis/i)).toBeTruthy();
   });

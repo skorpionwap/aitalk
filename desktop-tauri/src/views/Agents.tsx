@@ -465,8 +465,10 @@ const FILE_AGENT: [FilaAgent, string][] = [["acum", "Acum"], ["config", "Configu
 export function AgentSertar({ ctx, handle, onClose }: { ctx: ViewProps; handle: string; onClose: () => void }) {
   const { snap } = ctx;
   const m = echipa(snap).find((x) => x.handle === handle);
-  const [fila, setFila] = React.useState<FilaAgent>("acum");
-  React.useEffect(() => { setFila("acum"); }, [handle]);
+  // un agent oprit se deschide direct pe setările cu care va fi repornit
+  const filaDeStart: FilaAgent = m?.a && (m.a.status === "oprit" || m.a.status === "mort") ? "config" : "acum";
+  const [fila, setFila] = React.useState<FilaAgent>(filaDeStart);
+  React.useEffect(() => { setFila(filaDeStart); }, [handle]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!m) return null;
   const { a, p } = m;
   return (
@@ -620,14 +622,6 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
   const [slash, setSlash] = React.useState("");
   const [detail, setDetail] = React.useState<Partial<AgentInstance> | null>(null);
   const [sessions, setSessions] = React.useState<AgentSessionInfo[] | null>(null);
-  const [editOpen, setEditOpen] = React.useState(false);
-  const [editPreset, setEditPreset] = React.useState<AgentInstance["preset"]>(agent.preset);
-  const [editModel, setEditModel] = React.useState(agent.configDorita?.model || agent.model || "");
-  const [editModAcp, setEditModAcp] = React.useState(agent.configDorita?.modAcp || agent.currentAcpMode || "");
-  const [editRol, setEditRol] = React.useState(agent.role || "");
-  const [editCwd, setEditCwd] = React.useState(agent.cwd || "");
-  const [editPerm, setEditPerm] = React.useState<NonNullable<AgentInstance["permissionMode"]>>(agent.permissionMode || "intreaba");
-  const [editTrezire, setEditTrezire] = React.useState<NonNullable<AgentInstance["trezire"]>>(agent.trezire || "mereu");
 
   React.useEffect(() => {
     let live = true;
@@ -666,6 +660,8 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
       </div>
     </div>
   );
+
+  const oprit = a.status === "oprit" || a.status === "mort" || a.status === "eroare";
 
   if (fila === "terminale") {
     return (
@@ -799,152 +795,51 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
         </label>
       )}
 
-      {(a.status === "mort" || a.status === "eroare" || a.status === "oprit") && (() => {
-        const modelOpt = a.configOptions.find((o) => o.id === "model" || /model/i.test(o.label));
-        const presetApp = snap.apps.find((x) => x.preset === editPreset);
-        const modelChoices = editPreset === a.preset && modelOpt?.options.length
-          ? modelOpt.options
-          : (presetApp?.models || []).map((m) => ({ value: m.id, label: m.label }));
-        const modelUrmator = a.configDorita?.model || a.model || "(implicit)";
-        const modUrmator = a.configDorita?.modAcp || a.currentAcpMode;
-        const salveazaEdit = async () => {
-          await ctx.api.editAgent(sid, a.handle, {
-            preset: editPreset,
-            model: editModel,
-            modAcp: editPreset === a.preset && editModAcp ? editModAcp : undefined,
-            rol: editRol,
-            cwd: editCwd.trim(),
-            modPermisiune: editPerm,
-            trezire: editTrezire,
-          });
-          setEditOpen(false);
-        };
-        return (
-          <div>
-            <div className="rsv" data-testid={`la-repornire-${a.handle}`}>
-              La repornire: {a.preset} · model {modelUrmator}
-              {modUrmator ? ` · mod ${modUrmator}` : ""}
-              {a.trezire ? ` · trezire ${a.trezire}` : ""}
-            </div>
-            <div className="etichete">
-              <button className="btn pri sm"
-                title="Pornește agentul cu alegerile salvate și îi redă contextul canalului"
-                onClick={() => ctx.act(() => ctx.api.restartAgentContinue(sid, a.handle),
-                  "Agentul se repornește cu configurația salvată; dacă nu poate relua, pornește o conversație nouă și te anunță în chat.")}>
-                <Icon name="refresh" className="s14" /> Repornește</button>
-              <button className="btn sm"
-                title="Modifică modelul, presetarea sau setările care se aplică la următoarea repornire"
-                onClick={() => {
-                  if (!editOpen) {
-                    setEditPreset(a.preset);
-                    setEditModel(a.configDorita?.model || a.model || "");
-                    setEditModAcp(a.configDorita?.modAcp || a.currentAcpMode || "");
-                    setEditRol(a.role || "");
-                    setEditCwd(a.cwd || "");
-                    setEditPerm(a.permissionMode || "intreaba");
-                    setEditTrezire(a.trezire || "mereu");
-                  }
-                  setEditOpen(!editOpen);
-                }}>Editează</button>
-            </div>
-            {editOpen && (
-              <div className="acard">
-                <div className="acard-h"><b>Configurație pentru repornire — {a.handle}</b></div>
-                <div className="dbody">
-                  <div className="frow2">
-                    <label htmlFor={`edit-preset-${a.handle}`}>Aplicație (la repornire)</label>
-                    <select id={`edit-preset-${a.handle}`} value={editPreset}
-                      onChange={(e) => {
-                        const p = e.target.value as AgentInstance["preset"];
-                        setEditPreset(p);
-                        if (p !== a.preset) {
-                          const pa = snap.apps.find((x) => x.preset === p);
-                          setEditModel(pa?.models.find((m) => m.current)?.id || pa?.models[0]?.id || "");
-                          setEditModAcp("");
-                        }
-                      }}>
-                      {snap.apps.map((app) => (
-                        <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
-                          {app.name}{app.installed ? "" : " (neinstalat)"}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="frow2">
-                    <label htmlFor={`edit-model-${a.handle}`}>Model (la repornire)</label>
-                    {modelChoices.length > 0 ? (
-                      <select id={`edit-model-${a.handle}`} value={editModel}
-                        onChange={(e) => setEditModel(e.target.value)}>
-                        <option value="">(implicit al uneltei)</option>
-                        {editModel && !modelChoices.some((o) => o.value === editModel) && (
-                          <option value={editModel}>{editModel}</option>
-                        )}
-                        {modelChoices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </select>
-                    ) : (
-                      <input id={`edit-model-${a.handle}`} value={editModel}
-                        placeholder="model implicit al uneltei"
-                        onChange={(e) => setEditModel(e.target.value)} />
-                    )}
-                  </div>
-                  {editPreset === a.preset && (a.acpModes?.length || 0) > 0 && (
-                    <div className="frow2">
-                      <label htmlFor={`edit-mod-${a.handle}`}>Mod ACP</label>
-                      <select id={`edit-mod-${a.handle}`} value={editModAcp}
-                        onChange={(e) => setEditModAcp(e.target.value)}>
-                        <option value="">(neschimbat)</option>
-                        {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  <div className="frow2">
-                    <label htmlFor={`edit-rol-${a.handle}`}>Rol</label>
-                    <input id={`edit-rol-${a.handle}`} value={editRol} onChange={(e) => setEditRol(e.target.value)} />
-                  </div>
-                  <div className="frow2">
-                    <label htmlFor={`edit-cwd-${a.handle}`}>Folder</label>
-                    <input id={`edit-cwd-${a.handle}`} value={editCwd} onChange={(e) => setEditCwd(e.target.value)} />
-                  </div>
-                  <div className="frow2">
-                    <label htmlFor={`edit-perm-${a.handle}`}>Acces</label>
-                    <select id={`edit-perm-${a.handle}`} value={editPerm}
-                      onChange={(e) => setEditPerm(e.target.value as NonNullable<AgentInstance["permissionMode"]>)}>
-                      {PERMISSION_MODES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                    </select>
-                  </div>
-                  <div className="frow2">
-                    <label htmlFor={`edit-trezire-${a.handle}`}>Trezire</label>
-                    <select id={`edit-trezire-${a.handle}`} value={editTrezire}
-                      onChange={(e) => setEditTrezire(e.target.value as NonNullable<AgentInstance["trezire"]>)}>
-                      <option value="mereu">la orice mesaj</option>
-                      <option value="chemat">doar când e chemat</option>
-                      <option value="dirijat">dirijat (restul grupat)</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="acard-act">
-                  <button className="btn" onClick={() => ctx.act(salveazaEdit, "Configurație salvată pentru repornire.")}>Salvează</button>
-                  <button className="btn pri" onClick={() => ctx.act(async () => {
-                    await salveazaEdit();
-                    await ctx.api.restartAgentContinue(sid, a.handle);
-                  }, "Configurație salvată; agentul se repornește…")}>Salvează și repornește</button>
-                  <button className="btn ghost" onClick={() => setEditOpen(false)}>Anulează</button>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {oprit && <div className="note">Alegerile de mai jos se salvează pe loc și se aplică la «Repornește».</div>}
 
-      {(a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (() => {
-        const oprit = a.status === "oprit" || a.status === "mort" || a.status === "eroare";
+      {(oprit || a.configOptions.length > 0 || (a.acpModes?.length || 0) > 0) && (() => {
+        const dorit = oprit ? a.configDorita : undefined;
+        const esteModel = (o: AgentInstance["configOptions"][number]) => o.id === "model" || /model/i.test(o.label);
+        const valoare = (o: AgentInstance["configOptions"][number]) =>
+          (esteModel(o) ? dorit?.model : undefined) ?? dorit?.config?.[o.id] ?? o.value;
+        const edit = (patch: Parameters<typeof ctx.api.editAgent>[2], mesaj: string) =>
+          ctx.act(() => ctx.api.editAgent(sid, a.handle, patch), mesaj);
+        // câmp text: se salvează la ieșirea din el sau la Enter, doar dacă s-a schimbat
+        const text = (eticheta: string, curent: string, salveaza: (v: string) => void, indiciu?: string) => (
+          <label className="camp">{eticheta}:
+            <input key={curent} className="inp" defaultValue={curent} placeholder={indiciu} style={{ flex: 1, minWidth: 160 }}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== curent) salveaza(v); }} />
+          </label>
+        );
+        const modeleApp = snap.apps.find((x) => x.preset === a.preset)?.models ?? [];
+        const modelAles = a.configDorita?.model || a.model || "";
         const lucreaza = a.status === "lucreaza" || Boolean(a.turDe);
-        const notaTur = lucreaza ? " (se aplică la următorul tur)" : "";
+        const notaTur = oprit ? " (la repornire)" : lucreaza ? " (se aplică la următorul tur)" : "";
         return (
           <div className="campuri">
             {oprit && (
-              <div className="note">Agent oprit — opțiunile live sunt dezactivate; folosește «Editează» de mai sus pentru următoarea pornire.</div>
+              <label className="camp">Aplicație:
+                <select value={a.preset} onChange={(e) => edit({ preset: e.target.value as AgentInstance["preset"] },
+                  "Aplicația s-a schimbat; opțiunile ei apar după repornire.")}>
+                  {snap.apps.map((app) => (
+                    <option key={app.preset} value={app.preset} disabled={!app.installed && app.preset !== a.preset}>
+                      {app.name}{app.installed ? "" : " (neinstalat)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
+            {/* agentul n-a anunțat o listă de modele (aplicație nouă, neprobată): alegerea rămâne posibilă */}
+            {oprit && !a.configOptions.some(esteModel) && (modeleApp.length > 0 ? (
+              <label className="camp">Model:
+                <select value={modelAles} onChange={(e) => edit({ model: e.target.value }, "Model salvat pentru repornire.")}>
+                  <option value="">(implicit al uneltei)</option>
+                  {modelAles && !modeleApp.some((m) => m.id === modelAles) && <option value={modelAles}>{modelAles}</option>}
+                  {modeleApp.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </label>
+            ) : text("Model", modelAles, (v) => edit({ model: v }, "Model salvat pentru repornire."), "model implicit al uneltei"))}
             {lucreaza && (
               <div className="note">Agentul lucrează acum — schimbările se pun în coadă și se aplică începând cu următorul tur.</div>
             )}
@@ -952,11 +847,11 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
               <label key={opt.id} className="camp">
                 {opt.label}:
                 {opt.type === "boolean" ? (
-                  <input type="checkbox" disabled={oprit} checked={opt.value === true} onChange={(e) => ctx.act(
+                  <input type="checkbox" checked={valoare(opt) === true} onChange={(e) => ctx.act(
                     () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.checked),
                     `${opt.label} → ${e.target.checked ? "da" : "nu"}${notaTur}`)} />
                 ) : (
-                  <select disabled={oprit} value={String(opt.value)} onChange={(e) => ctx.act(
+                  <select value={String(valoare(opt))} onChange={(e) => ctx.act(
                     () => ctx.api.setAgentConfig(sid, a.handle, opt.id, e.target.value),
                     `${opt.label} → ${e.target.value}${notaTur}`)}>
                     {[...new Set(opt.options.map((o) => o.group || ""))].map((g) => g ? (
@@ -973,11 +868,23 @@ export function AgentManage({ ctx, agent, fila = "config" }: {
             {(a.acpModes?.length || 0) > 0 && (
               <label className="camp">
                 Mod ACP:
-                <select disabled={oprit} value={a.currentAcpMode || ""} onChange={(e) => ctx.act(
+                <select value={(dorit?.modAcp ?? a.currentAcpMode) || ""} onChange={(e) => ctx.act(
                   () => ctx.api.setAgentAcpMode(sid, a.handle, e.target.value), `Mod ACP → ${e.target.value}${notaTur}`)}>
                   {a.acpModes!.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
               </label>
+            )}
+            {oprit && (
+              <>
+                {text("Rol", a.role || "", (v) => edit({ rol: v }, "Rol salvat."))}
+                {text("Folder", a.cwd || "", (v) => edit({ cwd: v }, "Folder salvat pentru repornire."))}
+                <label className="camp">Acces:
+                  <select value={a.permissionMode || "intreaba"} onChange={(e) => edit(
+                    { modPermisiune: e.target.value as NonNullable<AgentInstance["permissionMode"]> }, "Acces salvat pentru repornire.")}>
+                    {PERMISSION_MODES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </label>
+              </>
             )}
           </div>
         );
