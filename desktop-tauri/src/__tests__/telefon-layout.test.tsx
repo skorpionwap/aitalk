@@ -49,7 +49,7 @@ describe("aplicația pe ecran de telefon", () => {
   it("fără ecran îngust nu există bara de jos și nu se pune nicio clasă de telefon", async () => {
     telefon(false);
     render(<App />);
-    await screen.findByLabelText("Ascunde coloana de chat");
+    await screen.findByLabelText("Chat și lucru");
     expect(screen.queryByRole("navigation", { name: /telefon/i })).toBeNull();
     expect(document.body.classList.contains("telefon")).toBe(false);
   });

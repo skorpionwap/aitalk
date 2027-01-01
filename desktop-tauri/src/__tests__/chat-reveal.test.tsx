@@ -6,32 +6,35 @@ import App from "../App";
 beforeEach(() => sessionStorage.setItem("canal-mock", "1"));
 afterEach(() => sessionStorage.removeItem("canal-mock"));
 
-describe("chat ascuns: butonul de reafișare e lângă cel de ascundere", () => {
-  it("«Ascunde» din antetul chatului îl scoate, «Arată chatul» apare sus în zona de lucru și îl readuce", async () => {
+describe("ascunderea chatului sau a lucrului: doar din cele trei vederi din bara de sus", () => {
+  it("vederile comută zonele, iar antetul chatului nu mai are butoane duble", async () => {
     localStorage.clear();
     render(<App />);
-    fireEvent.click(await screen.findByLabelText("Ascunde coloana de chat"));
-    const arata = await screen.findByLabelText("Arată chatul");
-    expect(arata.closest(".work")).toBeTruthy();
+    fireEvent.click(await screen.findByLabelText("Doar lucru, fără chat (Ctrl+1)"));
     expect(document.body.classList.contains("chat-hidden")).toBe(true);
-    fireEvent.click(arata);
-    expect(await screen.findByLabelText("Ascunde coloana de chat")).toBeTruthy();
-    expect(document.body.classList.contains("chat-hidden")).toBe(false);
-  });
-
-  it("zona de lucru: buton în antetul chatului, iar cele două zone nu pot fi ascunse împreună", async () => {
-    localStorage.clear();
-    render(<App />);
-    fireEvent.click(await screen.findByLabelText("Ascunde zona de lucru"));
+    fireEvent.click(screen.getByLabelText("Doar chat, pe tot ecranul (Ctrl+2)"));
     expect(document.body.classList.contains("work-hidden")).toBe(true);
-    // chatul rămâne singur: butonul lui de ascundere readuce zona de lucru, nu lasă ecranul gol
-    fireEvent.click(screen.getByLabelText("Ascunde coloana de chat"));
+    expect(document.body.classList.contains("chat-hidden")).toBe(false);
+    fireEvent.click(screen.getByLabelText("Chat și lucru"));
     expect(document.body.classList.contains("work-hidden")).toBe(false);
-    expect(document.body.classList.contains("chat-hidden")).toBe(true);
-    fireEvent.click(await screen.findByLabelText("Arată chatul"));
-    fireEvent.click(await screen.findByLabelText("Ascunde zona de lucru"));
-    fireEvent.click(await screen.findByLabelText("Arată zona de lucru"));
-    expect(document.body.classList.contains("work-hidden")).toBe(false);
+    expect(screen.queryByLabelText("Ascunde coloana de chat")).toBeNull();
+    expect(screen.queryByLabelText("Ascunde zona de lucru")).toBeNull();
+  });
+});
+
+describe("întoarcerea la ultimul mesaj", () => {
+  it("butonul apare când urci în chat și dispare după apăsare", async () => {
+    localStorage.clear();
+    render(<App />);
+    await screen.findByLabelText("Chat și lucru");
+    const log = document.querySelector(".logwrap > .log") as HTMLElement;
+    Object.defineProperty(log, "scrollHeight", { value: 2000, configurable: true });
+    Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
+    log.scrollTop = 100;
+    fireEvent.scroll(log);
+    fireEvent.click(await screen.findByTitle("Mergi la ultimul mesaj"));
+    expect(log.scrollTop).toBe(2000);
+    expect(screen.queryByTitle("Mergi la ultimul mesaj")).toBeNull();
   });
 });
 
@@ -39,7 +42,7 @@ describe("scurtături: Esc dintr-un câmp de text și Ctrl+K", () => {
   it("Esc în compozitor nu închide panoul lateral; Esc în afara câmpurilor îl închide", async () => {
     localStorage.clear();
     render(<App />);
-    await screen.findByLabelText("Ascunde coloana de chat");
+    await screen.findByLabelText("Chat și lucru");
     fireEvent.keyDown(window, { key: "i", ctrlKey: true });
     await waitFor(() => expect(document.body.classList.contains("dock-open")).toBe(true));
     const camp = document.querySelector("textarea") as HTMLTextAreaElement;

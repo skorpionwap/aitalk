@@ -1097,8 +1097,8 @@ export default function App() {
               return (
                 <button key={g.id} className="ritem" data-g={g.id} data-v={tinta} aria-current={grupaActiva?.id === g.id}
                   title={`${g.label} (${g.pagini.filter((p) => ORDINE_ALT.includes(p)).map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
-                    // cifra arată o singură pagină; restul se spune aici
-                    + g.pagini.filter((p) => cifre[p] && p !== cuCifra).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
+                    // strâns, cifrele simple nu se văd: toate se spun aici
+                    + g.pagini.filter((p) => cifre[p]).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
                   onClick={() => goTab(tinta)}>
                   <Icon name={g.icon} />
                   <span className="rtxt">{g.label}</span>
@@ -1133,22 +1133,18 @@ export default function App() {
         )}
 
         {/* ── chat ── */}
-        <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread}
-          onHide={comutaChat} workHidden={layout.workHidden} onToggleWork={comutaLucru} />
+        <Chat key={sid} ref={chatRef} ctx={ctx} onUnread={setChatUnread} />
         <div className="split-h" title="Trage pentru a redimensiona (24–60%)"
           onMouseDown={onSplitterDown}
           onDoubleClick={() => { setSplit("340px"); localStorage.setItem("canal.splitW", "340px"); }} />
 
         {/* ── masa de lucru: strip + vederi ── */}
         <section className="work">
-          {layout.chatHidden && (
-            // în oglindă cu «Ascunde chatul» din antetul chatului: același colț, pe muchia dintre cele două zone
+          {layout.chatHidden && chatUnread > 0 && (
+            // chatul se arată din cele trei vederi din bara de sus; aici rămâne doar vestea că ai mesaje
             <div className="chat-reveal">
-              <button className="ibtn" title="Arată chatul (Ctrl+1)" aria-label="Arată chatul"
-                onClick={comutaChat}>
-                <Icon name="chvs-r" />
-              </button>
-              {chatUnread > 0 && <span className="sb-n">{plural(chatUnread, "mesaj nou", "mesaje noi")}</span>}
+              <button className="sb-n" title="Arată chatul (Ctrl+1)" onClick={comutaChat}>
+                {plural(chatUnread, "mesaj nou", "mesaje noi")}</button>
             </div>
           )}
           {grupaActiva && grupaActiva.pagini.length > 1 && !wideRead && (
