@@ -5,7 +5,7 @@
 // Folosit la dezvoltare, teste și capturi; comutarea pe nucleul real e doar
 // alegerea adaptorului în api/index.ts — componentele nu se schimbă.
 import type {
-  AgentLive, TerminalInfo, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
+  AgentLive, TerminalInfo, AgentInstance, AppInfo, CanalApi, DocComment, GitFisier, GitRaspunsMesaj, AgentTerminal, Atasament, EchipaSalvata, AtasamentCitit, GitCommit, GitPunct, GitRamura, GitRezumat, GitStare, InviteRequest, PlanDetail, RaspunsAsistentBs, Snapshot, SessionSignals,
 } from "./types";
 import { CORE_PORT } from "./port";
 import { NoSessionsError, NucleuIndisponibil } from "./http";
@@ -910,6 +910,28 @@ export class MockApi implements CanalApi {
     const a = this.snap.agents.find((x) => x.handle === handle);
     if (a) a.trezire = trezire;
     this.emit();
+  }
+  private echipaMock: EchipaSalvata = { agenti: [], secretar: "", consilier: "" };
+  async setConsilier(_sid: string, handle: string): Promise<void> {
+    this.snap.consilier = handle || "";
+    this.emit();
+  }
+  async cereSfat(sid: string, despre: string, intrebare: string, consilier: string): Promise<void> {
+    await this.setConsilier(sid, consilier);
+    await this.postMessage(sid, `🧭 Cerere de sfat despre munca lui ${despre}\n\n${intrebare}`, "întrebare", consilier);
+  }
+  async echipaSalvata(_sid: string): Promise<EchipaSalvata> {
+    return this.echipaMock;
+  }
+  async salveazaEchipa(_sid: string): Promise<EchipaSalvata> {
+    this.echipaMock = {
+      agenti: this.snap.agents.map((a) => ({ handle: a.handle, preset: String(a.preset), model: a.model || "", rol: a.role || "" })),
+      secretar: this.snap.secretar || "", consilier: this.snap.consilier || "",
+    };
+    return this.echipaMock;
+  }
+  async pornesteEchipa(_sid: string) {
+    return { pornite: [], sarite: this.echipaMock.agenti.map((a) => a.handle), esuate: [] };
   }
   async setSecretar(_sid: string, handle: string, treceCeilaltiChemat = false): Promise<void> {
     this.snap.secretar = handle || "";

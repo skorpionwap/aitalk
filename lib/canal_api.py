@@ -15,6 +15,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import canal_acp as acp  # noqa: E402
 import canal_atasamente as atasamente  # noqa: E402
+import canal_sfat as sfat  # noqa: E402
 import canal_conectare as conectare  # noqa: E402
 import canal_asist_bs as asist_bs  # noqa: E402
 import canal_rezumat as rezumat  # noqa: E402
@@ -93,7 +94,8 @@ def session_view(c, sid):
             "phase": s["phase"] if "phase" in s.keys() and s["phase"] else "implementare",
             "project_dir": next_mod.session_project_dir(c, sid),
             "closed": bool(s["closed_at"]), "created_at": s["created_at"],
-            "secretar": core.get_secretar(c, sid)}
+            "secretar": core.get_secretar(c, sid),
+            "consilier": core.get_consilier(c, sid)}
 
 
 def snapshot(c, sid, cm=0, cb=0, cr=-1, cv=None, dsig=None):
@@ -387,6 +389,21 @@ def handle(c, method, path, query, body, port=8766):
         if sec and _bool(d.get("trece_ceilalti_chemat")):
             out["trecuti_pe_chemat"] = acp.trece_ceilalti_pe_chemat(c, sid, "owner", sec)
         return 200, out
+    if rest == ["consilier"] and method == "POST":
+        _cere_owner(d, "alegerea consilierului")
+        return 200, {"consilier": core.set_consilier(c, sid, d.get("handle"))}
+    if rest == ["sfat"] and method == "POST":
+        _cere_owner(d, "cererea de sfat din interfață")
+        return 201, sfat.cere_sfat(c, sid, "owner", d.get("intrebare"), despre=d.get("despre"),
+                                   consilier=d.get("consilier"))
+    if rest == ["echipa"] and method == "GET":
+        return 200, sfat.echipa_salvata(c, sid)
+    if rest == ["echipa"] and method == "POST":
+        _cere_owner(d, "salvarea echipei")
+        return 200, sfat.salveaza_echipa(c, sid)
+    if rest == ["echipa", "porneste"] and method == "POST":
+        _cere_owner(d, "pornirea echipei salvate")
+        return 200, sfat.porneste_echipa(c, sid)
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         # întâi se validează TOT (tipuri, fază, folder): o intrare greșită nu lasă efecte parțiale

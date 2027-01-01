@@ -114,6 +114,13 @@ TOOLS = [
                                                                     "description": "căi de fișiere din proiect de atașat (max 4)"},
                                                      "idempotency_key": _str("cheie de idempotență: retrimiterea cu aceeași cheie nu dublează mesajul")},
                      "required": ["text"], "additionalProperties": False}},
+    {"name": "canal_sfat",
+     "description": "Cere sfat consilierului ales de owner: întrebarea pleacă privat, iar sarcina ta, fișierele "
+                    "modificate și ultimele comenzi se atașează singure. Folosește-o " + core.CAND_CERI_SFAT +
+                    ". Apoi încheie turul: răspunsul te trezește.",
+     "inputSchema": {"type": "object", "properties": {**SESSION_PROP, **HANDLE_PROP,
+                                                     "intrebare": _str("ce vrei să afli, cu alegerea la care te gândești")},
+                     "required": ["intrebare"], "additionalProperties": False}},
     {"name": "canal_board",
      "description": "Tabloul de sarcini: acțiuni sarcina | stare | nota | predare | recenzie | subagent | important | ack | "
                     "verificare | lista. «verificare» + «sub» (marcheaza | preluare | preda | dovada | verdict) e fluxul de "
@@ -588,6 +595,15 @@ def tool_post(c, a):
 
 _MIME_IMAGINI = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                  ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def tool_sfat(c, a):
+    import canal_sfat as sfat
+    sid = resolve_sid(c, a)
+    me = _handle(c, a, sid)
+    r = sfat.cere_sfat(c, sid, me, a.get("intrebare"))
+    return {"ok": True, "sesiune": sid, "n": r["n"], "consilier": r["consilier"],
+            "urmeaza": "încheie turul; răspunsul consilierului vine ca mesaj și te trezește"}
 
 
 def _atasamente_din_fisiere(c, sid, de, cai):
@@ -1161,6 +1177,7 @@ TOOL_FUNCS = {
     "canal_asteapta": tool_asteapta,
     "canal_read": tool_read,
     "canal_post": tool_post,
+    "canal_sfat": tool_sfat,
     "canal_board": tool_board,
     "canal_reserve": tool_reserve,
     "canal_release": tool_release,

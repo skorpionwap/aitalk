@@ -5,6 +5,7 @@ import { ButonConfirmat } from "./Confirma";
 import { Avatar, Icon, colorOf, numeAfisat } from "../components/ui";
 import { md, rel } from "../lib/md";
 import { AtasDialog, doclinkRx, injectAtasamente, injectDoclinks } from "./Chat";
+import { SfatDialog } from "../components/Sfat";
 import { avertisment, eInTur, eViu, liniiFereastra, type StareFereastra } from "../lib/ferestre";
 
 export type Detalii = Record<string, Partial<AgentInstance>>;
@@ -163,6 +164,8 @@ function Fereastra({ ctx, a, d, live, faraGandire, mare, onMare, loc }: {
             : <button key={eticheta} className="btn sm" disabled={busy} title={"Trimite: " + text}
               onClick={() => corecteaza(text)}>{eticheta}</button>
           ))}
+          {ctx.snap.consilier !== handle && <button className="btn sm" title="Cere consilierului o părere despre munca lui"
+            onClick={() => ctx.openDialog(<SfatDialog ctx={ctx} despre={handle} />)}>Cere sfat</button>}
         </div>
         <div className="fer-scrie">
           <input className="inp" aria-label={`Corecție pentru ${handle}`} placeholder={inTur ? "Ce să corecteze…" : "Ce să facă…"}

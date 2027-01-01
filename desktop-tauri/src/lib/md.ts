@@ -29,14 +29,28 @@ function imagine(alt: string, tinta: string): string {
   return `<img class="md-img" alt="${eticheta}" data-img-cale="${cale}">`;
 }
 
+/** O cale de imagine scrisă simplu între backticks (`docs/ecran.png`) primește și poza alături; dacă fișierul
+ *  nu există, poza dispare fără mesaj de eroare (poate fi doar un nume pomenit). */
+function cod(seg: string): string {
+  const html = `<code>${esc(seg)}</code>`;
+  if (!/^[^\s*?<>|"']+\.(png|jpe?g|gif|webp)$/i.test(seg)) return html;
+  const poza = imagine(esc(seg.split("/").pop() || seg), esc(seg));
+  return poza.startsWith("<img") ? html + poza.replace("<img ", '<img data-img-optional="1" ') : html;
+}
+
 function inlineFmt(s: string, forChat = true): string {
   const names = forChat ? [...mentionNames].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : [];
   const mentionRe = names.length ? new RegExp("@(" + names.join("|") + ")(?![\\w-])", "g") : null;
   const links: string[] = [];
-  let x = esc(s).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt, tinta) => {
-    const i = links.length;
-    links.push(imagine(alt, tinta));
-    return `\x00L${i}\x00`;
+  const pune = (html: string) => { links.push(html); return `\x00L${links.length - 1}\x00`; };
+  let x = esc(s).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt, tinta) => pune(imagine(alt, tinta)));
+  // o imagine atașată la mesaj se vede ca poză, nu ca «📎 nume» (restul fișierelor rămân butoane)
+  x = x.replace(/\[\[atasament:(\d{1,9}):([^\]]*\.(?:png|jpe?g|gif|webp))\]\]/gi,
+    (_m, id, nume) => pune(imagine(nume, `atasament:${id}`)));
+  // și o legătură obișnuită spre o imagine din proiect: [captură](docs/ecran.png)
+  x = x.replace(/\[([^\]]+)\]\((?!https?:)([^)\s]+\.(?:png|jpe?g|gif|webp))\)/gi, (m, alt, tinta) => {
+    const html = imagine(alt, tinta);
+    return html.startsWith("<img") ? pune(html) : m;
   });
   x = x.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, lbl, url) => {
     const i = links.length;
@@ -56,7 +70,16 @@ function inlineFmt(s: string, forChat = true): string {
 }
 
 export function fmt(text: unknown): string {
-  return String(text ?? "").split("`").map((seg, i) => (i % 2 ? `<code>${esc(seg)}</code>` : inlineFmt(seg, true))).join("");
+  return String(text ?? "").split("`").map((seg, i) => (i % 2 ? cod(seg) : inlineFmt(seg, true))).join("");
+}
+
+/** Poza pusă lângă o cale din text coboară la finalul paragrafului, ca să nu rupă propoziția. */
+function pozeLaSfarsit(html: string): string {
+  return html.replace(/<(p|li)>([\s\S]*?)<\/\1>/g, (bloc, tag, miez: string) => {
+    const poze: string[] = miez.match(/<img data-img-optional[^>]*>/g) || [];
+    if (!poze.length) return bloc;
+    return `<${tag}>${miez.replace(/<img data-img-optional[^>]*>/g, "")}${poze.join("")}</${tag}>`;
+  });
 }
 
 export function md(src: unknown, withIds = false, forChat = false): string {
@@ -65,7 +88,7 @@ export function md(src: unknown, withIds = false, forChat = false): string {
   let i = 0, inCode = false, codeLang = "", list: string | null = null, hid = 0;
   let buf: string[] = [], pbuf: string[] = [];
   const usedSec: Record<string, number> = {};
-  const inline = (s: string) => String(s ?? "").split("`").map((seg, idx) => (idx % 2 ? `<code>${esc(seg)}</code>` : inlineFmt(seg, forChat))).join("");
+  const inline = (s: string) => String(s ?? "").split("`").map((seg, idx) => (idx % 2 ? cod(seg) : inlineFmt(seg, forChat))).join("");
   const flushP = () => { if (pbuf.length) { out.push(`<p>${pbuf.map(inline).join("<br>")}</p>`); pbuf = []; } };
   const flushL = () => { if (list) { out.push(`<${list}>` + buf.join("") + `</${list}>`); buf = []; list = null; } };
   const flushAll = () => { flushP(); flushL(); };
@@ -116,7 +139,7 @@ export function md(src: unknown, withIds = false, forChat = false): string {
     i++;
   }
   flushAll(); if (inCode && buf.length) out.push(renderPre(codeLang, buf));
-  return out.join("\n");
+  return pozeLaSfarsit(out.join("\n"));
 }
 
 /** Evidențiază termenul căutat în HTML-ul deja randat (doar în noduri text simple). */

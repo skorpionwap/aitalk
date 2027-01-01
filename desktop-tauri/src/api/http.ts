@@ -9,7 +9,7 @@
 import type {
   AbsenceSummary, AgentLive, ListaTerminale, MemorieStare, TerminalInfo, AgentInstance, AgentStatus, AppInfo, BilantReport, BilantToolRow, BlindQuestionDetail, CanalApi, ConfigOption, DocComment, EditAgentPatch, Elicitation,
   ArhivaEntry, ArhivaDetaliu,
-  ElicitationField, AgentTerminal, Atasament, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
+  ElicitationField, AgentTerminal, Atasament, EchipaSalvata, AtasamentCitit, DeliveryPreviewItem, GitCommit, GitFisier, GitPunct, GitRamura, GitRaspunsMesaj, GitRezumat, GitStare, InviteRequest, RaspunsAsistentBs, Message, MessageDelivery, PlanComment, PlanDetail, SearchHit, Snapshot, StampilaVerificare, StareAccesDistanta, SessionSignals, TaskVerificare,
 } from "./types";
 
 import { CORE_BASE } from "./port";
@@ -528,6 +528,7 @@ export class HttpApi implements CanalApi {
       })),
       ownerNume: st.owner_nume ? str(st.owner_nume) : undefined,
       secretar: sess.secretar ? str(sess.secretar) : undefined,
+      consilier: sess.consilier ? str(sess.consilier) : undefined,
       consultantUltimContact: st.consultant_ultim_contact ? str(st.consultant_ultim_contact) : undefined,
       // important pe sarcină se mapează la rândul tasks (jos)
       tasks: arr(st.tasks).map((t) => ({
@@ -1030,6 +1031,22 @@ export class HttpApi implements CanalApi {
       de: "owner", handle: handle || "",
       ...(treceCeilaltiChemat ? { trece_ceilalti_chemat: true } : {}),
     });
+  }
+  async setConsilier(s: string, handle: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/consilier`, { de: "owner", handle: handle || "" });
+  }
+  async cereSfat(s: string, despre: string, intrebare: string, consilier: string): Promise<void> {
+    await postJson(`/api/v1/sesiuni/${enc(s)}/sfat`, { de: "owner", despre, intrebare, consilier });
+  }
+  async echipaSalvata(s: string): Promise<EchipaSalvata> {
+    return (await getJson(`/api/v1/sesiuni/${enc(s)}/echipa`)) as EchipaSalvata;
+  }
+  async salveazaEchipa(s: string): Promise<EchipaSalvata> {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa`, { de: "owner" })) as EchipaSalvata;
+  }
+  async pornesteEchipa(s: string) {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa/porneste`, { de: "owner" })) as
+      { pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] };
   }
   async setTaskImportant(s: string, task: string, activ: boolean): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/tablou/sarcini/${enc(task)}/important`,

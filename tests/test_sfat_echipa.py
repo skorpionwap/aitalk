@@ -1,0 +1,123 @@
+"""«Cere sfat» (consilierul) și «Salvează echipa»."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+os.environ.setdefault("CANAL_DATA", tempfile.mkdtemp())
+
+import canal_acp as acp  # noqa: E402
+import canal_core as core  # noqa: E402
+import canal_invitatie as inv  # noqa: E402
+import canal_mcp as mcp  # noqa: E402
+import canal_sfat as sfat  # noqa: E402
+
+
+class Baza(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self._vechi = core.DATA
+        core.DATA = os.path.join(self.tmp, "data")
+        self.addCleanup(setattr, core, "DATA", self._vechi)
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(self.proj)
+        self.c = core.connect()
+        self.addCleanup(self.c.close)
+        acp.ensure_schema(self.c)
+        self.sid = self.sesiune("s1")
+
+    def sesiune(self, nume):
+        return core.new_session(self.c, nume, "scop", project_dir=self.proj)
+
+    def agenti(self, *handles, sid=None):
+        for h in handles:
+            core.join(self.c, sid or self.sid, h, kind="agent")
+
+    def mesaj(self, n):
+        return self.c.execute("SELECT * FROM messages WHERE session=? AND n=?", (self.sid, n)).fetchone()
+
+
+class CereSfat(Baza):
+    def test_fara_consilier_se_cere_alegerea(self):
+        self.agenti("a", "b")
+        with self.assertRaises(core.CanalError):
+            sfat.cere_sfat(self.c, self.sid, "a", "ce fac?")
+
+    def test_cererea_agentului_e_privata_si_are_contextul(self):
+        self.agenti("a", "b")
+        core.set_consilier(self.c, self.sid, "b")
+        for cmd in (["init", "-q"], ["config", "user.email", "t@e.x"], ["config", "user.name", "t"]):
+            subprocess.run(["git", "-C", self.proj, *cmd], check=True)
+        with open(os.path.join(self.proj, "x.py"), "w") as f:
+            f.write("unu\n")
+        with open(os.path.join(self.proj, ".env"), "w") as f:
+            f.write("CHEIE=veche\n")
+        subprocess.run(["git", "-C", self.proj, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", self.proj, "commit", "-qm", "i"], check=True)
+        for nume, text in (("x.py", "doi\n"), (".env", "CHEIE=nu-trebuie-sa-plece\n")):
+            with open(os.path.join(self.proj, nume), "w") as f:
+                f.write(text)
+        self.c.execute("INSERT INTO acp_tool_calls(session,handle,tool_call_id,titlu,kind,status,raw_output,ts,actualizat) "
+                       "VALUES(?,?,?,?,?,?,?,?,?)",
+                       (self.sid, "a", "t1", "pytest -q", "execute", "failed", "1 failed", core.now(), core.now()))
+        r = sfat.cere_sfat(self.c, self.sid, "a", "merge ideea?")
+        m = self.mesaj(r["n"])
+        self.assertEqual((m["catre"], m["privat"]), ("b", 1))
+        for bucata in ("merge ideea?", "x.py", "+doi", "pytest -q", "1 failed"):
+            self.assertIn(bucata, m["text"])
+        self.assertNotIn("nu-trebuie-sa-plece", m["text"])
+
+    def test_owner_alege_la_prima_cerere_si_se_tine_minte(self):
+        self.agenti("a", "b")
+        r = sfat.cere_sfat(self.c, self.sid, "owner", "", despre="a", consilier="b")
+        self.assertEqual(core.get_consilier(self.c, self.sid), "b")
+        m = self.mesaj(r["n"])
+        self.assertEqual((m["catre"], m["privat"]), ("b", 0))
+        self.assertIn("@a", m["text"])
+        with self.assertRaises(core.CanalError):
+            sfat.cere_sfat(self.c, self.sid, "owner", "x", despre="b")
+
+    def test_invitatia_spune_cine_e_consilierul_si_cand(self):
+        self.agenti("a", "b")
+        core.set_consilier(self.c, self.sid, "b")
+        self.assertIn("canal_sfat", inv.build(self.c, self.sid, handle="a", acp=True))
+        self.assertIn("Ești consilierul", inv.build(self.c, self.sid, handle="b", acp=True))
+
+    def test_unealta_mcp(self):
+        self.agenti("a", "b")
+        core.set_consilier(self.c, self.sid, "b")
+        r = mcp.TOOL_FUNCS["canal_sfat"](self.c, {"sesiune": self.sid, "handle": "a", "intrebare": "?"})
+        self.assertEqual(r["consilier"], "b")
+
+
+class Echipa(Baza):
+    def test_salveaza_si_porneste_in_alta_sesiune_a_proiectului(self):
+        cmd = [sys.executable, "-c", "pass"]
+        for h, rol in (("a", "implementator"), ("b", "reviewer")):
+            acp.start_agent(self.c, self.sid, "owner", h, comanda=cmd, rol=rol, model="m-" + h,
+                            trezire="chemat", spawn=False)
+        core.set_consilier(self.c, self.sid, "b")
+        core.set_secretar(self.c, self.sid, "a")
+        self.assertEqual([x["handle"] for x in sfat.salveaza_echipa(self.c, self.sid)["agenti"]], ["a", "b"])
+
+        sid2 = self.sesiune("s2")
+        r = sfat.porneste_echipa(self.c, sid2, spawn=False)
+        self.assertEqual((r["pornite"], r["esuate"]), (["a", "b"], []))
+        a = acp.get_agent(self.c, sid2, "b")
+        self.assertEqual((a["rol"], a["trezire"], json.loads(a["config_dorita_json"])["model"]),
+                         ("reviewer", "chemat", "m-b"))
+        self.assertEqual((core.get_secretar(self.c, sid2), core.get_consilier(self.c, sid2)), ("a", "b"))
+
+    def test_fara_echipa_salvata(self):
+        self.assertEqual(sfat.echipa_salvata(self.c, self.sid)["agenti"], [])
+        with self.assertRaises(core.CanalError):
+            sfat.porneste_echipa(self.c, self.sid)
+        with self.assertRaises(core.CanalError):
+            sfat.salveaza_echipa(self.c, self.sid)
+
+
+if __name__ == "__main__":
+    unittest.main()

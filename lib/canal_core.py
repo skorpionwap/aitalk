@@ -91,6 +91,7 @@ MIGRATIONS = [
     ("sessions", "phase", "TEXT NOT NULL DEFAULT 'implementare'"),
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
     ("sessions", "secretar", "TEXT NOT NULL DEFAULT ''"),
+    ("sessions", "consilier", "TEXT NOT NULL DEFAULT ''"),
     ("sessions", "archived_at", "TEXT"),  # arhivată = ascunsă din lista principală; numai o sesiune închisă se arhivează
     ("runs", "pid", "INTEGER"),
     ("runs", "ppid", "INTEGER"),  # pid-ul învelișului (canal serial): rularea nu e «întreruptă» cât încă trăiește el
@@ -612,6 +613,36 @@ def set_secretar(c, sid, handle):
         post(c, sid, "owner", f"De acum ești secretarul sesiunii: {SARCINILE_SECRETARULUI}", catre=handle)
     else:
         post(c, sid, "owner", f"«{vechi}» nu mai e secretarul sesiunii.", sistem=True)
+    return handle
+
+
+CAND_CERI_SFAT = ("înaintea unei alegeri mari (arhitectură, ștergeri, ceva greu de întors), după două eșecuri "
+                  "la fel și înainte să predai o lucrare importantă")
+
+
+def get_consilier(c, sid):
+    """Consilierul sesiunii, ales de owner ("" = niciunul). Unul eliminat nu mai e consilier."""
+    r = c.execute("SELECT s.consilier AS h FROM sessions s JOIN participants p "
+                  "ON p.session=s.id AND p.handle=s.consilier WHERE s.id=? AND p.status<>'eliminat'",
+                  (sid,)).fetchone()
+    return r["h"] if r else ""
+
+
+def set_consilier(c, sid, handle):
+    """Owner-ul numește (sau, cu handle gol, scoate) consilierul. Orice agent poate fi."""
+    get_session(c, sid)
+    handle = (handle or "").strip()
+    if handle and not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=? AND kind='agent' "
+                                "AND status<>'eliminat'", (sid, handle)).fetchone():
+        raise CanalError(f"«{handle}» nu e un agent din această sesiune")
+    vechi = get_consilier(c, sid)
+    if handle == vechi:
+        return handle
+    c.execute("UPDATE sessions SET consilier=? WHERE id=?", (handle, sid))
+    bump(c)
+    # anunț care se vede, dar nu trezește pe nimeni
+    post(c, sid, "owner", f"Consilierul sesiunii e acum «{handle}»: cereți-i sfat (canal_sfat) {CAND_CERI_SFAT}."
+         if handle else f"«{vechi}» nu mai e consilierul sesiunii.", sistem=True)
     return handle
 
 

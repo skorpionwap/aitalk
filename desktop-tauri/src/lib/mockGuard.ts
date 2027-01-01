@@ -5,7 +5,7 @@ const CITIRI = new Set([
   "getSnapshot", "subscribe", "sessionSignals", "gitStare", "gitRezumat", "gitRamuri", "gitIstoric", "gitPuncte",
   "gitDiff", "agentDetail", "agentTerminals", "readDoc", "planDetail", "docComments", "getRunLog", "arhiva",
   "arhivaDetaliu", "arhivaDocument", "getOwnerNume", "invitationText", "proiecte", "searchMessages",
-  "threadMessages", "messagesBefore", "listAgentSessions", "browseFolders", "getAccesDistanta", "atasament", "imagineProiect",
+  "threadMessages", "messagesBefore", "listAgentSessions", "browseFolders", "getAccesDistanta", "atasament", "imagineProiect", "echipaSalvata",
 ]);
 export const MESAJ_FARA_NUCLEU = "Nucleul local nu răspunde; nu s-a trimis nimic.";
 

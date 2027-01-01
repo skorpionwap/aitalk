@@ -206,6 +206,13 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     if handle and core.get_secretar(c, sid) == handle:
         lista += (f"\n\n**Ești secretarul sesiunii:** {core.SARCINILE_SECRETARULUI} "
                   "Protocolul detaliat al rolului: skill-ul `canal-secretar`.")
+    sfatuitor = core.get_consilier(c, sid)
+    if sfatuitor and handle == sfatuitor:
+        lista += ("\n\n**Ești consilierul sesiunii:** când primești o «Cerere de sfat», răspunzi repede și "
+                  "scurt: ce e greșit sau riscant și ce să facă. Nu editezi cod.")
+    elif sfatuitor:
+        lista += (f"\n\n**Consilierul sesiunii e `{sfatuitor}`.** Cere-i sfat cu unealta `canal_sfat` "
+                  f"(sau `canal sfat`) {core.CAND_CERI_SFAT}; apoi încheie turul, răspunsul te trezește.")
     cmd = f'"{CANAL_BIN}"'
     rules = (s["rules"] or "").strip() or "(sesiunea nu are reguli proprii; folosește bunul-simț și regulile proiectului)"
     # `--sesiune` e opțiune a subcomenzii (merge după numele ei), nu a programului. Fiecare comandă din invitație

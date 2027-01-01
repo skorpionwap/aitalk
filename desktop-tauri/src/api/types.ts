@@ -456,6 +456,8 @@ export interface Snapshot {
   ownerNume?: string;
   /** Lot 11: handle-ul secretarului (răspunde primul la întrebări simple, notează decizii). */
   secretar?: string;
+  /** Consilierul sesiunii: agentul căruia i se cere sfat. */
+  consilier?: string;
   /** P5: timestamp-ul ultimului ping de la extensia Chrome Consilier Web. */
   consultantUltimContact?: string;
   doctor: DoctorCheck[]; launchers: Launcher[]; localSkills: LocalSkill[];
@@ -526,6 +528,11 @@ export type GitRaspunsMesaj =
 
 /** Imagine sau fișier text trimis odată cu un mesaj; `data` e base64. */
 export interface Atasament { name: string; mime: string; data: string }
+export interface EchipaSalvata {
+  agenti: { handle: string; preset: string; model: string; rol: string }[];
+  secretar: string;
+  consilier: string;
+}
 export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" | "fisier"; size: number }
 
 /** Asistentul din dezbatere (harta ideilor după sens, proiect de decizie). */
@@ -646,6 +653,13 @@ export interface CanalApi {
   setOwnerNume(nume: string): Promise<string>;
   /** Lot 11: alege/scoate secretarul sesiunii (owner-only; handle gol scoate). */
   setSecretar(sessionId: string, handle: string, treceCeilaltiChemat?: boolean): Promise<void>;
+  /** Alege/scoate consilierul (handle gol scoate). */
+  setConsilier(sessionId: string, handle: string): Promise<void>;
+  /** Cere sfat despre munca unui agent; `consilier` îl alege și îl ține minte. */
+  cereSfat(sessionId: string, despre: string, intrebare: string, consilier: string): Promise<void>;
+  echipaSalvata(sessionId: string): Promise<EchipaSalvata>;
+  salveazaEchipa(sessionId: string): Promise<EchipaSalvata>;
+  pornesteEchipa(sessionId: string): Promise<{ pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] }>;
   /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
   /** Risc pe sarcină (mic | mediu | mare); mediu/mare activează verificarea. */

@@ -75,26 +75,22 @@ export function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
     if (!a || a.kind === "imagine") return "";
     try { return new TextDecoder().decode(Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0))); } catch { return null; }
   }, [a]);
-  React.useEffect(() => { ctx.api.atasament(ctx.sid, id).then(setA).catch((e) => setEroare((e as Error).message)); }, [ctx.api, ctx.sid, id]);
+  React.useEffect(() => {
+    ctx.api.atasament(ctx.sid, id).then((x) => {
+      if (x.kind !== "imagine") { setA(x); return; }
+      // o imagine merge direct în vizualizator, fără fereastră intermediară
+      ctx.closeDialog();
+      deschideVizualizator([{ src: `data:${x.mime};base64,${x.data}`, alt: x.name, nume: x.name, mime: x.mime }]);
+    }).catch((e) => setEroare((e as Error).message));
+  }, [ctx.api, ctx.sid, id]);
   return (
     <div>
       <h3>{a?.name ?? "Atașament"}</h3>
       {eroare && <div className="ddesc">{eroare}</div>}
-      {a?.kind === "imagine" && (
-        <button type="button" className="atas-img-btn" title="Deschide în vizualizatorul cu zoom și instrumente"
-          onClick={() => deschideVizualizator([{ src: `data:${a.mime};base64,${a.data}`, alt: a.name, nume: a.name, mime: a.mime }])}>
-          <img className="atas-img" alt={a.name} src={`data:${a.mime};base64,${a.data}`} />
-        </button>
-      )}
       {a && a.kind !== "imagine" && (continut === null
         ? <div className="ddesc" role="alert">Conținutul atașamentului nu s-a putut decoda.</div>
         : <pre className="atas-txt">{continut}</pre>)}
       <div className="dfoot">
-        {a?.kind === "imagine" && (
-          <button className="btn" onClick={() => deschideVizualizator([{ src: `data:${a.mime};base64,${a.data}`, alt: a.name, nume: a.name, mime: a.mime }])}>
-            Zoom și instrumente
-          </button>
-        )}
         <button className="btn pri" onClick={ctx.closeDialog}>Închide</button>
       </div>
     </div>
@@ -1469,7 +1465,7 @@ export const Chat = React.forwardRef<ChatHandle, {
             <input ref={atasRef} type="file" multiple className="hidden"
               accept="image/png,image/jpeg,image/webp,image/gif,.md,.txt,.json,.csv,.log,.diff,.patch,.py,.ts,.tsx,.js,.rs,.toml,.yaml,.yml,.html,.css,.sh,.sql"
               onChange={(e) => { void adaugaAtas(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-            <span className="crow-hint">Enter trimite · @mențiune</span>
+            <span className="crow-hint">{enterRandNou ? "@mențiune" : "Enter trimite · @mențiune"}</span>
             <input ref={fileRef} type="file" className="hidden" accept=".md,.txt,.json,.csv,.log,.diff,.patch"
               onChange={async (e) => {
                 const f = e.target.files?.[0];

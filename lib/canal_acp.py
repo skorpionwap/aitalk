@@ -3882,6 +3882,27 @@ class Supervisor:
         except Exception as e:  # noqa: BLE001 — fereastra în direct nu are voie să oprească turul
             print(f"[canal_acp] avertisment text în direct: {e}", file=sys.stderr)
 
+    def _indeamna_la_sfat(self, c, tc_id):
+        """A doua oară când aceeași comandă eșuează, agentului i se amintește (o singură dată) de consilier."""
+        sfatuitor = core.get_consilier(c, self.sid)
+        if not sfatuitor or sfatuitor == self.handle:
+            return
+        r = c.execute("SELECT titlu,kind,raw_input FROM acp_tool_calls WHERE session=? AND handle=? "
+                      "AND tool_call_id=?", (self.sid, self.handle, tc_id)).fetchone()
+        if not r or r["kind"] != "execute":
+            return
+        esecuri = c.execute("SELECT COUNT(*) FROM acp_tool_calls WHERE session=? AND handle=? AND kind='execute' "
+                            "AND status='failed' AND titlu=? AND raw_input=?",
+                            (self.sid, self.handle, r["titlu"], r["raw_input"])).fetchone()[0]
+        if esecuri != 2:
+            return
+        try:
+            core.post(c, self.sid, "owner",
+                      f"(automat) «{r['titlu'][:200]}» a eșuat de două ori la fel. Înainte de a treia încercare, "
+                      f"cere sfat lui {sfatuitor} cu canal_sfat.", catre=self.handle, privat=True)
+        except core.CanalError:
+            pass
+
     def _tool_call(self, upd, fel):
         c = self.db()
         tc_id = upd.get("toolCallId") or ""
@@ -3922,6 +3943,8 @@ class Supervisor:
         if cheie in self._tool_vazute:
             return
         self._tool_vazute.add(cheie)
+        if stare == "failed" and not self._replay:
+            self._indeamna_la_sfat(c, tc_id)
         _event(c, self.sid, self.handle, "tool", f"{titlu} [{stare or 'pornit'}]",
                date={"toolCallId": tc_id, "kind": upd.get("kind"), "status": stare,
                      "locations": upd.get("locations") or []})

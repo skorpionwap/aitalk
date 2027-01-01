@@ -334,6 +334,15 @@ def cmd_intra(a):
               + f"legată la «{h}»: de acum hook-urile și comenzile găsesc singure handle-ul, fără --de)")
 
 
+def cmd_sfat(a):
+    import canal_sfat as sfat
+    c = core.connect()
+    sid = sess(c, a)
+    de = cine(a, obligatoriu=True, c=c, sid=sid)
+    r = sfat.cere_sfat(c, sid, de, read_text(a))
+    print(f"ok #{r['n']} către consilierul «{r['consilier']}»; răspunsul vine ca mesaj")
+
+
 def cmd_post(a):
     c = core.connect()
     sid = sess(c, a)
@@ -2029,6 +2038,11 @@ def main():
     q.add_argument("--fisier", help="citește textul dintr-un fișier")
     q.add_argument("--atasament", action="append",
                    help="atașează un fișier din proiect (imagini png/jpeg/webp/gif sau text; max 4 pe mesaj; repetabil)")
+
+    q = with_sess(sub("sfat", cmd_sfat, "cere sfat consilierului sesiunii (atașează singur sarcina, fișierele și comenzile)"))
+    q.add_argument("--de", help="handle-ul tău (implicit cel legat de sesiunea clientului)")
+    q.add_argument("--text", help="întrebarea, sau «-» ca să o citești de pe stdin")
+    q.add_argument("--fisier", help="citește întrebarea dintr-un fișier")
 
     q = with_sess(sub("citeste", cmd_citeste, "citește mesajele"))
     q.add_argument("--ultimele", type=int, default=0)
