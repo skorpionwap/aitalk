@@ -518,10 +518,6 @@ export default function App() {
   React.useEffect(() => {
     if (!isTauri()) return;
     const subs: Promise<() => void>[] = [
-      listen<string>("navigate", (e) => {
-        const h = String(e.payload ?? "") as TabId;
-        if (RAIL_TABS.includes(tabNou(h)) || h === "docs") goTab(h);
-      }).catch(() => () => {}),
       listen("core-restarted", () => { toast("Nucleul a repornit."); void refresh(); })
         .catch(() => () => {}),
       listen<string>("core-restart-error", (e) =>
@@ -867,7 +863,8 @@ export default function App() {
       else if (mod && e.key === "2") { e.preventDefault(); comutaLucru(); }
       else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault(); openDock("insp");
-      } else if (!typing && e.altKey && /^[1-8]$/.test(e.key)) {
+      // în aplicație Alt+1…8 merg și din câmpuri, ca pe vremea meniului nativ
+      } else if ((!typing || isTauri()) && e.altKey && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
         goTab(ORDINE_ALT[+e.key - 1]);
       } else if (!typing && !mod && !e.altKey && !e.repeat && e.key.toLowerCase() === "d"
@@ -957,7 +954,7 @@ export default function App() {
   }
   if (!snap || !ctx) {
     return (
-      <div className="app" style={{ display: "grid", placeItems: "center" }}>
+      <div className="app" data-tauri-drag-region style={{ display: "grid", placeItems: "center" }}>
         <div style={{ textAlign: "center", color: "var(--dim)" }}>
           <div className="logo" style={{ margin: "0 auto 10px" }}>◈</div>
           Se conectează la nucleul local…{error && <div style={{ color: "var(--bad)", marginTop: 8 }}>{error}</div>}
@@ -1435,7 +1432,7 @@ function FirstRun({ onCreate }: { onCreate: (name: string, goal: string, proj: s
     catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
-    <div className="app" style={{ display: "grid", placeItems: "center" }}>
+    <div className="app" data-tauri-drag-region style={{ display: "grid", placeItems: "center" }}>
       <div style={{ width: 460, maxWidth: "92vw" }}>
         <div className="logo" style={{ margin: "0 auto 10px", textAlign: "center" }}>◈</div>
         <h2 style={{ textAlign: "center" }}>Bun venit în AITalk</h2>
@@ -1447,7 +1444,7 @@ function FirstRun({ onCreate }: { onCreate: (name: string, goal: string, proj: s
           onKeyDown={(e) => { if (e.key === "Enter") void go(); }} /></div>
         <div className="row"><input className="inp" placeholder="Folder proiect (opțional)" style={{ flex: 1 }} value={proj}
           onChange={(e) => setProj(e.target.value)} /></div>
-        <div className="row"><textarea className="inp" rows={3} placeholder="Scop (opțional)" style={{ width: "100%" }} value={goal}
+        <div className="row"><textarea className="inp" rows={3} placeholder="Scop: ce vrei să iasă" style={{ width: "100%" }} value={goal}
           onChange={(e) => setGoal(e.target.value)} /></div>
         {err && <div style={{ color: "var(--bad)", margin: "6px 0" }}>{err}</div>}
         <div className="row"><button className="btn pri" disabled={busy} onClick={() => void go()}>Creează sesiunea</button></div>

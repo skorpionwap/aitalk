@@ -22,7 +22,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
@@ -509,50 +508,39 @@ fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let view = |id: &str, label: &str, accel: &str| {
-        MenuItem::with_id(app, format!("view:{id}"), label, true, Some(accel))
-    };
-    let file = Submenu::with_items(
-        app,
-        "Canal",
-        true,
-        &[
-            &MenuItem::with_id(app, "core:restart", "Repornește nucleul", true, None::<&str>)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, Some("Ieși"))?,
-        ],
-    )?;
-    let views = Submenu::with_items(
-        app,
-        "Ecrane",
-        true,
-        &[
-            &view("lucru", "Acum", "Alt+1")?,
-            &view("tablou", "Sarcini", "Alt+2")?,
-            &view("git", "Modificări", "Alt+3")?,
-            &view("documente", "Documente", "Alt+4")?,
-            &view("brainstorm", "Idei", "Alt+5")?,
-            &view("echipa", "Echipa", "Alt+6")?,
-            &view("activitate", "Istoric", "Alt+7")?,
-            &view("control", "Setări", "Alt+8")?,
-        ],
-    )?;
-    let edit = Submenu::with_items(
-        app,
-        "Editare",
-        true,
-        &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
-        ],
-    )?;
-    Menu::with_items(app, &[&file, &views, &edit])
+/// «Lipește» din meniul de la siglă: WebView-ul nu lasă pagina să citească
+/// clipboardul, așa că lipirea o face el, ca la comanda din meniul sistemului.
+#[tauri::command]
+fn paste(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .with_webview(|_webview| {
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::WebViewExt;
+                _webview.inner().execute_editing_command("Paste");
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// «Repornește nucleul» din meniul de la siglă; rezultatul ajunge și ca eveniment în interfață.
+#[tauri::command]
+fn core_restart(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || match restart_core_sync(&app) {
+        Ok(()) => {
+            let _ = app.emit("core-restarted", ());
+        }
+        Err(e) => {
+            // eroare vizibilă, nu no-op tăcut
+            let _ = app.emit("core-restart-error", &e);
+            let _ = app
+                .notification()
+                .builder()
+                .title("AITalk — repornirea nucleului a eșuat")
+                .body(&e)
+                .show();
+        }
+    });
 }
 
 fn main() {
@@ -574,10 +562,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(guard)
-        .invoke_handler(tauri::generate_handler![notify, startup_flags, quit])
+        .invoke_handler(tauri::generate_handler![notify, startup_flags, quit, core_restart, paste])
         .setup(|app| {
-            let menu = build_menu(app.handle())?;
-            app.set_menu(menu)?;
             match start_core(Some(app.handle())) {
                 Ok(child) => {
                     let sg = app.state::<ServerGuard>();
@@ -612,31 +598,6 @@ fn main() {
             }
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            let id = event.id().as_ref();
-            if let Some(view) = id.strip_prefix("view:") {
-                let _ = app.emit("navigate", view.to_string());
-            } else if id == "core:restart" {
-                let app_h = app.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    match restart_core_sync(&app_h) {
-                        Ok(()) => {
-                            let _ = app_h.emit("core-restarted", ());
-                        }
-                        Err(e) => {
-                            // eroare vizibilă, nu no-op tăcut
-                            let _ = app_h.emit("core-restart-error", &e);
-                            let _ = app_h
-                                .notification()
-                                .builder()
-                                .title("AITalk — repornirea nucleului a eșuat")
-                                .body(&e)
-                                .show();
-                        }
-                    }
-                });
-            }
-        })
         .build(tauri::generate_context!())
         .expect("eroare la construirea aplicației Tauri")
         .run(move |app, event| {
@@ -650,7 +611,7 @@ fn main() {
             };
             #[cfg(not(unix))]
             let pleaca = || (false, None::<std::fs::File>);
-            // ExitRequested (închidere fereastră/meniu Ieși/exit programatic,
+            // ExitRequested (închidere fereastră/«Ieși»/exit programatic,
             // inclusiv din paznicul de semnale) și Exit: oprirea nucleului e
             // idempotentă, iar begin_exit blochează restart-urile ulterioare
             match event {

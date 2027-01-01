@@ -5,6 +5,8 @@ import { budgetFraction } from "../api/types";
 import type { ViewProps } from "./context";
 import { Avatar, Icon, colorOf } from "./ui";
 import { AccesDistantaButon } from "./AccesDistantaButon";
+import { MeniuAplicatie } from "./BaraFereastra";
+import { isTauri } from "@tauri-apps/api/core";
 import {
   AtribuieProiectDialog, DeleteSessionDialog, EditGoalDialog, FolderPicker, FreezeDialog, InviteAgentDialog,
   InviteTextDialog, NewTaskDialog, ProiecteManageDialog,
@@ -127,6 +129,7 @@ export interface AntetProps {
  *  așezarea panourilor, căutarea și butonul «De decis». */
 export function Antet(p: AntetProps) {
   const { ctx } = p;
+  const [acces, setAcces] = React.useState(false);
   const { snap, sid } = ctx;
   const sess = snap.session;
   const projName = sess.projectDir ? sess.projectDir.split("/").filter(Boolean).pop() : "fără proiect";
@@ -135,8 +138,10 @@ export function Antet(p: AntetProps) {
   const g = p.git;
 
   return (
-    <header className="bar">
-      <div className="brand" title="AITalk — portal ACP"><span className="mark">◈</span><b>AITalk</b></div>
+    // «data-tauri-drag-region»: de spațiul gol al barei tragi fereastra (dublu-clic = maximizează)
+    <header className="bar" data-tauri-drag-region>
+      {isTauri() ? <MeniuAplicatie toast={ctx.toast} />
+        : <div className="brand" title="AITalk — portal ACP"><span className="mark">◈</span><b>AITalk</b></div>}
       <span className="overflow-wrap ses-wrap">
         <button className="sessbtn" aria-expanded={p.sesMenu} aria-haspopup="menu"
           title="Sesiunea activă — clic pentru schimbare, clic-dreapta pentru acțiuni"
@@ -193,6 +198,11 @@ export function Antet(p: AntetProps) {
           }}><Icon name="plus" className="s14" />Agent<Icon name="chd" className="s14" /></button>
       </div>
 
+      <span className="drag" data-tauri-drag-region />
+      <button className="cauta-pill" title="Caută sau fă ceva (Ctrl+K)" aria-label="Căutare și navigare rapidă"
+        onClick={p.onCauta}><Icon name="search" className="s14" /><span>Caută sau fă ceva…</span><span className="kbd">Ctrl K</span></button>
+      <span className="drag" data-tauri-drag-region />
+
       {snap.activeRuns.length > 0 && (
         <button className="runpill" title={snap.activeRuns.map((x) => `${x.source}: ${x.what} — ${x.cmd}`).join("\n")}
           onClick={() => ctx.goTab("lucru")}>
@@ -224,15 +234,11 @@ export function Antet(p: AntetProps) {
         </div>
         <button className="ibtn" id="btnPanou" title="Panoul lateral: Documente · Inspector (Ctrl+I)"
           aria-label="Comută panoul lateral" aria-pressed={p.dockVizibil} onClick={p.onDock}><Icon name="pr" /></button>
-        <button className="cauta-pill" title="Caută sau fă ceva (Ctrl+K)" aria-label="Căutare și navigare rapidă"
-          onClick={p.onCauta}><Icon name="search" className="s14" /><span>Caută sau fă ceva…</span><span className="kbd">Ctrl K</span></button>
         <button className={"decide" + (p.deDecis ? "" : " zero")} title="Ce așteaptă de la tine (tasta D)"
           aria-label={p.deDecis ? `De decis: ${p.deDecis}` : "La zi: nimic de decis"} onClick={p.onDeDecis}>
           {p.deDecis ? <><span>De decis</span><em>{p.deDecis}</em></> : "La zi ✓"}
         </button>
-        <AccesDistantaButon api={p.api} />
-        <button className="ibtn tema" title="Temă luminoasă / întunecată" aria-label="Schimbă tema" onClick={p.onTheme}>
-          <Icon name={p.theme === "dark" ? "sun" : "moon"} /></button>
+        <AccesDistantaButon api={p.api} doarCandPornit deschis={acces} setDeschis={setAcces} />
         <span className="overflow-wrap">
           <button className="ibtn" aria-expanded={p.overflow} aria-haspopup="menu"
             title="Mai multe acțiuni" aria-label="Mai multe acțiuni"
@@ -249,6 +255,8 @@ export function Antet(p: AntetProps) {
                 <DeleteSessionDialog ctx={ctx} sid={sid} name={sess.name}
                   onDeleted={() => p.onSesiuneStearsa({ id: sid, name: sess.name } as SessionInfo)} />); }}>
                 <Icon name="trash" className="s15" />Șterge sesiunea</button>
+              <button onClick={() => { p.setOverflow(false); setAcces(true); }}>
+                <Icon name="phone" className="s15" />Acces la distanță</button>
               <button onClick={() => { p.setOverflow(false); p.onNote(); }}>
                 <Icon name="info" className="s15" />Note de design</button>
               {!IN_REMOTE && <hr />}

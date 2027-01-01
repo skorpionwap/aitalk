@@ -177,10 +177,22 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the core_restart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-core-restart",
+          "markdownDescription": "Enables the core_restart command without any pre-configured scope."
+        },
+        {
           "description": "Enables the notify command without any pre-configured scope.",
           "type": "string",
           "const": "allow-notify",
           "markdownDescription": "Enables the notify command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-paste",
+          "markdownDescription": "Enables the paste command without any pre-configured scope."
         },
         {
           "description": "Enables the quit command without any pre-configured scope.",
@@ -195,10 +207,22 @@
           "markdownDescription": "Enables the startup_flags command without any pre-configured scope."
         },
         {
+          "description": "Denies the core_restart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-core-restart",
+          "markdownDescription": "Denies the core_restart command without any pre-configured scope."
+        },
+        {
           "description": "Denies the notify command without any pre-configured scope.",
           "type": "string",
           "const": "deny-notify",
           "markdownDescription": "Denies the notify command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the paste command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-paste",
+          "markdownDescription": "Denies the paste command without any pre-configured scope."
         },
         {
           "description": "Denies the quit command without any pre-configured scope.",
