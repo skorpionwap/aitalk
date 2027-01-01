@@ -129,6 +129,10 @@ owner-ului.
 | `opencode` | `opencode acp` | OpenCode, ACP nativ | în OpenCode | anunțate de OpenCode (garda fail-closed existentă rămâne) |
 | `antigravity` (alias `agy`) | `agy acp --process-per-session` | Antigravity CLI, ACP **nativ oficial** | o dată, `agy` interactiv sau `agy acp --login` | moduri proprii (`default`/`accept-edits`/`plan`); modelele terțe pot fi restricționate per client |
 | `zcode` | `zcode-agent acp` | ZCode prin punte **terță, neoficială** | cheia din aplicația ZCode, neafișată | anunțate de punte; poate întârzia față de ZCode |
+| `copilot` | `copilot --acp` | GitHub Copilot CLI, ACP nativ | o dată, `copilot login` | moduri Agent/Plan/Autopilot; permisiuni proprii |
+| `kilo` | `kilo acp` | Kilo CLI, ACP nativ | opțional, `kilo account login` | modelul implicit poate fi cu plată: alege `kilo/kilo-auto/free` |
+| `kiro` | `kiro-cli acp` | Kiro CLI, ACP nativ | o dată, `kiro-cli login` | fără reluare de sesiune; verifică termenii Kiro pentru unelte terțe |
+| `vibe` | `vibe-acp` | Mistral Vibe, ACP nativ | cont Mistral | cote în planul Free, fără cifre publicate |
 | custom | `--comanda "…"` | orice agent ACP v1 pe stdio | al uneltei | anunțate de agent |
 
 Matricea e cinstită: canalul nu promite per presetare ce nu a verificat live.

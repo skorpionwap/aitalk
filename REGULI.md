@@ -115,7 +115,7 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
 ## 10. Agenți porniți prin ACP și permisiuni aplicate (18 decembrie 2026)
 
 Canalul poate porni agenți prin ACP (Agent Client Protocol v1): `./canal agent adauga --via acp
---preset claude|codex|gemini|opencode|antigravity|zcode --pe HANDLE --tip … --rol … --mod …`. ACP e planul de
+--preset claude|codex|opencode|antigravity|zcode|copilot|kilo|kiro|vibe|ollama --pe HANDLE --tip … --rol … --mod …`. ACP e planul de
 control (pornire, prompt, activitate, permisiuni), MCP rămâne planul de colaborare (agentul
 pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 
@@ -150,11 +150,12 @@ pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
   sondarea presetărilor, acordarea accesului deplin. Quota relay nu e automat: la limită de cotă
   canalul propune transferul, owner-ul decide (abonamentele sunt ale lui).
 - **Brainstormingul e al sesiunii lui:** nu e citibil/accesibil cross-sesiune după id.
-- Presetări ACP (5 aplicații): `claude`/`codex` prin adaptoarele oficiale `@agentclientprotocol/*`,
+- Presetări ACP: `claude`/`codex` prin adaptoarele oficiale `@agentclientprotocol/*`,
   `opencode`/`antigravity` (`agy acp --process-per-session`, alias `agy`) nativ oficial,
   (gemini a fost scos din presetări — e înlocuit de antigravity),
   `zcode` prin punte **terță, neoficială** (`zcode-agent acp`, nu e de la Z.ai; alternativă
-  `zcode-acp-server` prin `--comanda`). Comandă custom / cwd arbitrar / config permisiv = doar owner.
+  `zcode-acp-server` prin `--comanda`); `copilot` (`copilot --acp`), `kilo` (`kilo acp`), `kiro`
+  (`kiro-cli acp`) și `vibe` (`vibe-acp`) nativ (1 ianuarie 2027). Comandă custom / cwd arbitrar / config permisiv = doar owner.
   (Corecție 18 decembrie 2026: afirmația anterioară că Antigravity/ZCode nu vorbesc ACP era greșită/incompletă.)
 - **Agenții reali nu au fost încă porniți live** (18 decembrie 2026): tot ce e verificat folosește
   agent fals. Prima pornire reală e controlată de owner: un agent, handle nou, acces `intreaba`,

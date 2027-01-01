@@ -2264,7 +2264,7 @@ def main():
     q.add_argument("--rol-preset", choices=list(core.ROLURI_PRESET),
                    help="preset de rol: secretar | implementator | reviewer | cercetator (setează automat tip, trezire și rol)")
     q.add_argument("--via", choices=["acp"], help="pornește agentul prin ACP (Agent Client Protocol)")
-    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode | ollama")
+    q.add_argument("--preset", choices=sorted(acp.PRESETS) + sorted(acp.PRESET_ALIASES), help="presetare ACP: claude | opencode | codex | antigravity (alias agy) | zcode | copilot | kilo | kiro | vibe | ollama")
     q.add_argument("--comanda", help="comandă ACP custom (în loc de presetare)")
     q.add_argument("--sarcina", help="sarcina din invitație")
     q.add_argument("--trezire", choices=list(acp.TREZIRI), help="când e trezit: mereu (implicit), doar când e chemat sau dirijat (restul vine grupat)")

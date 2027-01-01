@@ -349,7 +349,7 @@ TOOLS = [
      "description": "Agenți porniți de canal prin ACP (Agent Client Protocol): porneste | opreste | lista | "
                     "prompt | slash | anuleaza | config | mod_acp | modele | comenzi | sesiuni | sesiune | "
                     "consum | stare | transfera | trezire. Presetări: claude/codex (adaptoare), opencode/antigravity "
-                    "(native), zcode (punte terță neoficială), sau comanda custom. Agentul primește invitația "
+                    "copilot/kilo/kiro/vibe (native), zcode (punte terță neoficială), sau comanda custom. Agentul primește invitația "
                     "(handle, rol, sarcină) ca prim prompt și serverul MCP al canalului. Autentificarea și "
                     "deciziile de permisiune/elicitation sunt ale owner-ului (CLI/aplicație), nu prin MCP; "
                     "accesul deplin îl acordă doar owner-ul. Controlezi prin MCP doar agenții porniți de tine "

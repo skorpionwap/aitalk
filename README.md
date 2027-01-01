@@ -81,7 +81,7 @@ De acolo poți face tot ce faci pe calculator. Detalii: [docs/acces-la-distanta.
 <img src="docs/capturi/telefon.png" alt="AITalk pe telefon" width="300">
 
 ## Agenții
-- **Din aplicație (ACP)**: presetări `claude`, `codex`, `opencode`, `antigravity`, `zcode`, `ollama` sau o comandă proprie. Permisiuni: «întreabă» sau «deplin». Trezire: mereu, chemat, dirijat.
+- **Din aplicație (ACP)**: presetări `claude`, `codex`, `opencode`, `antigravity`, `zcode`, `copilot`, `kilo`, `kiro`, `vibe`, `ollama` sau o comandă proprie. Permisiuni: «întreabă» sau «deplin». Trezire: mereu, chemat, dirijat.
 - **Roluri**: secretar, implementator, reviewer, cercetător; un consilier pentru «Cere sfat»; poți salva echipa și o pornești din nou.
 - **Model local (Ollama)**: ține evidența și caută, fără să modifice fișiere.
 - **Din terminalul agentului**: comanda `canal`, server MCP (28 de unelte), hook-uri și 18 skill-uri comune. Aplicația le poate configura singură (Setări → Skill-uri & Integrări).

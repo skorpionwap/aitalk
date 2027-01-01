@@ -68,6 +68,14 @@ PRESETS = {
                     "descriere": "Antigravity CLI (agy), ACP nativ oficial; login o dată cu `agy acp --login` sau sesiune interactivă"},
     "zcode": {"comanda": ["zcode-agent", "acp"],
               "descriere": "ZCode prin puntea terță zcode-agent (neoficială, nu de la Z.ai); alternativă: --comanda \"zcode-acp-server\""},
+    "copilot": {"comanda": ["copilot", "--acp"],
+                "descriere": "GitHub Copilot CLI, ACP nativ; login o dată cu `copilot login`"},
+    "kilo": {"comanda": ["kilo", "acp"],
+             "descriere": "Kilo CLI, ACP nativ; modele gratuite (ex. kilo/kilo-auto/free), cont: `kilo account login`"},
+    "kiro": {"comanda": ["kiro-cli", "acp"],
+             "descriere": "Kiro CLI, ACP nativ; login o dată cu `kiro-cli login`"},
+    "vibe": {"comanda": ["vibe-acp"],
+             "descriere": "Mistral Vibe, ACP nativ; cere cont Mistral"},
     "ollama": {"comanda": ["python3", os.path.join(HERE, "canal_ollama.py")],
                "descriere": "Model local din Ollama: conversație și unelte locale de citire/secretariat"},
 }
@@ -267,7 +275,7 @@ def _opt_id(opt):
 def flatten_select_options(opt):
     """Valorile unei opțiuni select, plate sau grupate (v1: options[] sau grupuri
     {group, name, options[]}; tolerăm și groupId din drafturi)."""
-    out = []
+    out, vazute = [], set()
     for o in (opt or {}).get("options") or []:
         if not isinstance(o, dict):
             continue
@@ -280,7 +288,8 @@ def flatten_select_options(opt):
         elif o.get("value") is not None:
             out.append({"value": o["value"], "name": o.get("name") or str(o["value"]),
                         "description": o.get("description") or "", "grup": ""})
-    return out
+    # Copilot 1.0.129 anunță «auto» de două ori: păstrăm prima apariție a fiecărei valori
+    return [o for o in out if not (o["value"] in vazute or vazute.add(o["value"]))]
 
 
 def model_option(optiuni_config):
@@ -3641,7 +3650,8 @@ def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
 LANSATOARE_CUNOSCUTE = (
     ("claude", "claude"), ("codex", "codex"),
     ("opencode", "opencode"), ("agy", "antigravity"), ("zcode-agent", "zcode"),
-    ("zcode-acp-server", "zcode"), ("npx", None),
+    ("zcode-acp-server", "zcode"), ("copilot", "copilot"), ("kilo", "kilo"),
+    ("kiro-cli", "kiro"), ("vibe-acp", "vibe"), ("npx", None),
 )
 
 

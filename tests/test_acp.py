@@ -225,6 +225,18 @@ class Presetari(Baza):
         with self.assertRaises(core.CanalError):
             acp.preset_command("necunoscut")
 
+    def test_presetari_copilot_kilo_kiro_vibe(self):
+        for preset, comanda in (("copilot", ["copilot", "--acp"]), ("kilo", ["kilo", "acp"]),
+                                ("kiro", ["kiro-cli", "acp"]), ("vibe", ["vibe-acp"])):
+            self.assertEqual(acp.preset_command(preset), comanda)
+            self.assertIn((comanda[0], preset), acp.LANSATOARE_CUNOSCUTE)
+
+    def test_modele_duplicate_apar_o_data(self):
+        opt = [{"id": "model", "category": "model", "currentValue": "auto",
+                "options": [{"value": "auto", "name": "Auto"}, {"value": "auto", "name": "Auto"},
+                            {"value": "x", "name": "X"}]}]
+        self.assertEqual([m["id"] for m in acp.models_from_config(opt)], ["auto", "x"])
+
     def test_presetari_binar_lipsa_eroare_clara(self):
         # binar absent din PATH -> eroare clară înainte de contract, pentru ambele presetări noi
         import unittest.mock as mock

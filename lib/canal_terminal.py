@@ -34,7 +34,7 @@ MAX_INCHEIATE = 4          # terminale terminate păstrate ca să li se mai vad�
 TAMPON_MAX = 256 * 1024
 ASTEPTARE_MAX = 20.0
 # unelte de linie de comandă oferite ca butoane, dacă sunt instalate
-CLIENTI = ("claude", "codex", "gemini", "opencode", "agy", "zcode", "aider")
+CLIENTI = ("claude", "codex", "gemini", "opencode", "agy", "zcode", "copilot", "kilo", "kiro-cli", "vibe", "aider")
 
 _TERMINALE = {}
 _LACAT = threading.Lock()

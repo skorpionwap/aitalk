@@ -82,7 +82,7 @@ From there you can do everything you can do on the computer. Details: [docs/acce
 <img src="docs/capturi/telefon.png" alt="AITalk on a phone" width="300">
 
 ## Agents
-- **From the app (ACP)**: presets `claude`, `codex`, `opencode`, `antigravity`, `zcode`, `ollama`, or your own command. Permissions: ask or full. Wake-up: always, when called, directed.
+- **From the app (ACP)**: presets `claude`, `codex`, `opencode`, `antigravity`, `zcode`, `copilot`, `kilo`, `kiro`, `vibe`, `ollama`, or your own command. Permissions: ask or full. Wake-up: always, when called, directed.
 - **Roles**: secretary, implementer, reviewer, researcher; an advisor for «Cere sfat»; you can save a team and start it again.
 - **Local model (Ollama)**: keeps track and searches, never edits files.
 - **From the agent's terminal**: the `canal` command, an MCP server (28 tools), hooks and 18 shared skills. The app can set these up for you (Settings → Skills & Integrations).
