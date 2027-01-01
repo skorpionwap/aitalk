@@ -93,6 +93,23 @@ class CereSfat(Baza):
         self.assertEqual(r["consilier"], "b")
 
 
+class Reamintire(Baza):
+    def test_doar_la_al_doilea_esec_al_aceleiasi_comenzi(self):
+        self.agenti("a", "b")
+        core.set_consilier(self.c, self.sid, "b")
+        supervizor = type("S", (), {"sid": self.sid, "handle": "a"})()
+
+        def esec(tc):
+            self.c.execute("INSERT INTO acp_tool_calls(session,handle,tool_call_id,titlu,kind,status,raw_input,ts,"
+                           "actualizat) VALUES(?,?,?,?,?,?,?,?,?)",
+                           (self.sid, "a", tc, "make", "execute", "failed", "{}", core.now(), core.now()))
+            acp.Supervisor._indeamna_la_sfat(supervizor, self.c, tc)
+            return self.c.execute("SELECT COUNT(*) FROM messages WHERE session=? AND catre='a' AND privat=1",
+                                  (self.sid,)).fetchone()[0]
+
+        self.assertEqual([esec("1"), esec("2"), esec("3")], [0, 1, 1])
+
+
 class Echipa(Baza):
     def test_salveaza_si_porneste_in_alta_sesiune_a_proiectului(self):
         cmd = [sys.executable, "-c", "pass"]
