@@ -1097,8 +1097,8 @@ export default function App() {
               return (
                 <button key={g.id} className="ritem" data-g={g.id} data-v={tinta} aria-current={grupaActiva?.id === g.id}
                   title={`${g.label} (${g.pagini.filter((p) => ORDINE_ALT.includes(p)).map((p) => `Alt+${ORDINE_ALT.indexOf(p) + 1} ${NUME_FILA[p] ?? g.label}`).join(" · ")})`
-                    // cifra arată o singură pagină; restul se spune aici
-                    + g.pagini.filter((p) => cifre[p] && p !== cuCifra).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
+                    // strâns, cifrele simple nu se văd: toate se spun aici
+                    + g.pagini.filter((p) => cifre[p]).map((p) => ` — ${NUME_FILA[p]}: ${cifre[p]}`).join("")}
                   onClick={() => goTab(tinta)}>
                   <Icon name={g.icon} />
                   <span className="rtxt">{g.label}</span>

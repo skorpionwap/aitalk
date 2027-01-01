@@ -105,7 +105,9 @@ body.rail-open{--rail-w:216px}
   body:not(.rail-open) .ritem .rtxt{display:block;flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:10.5px;line-height:1.2;text-align:center}
   body:not(.rail-open) .ritem[aria-current="true"]::before{left:-6px}
   body:not(.rail-open) .ritem .rbadge{display:grid;position:absolute;top:2px;right:6px;min-width:16px;height:16px;margin:0;font-size:10px}
-  body:not(.rail-open) .ritem .rbadge+.rdot{display:none}
+  /* strâns, numărătorile simple (15/20, 18) acoperă iconițele: rămân doar cele care cer atenție */
+  body:not(.rail-open) .ritem .rbadge:not(.warn):not(.bad){display:none}
+  body:not(.rail-open) .ritem .rbadge:is(.warn,.bad)+.rdot{display:none}
   body:not(.rail-open) .ritem .rdot{top:8px;right:14px}
 }
 .fly-proiecte{position:absolute;left:var(--rail-w);top:0;bottom:0;z-index:32;display:flex;flex-direction:column;width:290px;max-width:calc(100vw - var(--rail-w));
