@@ -661,7 +661,7 @@ export const Chat = React.forwardRef<ChatHandle, {
       t = `@${to} ` + t;
     }
     const doar = multi.size >= 2 ? [...multi] : undefined;
-    const semn = JSON.stringify([t, type, to, replyToN, from, privat, doar, atas.map((a) => [a.name, a.data.length])]);
+    const semn = JSON.stringify([t, type, to, replyToN, from, privat, doar, atas.map((a) => [a.name, a.data])]);
     if (sendKeyRef.current.semn !== semn) {
       sendKeyRef.current = { semn, cheie: globalThis.crypto?.randomUUID?.() || `ui-${Date.now()}-${Math.random()}` };
     }

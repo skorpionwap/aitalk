@@ -97,7 +97,8 @@ CONSULTANT_WEB = "consilier-web"
 
 
 def fara_private(st):
-    """Extensia trimite mesajele unui AI de pe web: primește doar ce e public sau ce îl privește pe consilier."""
+    """Extensia trimite mesajele unui AI de pe web: din mesaje primește doar ce e public sau îl privește pe
+    consilier. Restul stării (sarcini, memorie) rămâne: extensia îl pune intenționat în prompt."""
     return {**st, "messages": [m for m in st.get("messages") or []
                                if not m.get("privat") or CONSULTANT_WEB in (m.get("de"), m.get("catre"))]}
 

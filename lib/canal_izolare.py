@@ -69,7 +69,8 @@ def _cale_terminale():
 def publica_terminale(mb):
     """Portalul ține terminalele; supervizorii agenților află de aici câtă memorie folosesc."""
     try:
-        core.scrie_atomic(_cale_terminale(), json.dumps({"mb": int(mb), "pid": os.getpid()}) + "\n")
+        core.scrie_atomic(_cale_terminale(), json.dumps(
+            {"mb": int(mb), "pid": os.getpid(), "pornit": (pornit_la(os.getpid()) or b"").decode()}) + "\n")
     except OSError:
         pass
 
@@ -78,7 +79,9 @@ def memorie_terminale_mb():
     try:
         with open(_cale_terminale(), encoding="utf-8") as f:
             d = json.load(f)
-        return int(d["mb"]) if os.path.exists(f"/proc/{int(d['pid'])}") else 0
+        # momentul de start: un pid refolosit de alt program nu ține în viață o cifră veche
+        acum = pornit_la(int(d["pid"]))
+        return int(d["mb"]) if acum and acum.decode() == d["pornit"] else 0
     except (OSError, ValueError, KeyError, TypeError):
         return 0
 

@@ -47,7 +47,8 @@ function semnalTimeout(ms: number): AbortSignal | undefined {
     un termen mai scurt aici raporta eșec pentru o operație care reușea. */
 export function termenPentru(path: string, metoda = "GET"): number {
   if (/\/(dovada|verificare)/.test(path) && metoda !== "GET") return 1_830_000;
-  if (/\/git(\/|\?|$)|opreste|sondeaza|conect|instal|doctor|presetari/.test(path)) return 150_000;
+  const ruta = path.replace(/\/sesiuni\/[^/?]+/, ""); // un id de sesiune cu «git» în nume nu schimbă termenul
+  if (/\/(git|opreste|sondeaza|conect\w*|instal\w*|doctor|presetari)(\/|\?|$)/.test(ruta)) return 150_000;
   return metoda === "GET" ? CERERE_TIMEOUT_MS : 60_000;
 }
 /** fetch cu timeout și erori de rețea traduse. Fluxul SSE nu trece pe aici. */
