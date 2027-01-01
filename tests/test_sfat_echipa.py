@@ -108,6 +108,10 @@ class Reamintire(Baza):
                                   (self.sid,)).fetchone()[0]
 
         self.assertEqual([esec("1"), esec("2"), esec("3")], [0, 1, 1])
+        # un eșec vechi de peste o oră nu se mai numără cu cel de acum
+        self.c.execute("DELETE FROM messages")
+        self.c.execute("UPDATE acp_tool_calls SET actualizat='2000-01-01T00:00:00+00:00'")
+        self.assertEqual([esec("4"), esec("5")], [0, 1])
 
 
 class Echipa(Baza):
@@ -127,6 +131,20 @@ class Echipa(Baza):
         self.assertEqual((a["rol"], a["trezire"], json.loads(a["config_dorita_json"])["model"]),
                          ("reviewer", "chemat", "m-b"))
         self.assertEqual((core.get_secretar(self.c, sid2), core.get_consilier(self.c, sid2)), ("a", "b"))
+
+    def test_echipa_din_alt_proiect_spune_de_unde_vine(self):
+        acp.start_agent(self.c, self.sid, "owner", "a", comanda=[sys.executable, "-c", "pass"], spawn=False)
+        self.assertEqual(sfat.salveaza_echipa(self.c, self.sid)["alt_proiect"], "")
+        alt = os.path.join(self.tmp, "altul")
+        os.makedirs(alt)
+        s3 = core.new_session(self.c, "s3", "proba", project_dir=alt)
+        self.assertEqual(sfat.echipa_salvata(self.c, s3)["alt_proiect"],
+                         os.path.basename(core.session_root(self.c, self.sid)))
+
+    def test_sfat_despre_un_agent_inexistent(self):
+        self.agenti("a", "b")
+        with self.assertRaises(core.CanalError):
+            sfat.cere_sfat(self.c, self.sid, "owner", "?", despre="nimeni", consilier="b")
 
     def test_fara_echipa_salvata(self):
         self.assertEqual(sfat.echipa_salvata(self.c, self.sid)["agenti"], [])

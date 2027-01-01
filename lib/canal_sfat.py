@@ -8,6 +8,7 @@ Echipa salvată ține, pe folder de proiect, agenții cu unealta, modelul și ro
 dintr-o singură apăsare."""
 
 import json
+import os
 import subprocess
 
 import canal_acp as acp
@@ -100,6 +101,8 @@ def cere_sfat(c, sid, de, intrebare="", despre=None, consilier=None):
     intrebare = (intrebare or "").strip()
     if not intrebare and not despre:
         raise core.CanalError("scrie întrebarea")
+    if despre and not c.execute("SELECT 1 FROM participants WHERE session=? AND handle=?", (sid, despre)).fetchone():
+        raise core.CanalError(f"«{despre}» nu e în sesiune")
     context = _context(c, sid, despre) if despre else ""
     antet = "🧭 **Cerere de sfat**" + (f" despre munca lui {despre}" if despre and despre != de else "")
     text = antet + "\n\n" + (intrebare or "Verifică abordarea de mai jos și spune ce ai face altfel.")
@@ -136,7 +139,11 @@ def _citeste(c, sid):
 def echipa_salvata(c, sid):
     """Rezumatul echipei care ar porni (fără comenzi); {"agenti": []} dacă nu e nimic salvat."""
     e = _citeste(c, sid) or {}
-    return {"ts": e.get("ts", ""), "secretar": e.get("secretar", ""), "consilier": e.get("consilier", ""),
+    # din ce proiect vine, când nu e a celui curent (salvările vechi nu l-au ținut minte)
+    alt = ""
+    if e and not c.execute("SELECT 1 FROM meta WHERE key=?", (_cheie(c, sid),)).fetchone():
+        alt = os.path.basename((e.get("proiect") or "").rstrip("/")) or "alt proiect"
+    return {"alt_proiect": alt, "ts": e.get("ts", ""), "secretar": e.get("secretar", ""), "consilier": e.get("consilier", ""),
             "agenti": [{"handle": a["handle"], "preset": a["preset"], "rol": a.get("rol", ""),
                         "model": a.get("model") or "", "trezire": a.get("trezire", ""),
                         "mod_permisiune": a.get("mod_permisiune", "")} for a in e.get("agenti", [])]}
@@ -157,7 +164,7 @@ def salveaza_echipa(c, sid):
                        "model": dorita.get("model"), "config": dorita.get("config") or {},
                        "mod_acp": dorita.get("mod_acp") or "", "mod_permisiune": r["mod_permisiune"],
                        "timeout_permisiune": r["timeout_permisiune"]})
-    date = {"ts": core.now(), "secretar": core.get_secretar(c, sid), "consilier": core.get_consilier(c, sid),
+    date = {"ts": core.now(), "proiect": core.session_root(c, sid) or "", "secretar": core.get_secretar(c, sid), "consilier": core.get_consilier(c, sid),
             "agenti": agenti}
     val = json.dumps(date, ensure_ascii=False)
     with core._tx(c):

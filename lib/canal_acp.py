@@ -3883,7 +3883,7 @@ class Supervisor:
             print(f"[canal_acp] avertisment text în direct: {e}", file=sys.stderr)
 
     def _indeamna_la_sfat(self, c, tc_id):
-        """A doua oară când aceeași comandă eșuează, agentului i se amintește (o singură dată) de consilier."""
+        """A doua oară într-o oră când aceeași comandă eșuează, agentului i se amintește de consilier."""
         sfatuitor = core.get_consilier(c, self.sid)
         if not sfatuitor or sfatuitor == self.handle:
             return
@@ -3891,9 +3891,12 @@ class Supervisor:
                       "AND tool_call_id=?", (self.sid, self.handle, tc_id)).fetchone()
         if not r or r["kind"] != "execute":
             return
+        # numai eșecurile recente: aceeași comandă căzută ieri, la altă sarcină, nu înseamnă blocaj
+        # (orele au același fus, deci se compară ca text)
+        de_cand = (datetime.datetime.fromisoformat(core.now()) - datetime.timedelta(hours=1)).isoformat()
         esecuri = c.execute("SELECT COUNT(*) FROM acp_tool_calls WHERE session=? AND handle=? AND kind='execute' "
-                            "AND status='failed' AND titlu=? AND raw_input=?",
-                            (self.sid, self.handle, r["titlu"], r["raw_input"])).fetchone()[0]
+                            "AND status='failed' AND titlu=? AND raw_input=? AND actualizat>=?",
+                            (self.sid, self.handle, r["titlu"], r["raw_input"], de_cand)).fetchone()[0]
         if esecuri != 2:
             return
         try:
