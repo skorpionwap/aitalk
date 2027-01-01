@@ -532,6 +532,8 @@ export interface EchipaSalvata {
   agenti: { handle: string; preset: string; model: string; rol: string }[];
   secretar: string;
   consilier: string;
+  /** Numele proiectului din care vine echipa, când cel curent nu are una a lui. */
+  alt_proiect?: string;
 }
 export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" | "fisier"; size: number }
 

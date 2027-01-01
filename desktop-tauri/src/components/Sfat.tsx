@@ -71,7 +71,7 @@ export function EchipaSalvataBara({ ctx }: { ctx: ViewProps }) {
         <>
           <button className="btn sm pri" title={"Pornește: " + lista.join("; ")} onClick={porneste}>
             <Icon name="play" className="s14" />Pornește echipa salvată</button>
-          <span className="note">{lista.join(" — ")}</span>
+          <span className="note">{echipa?.alt_proiect ? `salvată în ${echipa.alt_proiect}: ` : ""}{lista.join(" — ")}</span>
         </>
       )}
     </div>
