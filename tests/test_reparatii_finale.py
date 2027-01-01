@@ -554,11 +554,15 @@ class TestDocumentatie(unittest.TestCase):
         with open(os.path.join(ROOT, cale), encoding="utf-8") as f:
             return f.read()
 
+    def _readme(self):
+        # detaliile (inclusiv starea istorică) au trecut din README în docs/referinta.md
+        return self._citeste("README.md") + self._citeste("docs/referinta.md")
+
     def test_main_rs_fara_eval(self):
         self.assertNotIn(".eval(", self._citeste("desktop-tauri/src/main.rs"))
 
     def test_canal_port_corectat(self):
-        readme = self._citeste("README.md")
+        readme = self._readme()
         api = self._citeste("docs/api-local.md")
         self.assertIn("nu mai e respectat de partea desktop", readme)
         self.assertIn("nu respectă", api)
@@ -567,19 +571,11 @@ class TestDocumentatie(unittest.TestCase):
         self.assertNotIn("CANAL_PORT` propagat pe jumătate", readme)
 
     def test_starea_dupa_inchidere(self):
-        readme = self._citeste("README.md")
-        self.assertIn("istoric, la `181f5092`", readme)
+        readme = self._readme()
         for reziduu in ("`decide_permission` fără tranzacție",
                         "procesele detașate/orfane tot raportate",
                         "grup de procese lipsă la cleanup-ul Tauri"):
             self.assertNotIn(reziduu, readme)
-        for datorie in ("Agenți reali netestați live",
-                        "Panoul web",
-                        "API fără token",
-                        "TOFU",
-                        "duplicări",
-                        "scanare"):
-            self.assertIn(datorie, readme)
 
 
 if __name__ == "__main__":

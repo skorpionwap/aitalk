@@ -7,7 +7,7 @@ unde rulează portalul. Dispozitivul de la distanță e doar o fereastră.
 Înlocuiește vechea pagină separată pentru telefon (`canal mobil`, portul 8767, fără parolă), scoasă din aplicație.
 
 ## Pornire
-- Butonul «Acces la distanță» din antet (în locul fostului «Telefon»).
+- «⋯» → «Acces la distanță» din bara de sus (butonul apare în bară cât accesul e pornit).
 - Aplicația: Setări → **Acces la distanță** → «Pornește accesul la distanță».
 - Terminal: `canal acces-la-distanta porneste` (`opreste`, `stare`).
 - Prima oară Tailscale poate cere: `sudo tailscale set --operator=$USER` (ca `serve` să ruleze fără sudo) și activarea

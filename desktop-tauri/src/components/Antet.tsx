@@ -138,7 +138,7 @@ export function Antet(p: AntetProps) {
   const g = p.git;
 
   return (
-    // «data-tauri-drag-region»: de spațiul gol al barei tragi fereastra (dublu-clic = maximizează)
+    // «data-tauri-drag-region»: de spațiul gol al barei tragi fereastra
     <header className="bar" data-tauri-drag-region>
       {isTauri() ? <MeniuAplicatie toast={ctx.toast} />
         : <div className="brand" title="AITalk — portal ACP"><span className="mark">◈</span><b>AITalk</b></div>}
