@@ -131,10 +131,7 @@ function etichetaLivrare(d: MessageDelivery): { text: string; cls: string; esuat
 export const Chat = React.forwardRef<ChatHandle, {
   ctx: ViewProps;
   onUnread: (n: number) => void;
-  onHide?: () => void;
-  workHidden?: boolean;
-  onToggleWork?: () => void;
-}>(function Chat({ ctx, onUnread, onHide, workHidden, onToggleWork }, ref) {
+}>(function Chat({ ctx, onUnread }, ref) {
   const { snap, sid } = ctx;
   const [tipf, setTipf] = React.useState<Set<string>>(new Set());
   const [who, setWho] = React.useState<Set<string>>(new Set());
@@ -1081,17 +1078,6 @@ export const Chat = React.forwardRef<ChatHandle, {
             </div>
           )}
         </div>
-        {onToggleWork && (
-          <button className="ibtn" aria-pressed={!!workHidden}
-            title={workHidden ? "Arată zona de lucru (Ctrl+2)" : "Ascunde zona de lucru (Ctrl+2)"}
-            aria-label={workHidden ? "Arată zona de lucru" : "Ascunde zona de lucru"} onClick={onToggleWork}>
-            <Icon name="kanban" />
-          </button>
-        )}
-        <button className="ibtn" title="Ascunde coloana de chat (Ctrl+1)" aria-label="Ascunde coloana de chat"
-          onClick={onHide}>
-          <Icon name="chvs-l" />
-        </button>
       </div>
 
       {etichetaFiltre.length > 0 && (
@@ -1225,12 +1211,12 @@ export const Chat = React.forwardRef<ChatHandle, {
         </div>
       )}
 
-      {unseen > 0 && away && (
-        <button className="newpill" onClick={() => {
+      {away && (
+        <button className="newpill" title="Mergi la ultimul mesaj" onClick={() => {
           setAway(false);
           if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
           markSeen();
-        }}>↓ {plural(unseen, "mesaj nou", "mesaje noi")}</button>
+        }}>↓ {unseen > 0 ? plural(unseen, "mesaj nou", "mesaje noi") : "La ultimul mesaj"}</button>
       )}
       </div>
 
