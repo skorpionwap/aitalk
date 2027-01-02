@@ -154,5 +154,58 @@ class Echipa(Baza):
             sfat.salveaza_echipa(self.c, self.sid)
 
 
+class ReluareEchipa(Baza):
+    def _echipa(self):
+        for h in ("a", "b", "c"):
+            acp.start_agent(self.c, self.sid, "owner", h, comanda=[sys.executable, "-c", "pass"], spawn=False)
+        core.set_secretar(self.c, self.sid, "b")
+
+    def _stare(self, handle, status):
+        self.c.execute("UPDATE acp_agents SET status=?, pid=NULL WHERE handle=?", (status, handle))
+
+    def _reluare(self, handle):
+        return json.loads(self.c.execute("SELECT reluare_json FROM acp_agents WHERE handle=?",
+                                         (handle,)).fetchone()[0] or "{}")
+
+    def test_reia_toti_opritii_cu_secretarul_primul(self):
+        self._echipa()
+        self._stare("a", "activ")  # «activ» fără proces = mort
+        self._stare("b", "activ")
+        self._stare("c", "oprit")
+        self.assertEqual(sfat.echipa_salvata(self.c, self.sid)["de_reluat"], ["b", "a", "c"])
+        r = sfat.reia_echipa(self.c, self.sid, spawn=False)
+        self.assertEqual((r["pornite"], r["esuate"]), (["b", "a", "c"], []))
+        self.assertEqual((self._reluare("b"), self._reluare("a")), ({"anunta": ["a", "c"]}, {"asteapta": "b"}))
+
+    def test_agentul_eliminat_nu_se_reia(self):
+        self._echipa()
+        for h in ("a", "b", "c"):
+            self._stare(h, "oprit")
+        core.set_participant_status(self.c, self.sid, "c", "eliminat")
+        self.assertEqual(sfat.reia_echipa(self.c, self.sid, spawn=False)["pornite"], ["b", "a"])
+
+    def test_nimic_de_reluat(self):
+        with self.assertRaisesRegex(core.CanalError, "niciun agent de reluat"):
+            sfat.reia_echipa(self.c, self.sid, spawn=False)
+
+    def test_echipa_salvata_reia_agentii_existenti(self):
+        self._echipa()
+        sfat.salveaza_echipa(self.c, self.sid)
+        for h in ("a", "b", "c"):
+            self._stare(h, "oprit")
+        r = sfat.porneste_echipa(self.c, self.sid, spawn=False)
+        self.assertEqual(r["pornite"], ["b", "a", "c"])
+        for h in r["pornite"]:
+            self.assertIn("### Reluare", acp.get_agent(self.c, self.sid, h)["sarcina"])
+
+    def test_promptul_de_reluare_e_scurt_si_spune_ce_avea_de_facut(self):
+        self._echipa()
+        core.reserve(self.c, self.sid, "a", ["x.py"], "edit")
+        text = acp.prompt_reluare(self.c, self.sid, "a")
+        self.assertIn("x.py", text)
+        self.assertIn(acp.TACERE, text)
+        self.assertLess(len(text), 600)
+
+
 if __name__ == "__main__":
     unittest.main()

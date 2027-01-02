@@ -153,6 +153,9 @@ _MIGRARI = [
     # sesiunea ACP pe care următorul supervizor încearcă s-o reia (session/resume sau /load) în loc să deschidă una nouă
     ("acp_agents", "reia_acp", "TEXT NOT NULL DEFAULT ''"),
     ("acp_agents", "trezire", "TEXT NOT NULL DEFAULT 'mereu'"),
+    # reluarea echipei: {"asteapta": secretar} la colegi, {"anunta": [colegi]} la secretar
+    ("acp_agents", "reluare_json", "TEXT NOT NULL DEFAULT ''"),
+    ("acp_agents", "prim_tur", "TEXT NOT NULL DEFAULT ''"),  # când s-a încheiat primul tur al generației curente
     ("acp_agents", "amanare_max_min", "INTEGER NOT NULL DEFAULT 30"),
     ("acp_agents", "titlu", "TEXT NOT NULL DEFAULT ''"),
     ("acp_agents", "agent_info_json", "TEXT NOT NULL DEFAULT '{}'"),
@@ -1908,7 +1911,7 @@ def set_trezire(c, sid, de, handle, trezire):
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
                 sarcina="", cwd=None, timeout_permisiune=120,
                 spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None,
-                trezire=None, reia_acp="", rol_preset=None, secretar=None):
+                trezire=None, reia_acp="", rol_preset=None, secretar=None, reluare=None):
     """Adaugă un agent prin ACP: supervizor detașat + invitație (handle, rol,
     sarcină) + serverul MCP al canalului. Accesul e legea permisiunilor:
     «deplin» îl acordă doar owner-ul. model/config/mod_acp se aplică după
@@ -1930,14 +1933,15 @@ def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
         return _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                                    sarcina, cwd, timeout_permisiune, spawn,
                                    model, config, mod_acp, mod_permisiune, trezire, reia_acp,
-                                   rol_preset=rol_preset, secretar=secretar)
+                                   rol_preset=rol_preset, secretar=secretar, reluare=reluare)
     finally:
         lock_f.close()
 
 
 def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                         sarcina, cwd, timeout_permisiune, spawn, model, config,
-                        mod_acp, mod_permisiune, trezire=None, reia_acp="", rol_preset=None, secretar=None):
+                        mod_acp, mod_permisiune, trezire=None, reia_acp="", rol_preset=None, secretar=None,
+                        reluare=None):
     # ── validări complete, înainte de orice scriere ──
     de = gandire._actor(c, sid, de)
     mod_explicit = mod_permisiune is not None and str(mod_permisiune).strip()
@@ -2032,8 +2036,9 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                        tip_agent, rol or "", sarcina or "", de,
                        timeout_permisiune, core.now(), core.now(), json.dumps(dorita, ensure_ascii=False),
                        mod_permisiune))
-            c.execute("UPDATE acp_agents SET trezire=?, reia_acp=? WHERE session=? AND handle=?",
-                      (trezire, reia_acp or "", sid, handle))
+            c.execute("UPDATE acp_agents SET trezire=?, reia_acp=?, reluare_json=?, prim_tur='' "
+                      "WHERE session=? AND handle=?",
+                      (trezire, reia_acp or "", json.dumps(reluare) if reluare else "", sid, handle))
             # B-M7: comenzile rămase «asteapta» din generația anterioară expiră — noul
             # supervizor nu execută prompturi vechi, adresate altei generații
             c.execute("UPDATE acp_commands SET status='expirata', procesat_la=?, "
@@ -3508,14 +3513,14 @@ def ora_resetare(text, acum=None):
     return target.isoformat(timespec="seconds")
 
 
-def build_transfer_context(c, sid, de_la, limita_mesaje=20):
+def build_transfer_context(c, sid, de_la, limita_mesaje=20, titlu=""):
     """Contextul de predare între agenți (fork pe alt agent / quota relay):
     starea canalului, nu transcriptul brut al furnizorului — canalul e sursa
     de adevăr comună, deci noul agent pornește de la ce văd toți."""
     ensure_schema(c)
     sesiune = core.get_session(c, sid)
     sursa = get_agent(c, sid, de_la) or {}
-    linii = [f"## Predare de context de la `{de_la}`",
+    linii = [titlu or f"## Predare de context de la `{de_la}`",
              f"Sesiunea canalului: «{sesiune['name']}» — scop: {sesiune['goal'] or '—'}"]
     if sursa:
         model_curent = next((m["id"] for m in sursa.get("modele", []) if m.get("curent")), "")
@@ -3565,7 +3570,34 @@ def _sesiune_de_reluat(c, sid, handle, agent):
     return r["acp_session_id"] if r else ""
 
 
-def restart_agent(c, sid, de, handle, spawn=True, conversatie_noua=False):
+def prompt_reluare(c, sid, handle):
+    """Promptul scurt al unei conversații reluate: ce avea de făcut, nu toată starea canalului (o are în istoric)."""
+    tasks, _ = core.derive(core.board_events(c, sid))
+    mele = [f"`{t['task']}` [{t['stare']}] {t['titlu'][:100]}" for t in tasks
+            if t["pista"] == handle and t["stare"] not in ("facut", "abandonat")]
+    fisiere = [r["path"] for r in core.reservations(c, sid) if r["handle"] == handle]
+    return ("Ai fost oprit și repornit; conversația ta e întreagă, cu invitația și regulile canalului.\n"
+            f"Sarcinile tale neterminate: {'; '.join(mele) or 'niciuna pe tablou'}.\n"
+            f"Fișiere rezervate de tine: {', '.join(fisiere) or 'niciunul'}.\n"
+            "Verifică ce a rămas pe jumătate (`git status`, `git diff`), apoi continuă de unde ai rămas. "
+            f"Nu anunța că ai revenit. Dacă n-ai nimic neterminat, răspunde exact cu {TACERE}.")
+
+
+def _coordonare_reluare(reluare):
+    """Rândul despre ordinea reluării: secretarul vorbește primul, colegii îl așteaptă."""
+    date = _loads(reluare, {})
+    if date.get("anunta"):
+        colegi = ", ".join(f"`{h}`" for h in date["anunta"])
+        return (f"\nEști secretarul și ai pornit primul; {colegi} așteaptă să termini acest tur. Verifică tabloul "
+                "și scrie un singur mesaj scurt, cu @handle pentru fiecare care are ceva de continuat. "
+                f"Dacă nimeni n-are nimic neterminat, răspunde exact cu {TACERE}.")
+    if date.get("asteapta"):
+        return (f"\nSecretarul `{date['asteapta']}` a pornit înaintea ta; dacă ți-a lăsat instrucțiuni, "
+                "le primești imediat după acest mesaj și au prioritate.")
+    return ""
+
+
+def restart_agent(c, sid, de, handle, spawn=True, conversatie_noua=False, reluare=None):
     """«Repornește»: același agent, cu aceleași alegeri (program, model, folder, permisiuni, trezire) și, dacă agentul
     știe să reia (session/resume sau session/load), ACEEAȘI conversație ACP: își păstrează memoria. Dacă nu știe sau
     reluarea eșuează, supervizorul deschide una nouă și spune asta în canal; starea canalului merge oricum cu el.
@@ -3587,7 +3619,7 @@ def restart_agent(c, sid, de, handle, spawn=True, conversatie_noua=False):
     mine = [r["path"] for r in core.reservations(c, sid) if r["handle"] == handle]
     context = (RELUARE + "Ai fost repornit. Fișierele rezervate de tine: " + (", ".join(mine) or "niciunul")
                + ". Verifică ce ai lăsat neterminat înainte să continui.\n\n"
-               + build_transfer_context(c, sid, handle))
+               + build_transfer_context(c, sid, handle, titlu="## Starea canalului la repornire"))
     p = c.execute("SELECT role FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
     conversatie_noua = conversatie_noua or bool(dorita.pop("conversatie_noua", False))
     reia = "" if conversatie_noua else _sesiune_de_reluat(c, sid, handle, a)
@@ -3600,7 +3632,7 @@ def restart_agent(c, sid, de, handle, spawn=True, conversatie_noua=False):
         # reactivare temporară; dacă pornirea eșuează, restaurăm eliminarea.
         core.set_participant_status(c, sid, handle, "activ")
     try:
-        return start_agent(c, sid, "owner", handle, reia_acp=reia,
+        return start_agent(c, sid, "owner", handle, reia_acp=reia, reluare=reluare,
                            preset="claude" if a.get("preset") == "custom" else a.get("preset"),
                            comanda=comanda if a.get("preset") == "custom" else None,
                            rol=(p["role"] if p else "") or None, sarcina=sarcina + context, cwd=a.get("cwd") or None,
@@ -5260,6 +5292,26 @@ class Supervisor:
             core.bump(c)
         return len(reluate)
 
+    def _asteapta_secretarul(self):
+        """La reluarea echipei, colegii țin primul prompt până când secretarul își încheie primul tur. Nu așteaptă
+        un secretar căzut sau neautentificat, și nici mai mult de CANAL_RELUARE_ASTEPTARE_SEC."""
+        r = self.db().execute("SELECT reluare_json FROM acp_agents WHERE session=? AND handle=?",
+                              (self.sid, self.handle)).fetchone()
+        secretar = _loads(r["reluare_json"] if r else "", {}).get("asteapta")
+        if not secretar:
+            return
+        try:
+            limita = float(os.environ.get("CANAL_RELUARE_ASTEPTARE_SEC", "300"))
+        except ValueError:
+            limita = 300.0
+        termen = time.monotonic() + limita
+        _event(self.db(), self.sid, self.handle, "reluare", f"aștept primul tur al secretarului {secretar}")
+        while not self._stop.is_set() and time.monotonic() < termen:
+            a = get_agent(self.db(), self.sid, secretar)
+            if not _agent_ruleaza(a) or a["status"] == "autentificare_necesara" or a["prim_tur"]:
+                return
+            time.sleep(0.5)
+
     def _readu_livrari_in_asteptare(self):
         """Livrări rămase «în lucru» dintr-o generație moartă a supervizorului, sau eșuate
         pentru că procesul agentului s-a închis în tur, revin în așteptare; livrările eșuate
@@ -5336,10 +5388,8 @@ class Supervisor:
                                         sarcina=self.agent["sarcina"] or "")
             if getattr(self, "_reluat", False):
                 # aceeași conversație: agentul are deja invitația și istoricul; primește doar ce s-a schimbat de la oprire
-                tail = (self.agent["sarcina"] or "").split(RELUARE, 1)
-                invitatie = ("Conversația ți-a fost reluată după o repornire: ai tot istoricul tău, inclusiv invitația inițială "
-                             "și regulile canalului. " + (tail[1] if len(tail) > 1 else "")
-                             + "\n\nMesajele noi din canal ți le dă canalul de așteptare.")
+                invitatie = prompt_reluare(self.db(), self.sid, self.handle)
+            invitatie += _coordonare_reluare(self.agent.get("reluare_json"))
             if mod_permisiune_agent(self.db(), self.sid, self.handle) == "deplin":
                 lege = ("Owner-ul ți-a acordat acces deplin: lucrezi fără să mai ceri "
                         "aprobare pentru unelte — ai lege, fără excepții.")
@@ -5348,7 +5398,7 @@ class Supervisor:
                         "îți dă acordul în chat — așteaptă decizia lui.")
             if getattr(self, "_reluat", False):
                 # legea accesului se poate schimba la repornire: o spunem; restul regulilor le are deja în istoric
-                invitatie += "\n" + lege + f" Dacă mesajul nu ți-e adresat și n-ai nimic material de adăugat, răspunde exact cu {TACERE}. Continuă de unde ai rămas."
+                invitatie += "\n" + lege
             else:
               invitatie += (f"\nEști pornit prin ACP de canal. Handle-ul tău e `{self.handle}` — la uneltele "
                           "MCP ale canalului dă-l explicit ca `handle`. Vorbești în chatul canalului; "
@@ -5358,14 +5408,18 @@ class Supervisor:
                 self._curata_backlog_pornire_local()
                 self._post(f"🖥 Asistentul local `{self.handle}` e gata. Întreabă-l cu @{self.handle}.")
             else:
+                self._asteapta_secretarul()
                 try:
-                    self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
+                    if not self._stop.is_set():
+                        self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
                 except AcpError as e:
                     if self._stop.is_set() or not self.client.alive():
                         raise
                     _event(self.db(), self.sid, self.handle, "eroare", f"invitație: {e}")
                     self._post(f"⚠️ Primul tur al lui `{self.handle}` s-a încheiat cu eroare: {str(e)[:200]}. "
                                "Agentul rămâne pornit; scrie-i ca să continue.", tip="blocaj")
+            self.db().execute("UPDATE acp_agents SET prim_tur=? WHERE session=? AND handle=?",
+                              (core.now(), self.sid, self.handle))
             while not self._stop.is_set():
                 if not self._inca_valid():
                     self._stop.set()

@@ -921,7 +921,13 @@ export class MockApi implements CanalApi {
     await this.postMessage(sid, `🧭 Cerere de sfat despre munca lui ${despre}\n\n${intrebare}`, "întrebare", consilier);
   }
   async echipaSalvata(_sid: string): Promise<EchipaSalvata> {
-    return this.echipaMock;
+    return { ...this.echipaMock, de_reluat: this.snap.agents.filter((a) => ["oprit", "mort", "eroare"].includes(a.status)).map((a) => a.handle) };
+  }
+  async reiaEchipa(_sid: string) {
+    const opriti = this.snap.agents.filter((a) => ["oprit", "mort", "eroare"].includes(a.status));
+    for (const a of opriti) a.status = "pornire";
+    this.emit();
+    return { pornite: opriti.map((a) => a.handle), esuate: [] };
   }
   async salveazaEchipa(_sid: string): Promise<EchipaSalvata> {
     this.echipaMock = {

@@ -538,6 +538,8 @@ export interface EchipaSalvata {
   consilier: string;
   /** Numele proiectului din care vine echipa, când cel curent nu are una a lui. */
   alt_proiect?: string;
+  /** Agenții sesiunii care nu rulează; «Reia echipa» îi repornește. */
+  de_reluat?: string[];
 }
 export interface AtasamentCitit extends Atasament { id: number; kind: "imagine" | "fisier"; size: number }
 
@@ -666,6 +668,8 @@ export interface CanalApi {
   echipaSalvata(sessionId: string): Promise<EchipaSalvata>;
   salveazaEchipa(sessionId: string): Promise<EchipaSalvata>;
   pornesteEchipa(sessionId: string): Promise<{ pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] }>;
+  /** Repornește agenții opriți, cu conversația lor; secretarul primul. */
+  reiaEchipa(sessionId: string): Promise<{ pornite: string[]; esuate: { handle: string; motiv: string }[] }>;
   /** Lot 12: marchează sarcina importantă (facut abia după verificarea altui agent). */
   setTaskImportant(sessionId: string, task: string, activ: boolean): Promise<void>;
   /** Risc pe sarcină (mic | mediu | mare); mediu/mare activează verificarea. */

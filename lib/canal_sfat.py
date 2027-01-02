@@ -143,7 +143,7 @@ def echipa_salvata(c, sid):
     alt = ""
     if e and not c.execute("SELECT 1 FROM meta WHERE key=?", (_cheie(c, sid),)).fetchone():
         alt = os.path.basename((e.get("proiect") or "").rstrip("/")) or "alt proiect"
-    return {"alt_proiect": alt, "ts": e.get("ts", ""), "secretar": e.get("secretar", ""), "consilier": e.get("consilier", ""),
+    return {"alt_proiect": alt, "de_reluat": _de_reluat(c, sid), "ts": e.get("ts", ""), "secretar": e.get("secretar", ""), "consilier": e.get("consilier", ""),
             "agenti": [{"handle": a["handle"], "preset": a["preset"], "rol": a.get("rol", ""),
                         "model": a.get("model") or "", "trezire": a.get("trezire", ""),
                         "mod_permisiune": a.get("mod_permisiune", "")} for a in e.get("agenti", [])]}
@@ -175,30 +175,87 @@ def salveaza_echipa(c, sid):
     return echipa_salvata(c, sid)
 
 
+def _eliminat(c, sid, handle):
+    r = c.execute("SELECT status FROM participants WHERE session=? AND handle=?", (sid, handle)).fetchone()
+    return bool(r and r["status"] == "eliminat")
+
+
+def _de_reluat(c, sid):
+    """Toți agenții sesiunii care nu rulează, oricum s-au oprit (pană de curent, cădere sau owner), fără cei
+    eliminați. Secretarul e primul."""
+    secretar = core.get_secretar(c, sid)
+    handles = [a["handle"] for a in acp.list_agents(c, sid)
+               if not acp._agent_ruleaza(a) and not _eliminat(c, sid, a["handle"])]
+    return sorted(handles, key=lambda h: h != secretar)
+
+
+def _porneste_in_ordine(c, sid, porniri, secretar):
+    """`porniri` = {handle: funcție(reluare)}. Secretarul pornește primul; dacă a pornit, ceilalți își țin primul
+    tur până îl termină pe al lui. Un agent care nu pornește nu-i oprește pe ceilalți."""
+    pornite, esuate = [], []
+    reluare = None
+    for h in sorted(porniri, key=lambda h: h != secretar):
+        arg = reluare
+        if h == secretar and len(porniri) > 1:
+            arg = {"anunta": [x for x in porniri if x != h]}
+        try:
+            porniri[h](arg)
+        except core.CanalError as ex:
+            esuate.append({"handle": h, "motiv": str(ex)})
+            continue
+        pornite.append(h)
+        if h == secretar:
+            core.set_secretar(c, sid, h)
+            reluare = {"asteapta": h}
+    return pornite, esuate
+
+
+def _repornire(c, sid, handle, spawn):
+    return lambda reluare: acp.restart_agent(c, sid, "owner", handle, spawn=spawn, reluare=reluare)
+
+
+def _pornire_noua(c, sid, a, spawn):
+    return lambda reluare: acp.start_agent(
+        c, sid, "owner", a["handle"], preset=a["preset"] if a["preset"] != "custom" else "claude",
+        comanda=a.get("comanda") or None, rol=a.get("rol"), model=a.get("model"),
+        config=a.get("config") or None, mod_acp=a.get("mod_acp") or None,
+        mod_permisiune=a.get("mod_permisiune"), trezire=a.get("trezire"),
+        timeout_permisiune=a.get("timeout_permisiune") or 120, spawn=spawn,
+        secretar=False, reluare=reluare)
+
+
+def reia_echipa(c, sid, spawn=True):
+    """Repornește toți agenții opriți ai sesiunii, fiecare cu conversația lui. Nu cere o echipă salvată."""
+    acp.ensure_schema(c)
+    handles = _de_reluat(c, sid)
+    if not handles:
+        raise core.CanalError("nu e niciun agent de reluat: toți rulează deja")
+    pornite, esuate = _porneste_in_ordine(c, sid, {h: _repornire(c, sid, h, spawn) for h in handles},
+                                          core.get_secretar(c, sid))
+    return {"pornite": pornite, "sarite": [], "esuate": esuate}
+
+
 def porneste_echipa(c, sid, spawn=True):
-    """Pornește agenții salvați. Cei care rulează deja sunt lăsați în pace; unul care nu pornește
-    nu-i oprește pe ceilalți (motivul apare în «esuate»)."""
+    """Pornește agenții salvați. Cei care rulează deja sunt lăsați în pace; cei care există deja în sesiune își
+    reiau conversația, cu alegerile lor de acum; restul pornesc cu alegerile salvate."""
     acp.ensure_schema(c)
     e = _citeste(c, sid)
     if not e or not e.get("agenti"):
         raise core.CanalError("nu există o echipă salvată")
-    pornite, sarite, esuate = [], [], []
+    porniri, sarite = {}, []
     for a in e["agenti"]:
         h = a["handle"]
-        if acp._agent_ruleaza(acp.get_agent(c, sid, h)):
+        curent = acp.get_agent(c, sid, h)
+        if acp._agent_ruleaza(curent):
             sarite.append(h)
-            continue
-        try:
-            acp.start_agent(c, sid, "owner", h, preset=a["preset"] if a["preset"] != "custom" else "claude",
-                            comanda=a.get("comanda") or None, rol=a.get("rol"), model=a.get("model"),
-                            config=a.get("config") or None, mod_acp=a.get("mod_acp") or None,
-                            mod_permisiune=a.get("mod_permisiune"), trezire=a.get("trezire"),
-                            timeout_permisiune=a.get("timeout_permisiune") or 120, spawn=spawn,
-                            secretar=False)
-            pornite.append(h)
-        except core.CanalError as ex:
-            esuate.append({"handle": h, "motiv": str(ex)})
+        elif curent and not _eliminat(c, sid, h):
+            porniri[h] = _repornire(c, sid, h, spawn)
+        else:
+            porniri[h] = _pornire_noua(c, sid, a, spawn)
+    secretar = core.get_secretar(c, sid) or e.get("secretar", "")
+    pornite, esuate = _porneste_in_ordine(c, sid, porniri, secretar)
     for cheie, seteaza in (("secretar", core.set_secretar), ("consilier", core.set_consilier)):
-        if e.get(cheie) and e[cheie] in pornite + sarite:
+        actual = core.get_secretar(c, sid) if cheie == "secretar" else core.get_consilier(c, sid)
+        if not actual and e.get(cheie) and e[cheie] in pornite + sarite:
             seteaza(c, sid, e[cheie])
     return {"pornite": pornite, "sarite": sarite, "esuate": esuate}

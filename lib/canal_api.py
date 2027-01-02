@@ -404,6 +404,9 @@ def handle(c, method, path, query, body, port=8766):
     if rest == ["echipa", "porneste"] and method == "POST":
         _cere_owner(d, "pornirea echipei salvate")
         return 200, sfat.porneste_echipa(c, sid)
+    if rest == ["echipa", "reia"] and method == "POST":
+        _cere_owner(d, "reluarea echipei")
+        return 200, sfat.reia_echipa(c, sid)
     if rest == ["actualizeaza"] and method == "POST":
         _cere_owner(d, "actualizarea sesiunii")
         # întâi se validează TOT (tipuri, fază, folder): o intrare greșită nu lasă efecte parțiale

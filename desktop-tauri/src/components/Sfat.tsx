@@ -48,21 +48,33 @@ export function SfatDialog({ ctx, despre }: { ctx: ViewProps; despre: string }) 
 export function EchipaSalvataBara({ ctx }: { ctx: ViewProps }) {
   const { sid, api, snap } = ctx;
   const [echipa, setEchipa] = React.useState<EchipaSalvata | null>(null);
+  React.useEffect(() => { setEchipa(null); }, [api, sid]);
+  // cine e de reluat se schimbă odată cu stările agenților, deci se recitește atunci
+  const stari = snap.agents.map((a) => `${a.handle}:${a.status}`).join(" ");
   React.useEffect(() => {
     let viu = true;
-    setEchipa(null);
     api.echipaSalvata(sid).then((e) => { if (viu) setEchipa(e); }).catch(() => {});
     return () => { viu = false; };
-  }, [api, sid]);
+  }, [api, sid, stari]);
   const salveaza = () => ctx.act(async () => { setEchipa(await api.salveazaEchipa(sid)); }, "Echipa a fost salvată.");
   const porneste = () => ctx.act(async () => {
     const r = await api.pornesteEchipa(sid);
     if (r.esuate.length) throw new Error(r.esuate.map((e) => `${e.handle}: ${e.motiv}`).join(" · "));
     ctx.toast(r.pornite.length ? `Pornesc: ${r.pornite.join(", ")}.` : "Toți agenții din echipă rulează deja.");
   });
+  const reia = () => ctx.act(async () => {
+    const r = await api.reiaEchipa(sid);
+    if (r.esuate.length) throw new Error(r.esuate.map((e) => `${e.handle}: ${e.motiv}`).join(" · "));
+    ctx.toast(`Reiau: ${r.pornite.join(", ")}.`);
+  });
+  const deReluat = echipa?.de_reluat ?? [];
   const lista = echipa?.agenti.map((a) => [a.handle, a.preset, a.model].filter(Boolean).join(" · ")) ?? [];
   return (
     <div className="etichete echipa-salvata">
+      {deReluat.length > 0 && (
+        <button className="btn sm pri" title={"Repornește cu conversația lor, secretarul primul: " + deReluat.join(", ")} onClick={reia}>
+          <Icon name="refresh" className="s14" />Reia echipa ({deReluat.length})</button>
+      )}
       {snap.agents.length > 0 && (echipa?.agenti.length
         ? <ButonConfirmat className="btn sm" eticheta="Înlocuiești echipa salvată?" title="Ține minte agenții de acum, cu modelul și rolul fiecăruia"
           onConfirm={salveaza}>Salvează echipa</ButonConfirmat>

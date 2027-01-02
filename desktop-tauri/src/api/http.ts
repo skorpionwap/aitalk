@@ -1048,6 +1048,10 @@ export class HttpApi implements CanalApi {
   async salveazaEchipa(s: string): Promise<EchipaSalvata> {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa`, { de: "owner" })) as EchipaSalvata;
   }
+  async reiaEchipa(s: string) {
+    return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa/reia`, { de: "owner" })) as
+      { pornite: string[]; esuate: { handle: string; motiv: string }[] };
+  }
   async pornesteEchipa(s: string) {
     return (await postJson(`/api/v1/sesiuni/${enc(s)}/echipa/porneste`, { de: "owner" })) as
       { pornite: string[]; sarite: string[]; esuate: { handle: string; motiv: string }[] };

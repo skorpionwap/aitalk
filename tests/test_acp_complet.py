@@ -154,6 +154,8 @@ for line in sys.stdin:
     elif method == "session/prompt":
         blocuri = params["prompt"]
         text = "".join(b.get("text", "") for b in blocuri if b.get("type") == "text")
+        if "ai pornit primul" in text:
+            __import__("time").sleep(4)  # secretar lent la reluarea echipei: colegii trebuie să-l aștepte
         if "ELICITARE_FORM" in text:
             resp = cere("el-1", "elicitation/create", {
                 "mode": "form", "sessionId": state["current"],
@@ -944,6 +946,20 @@ class RepornireaReia(Baza):
         self._asteapta_eveniment("reluare_esuata")
         self.asteapta_mesaj("conversația lui anterioară nu s-a putut relua")
         self.asteapta(lambda: self._rand()["acp_session_id"] == "fake-1", "sesiune nouă")
+
+    def test_colegul_isi_tine_primul_tur_pana_termina_secretarul(self):
+        self._oprit_cu_sesiune("sef")
+        self._oprit_cu_sesiune("coleg", "fake-78")
+        acp.restart_agent(self.c, self.sid, "owner", "sef", reluare={"anunta": ["coleg"]})
+        acp.restart_agent(self.c, self.sid, "owner", "coleg", reluare={"asteapta": "sef"})
+        self._asteapta_eveniment("prompt_gata", "sef", n=2)
+        self._asteapta_eveniment("prompt_gata", "coleg", n=2)
+        primul = lambda h: self.c.execute("SELECT prim_tur FROM acp_agents WHERE handle=?", (h,)).fetchone()[0]
+        self.asteapta(lambda: primul("sef") and primul("coleg"), "ambele tururi marcate")
+        ids = lambda h, tip: [r[0] for r in self.c.execute(
+            "SELECT id FROM acp_events WHERE handle=? AND tip=? ORDER BY id", (h, tip))]
+        # [1] = turul de reluare (agentul fals mai face tururi la mesajele celuilalt)
+        self.assertGreater(ids("coleg", "prompt_gata")[1], ids("sef", "prompt_gata")[1])
 
     def test_conversatie_noua_la_cerere(self):
         self._oprit_cu_sesiune()
