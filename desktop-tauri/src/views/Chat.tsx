@@ -8,7 +8,7 @@ import { NewDocDialog, NewTaskDialog } from "../components/Dialogs";
 import { ComentariuSelectie } from "../components/ComentariuSelectie";
 import { esc, highlightHtml, md, rel } from "../lib/md";
 import { MAX_ATAS, esteImagine, extrageImaginiDinClipboard, pregateste, type AtasLocal } from "../lib/atasamente";
-import { deschideVizualizator } from "../lib/vizualizator";
+import { deschideVizualizator, inregistreazaTrimitereAdnotare } from "../lib/vizualizator";
 import { plural } from "../lib/plural";
 import { useTelefon } from "../lib/telefon";
 
@@ -67,7 +67,7 @@ export function injectAtasamente(html: string): string {
     (_m, id: string, nume: string) => `<button class="doclink" data-atas="${id}">📎 ${nume}</button>`);
 }
 
-export function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
+export function AtasDialog({ ctx, id, autor, msgN }: { ctx: ViewProps; id: number; autor?: string; msgN?: number }) {
   const [a, setA] = React.useState<{ name: string; mime: string; data: string; kind: string } | null>(null);
   const [eroare, setEroare] = React.useState("");
   /* atob/TextDecoder aruncă la o valoare invalidă: nu în render, ca să nu strice tot UI-ul */
@@ -80,7 +80,7 @@ export function AtasDialog({ ctx, id }: { ctx: ViewProps; id: number }) {
       if (x.kind !== "imagine") { setA(x); return; }
       // o imagine merge direct în vizualizator, fără fereastră intermediară
       ctx.closeDialog();
-      deschideVizualizator([{ src: `data:${x.mime};base64,${x.data}`, alt: x.name, nume: x.name, mime: x.mime }]);
+      deschideVizualizator([{ src: `data:${x.mime};base64,${x.data}`, alt: x.name, nume: x.name, mime: x.mime, autor, msgN }]);
     }).catch((e) => setEroare((e as Error).message));
   }, [ctx.api, ctx.sid, id]);
   return (
@@ -312,6 +312,35 @@ export const Chat = React.forwardRef<ChatHandle, {
       catch (e) { ctx.toast((e as Error).message); }
     }
   };
+
+  React.useEffect(() => {
+    inregistreazaTrimitereAdnotare(async ({ file, autor, msgN, note, mesaj }) => {
+      const a = await pregateste(file);
+      const autorTinta = autor && autor !== "owner" ? autor : undefined;
+      const destinatar = autorTinta || to || "toți";
+      const parti: string[] = [];
+      if (destinatar !== "toți") parti.push(`@${destinatar}`);
+      if (mesaj) parti.push(mesaj);
+      else if (!note.length) parti.push("Am marcat pe imagine.");
+      if (note.length) parti.push(`Note pe imagine:\n${note.join("\n")}`);
+      const textFinal = parti.join("\n\n").replace(/^(@[\w-]+)\n\n/, "$1 ");
+      const cheie = globalThis.crypto?.randomUUID?.() || `adn-${Date.now()}-${Math.random()}`;
+      await ctx.api.postMessage(
+        sid,
+        textFinal,
+        "comentariu",
+        destinatar,
+        msgN,
+        "owner",
+        cheie,
+        false,
+        [{ name: a.name, mime: a.mime, data: a.data }],
+      );
+      ctx.toast(autorTinta ? `Imagine adnotată trimisă lui @${autorTinta}.` : "Imagine adnotată trimisă.");
+      ctx.refresh();
+    });
+    return () => inregistreazaTrimitereAdnotare(null);
+  }, [ctx.api, ctx.refresh, ctx.toast, sid, to]);
 
   // Lot 4: istoric pe fereastră — snapshotul aduce ultimele 200; paginile mai vechi
   // trăiesc aici (mesajele sunt append-only, deci paginile vechi nu se schimbă niciodată)
@@ -770,6 +799,8 @@ export const Chat = React.forwardRef<ChatHandle, {
     const html = ch.html;
     return (
       <article key={m.n} id={"m" + m.n}
+        data-from={m.from}
+        data-msg-n={String(m.n)}
         className={`msg${own ? " own" : ""}${hl === m.n ? " hl" : ""}`}
         style={{ "--c": color } as React.CSSProperties}
         onContextMenu={(e) => meniuMesaj(e, m)}>
@@ -1142,7 +1173,12 @@ export const Chat = React.forwardRef<ChatHandle, {
           const dl = (e.target as HTMLElement).closest<HTMLElement>("[data-doc]");
           if (dl && dl.dataset.doc) { ctx.openDoc(dl.dataset.doc); return; }
           const at = (e.target as HTMLElement).closest<HTMLElement>("[data-atas]");
-          if (at?.dataset.atas) { ctx.openDialog(<AtasDialog ctx={ctx} id={Number(at.dataset.atas)} />, true); return; }
+          if (at?.dataset.atas) {
+            const msgEl = at.closest<HTMLElement>("[data-from]");
+            const msgN = msgEl?.dataset.msgN ? Number(msgEl.dataset.msgN) : undefined;
+            ctx.openDialog(<AtasDialog ctx={ctx} id={Number(at.dataset.atas)} autor={msgEl?.dataset.from} msgN={msgN} />, true);
+            return;
+          }
           mdClick(jump, ctx.toast)(e);
         }}
         onScroll={(e) => {
@@ -1185,7 +1221,7 @@ export const Chat = React.forwardRef<ChatHandle, {
           </div>
           <div style={{ overflow: "auto", padding: "6px 10px" }}>
             {thread.msgs.map((m) => (
-              <div key={m.n} style={{ padding: "6px 0", borderBottom: "1px dashed var(--line)" }}>
+              <div key={m.n} data-from={m.from} data-msg-n={String(m.n)} style={{ padding: "6px 0", borderBottom: "1px dashed var(--line)" }}>
                 <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
                   <b style={{ color: colorOf(snap, m.from), fontSize: 12.5 }}>{m.from}</b>
                   <span className={`tp ${m.type}`} style={{ fontSize: 11 }}>{m.type}</span>
@@ -1198,7 +1234,7 @@ export const Chat = React.forwardRef<ChatHandle, {
                     const dl = (e.target as HTMLElement).closest<HTMLElement>("[data-doc]");
                     if (dl?.dataset.doc) { ctx.openDoc(dl.dataset.doc); return; }
                     const at = (e.target as HTMLElement).closest<HTMLElement>("[data-atas]");
-                    if (at?.dataset.atas) { ctx.openDialog(<AtasDialog ctx={ctx} id={Number(at.dataset.atas)} />, true); return; }
+                    if (at?.dataset.atas) { ctx.openDialog(<AtasDialog ctx={ctx} id={Number(at.dataset.atas)} autor={m.from} msgN={m.n} />, true); return; }
                     mdClick(jump, ctx.toast)(e);
                   }}
                   dangerouslySetInnerHTML={{ __html: injectAtasamente(md(m.text || "", false, true)) }} />

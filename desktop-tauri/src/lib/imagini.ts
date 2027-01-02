@@ -50,11 +50,17 @@ export function hidrateazaImagini(radacina: ParentNode = document) {
         e.stopPropagation();
         const container = img.closest(".docpane, #log, .sertar, .view") || document.body;
         const toate = [...container.querySelectorAll<HTMLImageElement>("img[data-stare='gata'][src]")];
-        const lista: ElementImagine[] = (toate.length ? toate : [img]).map((el) => ({
-          src: el.src,
-          alt: el.alt || "imagine",
-          nume: el.dataset.imgCale ? el.dataset.imgCale.split("/").pop() : (el.alt || "imagine"),
-        }));
+        const lista: ElementImagine[] = (toate.length ? toate : [img]).map((el) => {
+          const msgEl = el.closest<HTMLElement>("[data-from]");
+          const msgN = msgEl?.dataset.msgN ? Number(msgEl.dataset.msgN) : undefined;
+          return {
+            src: el.src,
+            alt: el.alt || "imagine",
+            nume: el.dataset.imgCale ? el.dataset.imgCale.split("/").pop() : (el.alt || "imagine"),
+            autor: msgEl?.dataset.from || undefined,
+            msgN: msgN && Number.isFinite(msgN) ? msgN : undefined,
+          };
+        });
         const idx = Math.max(0, toate.indexOf(img));
         deschideVizualizator(lista, idx);
       });
