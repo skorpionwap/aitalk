@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import App from "../App";
 
 // mock cerut explicit: la cădere de rețea aplicația nu mai trece pe mock din prima (#1 din review), ci după 3 eșecuri
@@ -35,22 +35,5 @@ describe("întoarcerea la ultimul mesaj", () => {
     fireEvent.click(await screen.findByTitle("Mergi la ultimul mesaj"));
     expect(log.scrollTop).toBe(2000);
     expect(screen.queryByTitle("Mergi la ultimul mesaj")).toBeNull();
-  });
-});
-
-describe("scurtături: Esc dintr-un câmp de text și Ctrl+K", () => {
-  it("Esc în compozitor nu închide panoul lateral; Esc în afara câmpurilor îl închide", async () => {
-    localStorage.clear();
-    render(<App />);
-    await screen.findByLabelText("Chat și lucru");
-    fireEvent.keyDown(window, { key: "i", ctrlKey: true });
-    await waitFor(() => expect(document.body.classList.contains("dock-open")).toBe(true));
-    const camp = document.querySelector("textarea") as HTMLTextAreaElement;
-    camp.focus();
-    fireEvent.keyDown(camp, { key: "Escape" });
-    expect(document.body.classList.contains("dock-open")).toBe(true);
-    camp.blur();
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await waitFor(() => expect(document.body.classList.contains("dock-open")).toBe(false));
   });
 });

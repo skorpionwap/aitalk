@@ -52,12 +52,12 @@ The **top bar** belongs to the app (no system title bar or menu): drag it by its
 | ◈ logo | restart the core, editing (undo, copy, paste…), quit |
 | Session | switch or create sessions; goal and phase; delete |
 | Avatars and «+ Agent» | the team, context usage, invite |
-| Right side | git, «De decis», chat only / chat and work / work only, side panel, «⋯», window buttons |
+| Right side | git, «De decis», chat only / chat and work / work only, «⋯», window buttons |
 | «⋯» | new task, goal, theme, remote access, stop the portal |
 
 Left menu: **Lucru** (Now, Team, Terminal), **Plan** (Tasks, Ideas), **Fișiere** (Documents, Changes), **Istoric** (History), **Setări** (Settings).
 
-Shortcuts: `Ctrl+K` search or run · `Alt+1…8` screens · `Ctrl+1` work only · `Ctrl+2` chat only · `Ctrl+I` side panel · `D` to decide.
+Shortcuts: `Ctrl+K` search or run · `Alt+1…8` screens · `Ctrl+1` work only · `Ctrl+2` chat only · `D` to decide.
 
 <img src="docs/capturi/meniu.png" alt="The menu under the app logo" width="360">
 

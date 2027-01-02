@@ -116,13 +116,12 @@ export interface AntetProps {
   overflow: boolean; setOverflow: (v: boolean) => void;
   git: GitRezumat | null; live: boolean;
   asezare: Asezare; onAsezare: (a: Asezare) => void;
-  dockVizibil: boolean; onDock: () => void;
   onCauta: () => void; deDecis: number; onDeDecis: () => void;
   theme: string; onTheme: () => void;
   onSelectSesiune: (id: string, nume: string) => void;
   onSesiuneNoua: () => void;
   onSesiuneStearsa: (s: SessionInfo) => void;
-  onNote: () => void; onStop: () => void;
+  onScurtaturi: () => void; onStop: () => void;
 }
 
 /** Antetul: sesiunea, echipa (inelul arată contextul ocupat, punctul starea), ce rulează, git,
@@ -232,8 +231,6 @@ export function Antet(p: AntetProps) {
               title={eticheta} aria-label={eticheta} onClick={() => p.onAsezare(id)}><Icon name={icon} className="s15" /></button>
           ))}
         </div>
-        <button className="ibtn" id="btnPanou" title="Panoul lateral: Documente · Inspector (Ctrl+I)"
-          aria-label="Comută panoul lateral" aria-pressed={p.dockVizibil} onClick={p.onDock}><Icon name="pr" /></button>
         <button className={"decide" + (p.deDecis ? "" : " zero")} title="Ce așteaptă de la tine (tasta D)"
           aria-label={p.deDecis ? `De decis: ${p.deDecis}` : "La zi: nimic de decis"} onClick={p.onDeDecis}>
           {p.deDecis ? <><span>De decis</span><em>{p.deDecis}</em></> : "La zi ✓"}
@@ -257,8 +254,8 @@ export function Antet(p: AntetProps) {
                 <Icon name="trash" className="s15" />Șterge sesiunea</button>
               <button onClick={() => { p.setOverflow(false); setAcces(true); }}>
                 <Icon name="phone" className="s15" />Acces la distanță</button>
-              <button onClick={() => { p.setOverflow(false); p.onNote(); }}>
-                <Icon name="info" className="s15" />Note de design</button>
+              <button onClick={() => { p.setOverflow(false); p.onScurtaturi(); }}>
+                <Icon name="info" className="s15" />Scurtături</button>
               {!IN_REMOTE && <hr />}
               {!IN_REMOTE && <button className="danger" onClick={() => { p.setOverflow(false); p.onStop(); }}>
                 <Icon name="power" className="s15" />Oprește portalul</button>}

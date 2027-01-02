@@ -115,8 +115,6 @@ body.rail-open{--rail-w:216px}
 .fly-proiecte>.pp{flex:1 1 auto;min-height:0}
 .main>.work{position:relative}
 .sus-buton{position:absolute;right:18px;bottom:16px;z-index:20;box-shadow:var(--sh2)}
-.insp-card.insp-sarcina{display:block;width:100%;text-align:left}
-.insp-card.insp-sarcina:hover{border-color:var(--line2)}
 
 /* ══ sertarul din dreapta (agent, sarcină) ══ */
 .sertar-fundal{position:fixed;inset:0;z-index:44;background:var(--veil)}
@@ -175,7 +173,6 @@ body.rail-open{--rail-w:216px}
 .tabel-echipa td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 .tabel-echipa tr:last-child td{border-bottom:0}
 .tabel-echipa tr.dim{opacity:.6}
-.insp-card .insp-elibereaza{display:flex;margin-top:6px}
 .tabel-echipa .c-cine{width:170px;min-width:150px}
 .tabel-echipa .c-cine .avatar{flex:none}
 .tabel-echipa .c-ctx{width:110px}
@@ -350,7 +347,6 @@ body.rail-open{--rail-w:216px}
   .sertar-sarcina textarea{font-size:16px}
   .team .ag{min-height:36px;height:36px}
   .vederi button{min-height:0}
-  .main>.dock{position:absolute;top:0;bottom:calc(56px + env(safe-area-inset-bottom))}
   .sertar,.sertar-fundal{bottom:calc(56px + env(safe-area-inset-bottom))}
   .sertar{width:100%;border-left:0}
   .view.pagina,.view.pagina.lat{padding:14px 12px 30px}

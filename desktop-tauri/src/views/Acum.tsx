@@ -889,7 +889,7 @@ function Context({ ctx }: { ctx: ViewProps }) {
               { label: "Deschide în Documente", icon: "file", fn: () => { ctx.openDoc(d.name); ctx.goTab("documente"); } },
               { label: "Copiază numele", icon: "copy", fn: () => navigator.clipboard?.writeText(d.name).then(() => ctx.toast("Copiat.")).catch(() => ctx.toast("Nu pot copia automat.")) },
             ])}>
-            <button className="kard-doc" title={`${d.name} · ${kb(d.size)} · ${rel(d.mtime)} — citește în panoul lateral`}
+            <button className="kard-doc" title={`${d.name} · ${kb(d.size)} · ${rel(d.mtime)} — citește în Documente`}
               onClick={() => ctx.openDoc(d.name)}>
               <Icon name="file" className="s14" /><span>{d.name}</span>
               {ctx.unreadDocs.has(d.name) && <span className="vchip warn">NOU</span>}

@@ -51,12 +51,12 @@ Doar nucleul, din terminal: `./canal start --fundal`, oprire: `./canal opreste`.
 | Sigla ◈ | repornește nucleul, editare (anulează, copiază, lipește…), ieși |
 | Sesiunea | schimbi sau creezi sesiuni; scop și fază; șterge |
 | Avatare și «+ Agent» | cine e în echipă, cât context ocupă, invitare |
-| Dreapta | git, «De decis», doar chat / chat și lucru / doar lucru, panoul lateral, «⋯», butoanele ferestrei |
+| Dreapta | git, «De decis», doar chat / chat și lucru / doar lucru, «⋯», butoanele ferestrei |
 | «⋯» | sarcină nouă, scop, temă, acces la distanță, oprește portalul |
 
 Meniul din stânga: **Lucru** (Acum, Echipa, Terminal), **Plan** (Sarcini, Idei), **Fișiere** (Documente, Modificări), **Istoric**, **Setări**.
 
-Scurtături: `Ctrl+K` caută sau fă ceva · `Alt+1…8` ecranele · `Ctrl+1` doar lucru · `Ctrl+2` doar chat · `Ctrl+I` panoul lateral · `D` de decis.
+Scurtături: `Ctrl+K` caută sau fă ceva · `Alt+1…8` ecranele · `Ctrl+1` doar lucru · `Ctrl+2` doar chat · `D` de decis.
 
 <img src="docs/capturi/meniu.png" alt="Meniul de la sigla aplicației" width="360">
 

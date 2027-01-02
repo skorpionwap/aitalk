@@ -26,7 +26,6 @@ import { AcumView } from "./views/Acum";
 import { AgentSertar, AgentsView, type FilaEchipa } from "./views/Agents";
 import { BoardView, SarcinaSertar } from "./views/Board";
 import { DocsView } from "./views/Docs";
-import { DocRapid } from "./views/DocRapid";
 import { BrainstormView } from "./views/Brainstorm";
 import { ActivitateView, SetariView } from "./views/Rest";
 import { TerminalView } from "./views/Terminal";
@@ -37,8 +36,8 @@ import { createRefreshScheduler, FlightGate, GenerationGuard } from "./lib/refre
 
 /* Shell desktop «AITalk» — prototipuri/aitalk-prototip-v4.html:
    antet cu sesiunea, echipa, git, așezarea panourilor și «De decis» (components/Antet.tsx), meniu în stânga cu
-   proiectele, dock dreapta Documente/Inspector (resize 340–760, persistat), sertare pentru agent și sarcină.
-   Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + canal.rail/dock/dockwide/dockw. */
+   proiectele, sertare pentru agent și sarcină.
+   Persistențe: canal.theme/s/layout/splitW/seenDocs/drafts + canal.rail. */
 
 
 /* Owner #345: proiectul e obiect — sesiunile apar doar grupate per proiect. O singură implementare
@@ -83,18 +82,18 @@ const tabNou = (t: TabId): TabId => VECHI[t] ?? t;
 const keyS = (sid: string, k: string) => `canal.cc.${k}.${sid}`;
 const params = new URLSearchParams(location.search);
 
-interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean; inspector: boolean }
+interface Layout { tab: TabId; chatHidden: boolean; workHidden: boolean }
 const TAB_IDS: readonly TabId[] = ["lucru", "documente", "aplicatii", "acum", "agenti", "docs", "tablou", "brainstorm",
   "activitate", "consum", "git", "control", "echipa", "terminal"];
 /** Citește `canal.layout` și normalizează: `tab` necunoscut → «lucru»; chat și zonă de lucru nu pot fi ambele ascunse. */
 export const loadLayout = (): Layout => {
-  const implicit: Layout = { tab: "lucru", chatHidden: false, workHidden: false, inspector: false };
+  const implicit: Layout = { tab: "lucru", chatHidden: false, workHidden: false };
   try {
     const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}") ?? {};
     const cerut = (params.get("tab") as TabId | null) || raw.tab;
     const tab = typeof cerut === "string" && (TAB_IDS as readonly string[]).includes(cerut) ? tabNou(cerut as TabId) : "lucru";
     const chatHidden = Boolean(raw.chatHidden);
-    return { tab, chatHidden, workHidden: chatHidden ? false : Boolean(raw.workHidden), inspector: Boolean(raw.inspector) };
+    return { tab, chatHidden, workHidden: chatHidden ? false : Boolean(raw.workHidden) };
   } catch { return implicit; }
 };
 /** `canal.splitW`: doar «NNpx» sau «NN%»; orice altceva (valoare coruptă) → implicitul. */
@@ -102,10 +101,10 @@ export const SPLIT_IMPLICIT = "340px";
 export const citesteSplit = (raw: string | null): string =>
   raw && /^\d+(\.\d+)?(px|%)$/.test(raw) ? raw : SPLIT_IMPLICIT;
 /** Lățimea chatului la tragerea splitter-ului: față de marginea din stânga a lui `main` (nu a ferestrei), între 24%
- *  din main și (main − rail − dock − 320 px) pentru zona de lucru; întoarce procente din lățimea lui main. */
-export function splitDinMouse(clientX: number, mainLeft: number, mainW: number, railW: number, dockW: number): string {
+ *  din main și (main − rail − 320 px) pentru zona de lucru; întoarce procente din lățimea lui main. */
+export function splitDinMouse(clientX: number, mainLeft: number, mainW: number, railW: number): string {
   const x = clientX - mainLeft - railW; // lățimea chatului = de la capătul railului până la cursor
-  const maxPx = Math.max(240, mainW - railW - dockW - 320);
+  const maxPx = Math.max(240, mainW - railW - 320);
   const px = Math.min(maxPx, Math.max(mainW * 0.24, x, 0));
   return Math.min(60, (px / mainW) * 100).toFixed(1) + "%";
 }
@@ -194,16 +193,9 @@ export default function App() {
   const prevDocsRef = React.useRef<Map<string, number | string>>(new Map());
   const initialLoad = React.useRef(true);
 
-  // ── panouri noi: rail + dock (persistențe proprii, prefixul existent) ──
+  // ── panoul nou: rail (persistențe proprii, prefixul existent) ──
   const [railOpen, setRailOpen] = React.useState(
     () => localStorage.getItem("canal.rail") !== "0");
-  const [dockOpen, setDockOpen] = React.useState(
-    () => localStorage.getItem("canal.dock") === "1");
-  const [dockCat, setDockCat] = React.useState<"docs" | "insp">("docs");
-  const [dockW, setDockW] = React.useState(() => {
-    const w = parseInt(localStorage.getItem("canal.dockw") || "0", 10);
-    return w >= 340 && w <= 760 ? w : 408;
-  });
   const [sesMenu, setSesMenu] = React.useState(false);
   /* numele proiectelor înregistrate, pentru antetele de grup din meniul de sesiuni */
   const [proiecteNume, setProiecteNume] = React.useState<Record<string, string>>({});
@@ -218,9 +210,6 @@ export default function App() {
   }, [tab]);
   const paginaGrupei = (id: string) => (grupaActiva?.id === id ? tab
     : filaGrupei.current[id] ?? GRUPE.find((g) => g.id === id)!.pagini[0]);
-  // pe pagina Documente panoul lateral n-are voie să arate documentul a doua oară; rămâne doar Inspectorul
-  const peDocumente = tab === "documente";
-  const dockVizibil = dockOpen && !(peDocumente && dockCat === "docs");
   const setLayoutPersist = React.useCallback((next: Layout | ((prev: Layout) => Layout)) => {
     setLayout((prev) => {
       const resolved = typeof next === "function" ? next(prev) : next;
@@ -233,18 +222,6 @@ export default function App() {
     prev.chatHidden ? { ...prev, chatHidden: false } : { ...prev, chatHidden: true, workHidden: false }), [setLayoutPersist]);
   const comutaLucru = React.useCallback(() => setLayoutPersist((prev) =>
     prev.workHidden ? { ...prev, workHidden: false } : { ...prev, workHidden: true, chatHidden: false }), [setLayoutPersist]);
-  const openDock = React.useCallback((cat?: "docs" | "insp") => {
-    if (cat) setDockCat(cat);
-    setDockOpen(true);
-    localStorage.setItem("canal.dock", "1");
-  }, []);
-  const toggleDock = React.useCallback(() => {
-    setDockOpen((prev) => {
-      const next = !prev;
-      localStorage.setItem("canal.dock", next ? "1" : "0");
-      return next;
-    });
-  }, []);
   const [filaEchipa, setFilaEchipa] = React.useState<FilaEchipa>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem("canal.layout") || "{}") ?? {};
@@ -259,18 +236,15 @@ export default function App() {
     setSarcina((v) => (v?.deschis ? { ...v, deschis: false } : v));
   }, []);
   const goTab = React.useCallback((cerut: TabId) => {
-    if (cerut === "docs") { openDock("docs"); return; }
     if (cerut === "aplicatii" || cerut === "agenti") setFilaEchipa(cerut === "aplicatii" ? "aplicatii" : "agenti");
     const t = tabNou(cerut);
     // navigarea închide sertarele: altfel pagina cerută ar rămâne dedesubt
     inchideSertarele();
-    // pe pagina mare de documente panoul lateral ar arăta același lucru de două ori
-    if (t === "documente") { setDockOpen(false); localStorage.setItem("canal.dock", "0"); }
     setWideRead(false);
     setVisited((prev) => new Set(prev).add(t));
     setLayoutPersist((prev) => ({ ...prev, tab: t, workHidden: false }));
     alegePanou("lucru"); // pe telefon, vederea aleasă se deschide (și se salvează); pe desktop nu are efect
-  }, [setLayoutPersist, openDock, alegePanou, inchideSertarele]);
+  }, [setLayoutPersist, alegePanou, inchideSertarele]);
   const goTabRef = React.useRef(goTab);
   goTabRef.current = goTab;
   // ref-uri oglindă pentru callback-uri cu identitate stabilă (pct. 18):
@@ -290,7 +264,7 @@ export default function App() {
     localStorage.setItem("canal.theme", theme);
   }, [theme]);
 
-  // clasele de panouri pe <body> (CSS-ul cheamă body.rail-open / dock-open etc.)
+  // clasele de panouri pe <body> (CSS-ul cheamă body.rail-open etc.)
   React.useEffect(() => {
     // pe telefon meniul arată mereu etichetele
     document.body.classList.toggle("rail-open", railOpen || telefon);
@@ -309,14 +283,6 @@ export default function App() {
       if (telefon) alegePanou("chat");
     }
   }, [sid, telefon, alegePanou]);
-  React.useEffect(() => {
-    // la cititul mare panoul lateral se strânge: documentul e deja în zona de lucru
-    document.body.classList.toggle("dock-open", dockVizibil && !(wideRead && docName));
-  }, [dockVizibil, wideRead, docName]);
-  React.useEffect(() => {
-    document.body.classList.toggle("dock-free", dockOpen && dockW !== 408);
-    document.body.style.setProperty("--dock-user", dockW + "px");
-  }, [dockOpen, dockW]);
   React.useEffect(() => {
     document.body.classList.toggle("chat-hidden", layout.chatHidden);
     document.body.classList.toggle("work-hidden", layout.workHidden);
@@ -381,7 +347,7 @@ export default function App() {
             if (prevDocsRef.current.get(d.name) !== v && seenDocsRef.current[d.name] !== v) {
               setUnreadDocs((prev) => new Set(prev).add(d.name));
               toast("📄 Document nou/actualizat: " + d.name, "Deschide", () => {
-                setDocNameState(d.name); openDock("docs");
+                setDocNameState(d.name); goTabRef.current("documente");
               });
             }
           }
@@ -427,7 +393,7 @@ export default function App() {
         }
       }
     }, fresh);
-  }, [api, toast, openDock]);
+  }, [api, toast]);
   refreshRef.current = refresh;
 
   const schedulerRef = React.useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
@@ -576,8 +542,8 @@ export default function App() {
 
   const openDoc = React.useCallback((name: string) => {
     setDocName(name);
-    openDock("docs");
-  }, [openDock, setDocName]);
+    goTab("documente");
+  }, [goTab, setDocName]);
 
   const jumpMsg = React.useCallback((n: number) => {
     setLayoutPersist((prev) => ({ ...prev, chatHidden: false }));
@@ -847,24 +813,19 @@ export default function App() {
       if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); if (!dialog) setCmdk(true); return; }
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) { e.preventDefault(); location.reload(); return; }
       if (e.key === "Escape") {
-        // întâi se închide ce e deasupra; apoi cititul mare; dock-ul abia la urmă
+        // întâi se închide ce e deasupra; apoi cititul mare
         if (dialog || ctxMenuState || overflow || cmdk || sesMenu || flyProiecte) {
           setDialog(null); setCtxMenuState(null); setOverflow(false); setCmdk(false); setSesMenu(false); setFlyProiecte(false);
         } else if (wideRead) {
           setWideRead(false);
-        } else if (!typingEl) {
-          // Esc dintr-un câmp de text nu închide panoul lateral
-          setDockOpen(false); localStorage.setItem("canal.dock", "0");
         }
         return;
       }
       const typing = typingEl;
       if (mod && e.key === "1") { e.preventDefault(); comutaChat(); }
       else if (mod && e.key === "2") { e.preventDefault(); comutaLucru(); }
-      else if (mod && e.key.toLowerCase() === "i") {
-        e.preventDefault(); openDock("insp");
       // în aplicație Alt+1…8 merg și din câmpuri, ca pe vremea meniului nativ
-      } else if ((!typing || isTauri()) && e.altKey && /^[1-8]$/.test(e.key)) {
+      else if ((!typing || isTauri()) && e.altKey && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
         goTab(ORDINE_ALT[+e.key - 1]);
       } else if (!typing && !mod && !e.altKey && !e.repeat && e.key.toLowerCase() === "d"
@@ -875,7 +836,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goTab, setLayoutPersist, openDock, dialog, ctxMenuState, overflow, cmdk, sesMenu, flyProiecte, agentAles, sarcina?.deschis]);
+  }, [goTab, setLayoutPersist, dialog, ctxMenuState, overflow, cmdk, sesMenu, flyProiecte, agentAles, sarcina?.deschis]);
 
   const onSplitterDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -885,9 +846,7 @@ export default function App() {
       const stanga = r?.left ?? 0;
       const latime = r?.width ?? window.innerWidth;
       const rail = document.querySelector<HTMLElement>("main.main > .rail")?.getBoundingClientRect().width ?? 0;
-      const dockEl = document.body.classList.contains("dock-open") && window.innerWidth > 1280
-        ? document.querySelector<HTMLElement>("main.main > .dock")?.getBoundingClientRect().width ?? 0 : 0;
-      const valoare = splitDinMouse(ev.clientX, stanga, latime, rail, dockEl);
+      const valoare = splitDinMouse(ev.clientX, stanga, latime, rail);
       setSplit(valoare);
       localStorage.setItem("canal.splitW", valoare);
     };
@@ -895,33 +854,12 @@ export default function App() {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.style.userSelect = "";
-      document.body.classList.remove("dock-resizing");
     };
     document.body.style.userSelect = "none";
-    document.body.classList.add("dock-resizing");
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
 
-  const setDockWidthLive = (px: number) => {
-    const w = Math.min(760, Math.max(340, px));
-    setDockW(w);
-    localStorage.setItem("canal.dockw", String(w));
-  };
-  const onDockResDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    document.body.classList.add("dock-resizing");
-    document.body.style.userSelect = "none";
-    const move = (ev: MouseEvent) => setDockWidthLive(window.innerWidth - ev.clientX);
-    const up = () => {
-      document.body.classList.remove("dock-resizing");
-      document.body.style.userSelect = "";
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
 
   if (stopped) {
     return (
@@ -990,7 +928,6 @@ export default function App() {
     ? React.cloneElement(node as React.ReactElement<{ ctx?: ViewProps }>, { ctx })
     : node;
 
-  const sarcinaAleasa = sarcina ? snap.tasks.find((t) => t.id === sarcina.id) : undefined;
   const sesiuniCareAsteapta = snap.sessions.filter((s) => !s.archived && (semnale[s.id]?.waiting ?? 0) > 0).length;
   const panouProiecte = (
     <PanouProiecte sessions={snap.sessions} activeSid={sid} signals={semnale} seen={vazute}
@@ -1036,7 +973,6 @@ export default function App() {
     { lbl: "Doar chat, pe tot ecranul", sub: "vedere · Ctrl+2", icon: "vchat", fn: () => asaza("chat") },
     { lbl: "Chat și lucru", sub: "vedere", icon: "vboth", fn: () => asaza("ambele") },
     { lbl: "Doar lucru, fără chat", sub: "vedere · Ctrl+1", icon: "vwork", fn: () => asaza("lucru") },
-    { lbl: "Panoul lateral: Inspector", sub: "panou · Ctrl+I", icon: "pr", fn: () => openDock("insp") },
     ...snap.sessions.filter((s) => s.id !== sid && !s.archived).map((s) => ({
       lbl: s.name, sub: "sesiune", icon: "folder", fn: () => { setSid(s.id); toast("Sesiune activă: " + s.name); },
     })),
@@ -1049,13 +985,12 @@ export default function App() {
         sesMenu={sesMenu} setSesMenu={setSesMenu} overflow={overflow} setOverflow={setOverflow}
         git={gitRez} live={live}
         asezare={layout.chatHidden ? "lucru" : layout.workHidden ? "chat" : "ambele"} onAsezare={asaza}
-        dockVizibil={dockVizibil} onDock={() => (peDocumente && !dockVizibil ? openDock("insp") : toggleDock())}
         onCauta={() => setCmdk(true)} deDecis={attTotal} onDeDecis={laDecizii}
         theme={theme} onTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
         onSelectSesiune={(id, nume) => { setSid(id); toast("Sesiune activă: " + nume); }}
         onSesiuneNoua={() => sesiuneNoua()}
         onSesiuneStearsa={sesiuneStearsa}
-        onNote={() => setDialog({ node: <DesignNotes onClose={() => setDialog(null)} /> })}
+        onScurtaturi={() => setDialog({ node: <Scurtaturi onClose={() => setDialog(null)} /> })}
         onStop={() => setDialog({ node: <StopPortalDialog ctx={ctx} onStopped={() => { if (isTauri()) void invoke("quit"); else setStopped(true); }} /> })} />
 
       {(forcedMock || snap.source === "mock") && (
@@ -1204,70 +1139,6 @@ export default function App() {
           )}
         </section>
 
-        {/* ── dock dreapta: Documente | Inspector ── */}
-        <aside className="dock" aria-label="Panou documente">
-          <div className="dock-in">
-            <div className="dock-h">
-              <div className="seg-tabs" role="tablist" aria-label="Categorii panou">
-                {!peDocumente && (
-                  <button className={dockCat === "docs" ? "on" : ""} role="tab"
-                    aria-selected={dockCat === "docs"} onClick={() => setDockCat("docs")}>Document rapid</button>
-                )}
-                <button className={dockCat === "insp" ? "on" : ""} role="tab"
-                  aria-selected={dockCat === "insp"} onClick={() => setDockCat("insp")}>Inspector</button>
-              </div>
-              <span style={{ flex: 1 }} />
-              {!peDocumente && dockCat === "docs" && (
-                <button className="ibtn" title="Deschide în pagina Documente" aria-label="Deschide în pagina Documente"
-                  onClick={() => goTab("documente")}><Icon name="file" className="s15" /></button>
-              )}
-              <button className="ibtn" title="Închide panoul" aria-label="Închide panoul lateral"
-                onClick={() => toggleDock()}><Icon name="x" className="s15" /></button>
-            </div>
-            <div className={"dpane" + (dockCat === "docs" ? " on" : "")} data-p="docs">
-              {!peDocumente && !wideRead && <DocRapid ctx={ctx} onDeschide={() => goTab("documente")} />}
-            </div>
-            <div className={"dpane" + (dockCat === "insp" ? " on" : "")} data-p="insp">
-              <div style={{ padding: "14px 16px", overflowY: "auto", flex: 1 }}>
-                <span className="lbl">Sarcina selectată</span>
-                <div style={{ marginBottom: 14 }}>
-                  {sarcinaAleasa ? (
-                    <button className="insp-card insp-sarcina" onClick={() => openTask(sarcinaAleasa.id)}>
-                      <b>{sarcinaAleasa.id} · {sarcinaAleasa.title}</b>
-                    </button>
-                  ) : <div className="insp-card" style={{ color: "var(--dim2)" }}>
-                    Nimic selectat — dă click pe o sarcină în Sarcini.
-                  </div>}
-                </div>
-                <span className="lbl" style={{ marginTop: 14 }}>Rezervări active</span>
-                {(snap.reservations || []).length === 0 && (
-                  <div className="insp-card" style={{ color: "var(--dim2)" }}>Nicio rezervare activă.</div>
-                )}
-                {(snap.reservations || []).map((r, i) => (
-                  <div key={i} className="insp-card">
-                    <b style={{ color: colorOfHandle(snap, r.handle) }}>{r.handle}</b>
-                    <span className="mono">{r.path}</span>
-                    <button className="btn sm insp-elibereaza" title={`Eliberează rezervarea ${r.path}`}
-                      onClick={() => act(() => activeApi.releaseReservation(sid, r.path), "Rezervare eliberată.")}>Eliberează</button>
-                  </div>
-                ))}
-                <span className="lbl" style={{ marginTop: 16 }}>Scurtături</span>
-                <div className="insp-card" style={{ display: "grid", gap: 5 }}>
-                  <span><span className="kbd">Ctrl K</span>&nbsp; paletă rapidă</span>
-                  <span><span className="kbd">Alt 1–8</span>&nbsp; vederi</span>
-                  <span><span className="kbd">Ctrl 1</span>&nbsp; chat</span>
-                  <span><span className="kbd">Ctrl 2</span>&nbsp; lucru</span>
-                  <span><span className="kbd">Ctrl I</span>&nbsp; panou → Inspector</span>
-                  <span><span className="kbd">D</span>&nbsp; ce e de decis</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-        <div className="dock-res" title="Trage pentru a redimensiona panoul (340–760 px) · dublu-click resetează"
-          onMouseDown={onDockResDown}
-          onDoubleClick={() => { setDockW(408); localStorage.removeItem("canal.dockw"); }}
-          aria-hidden="true" />
       </main>
 
       {telefon && (
@@ -1305,37 +1176,25 @@ export default function App() {
   );
 }
 
-function colorOfHandle(snap: Snapshot, handle: string): string {
-  return snap.participants.find((p) => p.handle === handle)?.color || "var(--txt)";
-}
 
-/** Note de design — sertar cu ce s-a schimbat și de ce (din prototipul aprobat). */
-function DesignNotes({ onClose }: { onClose: () => void }) {
-  const moves: [string, string, string][] = [
-    ["1", "Emoji înlocuite cu iconițe SVG", "Monoline 1,7 px, currentColor — rail, butoane, status bar. Iconița desenată citește ca instrument, emoji citește ca chat."],
-    ["2", "Antet de la 12 controale la 6", "Scopul, fazele și rulările au ieșit din header și au devenit „strip de context” — conținut, nu crom."],
-    ["3", "Suprafețe în trei tonuri", "chrome (rail / antet / status) < corp < panou. Adâncimea vine din ton; umbrele există doar pe straturile plutitoare."],
-    ["4", "Panouri care se extind", "Rail 72 ⇄ 232 px; chatul se ascunde (Ctrl+1); masa de lucru se ascunde (Ctrl+2); documentele trăiesc în dock-ul din dreapta."],
-    ["5", "Chat fără chenare", "Mesajele nu mai sunt carduri: avatar + nume colorat + text pe fundal comun; acțiunile apar la hover. Chenarul rămâne doar în composerul ridicat."],
-    ["6", "Accent portocaliu raționat", "Două utilizări per ecran: navigarea activă + acțiunea primară. Semantica (ok / warn / bad / violet pentru elicitation) preia restul."],
-    ["7", "Identitate Ubuntu păstrată", "Mark ◈ pe portocaliu, font Ubuntu 400/500/600, tot UI-ul în română, teme deschisă implicită + întunecată."],
-    ["8", "Dock de documente în dreapta", "Se deschide din link-urile din chat sau din butonul Panou; resize 340–760 px persistat; tab-uri Documente / Inspector."],
-    ["9", "Bule owner + ritm de ture", "Mesajele tale aliniate la dreapta, cu bule pliabile — mesajele agenților rămân plate, la stânga."],
+/** Scurtăturile de tastatură, din meniul «Mai multe acțiuni». */
+function Scurtaturi({ onClose }: { onClose: () => void }) {
+  const taste: [string, string][] = [
+    ["Ctrl K", "paletă rapidă"],
+    ["Alt 1–8", "vederi"],
+    ["Ctrl 1", "arată sau ascunde chatul"],
+    ["Ctrl 2", "arată sau ascunde zona de lucru"],
+    ["D", "ce e de decis"],
   ];
   return (
     <>
-        <h3>Note de design — ce s-a schimbat și de ce</h3>
-        <div className="dbody" style={{ gap: 0 }}>
-          {moves.map(([n, t, d]) => (
-            <div key={n} className="move">
-              <span className="n">{n}</span>
-              <div><b>{t}</b><p>{d}</p></div>
-            </div>
-          ))}
-        </div>
-        <div className="dfoot">
-          <button className="btn ghost" onClick={onClose}>Închide</button>
-        </div>
+      <h3>Scurtături</h3>
+      <div className="dbody">
+        {taste.map(([t, d]) => <span key={t}><span className="kbd">{t}</span>&nbsp; {d}</span>)}
+      </div>
+      <div className="dfoot">
+        <button className="btn ghost" onClick={onClose}>Închide</button>
+      </div>
     </>
   );
 }

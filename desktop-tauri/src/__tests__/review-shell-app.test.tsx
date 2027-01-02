@@ -91,7 +91,6 @@ describe("#21 Alt+N urmează ordinea railului", () => {
     fireEvent.keyDown(window, { key: "3", altKey: true });
     await waitFor(() => expect(container.querySelector('.ritem[data-v="git"]')!.getAttribute("aria-current")).toBe("true"));
     expect(container.querySelector('.ritem[data-v="git"]')!.getAttribute("title")).toMatch(/Alt\+3/);
-    expect(screen.getAllByText(/Alt 1–8/).length).toBeGreaterThan(0);
   });
 });
 
@@ -174,13 +173,13 @@ describe("#26 meniurile se închid la blur și la pointerdown în captură", () 
   });
 });
 
-describe("#16 Note de design fără scrim dublu", () => {
+describe("#16 Dialogul de scurtături, fără scrim dublu", () => {
   it("un singur .dlgscrim", async () => {
     mock();
     const { container } = render(<App />);
     fireEvent.click(await screen.findByLabelText("Mai multe acțiuni"));
-    fireEvent.click(screen.getByText("Note de design"));
-    await screen.findByText(/Note de design — ce s-a schimbat/);
+    fireEvent.click(screen.getByText("Scurtături"));
+    await screen.findByText("paletă rapidă");
     expect(container.querySelectorAll(".dlgscrim").length).toBe(1);
     expect(container.querySelectorAll(".dlg").length).toBe(1);
   });
@@ -225,14 +224,14 @@ describe("#11 localStorage validat", () => {
 
 describe("#12 splitter relativ la main", () => {
   it("procentul pleacă de la capătul railului și lasă ≥320 px zonei de lucru", () => {
-    // main 1400 px la x=0, rail 232, dock 408: maxim chat = 1400−232−408−320 = 440 px
-    expect(splitDinMouse(1000, 0, 1400, 232, 408)).toBe(((440 / 1400) * 100).toFixed(1) + "%");
-    // fără dock: cursorul la 600 → chat = 600−232 = 368 px
-    expect(splitDinMouse(600, 0, 1400, 232, 0)).toBe(((368 / 1400) * 100).toFixed(1) + "%");
+    // main 1400 px la x=0, rail 232: maxim chat = 60% din main
+    expect(splitDinMouse(1300, 0, 1400, 232)).toBe("60.0%");
+    // cursorul la 600 → chat = 600−232 = 368 px
+    expect(splitDinMouse(600, 0, 1400, 232)).toBe(((368 / 1400) * 100).toFixed(1) + "%");
     // minim 24% din main
-    expect(splitDinMouse(10, 0, 1400, 232, 0)).toBe("24.0%");
+    expect(splitDinMouse(10, 0, 1400, 232)).toBe("24.0%");
     // main nu începe la 0
-    expect(splitDinMouse(700, 100, 1300, 232, 0)).toBe(((368 / 1300) * 100).toFixed(1) + "%");
+    expect(splitDinMouse(700, 100, 1300, 232)).toBe(((368 / 1300) * 100).toFixed(1) + "%");
   });
 });
 

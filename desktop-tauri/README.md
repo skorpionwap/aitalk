@@ -17,7 +17,7 @@ Coloana de chat plus meniul din stânga: **Lucru** (Acum, Echipa, Terminal), **P
 `../docs/inventar-functii.md`.
 
 Fereastra nu folosește bara și meniul sistemului: bara de sus e a aplicației (`components/BaraFereastra.tsx`,
-`components/Antet.tsx`). Splitter persistat, panouri colapsabile (Ctrl+1/2), inspector (Ctrl+I), paletă Ctrl+K,
+`components/Antet.tsx`). Splitter persistat, panouri colapsabile (Ctrl+1/2), paletă Ctrl+K,
 Alt+1…8 pentru ecrane, meniuri contextuale.
 
 ## Arhitectură

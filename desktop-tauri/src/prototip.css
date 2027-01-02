@@ -252,15 +252,6 @@ table.tbl tbody tr:hover{background:var(--panel2)}
 .doclist .dlhead .inp{min-width:0;width:100%}
 
 /* panoul lateral: previzualizare rapidă */
-.doc-rapid-gol{padding:14px;font-size:12.5px;color:var(--dim)}
-.dpane[data-p="docs"]{overflow-y:auto}
-.doc-rapid{padding:12px 14px}
-.doc-rapid-cap{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-.doc-rapid-cap b{font:600 12.5px var(--mono);overflow-wrap:anywhere}
-.doc-rapid-cand{margin-left:auto;font-size:11.5px;color:var(--dim2)}
-.doc-rapid-text{margin-top:12px;font-size:12.5px;line-height:1.6;overflow-wrap:anywhere}
-.doc-rapid-text h1{font-size:15px}.doc-rapid-text h2{font-size:13.5px}.doc-rapid-text h3{font-size:12.5px}
-.doc-rapid-text pre{overflow:auto}
 
 /* WebKitGTK desenează listele cu spațiu propriu și taie textul în cele scunde: le desenăm noi. */
 select:not([multiple]){-webkit-appearance:none;appearance:none;line-height:normal;padding-top:0!important;padding-bottom:0!important;padding-right:22px!important;min-height:22px;

@@ -48,7 +48,7 @@ export function hidrateazaImagini(radacina: ParentNode = document) {
       img.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const container = img.closest(".docpane, .doc-rapid, #log, .sertar, .view") || document.body;
+        const container = img.closest(".docpane, #log, .sertar, .view") || document.body;
         const toate = [...container.querySelectorAll<HTMLImageElement>("img[data-stare='gata'][src]")];
         const lista: ElementImagine[] = (toate.length ? toate : [img]).map((el) => ({
           src: el.src,
