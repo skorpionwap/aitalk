@@ -865,6 +865,16 @@ def mediu_curat(extra=None):
     return env
 
 
+def mediu_cu_portofel(comanda, env):
+    """Vibe își ține autentificarea în portofelul sistemului, citit prin magistrala D-Bus a
+    utilizatorului. mediu_curat() îi scoate adresa (conține «SESSION»): i-o dăm înapoi doar lui."""
+    if os.path.basename(comanda[0]) == "vibe-acp" and not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        magistrala = os.path.join(env.get("XDG_RUNTIME_DIR") or "", "bus")
+        if os.path.isabs(magistrala) and os.path.exists(magistrala):
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + magistrala
+    return env
+
+
 # ───────────────────────── client ACP (stdio, NDJSON) ─────────────────────────
 class AcpError(core.CanalError):
     pass
@@ -929,8 +939,8 @@ class AcpClient:
         try:
             self.proc = subprocess.Popen(
                 self.comanda, cwd=self.cwd,
-                env=rulari.marcheaza_origin(dict(self.env)) if self.env is not None
-                else rulari.marcheaza_origin(mediu_curat()),
+                env=mediu_cu_portofel(self.comanda, rulari.marcheaza_origin(
+                    dict(self.env) if self.env is not None else mediu_curat())),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", bufsize=1, start_new_session=True)
             izolare.prioritate(self.proc.pid, izolare.SCOR_AGENT)

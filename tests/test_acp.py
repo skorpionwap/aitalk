@@ -231,6 +231,16 @@ class Presetari(Baza):
             self.assertEqual(acp.preset_command(preset), comanda)
             self.assertIn((comanda[0], preset), acp.LANSATOARE_CUNOSCUTE)
 
+    def test_magistrala_dbus_doar_pentru_vibe(self):
+        director = tempfile.mkdtemp(prefix="canal-bus-")
+        self.addCleanup(shutil.rmtree, director, True)
+        open(os.path.join(director, "bus"), "w").close()
+        env = {"XDG_RUNTIME_DIR": director}
+        self.assertEqual(acp.mediu_cu_portofel(["vibe-acp"], dict(env))["DBUS_SESSION_BUS_ADDRESS"],
+                         "unix:path=" + os.path.join(director, "bus"))
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", acp.mediu_cu_portofel(["kilo", "acp"], dict(env)))
+        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", acp.mediu_cu_portofel(["vibe-acp"], {}))
+
     def test_modele_duplicate_apar_o_data(self):
         opt = [{"id": "model", "category": "model", "currentValue": "auto",
                 "options": [{"value": "auto", "name": "Auto"}, {"value": "auto", "name": "Auto"},
